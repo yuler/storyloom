@@ -1,0 +1,114 @@
+import {
+  integer,
+  real,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+
+export const assets = sqliteTable("assets", {
+  id: text("id").primaryKey(),
+  filename: text("filename").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer("size").notNull(),
+  relPath: text("rel_path").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const characters = sqliteTable("characters", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  outfit: text("outfit").notNull().default(""),
+  geminiPromptsJson: text("gemini_prompts_json"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const characterImages = sqliteTable("character_images", {
+  id: text("id").primaryKey(),
+  characterId: text("character_id")
+    .notNull()
+    .references(() => characters.id, { onDelete: "cascade" }),
+  label: text("label").notNull().default("默认形象"),
+  assetId: text("asset_id")
+    .notNull()
+    .references(() => assets.id, { onDelete: "cascade" }),
+  isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
+export const projects = sqliteTable("projects", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  stylePrefix: text("style_prefix").notNull().default(""),
+  styleSuffix: text("style_suffix").notNull().default(""),
+  defaultsJson: text("defaults_json").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const episodes = sqliteTable("episodes", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  defaultsJson: text("defaults_json").notNull().default("{}"),
+  canvasJson: text("canvas_json").notNull().default('{"nodes":[],"edges":[]}'),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const shots = sqliteTable("shots", {
+  id: text("id").primaryKey(),
+  episodeId: text("episode_id")
+    .notNull()
+    .references(() => episodes.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  prompt: text("prompt").notNull().default(""),
+  mode: text("mode").notNull().default("t2v"),
+  modeManual: integer("mode_manual", { mode: "boolean" }).notNull().default(false),
+  seed: integer("seed").notNull().default(42),
+  length: integer("length"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const generations = sqliteTable("generations", {
+  id: text("id").primaryKey(),
+  shotId: text("shot_id")
+    .notNull()
+    .references(() => shots.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("queued"),
+  paramsSnapshotJson: text("params_snapshot_json").notNull().default("{}"),
+  assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
+  error: text("error"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const runs = sqliteTable("runs", {
+  id: text("id").primaryKey(),
+  sessionName: text("session_name").notNull(),
+  gpu: text("gpu"),
+  cuBefore: real("cu_before"),
+  cuAfter: real("cu_after"),
+  cuUsed: real("cu_used").notNull().default(0),
+  budget: real("budget"),
+  status: text("status").notNull().default("running"),
+  createdAt: text("created_at").notNull(),
+  endedAt: text("ended_at"),
+});
+
+export const tasks = sqliteTable("tasks", {
+  id: text("id").primaryKey(),
+  generationId: text("generation_id")
+    .notNull()
+    .references(() => generations.id, { onDelete: "cascade" }),
+  runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  error: text("error"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

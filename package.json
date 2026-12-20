@@ -1,0 +1,11 @@
+{
+  "name": "storyloom",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "devDependencies": {
+    "@types/bun": "^1.2.5"
+  }
+}

@@ -1,0 +1,65 @@
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { User } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import type { CharacterFlowNode } from "@/types/canvas";
+import { useCanvasContext } from "../CanvasContext";
+
+export function CharacterNode({ data, selected }: NodeProps<CharacterFlowNode>) {
+  const { charactersById } = useCanvasContext();
+  const character = charactersById.get(data.characterId);
+  const chosenImage =
+    character?.images.find((img) => img.id === data.imageId) ??
+    character?.images.find((img) => img.isDefault) ??
+    character?.images[0];
+
+  return (
+    <div
+      className={`w-44 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+        selected ? "border-primary ring-2 ring-primary/25" : "border-border"
+      }`}
+    >
+      <div className="flex items-center justify-between border-b bg-amber-500/10 px-2.5 py-1.5">
+        <span className="flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+          <User className="size-3" />
+          角色
+        </span>
+        {chosenImage && (
+          <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+            {chosenImage.label}
+          </Badge>
+        )}
+      </div>
+
+      <div className="p-2.5">
+        <div className="mb-2 aspect-square w-full overflow-hidden rounded-lg bg-muted">
+          {chosenImage?.assetUrl ? (
+            <img
+              src={chosenImage.assetUrl}
+              alt={character?.name ?? "角色"}
+              className="size-full object-cover"
+              draggable={false}
+            />
+          ) : (
+            <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
+              {character ? "暂无形象图" : "角色已删除"}
+            </div>
+          )}
+        </div>
+        <div className="truncate text-xs font-semibold">
+          {character?.name ?? "未知角色"}
+        </div>
+        {character?.outfit && (
+          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            {character.outfit}
+          </div>
+        )}
+      </div>
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!size-3 !border-2 !border-card !bg-amber-500"
+      />
+    </div>
+  );
+}

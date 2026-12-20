@@ -1,0 +1,26 @@
+import { Database } from "bun:sqlite";
+import path from "node:path";
+import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
+import { ensureDataDirs, getDbPath } from "../config";
+import * as schema from "./schema";
+
+export type AppDb = BunSQLiteDatabase<typeof schema>;
+
+export interface DbContext {
+  sqlite: Database;
+  db: AppDb;
+}
+
+const MIGRATIONS_FOLDER = path.resolve(import.meta.dir, "../../drizzle");
+
+export function createDb(dbPath?: string): DbContext {
+  ensureDataDirs();
+  const target = dbPath ?? getDbPath();
+  const sqlite = new Database(target, { create: true });
+  sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  const db = drizzle(sqlite, { schema });
+  migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  return { sqlite, db };
+}

@@ -1,0 +1,1 @@
+ALTER TABLE `characters` ADD `gemini_prompts_json` text;

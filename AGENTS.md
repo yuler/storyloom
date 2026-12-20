@@ -1,0 +1,22 @@
+# AGENTS.md
+
+Guidelines for coding agents working in this repository.
+
+## Rules
+
+### Git
+
+- **Commit only on request**: Do not commit or push unless the user explicitly asks.
+- **Commit title format**: `emoji [scope] The main change` — example: `✨ [web] Add shot node inspector`.
+- **No agent trailers**: Do not add agent trailers to commits (`Made-with:`, `Co-Authored-By:`, etc.). Add a message body only when it provides real context.
+
+### Code & Architecture
+
+- **Simplicity first**: Keep design and implementation as simple as possible. Avoid speculative over-engineering (no turbo, no unnecessary global state libraries — use React Flow store + TanStack Query).
+- **File size limit**: Keep each agent-authored file under 5,000 tokens (bytes ÷ 4). Lockfiles and generated code sit outside this limit. Split files by responsibility if they grow near the limit.
+- **Design reference**: Architectural decisions live in `docs/design.md` and milestones in `docs/plan.md`. Follow confirmed decisions; ask the user when something is not covered.
+
+### Agent Behavior & Formatting
+
+- **Clarify before assuming**: If something is unclear, ask questions.
+- **Table alignment**: Markdown tables must be auto-aligned (pad columns so pipes line up).

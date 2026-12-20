@@ -1,0 +1,196 @@
+import { VideoDefaultsSchema } from "@storyloom/shared";
+import { asc, eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppDb } from "../db";
+import { episodes, projects } from "../db/schema";
+import { newId, nowIso, parseJson } from "../lib/ids";
+
+const createProjectSchema = z.object({
+  name: z.string().trim().min(1),
+  stylePrefix: z.string().optional().default(""),
+  styleSuffix: z.string().optional().default(""),
+  defaults: VideoDefaultsSchema.optional().default({}),
+});
+
+const updateProjectSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  stylePrefix: z.string().optional(),
+  styleSuffix: z.string().optional(),
+  defaults: VideoDefaultsSchema.optional(),
+});
+
+function toProjectDto(
+  row: typeof projects.$inferSelect,
+  epRows?: Array<typeof episodes.$inferSelect>
+) {
+  return {
+    id: row.id,
+    name: row.name,
+    stylePrefix: row.stylePrefix,
+    styleSuffix: row.styleSuffix,
+    defaults: parseJson(row.defaultsJson, {}),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    ...(epRows
+      ? {
+          episodes: epRows.map((ep) => ({
+            id: ep.id,
+            projectId: ep.projectId,
+            name: ep.name,
+            sortOrder: ep.sortOrder,
+            defaults: parseJson(ep.defaultsJson, {}),
+            createdAt: ep.createdAt,
+            updatedAt: ep.updatedAt,
+          })),
+        }
+      : {}),
+  };
+}
+
+export function createProjectsRoutes(db: AppDb) {
+  const app = new Hono();
+
+  app.get("/", async (c) => {
+    const projRows = await db
+      .select()
+      .from(projects)
+      .orderBy(asc(projects.createdAt));
+    const epRows = await db
+      .select()
+      .from(episodes)
+      .orderBy(asc(episodes.sortOrder), asc(episodes.createdAt));
+
+    const epsByProj = new Map<string, Array<typeof episodes.$inferSelect>>();
+    for (const ep of epRows) {
+      const list = epsByProj.get(ep.projectId) ?? [];
+      list.push(ep);
+      epsByProj.set(ep.projectId, list);
+    }
+
+    return c.json(
+      projRows.map((p) => toProjectDto(p, epsByProj.get(p.id) ?? []))
+    );
+  });
+
+  app.post("/", async (c) => {
+    const parsed = createProjectSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const now = nowIso();
+    const id = newId("prj");
+    const row = {
+      id,
+      name: parsed.data.name,
+      stylePrefix: parsed.data.stylePrefix,
+      styleSuffix: parsed.data.styleSuffix,
+      defaultsJson: JSON.stringify(parsed.data.defaults),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(projects).values(row);
+    return c.json(toProjectDto(row, []), 201);
+  });
+
+  app.get("/:id", async (c) => {
+    const id = c.req.param("id");
+    const row = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+    });
+    if (!row) return c.json({ error: "Project not found" }, 404);
+    const epRows = await db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.projectId, id))
+      .orderBy(asc(episodes.sortOrder), asc(episodes.createdAt));
+    return c.json(toProjectDto(row, epRows));
+  });
+
+  app.patch("/:id", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+    });
+    if (!existing) return c.json({ error: "Project not found" }, 404);
+
+    const parsed = updateProjectSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const now = nowIso();
+    const updated = {
+      name: parsed.data.name ?? existing.name,
+      stylePrefix: parsed.data.stylePrefix ?? existing.stylePrefix,
+      styleSuffix: parsed.data.styleSuffix ?? existing.styleSuffix,
+      defaultsJson:
+        parsed.data.defaults !== undefined
+          ? JSON.stringify(parsed.data.defaults)
+          : existing.defaultsJson,
+      updatedAt: now,
+    };
+
+    await db.update(projects).set(updated).where(eq(projects.id, id));
+    return c.json(toProjectDto({ ...existing, ...updated }));
+  });
+
+  app.delete("/:id", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+    });
+    if (!existing) return c.json({ error: "Project not found" }, 404);
+    await db.delete(projects).where(eq(projects.id, id));
+    return c.json({ ok: true });
+  });
+
+  app.post("/:id/episodes", async (c) => {
+    const projectId = c.req.param("id");
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, projectId),
+    });
+    if (!project) return c.json({ error: "Project not found" }, 404);
+
+    const bodySchema = z.object({
+      name: z.string().trim().min(1),
+      defaults: VideoDefaultsSchema.optional().default({}),
+    });
+    const parsed = bodySchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const existingEps = await db
+      .select()
+      .from(episodes)
+      .where(eq(episodes.projectId, projectId));
+    const sortOrder = existingEps.length;
+
+    const now = nowIso();
+    const id = newId("ep");
+    const row = {
+      id,
+      projectId,
+      name: parsed.data.name,
+      sortOrder,
+      defaultsJson: JSON.stringify(parsed.data.defaults),
+      canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(episodes).values(row);
+
+    return c.json(
+      {
+        id: row.id,
+        projectId: row.projectId,
+        name: row.name,
+        sortOrder: row.sortOrder,
+        defaults: parsed.data.defaults,
+        canvas: { nodes: [], edges: [] },
+        shots: [],
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      },
+      201
+    );
+  });
+
+  return app;
+}

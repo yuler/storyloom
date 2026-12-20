@@ -1,0 +1,31 @@
+import { z } from "zod";
+import { ShotModeSchema } from "./schemas";
+
+export const JobDefaultsSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  length: z.number().int().positive().optional(),
+  steps: z.number().int().positive(),
+  fps: z.number().positive(),
+  ref_image_size: z.string().optional(),
+});
+export type JobDefaults = z.infer<typeof JobDefaultsSchema>;
+
+export const JobShotSchema = z.object({
+  id: z.string().min(1),
+  mode: ShotModeSchema,
+  prompt: z.string(),
+  seed: z.number().int(),
+  ref_image: z.string().optional(),
+  ref_images: z.array(z.string()).optional(),
+  length: z.number().int().positive().optional(),
+});
+export type JobShot = z.infer<typeof JobShotSchema>;
+
+export const JobSchema = z.object({
+  gpu: z.string().min(1),
+  session: z.string().min(1),
+  defaults: JobDefaultsSchema,
+  shots: z.array(JobShotSchema),
+});
+export type Job = z.infer<typeof JobSchema>;

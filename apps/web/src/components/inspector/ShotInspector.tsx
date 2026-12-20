@@ -1,0 +1,248 @@
+import { useEffect, useState } from "react";
+import {
+  resolveShot,
+  type Episode,
+  type Project,
+  type Shot,
+  type ShotMode,
+} from "@storyloom/shared";
+import { Dices, RotateCcw, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
+
+interface ShotInspectorProps {
+  project: Project;
+  episode: Episode;
+  shot: Shot;
+  inferredMode: ShotMode;
+  onUpdateShot: (
+    shotId: string,
+    patch: {
+      name?: string;
+      prompt?: string;
+      mode?: ShotMode;
+      modeManual?: boolean;
+      seed?: number;
+      length?: number | null;
+    }
+  ) => void;
+  onDeleteNode: () => void;
+}
+
+export function ShotInspector({
+  project,
+  episode,
+  shot,
+  inferredMode,
+  onUpdateShot,
+  onDeleteNode,
+}: ShotInspectorProps) {
+  const [name, setName] = useState(shot.name);
+  const [prompt, setPrompt] = useState(shot.prompt);
+  const [seedStr, setSeedStr] = useState(String(shot.seed));
+  const [lengthStr, setLengthStr] = useState(
+    shot.length != null ? String(shot.length) : ""
+  );
+
+  useEffect(() => {
+    setName(shot.name);
+    setPrompt(shot.prompt);
+    setSeedStr(String(shot.seed));
+    setLengthStr(shot.length != null ? String(shot.length) : "");
+  }, [shot.id, shot.name, shot.prompt, shot.seed, shot.length]);
+
+  const draftShot: Shot = {
+    ...shot,
+    name,
+    prompt,
+    seed: Number.isFinite(Number(seedStr)) ? Number(seedStr) : shot.seed,
+    length: lengthStr.trim() ? Number(lengthStr) || null : null,
+  };
+  const resolved = resolveShot(project, episode, draftShot);
+
+  const commitName = () => {
+    const trimmed = name.trim();
+    if (trimmed && trimmed !== shot.name) {
+      onUpdateShot(shot.id, { name: trimmed });
+    }
+  };
+
+  const commitPrompt = () => {
+    if (prompt !== shot.prompt) {
+      onUpdateShot(shot.id, { prompt });
+    }
+  };
+
+  const commitSeed = () => {
+    const parsed = Number.parseInt(seedStr, 10);
+    if (!Number.isNaN(parsed) && parsed !== shot.seed) {
+      onUpdateShot(shot.id, { seed: parsed });
+    }
+  };
+
+  const commitLength = () => {
+    const trimmed = lengthStr.trim();
+    const parsed = trimmed ? Number.parseInt(trimmed, 10) : null;
+    if (parsed !== null && (Number.isNaN(parsed) || parsed <= 0)) return;
+    if (parsed !== (shot.length ?? null)) {
+      onUpdateShot(shot.id, { length: parsed });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-semibold">分镜属性</h3>
+          <p className="font-mono text-[11px] text-muted-foreground">
+            {shot.id}
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 text-muted-foreground hover:text-destructive"
+          title="删除分镜"
+          onClick={onDeleteNode}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-xs">名称</Label>
+        <Input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={commitName}
+          className="h-8 text-xs"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs">生成模式</Label>
+          {shot.modeManual ? (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateShot(shot.id, {
+                  mode: inferredMode,
+                  modeManual: false,
+                })
+              }
+              className="flex items-center gap-1 text-[11px] text-primary hover:underline"
+            >
+              <RotateCcw className="size-3" />
+              恢复自动 ({inferredMode})
+            </button>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">
+              自动推断
+            </span>
+          )}
+        </div>
+        <Select
+          value={shot.mode}
+          onValueChange={(value) => {
+            if (!value) return;
+            onUpdateShot(shot.id, {
+              mode: value as ShotMode,
+              modeManual: true,
+            });
+          }}
+        >
+          <SelectTrigger className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="t2v">t2v（纯文生视频）</SelectItem>
+            <SelectItem value="i2v">i2v（首帧图生视频）</SelectItem>
+            <SelectItem value="ref2va">ref2va（角色参考生成）</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-xs">Prompt 正文</Label>
+        <Textarea
+          rows={5}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onBlur={commitPrompt}
+          placeholder="描述本镜画面、运镜、声音与台词..."
+          className="text-xs leading-relaxed"
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1.5">
+          <Label className="text-xs">Seed</Label>
+          <div className="flex gap-1">
+            <Input
+              type="number"
+              value={seedStr}
+              onChange={(e) => setSeedStr(e.target.value)}
+              onBlur={commitSeed}
+              className="h-8 font-mono text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-8 shrink-0"
+              title="随机 Seed"
+              onClick={() => {
+                const next = Math.floor(1000 + Math.random() * 9000);
+                setSeedStr(String(next));
+                onUpdateShot(shot.id, { seed: next });
+              }}
+            >
+              <Dices className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs">帧数覆盖 (length)</Label>
+          <Input
+            type="number"
+            value={lengthStr}
+            onChange={(e) => setLengthStr(e.target.value)}
+            onBlur={commitLength}
+            placeholder={`继承 ${resolved.length}`}
+            className="h-8 font-mono text-xs"
+          />
+        </div>
+      </div>
+
+      <Separator />
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium">最终 Prompt 预览</span>
+          <Badge variant="outline" className="font-mono text-[10px]">
+            {resolved.width}×{resolved.height} · {resolved.length}f ·{" "}
+            {resolved.steps}步 · {resolved.gpu}
+          </Badge>
+        </div>
+        <div className="rounded-lg border bg-muted/40 p-2.5 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap">
+          {resolved.prompt || (
+            <span className="italic text-muted-foreground">（空）</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

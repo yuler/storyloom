@@ -1,0 +1,83 @@
+[tools]
+bun = "1.4.5"
+python = "3.14.1"
+
+[tasks.dev]
+description = "Run all dev servers in parallel"
+depends = ["*:dev"]
+
+[tasks.test]
+description = "Run all tests"
+depends = ["*:test"]
+
+[tasks.build]
+description = "Build all apps"
+depends = ["*:build"]
+
+[tasks.clean]
+description = "Clean build and cache artifacts"
+depends = ["*:clean"]
+
+[tasks.typecheck]
+description = "Typecheck all workspaces"
+depends = ["*:typecheck"]
+
+[tasks."api:dev"]
+description = "Start API dev server"
+dir = "apps/api"
+run = "bun run dev"
+
+[tasks."api:test"]
+description = "Run API tests"
+dir = "apps/api"
+run = "bun run test"
+
+[tasks."api:build"]
+description = "Typecheck and bundle API"
+dir = "apps/api"
+run = "bun run build"
+
+[tasks."api:clean"]
+description = "Clean API build artifacts"
+dir = "apps/api"
+run = "bun run clean"
+
+[tasks."api:typecheck"]
+description = "Typecheck API"
+dir = "apps/api"
+run = "bun run typecheck"
+
+[tasks."web:dev"]
+description = "Start Web dev server"
+dir = "apps/web"
+run = "bun run dev"
+
+[tasks."web:test"]
+description = "Run Web tests"
+dir = "apps/web"
+run = "bun run test"
+
+[tasks."web:build"]
+description = "Typecheck and build Web app"
+dir = "apps/web"
+run = "bun run build"
+
+[tasks."web:clean"]
+description = "Clean Web build and Vite cache artifacts"
+dir = "apps/web"
+run = "bun run clean"
+
+[tasks."web:typecheck"]
+description = "Typecheck Web app"
+dir = "apps/web"
+run = "bun run typecheck"
+
+[tasks."shared:test"]
+description = "Run shared package tests"
+dir = "packages/shared"
+run = "bun run test"
+
+[tasks."shared:typecheck"]
+description = "Typecheck shared package"
+dir = "packages/shared"
+run = "bun run typecheck"

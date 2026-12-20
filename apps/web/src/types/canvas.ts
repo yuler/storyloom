@@ -1,0 +1,54 @@
+import type { Node } from "@xyflow/react";
+
+export interface CharacterNodeData extends Record<string, unknown> {
+  characterId: string;
+  imageId?: string;
+}
+
+export interface ImageNodeData extends Record<string, unknown> {
+  assetId?: string;
+  assetUrl?: string;
+  filename?: string;
+  label?: string;
+}
+
+export interface ShotNodeData extends Record<string, unknown> {
+  shotId: string;
+}
+
+export interface MockVideoVersion {
+  id: string;
+  label: string;
+  status: "done" | "queued" | "running" | "failed";
+  url?: string;
+  durationSec?: number;
+  createdAt: string;
+}
+
+export interface VideoNodeData extends Record<string, unknown> {
+  label?: string;
+  versions: MockVideoVersion[];
+  activeVersionId?: string;
+}
+
+export type StoryNodeType = "character" | "image" | "shot" | "video";
+
+export type CharacterFlowNode = Node<CharacterNodeData, "character">;
+export type ImageFlowNode = Node<ImageNodeData, "image">;
+export type ShotFlowNode = Node<ShotNodeData, "shot">;
+export type VideoFlowNode = Node<VideoNodeData, "video">;
+
+export type StoryFlowNode =
+  | CharacterFlowNode
+  | ImageFlowNode
+  | ShotFlowNode
+  | VideoFlowNode;
+
+export type SelectionTarget =
+  | { kind: "project"; id: string }
+  | { kind: "episode"; id: string }
+  | { kind: "character"; id: string }
+  | { kind: "node"; nodeId: string }
+  | null;
+
+export const CHARACTER_DND_MIME = "application/storyloom-character";

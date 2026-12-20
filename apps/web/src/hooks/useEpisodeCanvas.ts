@@ -1,0 +1,366 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CanvasData, Shot, ShotMode } from "@storyloom/shared";
+import {
+  addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
+  type Connection,
+  type Edge,
+  type OnEdgesChange,
+  type OnNodesChange,
+  type Viewport,
+} from "@xyflow/react";
+import {
+  inferShotMode,
+  isValidStoryloomConnection,
+} from "@/components/canvas/canvasRules";
+import { api, type EpisodeDetail } from "@/lib/api";
+import type { StoryFlowNode } from "@/types/canvas";
+
+interface UseEpisodeCanvasArgs {
+  episode: EpisodeDetail | null;
+  shotsById: Map<string, Shot>;
+  onCreateShot: (episodeId: string) => Promise<Shot>;
+  onUpdateShot: (shotId: string, patch: { mode?: ShotMode }) => void;
+  onDeleteShot: (shotId: string) => Promise<void>;
+}
+
+function makeNodeId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function toCanvasPayload(
+  nodes: StoryFlowNode[],
+  edges: Edge[],
+  viewport?: Viewport
+): CanvasData {
+  return {
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+      data: n.data,
+    })),
+    edges: edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+      ...(e.data ? { data: e.data } : {}),
+    })),
+    ...(viewport ? { viewport } : {}),
+  };
+}
+
+export function useEpisodeCanvas({
+  episode,
+  shotsById,
+  onCreateShot,
+  onUpdateShot,
+  onDeleteShot,
+}: UseEpisodeCanvasArgs) {
+  const [nodes, setNodes] = useState<StoryFlowNode[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "dirty">(
+    "saved"
+  );
+
+  const hydratedIdRef = useRef<string | null>(null);
+  const viewportRef = useRef<Viewport | undefined>(undefined);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestStateRef = useRef({ nodes, edges });
+  latestStateRef.current = { nodes, edges };
+
+  useEffect(() => {
+    if (!episode) {
+      hydratedIdRef.current = null;
+      setNodes([]);
+      setEdges([]);
+      setSaveStatus("saved");
+      return;
+    }
+    if (hydratedIdRef.current === episode.id) return;
+
+    hydratedIdRef.current = episode.id;
+    viewportRef.current = episode.canvas.viewport;
+    setNodes(
+      episode.canvas.nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+      })) as StoryFlowNode[]
+    );
+    setEdges(
+      episode.canvas.edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        targetHandle: e.targetHandle ?? undefined,
+        data: e.data,
+      }))
+    );
+    setSaveStatus("saved");
+  }, [episode]);
+
+  const scheduleSave = useCallback(
+    (nextNodes: StoryFlowNode[], nextEdges: Edge[], nextViewport?: Viewport) => {
+      const epId = hydratedIdRef.current;
+      if (!epId) return;
+      if (nextViewport) viewportRef.current = nextViewport;
+
+      setSaveStatus("dirty");
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+
+      const payload = toCanvasPayload(
+        nextNodes,
+        nextEdges,
+        viewportRef.current
+      );
+      saveTimerRef.current = setTimeout(async () => {
+        setSaveStatus("saving");
+        try {
+          await api.episodes.saveCanvas(epId, payload);
+          setSaveStatus("saved");
+        } catch (err) {
+          console.error("Failed to save canvas:", err);
+          setSaveStatus("dirty");
+        }
+      }, 450);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const syncInferredModes = useCallback(
+    (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {
+      for (const node of nextNodes) {
+        if (node.type !== "shot") continue;
+        const shot = shotsById.get(node.data.shotId);
+        if (!shot || shot.modeManual) continue;
+        const inferred = inferShotMode(node.id, nextNodes, nextEdges);
+        if (inferred !== shot.mode) {
+          onUpdateShot(shot.id, { mode: inferred });
+        }
+      }
+    },
+    [shotsById, onUpdateShot]
+  );
+
+  const onNodesChange: OnNodesChange<StoryFlowNode> = useCallback(
+    (changes) => {
+      const nextNodes = applyNodeChanges(changes, latestStateRef.current.nodes);
+      setNodes(nextNodes);
+      const shouldPersist = changes.some((c) => c.type !== "select");
+      if (shouldPersist) {
+        scheduleSave(nextNodes, latestStateRef.current.edges);
+      }
+    },
+    [scheduleSave]
+  );
+
+  const onEdgesChange: OnEdgesChange = useCallback(
+    (changes) => {
+      const nextEdges = applyEdgeChanges(changes, latestStateRef.current.edges);
+      setEdges(nextEdges);
+      const shouldPersist = changes.some((c) => c.type !== "select");
+      if (shouldPersist) {
+        scheduleSave(latestStateRef.current.nodes, nextEdges);
+      }
+    },
+    [scheduleSave]
+  );
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      const { nodes: curNodes, edges: curEdges } = latestStateRef.current;
+      if (!isValidStoryloomConnection(connection, curNodes, curEdges)) return;
+      const nextEdges = addEdge({ ...connection, animated: false }, curEdges);
+      setEdges(nextEdges);
+      scheduleSave(curNodes, nextEdges);
+      syncInferredModes(curNodes, nextEdges);
+    },
+    [scheduleSave, syncInferredModes]
+  );
+
+  const onNodesDelete = useCallback(
+    (deleted: StoryFlowNode[]) => {
+      const deletedIds = new Set(deleted.map((n) => n.id));
+      const nextNodes = latestStateRef.current.nodes.filter(
+        (n) => !deletedIds.has(n.id)
+      );
+      const nextEdges = latestStateRef.current.edges.filter(
+        (e) => !deletedIds.has(e.source) && !deletedIds.has(e.target)
+      );
+
+      for (const node of deleted) {
+        if (node.type === "shot") {
+          void onDeleteShot(node.data.shotId);
+        }
+      }
+
+      syncInferredModes(nextNodes, nextEdges);
+      scheduleSave(nextNodes, nextEdges);
+    },
+    [onDeleteShot, scheduleSave, syncInferredModes]
+  );
+
+  const onEdgesDelete = useCallback(
+    (deleted: Edge[]) => {
+      const deletedIds = new Set(deleted.map((e) => e.id));
+      const nextEdges = latestStateRef.current.edges.filter(
+        (e) => !deletedIds.has(e.id)
+      );
+      syncInferredModes(latestStateRef.current.nodes, nextEdges);
+      scheduleSave(latestStateRef.current.nodes, nextEdges);
+    },
+    [scheduleSave, syncInferredModes]
+  );
+
+  const onViewportChange = useCallback(
+    (viewport: Viewport) => {
+      scheduleSave(
+        latestStateRef.current.nodes,
+        latestStateRef.current.edges,
+        viewport
+      );
+    },
+    [scheduleSave]
+  );
+
+  const updateNodeData = useCallback(
+    (nodeId: string, patch: Record<string, unknown>) => {
+      const nextNodes = latestStateRef.current.nodes.map((node) =>
+        node.id === nodeId
+          ? ({ ...node, data: { ...node.data, ...patch } } as StoryFlowNode)
+          : node
+      );
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, latestStateRef.current.edges);
+    },
+    [scheduleSave]
+  );
+
+  const deleteNodeById = useCallback(
+    (nodeId: string) => {
+      const target = latestStateRef.current.nodes.find((n) => n.id === nodeId);
+      if (!target) return;
+      const nextNodes = latestStateRef.current.nodes.filter(
+        (n) => n.id !== nodeId
+      );
+      const nextEdges = latestStateRef.current.edges.filter(
+        (e) => e.source !== nodeId && e.target !== nodeId
+      );
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+      if (target.type === "shot") {
+        void onDeleteShot(target.data.shotId);
+      }
+      syncInferredModes(nextNodes, nextEdges);
+      scheduleSave(nextNodes, nextEdges);
+    },
+    [onDeleteShot, scheduleSave, syncInferredModes]
+  );
+
+  const addShotNode = useCallback(
+    async (position: { x: number; y: number }) => {
+      if (!episode) return;
+      const shot = await onCreateShot(episode.id);
+      const newNode: StoryFlowNode = {
+        id: makeNodeId("n_shot"),
+        type: "shot",
+        position,
+        data: { shotId: shot.id },
+      };
+      const nextNodes = [...latestStateRef.current.nodes, newNode];
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, latestStateRef.current.edges);
+      return newNode.id;
+    },
+    [episode, onCreateShot, scheduleSave]
+  );
+
+  const addImageNode = useCallback(
+    (position: { x: number; y: number }) => {
+      const newNode: StoryFlowNode = {
+        id: makeNodeId("n_img"),
+        type: "image",
+        position,
+        data: {},
+      };
+      const nextNodes = [...latestStateRef.current.nodes, newNode];
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, latestStateRef.current.edges);
+      return newNode.id;
+    },
+    [scheduleSave]
+  );
+
+  const addVideoNode = useCallback(
+    (position: { x: number; y: number }) => {
+      const now = new Date().toISOString();
+      const v1Id = makeNodeId("ver");
+      const v2Id = makeNodeId("ver");
+      const newNode: StoryFlowNode = {
+        id: makeNodeId("n_vid"),
+        type: "video",
+        position,
+        data: {
+          label: "视频输出",
+          activeVersionId: v1Id,
+          versions: [
+            { id: v1Id, label: "v1", status: "done", createdAt: now },
+            { id: v2Id, label: "v2", status: "done", createdAt: now },
+          ],
+        },
+      };
+      const nextNodes = [...latestStateRef.current.nodes, newNode];
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, latestStateRef.current.edges);
+      return newNode.id;
+    },
+    [scheduleSave]
+  );
+
+  const addCharacterNode = useCallback(
+    (characterId: string, position: { x: number; y: number }) => {
+      const newNode: StoryFlowNode = {
+        id: makeNodeId("n_chr"),
+        type: "character",
+        position,
+        data: { characterId },
+      };
+      const nextNodes = [...latestStateRef.current.nodes, newNode];
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, latestStateRef.current.edges);
+      return newNode.id;
+    },
+    [scheduleSave]
+  );
+
+  return {
+    nodes,
+    edges,
+    saveStatus,
+    initialViewport: episode?.canvas.viewport,
+    onNodesChange,
+    onEdgesChange,
+    onConnect,
+    onNodesDelete,
+    onEdgesDelete,
+    onViewportChange,
+    updateNodeData,
+    deleteNodeById,
+    addShotNode,
+    addImageNode,
+    addVideoNode,
+    addCharacterNode,
+  };
+}
