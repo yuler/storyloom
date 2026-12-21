@@ -10,6 +10,7 @@ import {
   type EpisodeStoryboard,
   type Project,
   type StoryboardCharacterRef,
+  type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import {
@@ -50,6 +51,7 @@ interface StoryboardPlannerProps {
     story: string;
     durationSec: number;
     shotCount?: number | null;
+    modeStrategy: StoryboardModeStrategy;
     characterIds: string[];
     styleHint: string;
   }) => Promise<EpisodeStoryboard>;
@@ -87,6 +89,9 @@ export function StoryboardPlanner({
   const [shotCountStr, setShotCountStr] = useState(
     storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
   );
+  const [modeStrategy, setModeStrategy] = useState<StoryboardModeStrategy>(
+    storyboard?.modeStrategy ?? "auto"
+  );
   const [styleHint, setStyleHint] = useState(storyboard?.styleHint ?? "");
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(
     storyboard?.characterIds ?? canvasCharacterIds
@@ -107,6 +112,7 @@ export function StoryboardPlanner({
     setShotCountStr(
       storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
     );
+    setModeStrategy(storyboard?.modeStrategy ?? "auto");
     setStyleHint(storyboard?.styleHint ?? "");
     setSelectedCharIds(
       storyboard ? storyboard.characterIds : canvasCharacterIds
@@ -123,7 +129,9 @@ export function StoryboardPlanner({
   );
 
   const shots = storyboard?.shots ?? [];
-  const uploadedCount = shots.filter((s) => Boolean(s.imageAssetUrl)).length;
+  const i2vShots = shots.filter((s) => (s.mode ?? "i2v") !== "ref2va");
+  const ref2vaCount = shots.length - i2vShots.length;
+  const uploadedCount = i2vShots.filter((s) => Boolean(s.imageAssetUrl)).length;
   const plannedTotalSec =
     Math.round(shots.reduce((sum, s) => sum + s.durationSec, 0) * 10) / 10;
 
@@ -180,6 +188,7 @@ export function StoryboardPlanner({
         story: story.trim(),
         durationSec,
         shotCount: parsedCount,
+        modeStrategy,
         characterIds: selectedCharIds,
         styleHint: styleHint.trim(),
       });
@@ -201,12 +210,13 @@ export function StoryboardPlanner({
   };
 
   const handleCopyAllPrompt = () => {
-    if (!storyboard || storyboard.shots.length === 0) return;
+    if (!storyboard || i2vShots.length === 0) return;
     const text = buildGeminiStoryboardCopyAll(
       storyboard,
       charactersById,
       styleContext
     );
+    if (!text) return;
     void copyText("__all__", text);
   };
 
@@ -385,10 +395,22 @@ export function StoryboardPlanner({
             <span>共 {shots.length} 镜</span>
             <span>·</span>
             <span>约 {plannedTotalSec} 秒</span>
-            <span>·</span>
-            <span>
-              已回传首帧图 {uploadedCount}/{shots.length}
-            </span>
+            {ref2vaCount > 0 && (
+              <>
+                <span>·</span>
+                <span>
+                  {i2vShots.length} i2v / {ref2vaCount} ref2va
+                </span>
+              </>
+            )}
+            {i2vShots.length > 0 && (
+              <>
+                <span>·</span>
+                <span>
+                  已回传首帧图 {uploadedCount}/{i2vShots.length}
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -401,6 +423,7 @@ export function StoryboardPlanner({
           story={story}
           durationStr={durationStr}
           shotCountStr={shotCountStr}
+          modeStrategy={modeStrategy}
           styleHint={styleHint}
           selectedCharIds={selectedCharIds}
           hasShots={shots.length > 0}
@@ -409,6 +432,7 @@ export function StoryboardPlanner({
           onStoryChange={setStory}
           onDurationChange={setDurationStr}
           onShotCountChange={setShotCountStr}
+          onModeStrategyChange={setModeStrategy}
           onStyleHintChange={setStyleHint}
           onToggleCharacter={toggleCharacter}
           onClearCharacters={() => setSelectedCharIds([])}
@@ -424,6 +448,7 @@ export function StoryboardPlanner({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    disabled={i2vShots.length === 0}
                     className="h-8 gap-1.5 text-xs"
                     onClick={handleCopyAllPrompt}
                   >
@@ -435,7 +460,11 @@ export function StoryboardPlanner({
                     ) : (
                       <>
                         <Copy className="size-3.5" />
-                        一键复制完整 Prompt（发给 Gemini 逐镜生图）
+                        {i2vShots.length === 0
+                          ? "全为 ref2va（无需首帧图）"
+                          : ref2vaCount > 0
+                            ? `一键复制 ${i2vShots.length} 镜首帧 Prompt（跳过 ref2va）`
+                            : "一键复制完整 Prompt（发给 Gemini 逐镜生图）"}
                       </>
                     )}
                   </Button>
@@ -452,7 +481,7 @@ export function StoryboardPlanner({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={batchUploading}
+                    disabled={batchUploading || i2vShots.length === 0}
                     className="h-8 gap-1.5 text-xs"
                     onClick={() => batchInputRef.current?.click()}
                   >

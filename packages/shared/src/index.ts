@@ -5,3 +5,4 @@ export * from "./storyboard";
 export * from "./jobBuild";
 export * from "./runnerEvents";
 export * from "./queue";
+export * from "./stitch";

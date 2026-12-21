@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   resolveShot,
+  type Character,
   type Episode,
   type Project,
   MAX_SHOT_REF_IMAGES,
   type Shot,
   type ShotMode,
 } from "@storyloom/shared";
+import type { Edge } from "@xyflow/react";
 import { Dices, Play, RotateCcw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,14 +23,22 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import type { StoryFlowNode } from "@/types/canvas";
+import { ShotLinkedImages } from "./ShotLinkedImages";
 
 interface ShotInspectorProps {
   project: Project;
   episode: Episode;
   shot: Shot;
+  shotNodeId: string;
   inferredMode: ShotMode;
   /** Total character ref images wired into this shot. */
   refImageCount: number;
+  nodes: StoryFlowNode[];
+  edges: Edge[];
+  charactersById: Map<string, Character>;
+  highlightedNodeId: string | null;
+  onHighlightNode: (nodeId: string) => void;
   onUpdateShot: (
     shotId: string,
     patch: {
@@ -48,8 +58,14 @@ export function ShotInspector({
   project,
   episode,
   shot,
+  shotNodeId,
   inferredMode,
   refImageCount,
+  nodes,
+  edges,
+  charactersById,
+  highlightedNodeId,
+  onHighlightNode,
   onUpdateShot,
   onDeleteNode,
   onEnqueue,
@@ -200,6 +216,15 @@ export function ShotInspector({
         )}
       </div>
 
+      <ShotLinkedImages
+        shotNodeId={shotNodeId}
+        nodes={nodes}
+        edges={edges}
+        charactersById={charactersById}
+        highlightedNodeId={highlightedNodeId}
+        onHighlightNode={onHighlightNode}
+      />
+
       <div className="space-y-1.5">
         <Label className="text-xs">Prompt 正文</Label>
         <Textarea
@@ -207,7 +232,7 @@ export function ShotInspector({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onBlur={commitPrompt}
-          placeholder="描述本镜画面、运镜、声音与台词..."
+          placeholder="描述本镜画面、运镜、声音；对白写成 <d>[Chinese] 原话</d>，不要用引号..."
           className="text-xs leading-relaxed"
         />
       </div>

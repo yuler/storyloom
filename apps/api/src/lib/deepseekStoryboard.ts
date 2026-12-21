@@ -1,4 +1,11 @@
-import type { StoryboardShotPlan } from "@storyloom/shared";
+import {
+  MAX_SHOT_REF_IMAGES,
+  StoryboardShotModeSchema,
+  formatH3SpokenDialogue,
+  type StoryboardModeStrategy,
+  type StoryboardShotMode,
+  type StoryboardShotPlan,
+} from "@storyloom/shared";
 import { z } from "zod";
 import { getDeepSeekConfig } from "../config";
 import { DeepSeekConfigError } from "./deepseek";
@@ -15,6 +22,7 @@ export interface GenerateStoryboardInput {
   story: string;
   durationSec: number;
   shotCount?: number | null;
+  modeStrategy?: StoryboardModeStrategy;
   stylePrefix?: string;
   styleSuffix?: string;
   styleHint?: string;
@@ -24,10 +32,12 @@ export interface GenerateStoryboardInput {
 const RawShotSchema = z.object({
   title: z.string().trim().min(1),
   durationSec: z.coerce.number().positive(),
+  mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
   characterNames: z.array(z.string()).optional().default([]),
-  imagePrompt: z.string().trim().min(1),
+  imagePrompt: z.string().optional().default(""),
   videoPrompt: z.string().trim().min(1),
+  subtitle: z.string().optional().default(""),
 });
 
 const DeepSeekStoryboardResponseSchema = z.object({
@@ -45,20 +55,47 @@ export async function generateEpisodeStoryboard(
     );
   }
 
+  const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "auto";
+  const hasCharacters = input.characters.length > 0;
+
   const targetCountText = input.shotCount
     ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒。`
     : `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（通常每镜 3~5 秒，总时长之和尽量贴近 ${input.durationSec} 秒）。`;
 
+  const modeStrategyRule =
+    modeStrategy === "i2v"
+      ? "生成模式策略：所有镜头统一设为 mode=\"i2v\"。"
+      : modeStrategy === "ref2va"
+        ? hasCharacters
+          ? `生成模式策略：所有有角色出场（1~${MAX_SHOT_REF_IMAGES} 人）的镜头统一设为 mode="ref2va"；仅无角色空镜或超过 ${MAX_SHOT_REF_IMAGES} 人同框时设为 mode="i2v"。`
+          : "生成模式策略：当前未提供出场角色，请全部设为 mode=\"i2v\"。"
+        : hasCharacters
+          ? `生成模式策略（自动混排）：请按镜头需要混排 mode="i2v" 与 mode="ref2va"：\n  - mode="i2v"（首帧图生视频）：适合开场/转场、场景建立、多人复杂构图、需要精确道具/手机屏幕/空间布局的镜头，以及无角色空镜；\n  - mode="ref2va"（角色参考直接生视频，无需首帧图）：适合单人或双人中近景/特写、对白反应、纯角色表情与动作表演镜头（本镜出场角色必须为 1~${MAX_SHOT_REF_IMAGES} 人，不可为空镜）。`
+          : "生成模式策略：当前未提供出场角色，所有镜头均设为 mode=\"i2v\"。";
+
   const systemPrompt = [
-    "你是一位资深的动画/影视分镜导演与 AI 视觉提示词专家。",
-    "用户会提供一段故事概要、目标总时长（秒）、可选分镜数、出场角色设定与画风要求。",
+    "你是一位资深的动画/影视分镜导演、喜剧编剧与 AI 音视频提示词专家（目标视频模型为 MiniMax H3，会同步生成画面与原生人声/音效）。",
+    "用户会提供故事概要、目标总时长（秒）、可选分镜数、出场角色设定与画风要求。",
     targetCountText,
-    "请为每个分镜同时产出两份互补的中文提示词：",
-    "1. imagePrompt（给 Gemini 生成 16:9 静态首帧分镜图）：重点写清镜头景别/构图、场景环境、光线氛围、画面中各角色的静态姿态/站位/表情，并严格沿用角色设定中的发型、服装与配饰细节，确保与角色设定图一致。不要写运镜过程、不要写声音/对白，不要在画面中出现文字或水印。",
-    "2. videoPrompt（给 AI 视频模型基于该首帧图做 i2v 动态生成）：紧接该首帧画面，重点描述镜头运动（推进/摇镜/跟随等）、角色接下来的连续动作与表情变化、光影/环境动态以及必要的台词或音效氛围（不要重复大段静态服装介绍）。若有对白，只描述角色口型动作与人声台词，严禁要求画面出现字幕、底部对白文字、弹幕或水印。",
+    modeStrategyRule,
+    "请为每个分镜输出 mode、imagePrompt、videoPrompt 与 subtitle：",
+    "1. imagePrompt：",
+    "   - 当 mode=\"i2v\" 时必填（给 Gemini 生成 16:9 静态首帧图）：重点写清镜头景别/构图、场景环境、光线氛围、画面中各角色的静态姿态/站位/表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现文字或水印。",
+    "   - 当 mode=\"ref2va\" 时留空字符串 \"\"（该模式直接用角色参考图生成视频，无需首帧图）。",
+    "2. videoPrompt（给 MiniMax H3 同步生成画面与原生声音，极其重要）：",
+    "   - 当 mode=\"i2v\" 时：紧接首帧画面，写运镜（推进/横摇/拉远等）、角色连续动作与表情变化、光影动态，以及明确的声音设计（不要重复大段静态服装介绍）。",
+    "   - 当 mode=\"ref2va\" 时：因没有首帧图，必须先交代清楚场景环境、镜头景别、光线色调与角色站位，再写运镜、连续动作、表情变化以及明确的声音设计（角色外貌会由参考图提供，无需冗长重复穿搭）。",
+    "   - 【声音与台词硬性规范】严禁写「张嘴说话」「诉说着什么」「大喊」「聊了几句」这类没有原话的虚指！",
+    "     * MiniMax H3 会把引号里的文字当成画面上要画出来的字。对白一旦写成 “……” 「……」 \"……\"，就容易烧成底部字幕。声音要保留，字幕不要进画面，成片字幕后期再叠。",
+    "     * 有对白的镜头：必须明确写出说话人、语气/情绪，原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
+    "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配镜头时长（3~5 秒约 8~22 字），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
+    "     * 无对白的镜头：必须明确写「无对白，」并写清具体现场环境音或动作音效（如「无对白，只有手机消息叮咚声、轻微叹气声和客厅环境底噪。」），防止模型乱编含糊人声。",
+    "   - 严禁要求画面出现字幕、底部对白文字、弹幕或水印。",
+    "3. subtitle（用于成片外挂/烧录字幕）：",
+    "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时写自然易读的字幕，必要时可带说话人如「原野：……」）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯、时间与光线一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
-    '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "characterIds": ["chr_xxx"], "imagePrompt": "...", "videoPrompt": "..."}]}。不要输出 markdown 代码块或任何多余解释。',
+    '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "...", "videoPrompt": "...", "subtitle": "..."}]}。不要输出 markdown 代码块或任何多余解释。',
   ].join("\n");
 
   const characterLines =
@@ -152,14 +189,26 @@ export async function generateEpisodeStoryboard(
       if (byName) matchedIds.add(byName);
     }
 
+    const characterIds = Array.from(matchedIds);
+    const canRef2va =
+      characterIds.length >= 1 && characterIds.length <= MAX_SHOT_REF_IMAGES;
+    let resolvedMode: StoryboardShotMode = shot.mode;
+    if (modeStrategy === "i2v" || !canRef2va) {
+      resolvedMode = "i2v";
+    } else if (modeStrategy === "ref2va") {
+      resolvedMode = "ref2va";
+    }
+
     return {
       id: newId("sb"),
       order: idx + 1,
       title: shot.title,
       durationSec: Math.round(shot.durationSec * 10) / 10,
-      characterIds: Array.from(matchedIds),
-      imagePrompt: shot.imagePrompt,
-      videoPrompt: shot.videoPrompt,
+      mode: resolvedMode,
+      characterIds,
+      imagePrompt: resolvedMode === "ref2va" ? "" : shot.imagePrompt.trim(),
+      videoPrompt: formatH3SpokenDialogue(shot.videoPrompt),
+      subtitle: shot.subtitle.trim(),
       imageAssetId: null,
       imageAssetUrl: null,
       syncedShotId: null,

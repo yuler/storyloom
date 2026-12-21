@@ -98,6 +98,7 @@ export function createProjectsRoutes(db: AppDb) {
       defaultsJson: "{}",
       canvasJson: JSON.stringify({ nodes: [], edges: [] }),
       storyboardJson: null,
+      lastExportJson: null,
       createdAt: now,
       updatedAt: now,
     };

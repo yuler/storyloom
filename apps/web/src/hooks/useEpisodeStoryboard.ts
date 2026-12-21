@@ -6,6 +6,7 @@ import {
   type Project,
   type Shot,
   type ShotMode,
+  type StoryboardModeStrategy,
 } from "@storyloom/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Edge } from "@xyflow/react";
@@ -53,6 +54,7 @@ export function useEpisodeStoryboard({
       story: string;
       durationSec: number;
       shotCount?: number | null;
+      modeStrategy: StoryboardModeStrategy;
       characterIds: string[];
       styleHint: string;
     }) => {
@@ -119,14 +121,15 @@ export function useEpisodeStoryboard({
     async (files: File[]) => {
       if (!episode?.storyboard || files.length === 0) return;
       const plans = episode.storyboard.shots;
-      const count = Math.min(files.length, plans.length);
+      const i2vPlans = plans.filter((s) => (s.mode ?? "i2v") !== "ref2va");
+      const count = Math.min(files.length, i2vPlans.length);
       const uploadedByPlanId = new Map<
         string,
         { id: string; url: string; label: string; syncedShotId?: string | null }
       >();
 
       for (let i = 0; i < count; i++) {
-        const plan = plans[i];
+        const plan = i2vPlans[i];
         const asset = await api.assets.upload(files[i]);
         uploadedByPlanId.set(plan.id, {
           id: asset.id,
@@ -196,15 +199,21 @@ export function useEpisodeStoryboard({
 
       const pairs: SyncedShotPair[] = [];
       for (const plan of storyboard.shots) {
-        const inferredMode: ShotMode = plan.imageAssetId
-          ? "i2v"
-          : plan.characterIds.length > 0
+        const isRef2va = (plan.mode ?? "i2v") === "ref2va";
+        const inferredMode: ShotMode = isRef2va
+          ? plan.characterIds.length > 0
             ? "ref2va"
-            : "t2v";
+            : "t2v"
+          : plan.imageAssetId
+            ? "i2v"
+            : plan.characterIds.length > 0
+              ? "ref2va"
+              : "t2v";
         const created = await api.shots.create({
           episodeId: episode.id,
           name: `镜 ${plan.order}：${plan.title}`,
           prompt: plan.videoPrompt,
+          subtitle: plan.subtitle ?? "",
           mode: inferredMode,
           modeManual: false,
           length: durationSecToFrames(plan.durationSec, resolved.fps),

@@ -193,15 +193,22 @@ export function buildGeminiShotCopy(
 
 /**
  * Build a combined prompt containing full story context, character-to-image mapping,
- * and every shot's keyframe description so Gemini generates one image per shot in order.
+ * and every i2v shot's keyframe description so Gemini generates one image per i2v shot in order.
+ * Shots marked as `ref2va` are skipped because they use character reference images directly.
  */
 export function buildGeminiStoryboardCopyAll(
   storyboard: EpisodeStoryboard,
   charactersById: ReadonlyMap<string, StoryboardCharacterLike>,
   styleContext?: string
 ): string {
+  const i2vShots = storyboard.shots.filter(
+    (shot) => (shot.mode ?? "i2v") !== "ref2va"
+  );
+  if (i2vShots.length === 0) return "";
+
   const parts: string[] = [];
-  const count = storyboard.shots.length;
+  const count = i2vShots.length;
+  const skippedRef2va = storyboard.shots.length - count;
   const allCharIds = collectStoryboardCharacterIds(storyboard);
   const refs = resolveStoryboardCharacterRefs(
     allCharIds,
@@ -213,7 +220,7 @@ export function buildGeminiStoryboardCopyAll(
 
   parts.push(
     [
-      `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色设定图" : ""}，按镜号顺序逐张生成 ${count} 张独立的 16:9 横屏高清分镜首帧图。`,
+      `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色设定图" : ""}，按镜号顺序逐张生成 ${count} 张独立的 16:9 横屏高清分镜首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
       `生成要求：`,
       `1. 每个分镜单独输出 1 张图（共 ${count} 张），绝对不要合并成多宫格拼图；`,
       `2. 每张图前请注明对应的镜号与标题（例如「镜 1：xxx」），方便逐镜核对保存；`,
@@ -235,7 +242,7 @@ export function buildGeminiStoryboardCopyAll(
     parts.push(charSection);
   }
 
-  const shotBlocks = storyboard.shots.map((shot) => {
+  const shotBlocks = i2vShots.map((shot) => {
     const charLabels = formatShotCharacterInline(shot.characterIds, refByCharId);
     const header = [
       `【镜 ${shot.order}：${shot.title}】`,
@@ -247,6 +254,6 @@ export function buildGeminiStoryboardCopyAll(
     return `${header}\n${shot.imagePrompt.trim()}`;
   });
 
-  parts.push(`分镜画面列表（共 ${count} 镜，请按顺序逐镜出图）：\n\n${shotBlocks.join("\n\n")}`);
+  parts.push(`分镜画面列表（共 ${count} 镜需要首帧图，请按顺序逐镜出图）：\n\n${shotBlocks.join("\n\n")}`);
   return parts.join("\n\n");
 }

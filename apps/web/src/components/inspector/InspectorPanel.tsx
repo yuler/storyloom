@@ -21,6 +21,7 @@ import {
   EpisodeInspector,
   ProjectInspector,
 } from "./ProjectEpisodeInspector";
+import { ImageInspector } from "./ImageInspector";
 import { ShotInspector } from "./ShotInspector";
 
 interface InspectorPanelProps {
@@ -78,6 +79,8 @@ interface InspectorPanelProps {
   onDeleteCharacterImage: (characterId: string, imageId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDeleteNode: (nodeId: string) => void;
+  highlightedNodeId: string | null;
+  onHighlightNode: (nodeId: string) => void;
 }
 
 export function InspectorPanel({
@@ -103,6 +106,8 @@ export function InspectorPanel({
   onDeleteCharacterImage,
   onUpdateNodeData,
   onDeleteNode,
+  highlightedNodeId,
+  onHighlightNode,
 }: InspectorPanelProps) {
   const renderContent = () => {
     if (!selection) {
@@ -179,6 +184,7 @@ export function InspectorPanel({
             project={activeProject}
             episode={activeEpisode}
             shot={shot}
+            shotNodeId={node.id}
             inferredMode={inferred}
             refImageCount={countShotRefImages(
               node.id,
@@ -186,6 +192,11 @@ export function InspectorPanel({
               edges,
               charactersById
             )}
+            nodes={nodes}
+            edges={edges}
+            charactersById={charactersById}
+            highlightedNodeId={highlightedNodeId}
+            onHighlightNode={onHighlightNode}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
             onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}
@@ -230,39 +241,11 @@ export function InspectorPanel({
 
       if (node.type === "image") {
         return (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">图片节点</h3>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 text-muted-foreground hover:text-destructive"
-                onClick={() => onDeleteNode(node.id)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">标签</Label>
-              <Input
-                value={node.data.label ?? ""}
-                onChange={(e) =>
-                  onUpdateNodeData(node.id, { label: e.target.value })
-                }
-                placeholder="图片名称"
-                className="h-8 text-xs"
-              />
-            </div>
-            {node.data.assetUrl && (
-              <div className="overflow-hidden rounded-lg border bg-muted">
-                <img
-                  src={node.data.assetUrl}
-                  alt={node.data.label || "图片"}
-                  className="w-full object-contain"
-                />
-              </div>
-            )}
-          </div>
+          <ImageInspector
+            node={node}
+            onUpdateNodeData={onUpdateNodeData}
+            onDeleteNode={() => onDeleteNode(node.id)}
+          />
         );
       }
 

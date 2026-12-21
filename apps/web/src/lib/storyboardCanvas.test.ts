@@ -11,6 +11,7 @@ function makeShot(id: string, name: string): Shot {
     episodeId: "ep_1",
     name,
     prompt: "motion",
+    subtitle: "",
     mode: "t2v",
     modeManual: false,
     seed: 1001,
@@ -24,8 +25,9 @@ describe("storyboardCanvas", () => {
   it("builds character, image, shot, and video nodes with edges on replace", () => {
     const storyboard: EpisodeStoryboard = {
       story: "故事",
-      durationSec: 10,
-      shotCount: 2,
+      durationSec: 15,
+      shotCount: 3,
+      modeStrategy: "auto",
       characterIds: ["chr_1"],
       characterImageMap: { chr_1: "img_portrait_1" },
       styleHint: "",
@@ -36,9 +38,11 @@ describe("storyboardCanvas", () => {
           order: 1,
           title: "开场",
           durationSec: 5,
+          mode: "i2v",
           characterIds: ["chr_1"],
           imagePrompt: "img 1",
           videoPrompt: "vid 1",
+          subtitle: "",
           imageAssetId: "ast_1",
           imageAssetUrl: "/api/assets/ast_1/file",
         },
@@ -47,9 +51,24 @@ describe("storyboardCanvas", () => {
           order: 2,
           title: "转折",
           durationSec: 5,
+          mode: "i2v",
           characterIds: ["chr_1"],
           imagePrompt: "img 2",
           videoPrompt: "vid 2",
+          subtitle: "",
+        },
+        {
+          id: "sb_3",
+          order: 3,
+          title: "特写对白",
+          durationSec: 5,
+          mode: "ref2va",
+          characterIds: ["chr_1"],
+          imagePrompt: "",
+          videoPrompt: "vid 3",
+          subtitle: "你好！",
+          imageAssetId: "ast_ignored",
+          imageAssetUrl: "/api/assets/ast_ignored/file",
         },
       ],
     };
@@ -60,15 +79,21 @@ describe("storyboardCanvas", () => {
       pairs: [
         { plan: storyboard.shots[0], shot: makeShot("shot_1", "镜 1：开场") },
         { plan: storyboard.shots[1], shot: makeShot("shot_2", "镜 2：转折") },
+        { plan: storyboard.shots[2], shot: makeShot("shot_3", "镜 3：特写对白") },
       ],
       existingNodes: [],
       existingEdges: [],
     });
 
-    // 1 character + 1 image (shot 1 only) + 2 shots + 2 videos = 6 nodes
-    expect(res.nodes).toHaveLength(6);
-    // 1 image->shot + 2 char->shot + 2 shot->video = 5 edges
-    expect(res.edges).toHaveLength(5);
+    // 1 character + 1 image (shot 1 only; shot 3 is ref2va so no image node) + 3 shots + 3 videos = 8 nodes
+    expect(res.nodes).toHaveLength(8);
+    // 1 image->shot + 3 char->shot + 3 shot->video = 7 edges
+    expect(res.edges).toHaveLength(7);
+    expect(
+      res.nodes.some(
+        (n) => n.type === "image" && n.data.assetId === "ast_ignored"
+      )
+    ).toBe(false);
     const charNode = res.nodes.find((n) => n.type === "character");
     expect(charNode?.type === "character" && charNode.data.imageIds).toEqual([
       "img_portrait_1",
@@ -84,8 +109,8 @@ describe("storyboardCanvas", () => {
       edges: res.edges,
     });
     expect(afterUpload.updated).toBe(true);
-    expect(afterUpload.nodes).toHaveLength(7);
-    expect(afterUpload.edges).toHaveLength(6);
+    expect(afterUpload.nodes).toHaveLength(9);
+    expect(afterUpload.edges).toHaveLength(8);
 
     // Replacing image for shot_2 should update the existing ImageNode in place
     const afterReplace = upsertShotImageOnCanvas({
@@ -97,8 +122,8 @@ describe("storyboardCanvas", () => {
       edges: afterUpload.edges,
     });
     expect(afterReplace.updated).toBe(true);
-    expect(afterReplace.nodes).toHaveLength(7);
-    expect(afterReplace.edges).toHaveLength(6);
+    expect(afterReplace.nodes).toHaveLength(9);
+    expect(afterReplace.edges).toHaveLength(8);
     const updatedImg = afterReplace.nodes.find(
       (n) => n.type === "image" && n.data.assetId === "ast_3"
     );

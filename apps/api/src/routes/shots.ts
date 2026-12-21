@@ -11,6 +11,7 @@ const createShotSchema = z.object({
   episodeId: z.string().min(1),
   name: z.string().trim().min(1).optional(),
   prompt: z.string().optional().default(""),
+  subtitle: z.string().optional().default(""),
   mode: ShotModeSchema.optional().default("t2v"),
   modeManual: z.boolean().optional().default(false),
   seed: z.number().int().optional(),
@@ -20,6 +21,7 @@ const createShotSchema = z.object({
 const updateShotSchema = z.object({
   name: z.string().trim().min(1).optional(),
   prompt: z.string().optional(),
+  subtitle: z.string().optional(),
   mode: ShotModeSchema.optional(),
   modeManual: z.boolean().optional(),
   seed: z.number().int().optional(),
@@ -69,6 +71,7 @@ export function createShotsRoutes(db: AppDb) {
       episodeId: parsed.data.episodeId,
       name,
       prompt: parsed.data.prompt,
+      subtitle: parsed.data.subtitle,
       mode: parsed.data.mode,
       modeManual: parsed.data.modeManual,
       seed,

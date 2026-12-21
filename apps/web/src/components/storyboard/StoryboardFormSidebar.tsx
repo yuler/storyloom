@@ -1,10 +1,21 @@
 import { CharacterAvatar } from "@/components/CharacterAvatar";
-import type { Character, Project } from "@storyloom/shared";
+import type {
+  Character,
+  Project,
+  StoryboardModeStrategy,
+} from "@storyloom/shared";
 import { Loader2, Sparkles, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
 interface StoryboardFormSidebarProps {
@@ -14,6 +25,7 @@ interface StoryboardFormSidebarProps {
   story: string;
   durationStr: string;
   shotCountStr: string;
+  modeStrategy: StoryboardModeStrategy;
   styleHint: string;
   selectedCharIds: string[];
   hasShots: boolean;
@@ -22,6 +34,7 @@ interface StoryboardFormSidebarProps {
   onStoryChange: (v: string) => void;
   onDurationChange: (v: string) => void;
   onShotCountChange: (v: string) => void;
+  onModeStrategyChange: (v: StoryboardModeStrategy) => void;
   onStyleHintChange: (v: string) => void;
   onToggleCharacter: (id: string) => void;
   onClearCharacters: () => void;
@@ -43,6 +56,7 @@ export function StoryboardFormSidebar({
   story,
   durationStr,
   shotCountStr,
+  modeStrategy,
   styleHint,
   selectedCharIds,
   hasShots,
@@ -51,6 +65,7 @@ export function StoryboardFormSidebar({
   onStoryChange,
   onDurationChange,
   onShotCountChange,
+  onModeStrategyChange,
   onStyleHintChange,
   onToggleCharacter,
   onClearCharacters,
@@ -103,6 +118,31 @@ export function StoryboardFormSidebar({
                 className="h-8 font-mono text-xs"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">视频生成模式策略</Label>
+            <Select
+              value={modeStrategy}
+              onValueChange={(value) => {
+                if (value) {
+                  onModeStrategyChange(value as StoryboardModeStrategy);
+                }
+              }}
+            >
+              <SelectTrigger className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">
+                  自动混排（场景用 i2v，特写/对白用 ref2va）
+                </SelectItem>
+                <SelectItem value="i2v">全部 i2v（每镜均出首帧图）</SelectItem>
+                <SelectItem value="ref2va">
+                  全部 ref2va（有角色镜直接用角色参考图）
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="space-y-1.5">

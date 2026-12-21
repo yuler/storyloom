@@ -7,7 +7,8 @@ import type { ImageFlowNode } from "@/types/canvas";
 import { useCanvasContext } from "../CanvasContext";
 
 export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
-  const { updateNodeData } = useCanvasContext();
+  const { updateNodeData, highlightedNodeId } = useCanvasContext();
+  const highlighted = highlightedNodeId === id;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -30,7 +31,11 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
   return (
     <div
       className={`w-48 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        selected ? "border-primary ring-2 ring-primary/25" : "border-border"
+        highlighted
+          ? "border-amber-500 ring-4 ring-amber-400/50"
+          : selected
+            ? "border-primary ring-2 ring-primary/25"
+            : "border-border"
       }`}
     >
       <div className="flex items-center justify-between border-b bg-sky-500/10 px-2.5 py-1.5">
@@ -60,7 +65,10 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
 
       <div className="p-2.5">
         {data.assetUrl ? (
-          <div className="aspect-video w-full overflow-hidden rounded-lg bg-muted">
+          <div
+            title="点击后可在右侧更换图片"
+            className="aspect-video w-full overflow-hidden rounded-lg bg-muted"
+          >
             <img
               src={data.assetUrl}
               alt={data.label || data.filename || "图片"}

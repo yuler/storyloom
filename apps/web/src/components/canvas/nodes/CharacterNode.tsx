@@ -5,8 +5,13 @@ import type { CharacterFlowNode } from "@/types/canvas";
 import { resolveNodeImages } from "@/lib/characterRefs";
 import { useCanvasContext } from "../CanvasContext";
 
-export function CharacterNode({ data, selected }: NodeProps<CharacterFlowNode>) {
-  const { charactersById } = useCanvasContext();
+export function CharacterNode({
+  id,
+  data,
+  selected,
+}: NodeProps<CharacterFlowNode>) {
+  const { charactersById, highlightedNodeId } = useCanvasContext();
+  const highlighted = highlightedNodeId === id;
   const character = charactersById.get(data.characterId);
   const chosen = resolveNodeImages(character, data);
   const chosenImage = chosen[0];
@@ -14,7 +19,11 @@ export function CharacterNode({ data, selected }: NodeProps<CharacterFlowNode>) 
   return (
     <div
       className={`w-44 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        selected ? "border-primary ring-2 ring-primary/25" : "border-border"
+        highlighted
+          ? "border-amber-500 ring-4 ring-amber-400/50"
+          : selected
+            ? "border-primary ring-2 ring-primary/25"
+            : "border-border"
       }`}
     >
       <div className="flex items-center justify-between border-b bg-amber-500/10 px-2.5 py-1.5">

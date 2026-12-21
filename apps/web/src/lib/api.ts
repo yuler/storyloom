@@ -4,12 +4,16 @@ import type {
   Character,
   CharacterImageKind,
   Episode,
+  EpisodeExport,
   EpisodeStoryboard,
+  GenerateSubtitlesResponse,
   GenerationView,
   Project,
   QueueSnapshot,
   Shot,
   ShotMode,
+  StitchEpisodeRequest,
+  StoryboardModeStrategy,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -93,6 +97,7 @@ export const api = {
         story: string;
         durationSec: number;
         shotCount?: number | null;
+        modeStrategy?: StoryboardModeStrategy;
         characterIds?: string[];
         styleHint?: string;
       }
@@ -101,6 +106,16 @@ export const api = {
         `/api/episodes/${id}/storyboard/generate`,
         jsonInit("POST", data)
       ),
+    generateSubtitles: (id: string) =>
+      request<GenerateSubtitlesResponse>(
+        `/api/episodes/${id}/subtitles/generate`,
+        jsonInit("POST", {})
+      ),
+    stitch: (id: string, data: Partial<StitchEpisodeRequest>) =>
+      request<{
+        exportInfo: EpisodeExport;
+        skipped: Array<{ shotId: string; shotName: string; reason: string }>;
+      }>(`/api/episodes/${id}/stitch`, jsonInit("POST", data)),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/episodes/${id}`, { method: "DELETE" }),
   },
@@ -109,6 +124,7 @@ export const api = {
       episodeId: string;
       name?: string;
       prompt?: string;
+      subtitle?: string;
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
@@ -119,6 +135,7 @@ export const api = {
       data: {
         name?: string;
         prompt?: string;
+        subtitle?: string;
         mode?: ShotMode;
         modeManual?: boolean;
         seed?: number;

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  MAX_SHOT_REF_IMAGES,
   durationSecToFrames,
   type Character,
+  type StoryboardShotMode,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import {
@@ -13,12 +15,20 @@ import {
   Plus,
   Sparkles,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
 
@@ -58,15 +68,27 @@ export function StoryboardShotCard({
   const [durationStr, setDurationStr] = useState(String(shot.durationSec));
   const [imagePrompt, setImagePrompt] = useState(shot.imagePrompt);
   const [videoPrompt, setVideoPrompt] = useState(shot.videoPrompt);
+  const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
   const [editingChars, setEditingChars] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+
+  const shotMode: StoryboardShotMode = shot.mode ?? "i2v";
+  const isRef2va = shotMode === "ref2va";
 
   useEffect(() => {
     setTitle(shot.title);
     setDurationStr(String(shot.durationSec));
     setImagePrompt(shot.imagePrompt);
     setVideoPrompt(shot.videoPrompt);
-  }, [shot.id, shot.title, shot.durationSec, shot.imagePrompt, shot.videoPrompt]);
+    setSubtitle(shot.subtitle ?? "");
+  }, [
+    shot.id,
+    shot.title,
+    shot.durationSec,
+    shot.imagePrompt,
+    shot.videoPrompt,
+    shot.subtitle,
+  ]);
 
   const parsedDuration = Number.parseFloat(durationStr);
   const frames = durationSecToFrames(
@@ -99,6 +121,12 @@ export function StoryboardShotCard({
   const commitVideoPrompt = () => {
     if (videoPrompt !== shot.videoPrompt) {
       onUpdate({ videoPrompt });
+    }
+  };
+
+  const commitSubtitle = () => {
+    if (subtitle !== (shot.subtitle ?? "")) {
+      onUpdate({ subtitle });
     }
   };
 
@@ -166,6 +194,20 @@ export function StoryboardShotCard({
               ({frames}f)
             </span>
           </div>
+          <Select
+            value={shotMode}
+            onValueChange={(value) => {
+              if (value) onUpdate({ mode: value as StoryboardShotMode });
+            }}
+          >
+            <SelectTrigger className="h-7 w-[132px] text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="i2v">i2v · 首帧图</SelectItem>
+              <SelectItem value="ref2va">ref2va · 角色参考</SelectItem>
+            </SelectContent>
+          </Select>
           {shot.syncedShotId && (
             <Badge
               variant="outline"
@@ -212,7 +254,7 @@ export function StoryboardShotCard({
             </Button>
           )}
 
-          {hasCharacterImages && (
+          {!isRef2va && hasCharacterImages && (
             <Button
               type="button"
               variant="outline"
@@ -232,25 +274,27 @@ export function StoryboardShotCard({
             </Button>
           )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1 px-2 text-[11px]"
-            onClick={onCopyPrompt}
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="size-3 text-emerald-600" />
-                已复制 Prompt
-              </>
-            ) : (
-              <>
-                <Copy className="size-3" />
-                复制本镜 Prompt
-              </>
-            )}
-          </Button>
+          {!isRef2va && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px]"
+              onClick={onCopyPrompt}
+            >
+              {copiedPrompt ? (
+                <>
+                  <Check className="size-3 text-emerald-600" />
+                  已复制 Prompt
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3" />
+                  复制本镜 Prompt
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -280,97 +324,27 @@ export function StoryboardShotCard({
         </div>
       )}
 
-      <div className="grid gap-3 md:grid-cols-[200px_1fr]">
-        {/* Keyframe image slot */}
-        <div className="space-y-1.5">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <div
-            role="button"
-            tabIndex={uploading ? -1 : 0}
-            onClick={() => {
-              if (!uploading) fileInputRef.current?.click();
-            }}
-            onKeyDown={(e) => {
-              if ((e.key === "Enter" || e.key === " ") && !uploading) {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-            onPaste={handleSlotPaste}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!uploading && !isDragging) setIsDragging(true);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setIsDragging(false);
-              }
-            }}
-            onDrop={handleSlotDrop}
-            className={`group relative flex aspect-video w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
-              isDragging
-                ? "border-primary bg-primary/10 text-primary"
-                : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
-            }`}
-          >
-            {uploading ? (
-              <div className="flex flex-col items-center gap-1">
-                <Loader2 className="size-4 animate-spin text-primary" />
-                <span className="text-[11px]">上传中...</span>
-              </div>
-            ) : shot.imageAssetUrl ? (
-              <>
-                <img
-                  src={shot.imageAssetUrl}
-                  alt={shot.title}
-                  className="h-full w-full object-cover"
-                />
-                <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
-                  <span className="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-[11px] font-medium text-foreground">
-                    <Upload className="size-3" />
-                    点击/粘贴替换首帧图
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col items-center gap-1 px-2 text-center">
-                <ImagePlus className="size-5 opacity-60" />
-                <span className="text-[11px]">点击、拖拽或粘贴首帧图</span>
-              </div>
+      {isRef2va ? (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-violet-500/25 bg-violet-500/8 px-3 py-2 text-[11px] text-violet-700 dark:text-violet-300">
+            <Users className="size-3.5 shrink-0" />
+            <span>
+              ref2va 角色参考直出（无需 Gemini 首帧图，同步画布时自动连角色节点，默认 4 步 Turbo）
+            </span>
+            {shot.characterIds.length === 0 && (
+              <span className="font-medium text-destructive">
+                · 请至少关联 1 位出场角色
+              </span>
             )}
-          </div>
-          <p className="text-[10px] text-muted-foreground">
-            {shot.imageAssetUrl
-              ? "已绑定首帧图（同步画布后自动 i2v）"
-              : "支持单张上传、选中 Ctrl+V 粘贴，或点上方批量上传"}
-          </p>
-        </div>
-
-        {/* Prompts */}
-        <div className="grid gap-2.5 lg:grid-cols-2">
-          <div className="space-y-1">
-            <Label className="flex items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300">
-              <Sparkles className="size-3" />
-              Gemini 首帧图 Prompt（静态画面）
-            </Label>
-            <Textarea
-              rows={4}
-              value={imagePrompt}
-              onChange={(e) => setImagePrompt(e.target.value)}
-              onBlur={commitImagePrompt}
-              className="text-xs leading-relaxed"
-              placeholder="静态构图、角色外观、场景光线..."
-            />
+            {shot.characterIds.length > MAX_SHOT_REF_IMAGES && (
+              <span className="font-medium text-destructive">
+                · 角色数超过 {MAX_SHOT_REF_IMAGES} 人上限，请精简或改用 i2v
+              </span>
+            )}
           </div>
           <div className="space-y-1">
             <Label className="text-[11px] text-violet-700 dark:text-violet-300">
-              Colab 视频动作 Prompt（动态运镜 / 表演）
+              Colab 视频 Prompt（ref2va：需自包含场景、景别、光线、动作、原话台词与音效）
             </Label>
             <Textarea
               rows={4}
@@ -378,11 +352,141 @@ export function StoryboardShotCard({
               onChange={(e) => setVideoPrompt(e.target.value)}
               onBlur={commitVideoPrompt}
               className="text-xs leading-relaxed"
-              placeholder="运镜、人物动作、表情变化、音效台词..."
+              placeholder="场景环境、景别光线、运镜动作、现场音效；对白写成 <d>[Chinese] 原话</d>..."
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">
+              本镜台词字幕（同步到画布分镜字幕）
+            </Label>
+            <Input
+              value={subtitle}
+              onChange={(e) => setSubtitle(e.target.value)}
+              onBlur={commitSubtitle}
+              className="h-7 text-xs"
+              placeholder="与原话台词一致；无对白镜头留空"
             />
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-[200px_1fr]">
+          {/* Keyframe image slot */}
+          <div className="space-y-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+            <div
+              role="button"
+              tabIndex={uploading ? -1 : 0}
+              onClick={() => {
+                if (!uploading) fileInputRef.current?.click();
+              }}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && !uploading) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onPaste={handleSlotPaste}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!uploading && !isDragging) setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setIsDragging(false);
+                }
+              }}
+              onDrop={handleSlotDrop}
+              className={`group relative flex aspect-video w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+                isDragging
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
+              }`}
+            >
+              {uploading ? (
+                <div className="flex flex-col items-center gap-1">
+                  <Loader2 className="size-4 animate-spin text-primary" />
+                  <span className="text-[11px]">上传中...</span>
+                </div>
+              ) : shot.imageAssetUrl ? (
+                <>
+                  <img
+                    src={shot.imageAssetUrl}
+                    alt={shot.title}
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
+                    <span className="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-[11px] font-medium text-foreground">
+                      <Upload className="size-3" />
+                      点击/粘贴替换首帧图
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center gap-1 px-2 text-center">
+                  <ImagePlus className="size-5 opacity-60" />
+                  <span className="text-[11px]">点击、拖拽或粘贴首帧图</span>
+                </div>
+              )}
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {shot.imageAssetUrl
+                ? "已绑定首帧图（同步画布后自动 i2v）"
+                : "支持单张上传、选中 Ctrl+V 粘贴，或点上方批量上传"}
+            </p>
+          </div>
+
+          {/* Prompts + Subtitle */}
+          <div className="space-y-2.5">
+            <div className="grid gap-2.5 lg:grid-cols-2">
+              <div className="space-y-1">
+                <Label className="flex items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300">
+                  <Sparkles className="size-3" />
+                  Gemini 首帧图 Prompt（静态画面）
+                </Label>
+                <Textarea
+                  rows={4}
+                  value={imagePrompt}
+                  onChange={(e) => setImagePrompt(e.target.value)}
+                  onBlur={commitImagePrompt}
+                  className="text-xs leading-relaxed"
+                  placeholder="静态构图、角色外观、场景光线..."
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] text-violet-700 dark:text-violet-300">
+                  Colab 视频动作 Prompt（动态运镜 / 原话台词与音效）
+                </Label>
+                <Textarea
+                  rows={4}
+                  value={videoPrompt}
+                  onChange={(e) => setVideoPrompt(e.target.value)}
+                  onBlur={commitVideoPrompt}
+                  className="text-xs leading-relaxed"
+                  placeholder="运镜、人物动作、表情变化、现场音效；对白写成 <d>[Chinese] 原话</d>..."
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">
+                本镜台词字幕（同步到画布分镜字幕）
+              </Label>
+              <Input
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                onBlur={commitSubtitle}
+                className="h-7 text-xs"
+                placeholder="与原话台词一致；无对白镜头留空"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

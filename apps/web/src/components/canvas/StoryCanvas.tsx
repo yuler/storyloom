@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -61,8 +61,11 @@ interface StoryCanvasProps {
   onEdgesDelete: (deleted: Edge[]) => void;
   onViewportChange: (viewport: Viewport) => void;
   onSelectNode: (nodeId: string | null) => void;
+  highlightedNodeId?: string | null;
+  highlightNonce?: number;
   onInspectEpisode: () => void;
   onOpenStoryboard: () => void;
+  onOpenStitch: () => void;
   onEnqueueEpisode: () => void;
   onAddShotNode: (position: { x: number; y: number }) => Promise<void>;
   onAddImageNode: (position: { x: number; y: number }) => void;
@@ -87,8 +90,11 @@ export function StoryCanvas({
   onEdgesDelete,
   onViewportChange,
   onSelectNode,
+  highlightedNodeId = null,
+  highlightNonce = 0,
   onInspectEpisode,
   onOpenStoryboard,
+  onOpenStitch,
   onEnqueueEpisode,
   onAddShotNode,
   onAddImageNode,
@@ -98,7 +104,17 @@ export function StoryCanvas({
   const [showMap, setShowMap] = useState(false);
   const [locked, setLocked] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
+
+  useEffect(() => {
+    if (!highlightedNodeId) return;
+    void fitView({
+      nodes: [{ id: highlightedNodeId }],
+      padding: { top: "18%", bottom: "22%", left: "18%", right: "18%" },
+      duration: 280,
+      maxZoom: 1.2,
+    });
+  }, [highlightedNodeId, highlightNonce, fitView]);
 
   const getCenterPosition = useCallback(() => {
     const rect = wrapperRef.current?.getBoundingClientRect();
@@ -190,6 +206,15 @@ export function StoryCanvas({
           >
             <Sparkles className="text-primary" />
             <span className="hidden @[400px]:inline">AI 分镜策划</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            title="合成成片"
+            onClick={onOpenStitch}
+          >
+            <Film className="text-emerald-600" />
+            <span className="hidden @[480px]:inline">合成成片</span>
           </Button>
           <Button size="sm" title="批量生成本集" onClick={onEnqueueEpisode}>
             <Play className="fill-current" />

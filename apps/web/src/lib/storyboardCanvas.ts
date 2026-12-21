@@ -107,7 +107,11 @@ export function buildStoryboardCanvasSync({
       data: { shotId: shot.id },
     });
 
-    if (plan.imageAssetId && plan.imageAssetUrl) {
+    if (
+      (plan.mode ?? "i2v") !== "ref2va" &&
+      plan.imageAssetId &&
+      plan.imageAssetUrl
+    ) {
       const imageNodeId = makeId("n_img");
       baseNodes.push({
         id: imageNodeId,

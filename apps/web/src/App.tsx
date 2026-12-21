@@ -20,6 +20,7 @@ import {
 import { CanvasProvider } from "@/components/canvas/CanvasContext";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
 import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
+import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar } from "@/components/Sidebar";
@@ -28,9 +29,21 @@ import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
 
 const ACTIVE_EPISODE_KEY = "storyloom:activeEpisodeId";
+
+function summarizeSkipped(
+  skipped: Array<{ shotName: string; reason: string }>
+): string {
+  if (skipped.length === 0) return "";
+  if (skipped.length <= 3) {
+    return skipped.map((s) => `${s.shotName}：${s.reason}`).join("\n");
+  }
+  const reasons = [...new Set(skipped.map((s) => s.reason))];
+  return `${skipped.length} 个分镜未入队：${reasons.join("、")}`;
+}
 
 function WorkspaceView() {
   const queryClient = useQueryClient();
@@ -52,8 +65,12 @@ function WorkspaceView() {
     localStorage.getItem(ACTIVE_EPISODE_KEY)
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(
+    null
+  );
+  const [highlightNonce, setHighlightNonce] = useState(0);
   const [storyboardOpen, setStoryboardOpen] = useState(false);
-  const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const [stitchOpen, setStitchOpen] = useState(false);
   const queue = useQueue();
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
@@ -67,6 +84,7 @@ function WorkspaceView() {
 
   useEffect(() => {
     setSelectedNodeId(null);
+    setHighlightedNodeId(null);
     setStoryboardOpen(false);
   }, [location.pathname]);
 
@@ -454,19 +472,32 @@ function WorkspaceView() {
         const sessStatus = queueRef.current?.session?.status;
         const queuedHint =
           sessStatus === "ready" || sessStatus === "rendering"
-            ? `已加入队列 ${res.queued.length} 个分镜，正在当前 Session 上自动渲染。`
+            ? "正在当前 Session 上自动渲染"
             : sessStatus === "creating"
-              ? `已加入队列 ${res.queued.length} 个分镜，Session 就绪后将自动开始渲染。`
-              : `已加入队列 ${res.queued.length} 个分镜，请先在底部点击「创建 Session」申请 GPU。`;
-        const lines = [
-          res.queued.length > 0 ? queuedHint : "",
-          ...res.skipped.map((s) => `${s.shotName}：${s.reason}`),
-        ].filter(Boolean);
-        setQueueNotice(lines.length > 0 ? lines.join("\n") : "没有可加入队列的分镜");
+              ? "Session 就绪后将自动开始渲染"
+              : "请先在底部点击「创建 Session」申请 GPU";
+        const skippedText = summarizeSkipped(res.skipped);
+        if (res.queued.length > 0) {
+          toast.add({
+            type: "success",
+            title: `已加入队列 ${res.queued.length} 个分镜`,
+            description: [queuedHint, skippedText].filter(Boolean).join("\n"),
+          });
+        } else {
+          toast.add({
+            type: "warning",
+            title: "没有可加入队列的分镜",
+            description: skippedText || undefined,
+          });
+        }
         void queryClient.invalidateQueries({ queryKey: ["queue"] });
         void queryClient.invalidateQueries({ queryKey: ["generations"] });
       } catch (err) {
-        setQueueNotice(err instanceof Error ? err.message : String(err));
+        toast.add({
+          type: "error",
+          title: "入队失败",
+          description: err instanceof Error ? err.message : String(err),
+        });
       }
     },
     [queryClient]
@@ -480,6 +511,7 @@ function WorkspaceView() {
       generationsByShotId,
       queue,
       enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
+      highlightedNodeId,
     }),
     [
       charactersById,
@@ -488,6 +520,7 @@ function WorkspaceView() {
       generationsByShotId,
       queue,
       handleEnqueue,
+      highlightedNodeId,
     ]
   );
 
@@ -569,7 +602,12 @@ function WorkspaceView() {
                     onNodesDelete={canvas.onNodesDelete}
                     onEdgesDelete={canvas.onEdgesDelete}
                     onViewportChange={canvas.onViewportChange}
-                    onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+                    onSelectNode={(nodeId) => {
+                      setSelectedNodeId(nodeId);
+                      setHighlightedNodeId(null);
+                    }}
+                    highlightedNodeId={highlightedNodeId}
+                    highlightNonce={highlightNonce}
                     onInspectEpisode={() => {
                       setSelectedNodeId(null);
                       navigate(
@@ -580,6 +618,7 @@ function WorkspaceView() {
                       setSelectedNodeId(null);
                       setStoryboardOpen(true);
                     }}
+                    onOpenStitch={() => setStitchOpen(true)}
                     onEnqueueEpisode={() =>
                       void handleEnqueue({ episodeId: activeEpisode.id })
                     }
@@ -639,9 +678,15 @@ function WorkspaceView() {
             onSetDefaultCharacterImage={handleSetDefaultCharacterImage}
             onDeleteCharacterImage={handleDeleteCharacterImage}
             onUpdateNodeData={canvas.updateNodeData}
+            highlightedNodeId={highlightedNodeId}
+            onHighlightNode={(nodeId) => {
+              setHighlightedNodeId(nodeId);
+              setHighlightNonce((n) => n + 1);
+            }}
             onDeleteNode={(nodeId) => {
               canvas.deleteNodeById(nodeId);
               if (selectedNodeId === nodeId) setSelectedNodeId(null);
+              if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
             }}
           />
         )}
@@ -649,14 +694,27 @@ function WorkspaceView() {
 
       <QueuePanel
         queue={queue}
-        notice={queueNotice}
-        onDismissNotice={() => setQueueNotice(null)}
         onEnqueueAll={
           activeEpisode
             ? () => void handleEnqueue({ episodeId: activeEpisode.id })
             : undefined
         }
       />
+
+      {activeEpisode && (
+        <EpisodeStitchDialog
+          open={stitchOpen}
+          onOpenChange={setStitchOpen}
+          episode={activeEpisode}
+          generations={generationsQuery.data ?? []}
+          deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+          onStitched={() => {
+            void queryClient.invalidateQueries({
+              queryKey: ["episode", activeEpisode.id],
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

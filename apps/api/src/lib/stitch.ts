@@ -1,0 +1,574 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  CanvasData,
+  EpisodeExport,
+  EpisodeStoryboard,
+  StitchEpisodeRequest,
+  StitchTransition,
+} from "@storyloom/shared";
+import { asc, eq, inArray } from "drizzle-orm";
+import { getAssetsDir } from "../config";
+import type { AppDb } from "../db";
+import { assets, episodes, generations, shots } from "../db/schema";
+import { newId, nowIso, parseJson } from "./ids";
+
+export interface ResolvedClip {
+  shotId: string;
+  shotName: string;
+  subtitle: string;
+  generationId: string;
+  assetId: string;
+  filePath: string;
+}
+
+export interface SkippedShot {
+  shotId: string;
+  shotName: string;
+  reason: string;
+}
+
+export interface ProbedClip extends ResolvedClip {
+  durationSec: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+}
+
+export interface SubtitleCue {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export function formatSrtTime(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const totalMs = Math.round(clamped * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+export function buildSrt(cues: SubtitleCue[]): string {
+  const nonEmpty = cues
+    .map((c) => ({ ...c, text: c.text.trim() }))
+    .filter((c) => c.text.length > 0 && c.endSec > c.startSec);
+
+  return nonEmpty
+    .map(
+      (cue, idx) =>
+        `${idx + 1}\n${formatSrtTime(cue.startSec)} --> ${formatSrtTime(cue.endSec)}\n${cue.text}\n`
+    )
+    .join("\n");
+}
+
+export function orderEpisodeShots<T extends { id: string }>(
+  shotRows: T[],
+  storyboard: EpisodeStoryboard | null,
+  explicitShotIds?: string[]
+): T[] {
+  const byId = new Map(shotRows.map((s) => [s.id, s]));
+
+  if (explicitShotIds && explicitShotIds.length > 0) {
+    const ordered: T[] = [];
+    const seen = new Set<string>();
+    for (const id of explicitShotIds) {
+      const row = byId.get(id);
+      if (row && !seen.has(id)) {
+        ordered.push(row);
+        seen.add(id);
+      }
+    }
+    return ordered;
+  }
+
+  if (storyboard && storyboard.shots.length > 0) {
+    const ordered: T[] = [];
+    const seen = new Set<string>();
+    const sbSorted = [...storyboard.shots].sort((a, b) => a.order - b.order);
+    for (const sbShot of sbSorted) {
+      if (sbShot.syncedShotId) {
+        const row = byId.get(sbShot.syncedShotId);
+        if (row && !seen.has(row.id)) {
+          ordered.push(row);
+          seen.add(row.id);
+        }
+      }
+    }
+    for (const row of shotRows) {
+      if (!seen.has(row.id)) {
+        ordered.push(row);
+        seen.add(row.id);
+      }
+    }
+    return ordered;
+  }
+
+  return shotRows;
+}
+
+export function findActiveVersionByShotId(
+  canvas: CanvasData
+): Map<string, string> {
+  const shotNodeToShotId = new Map<string, string>();
+  const videoNodeActiveVersion = new Map<string, string>();
+
+  for (const node of canvas.nodes) {
+    if (node.type === "shot" && typeof node.data?.shotId === "string") {
+      shotNodeToShotId.set(node.id, node.data.shotId);
+    } else if (
+      node.type === "video" &&
+      typeof node.data?.activeVersionId === "string" &&
+      node.data.activeVersionId.trim()
+    ) {
+      videoNodeActiveVersion.set(node.id, node.data.activeVersionId);
+    }
+  }
+
+  const result = new Map<string, string>();
+  for (const edge of canvas.edges) {
+    const shotId = shotNodeToShotId.get(edge.source);
+    const activeVersionId = videoNodeActiveVersion.get(edge.target);
+    if (shotId && activeVersionId) {
+      result.set(shotId, activeVersionId);
+    }
+  }
+  return result;
+}
+
+export function computeTimelineCues(
+  clips: Array<{ durationSec: number; subtitle: string }>,
+  transition: StitchTransition,
+  transitionSec: number
+): { cues: SubtitleCue[]; totalDurationSec: number; effectiveTransSec: number } {
+  if (clips.length === 0) {
+    return { cues: [], totalDurationSec: 0, effectiveTransSec: 0 };
+  }
+
+  const useXfade =
+    transition !== "none" && transitionSec > 0 && clips.length > 1;
+  const minDur = Math.min(...clips.map((c) => c.durationSec));
+  const effTrans = useXfade
+    ? Math.min(transitionSec, Math.max(0.05, minDur / 2 - 0.05))
+    : 0;
+
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let elapsed = 0;
+
+  for (let i = 0; i < clips.length; i++) {
+    const dur = clips[i].durationSec;
+    if (i === 0) {
+      starts.push(0);
+      ends.push(dur);
+      elapsed = dur;
+    } else if (useXfade) {
+      const offset = Math.max(0, elapsed - effTrans);
+      starts.push(offset);
+      ends.push(offset + dur);
+      elapsed = offset + dur;
+    } else {
+      starts.push(elapsed);
+      ends.push(elapsed + dur);
+      elapsed += dur;
+    }
+  }
+
+  const cues: SubtitleCue[] = clips.map((clip, i) => {
+    const startSec = i === 0 ? 0.05 : starts[i] + (useXfade ? 0.05 : 0.02);
+    const nextStart = i + 1 < clips.length ? starts[i + 1] : ends[i];
+    const endSec = Math.max(
+      startSec + 0.1,
+      Math.min(ends[i], nextStart) - 0.05
+    );
+    return {
+      startSec,
+      endSec,
+      text: clip.subtitle,
+    };
+  });
+
+  return {
+    cues,
+    totalDurationSec: elapsed,
+    effectiveTransSec: effTrans,
+  };
+}
+
+export async function probeClip(filePath: string): Promise<{
+  durationSec: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+}> {
+  const proc = Bun.spawn(
+    [
+      "ffprobe",
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration:stream=codec_type,width,height",
+      "-of",
+      "json",
+      filePath,
+    ],
+    { stdout: "pipe", stderr: "pipe" }
+  );
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`ffprobe failed for ${filePath}: ${stderr.trim()}`);
+  }
+  const parsed = JSON.parse(stdout) as {
+    format?: { duration?: string };
+    streams?: Array<{
+      codec_type?: string;
+      width?: number;
+      height?: number;
+    }>;
+  };
+  const durationSec = Number(parsed.format?.duration ?? 0);
+  const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
+  const hasAudio = Boolean(
+    parsed.streams?.some((s) => s.codec_type === "audio")
+  );
+  return {
+    durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1,
+    width: videoStream?.width ?? 960,
+    height: videoStream?.height ?? 544,
+    hasAudio,
+  };
+}
+
+function escapeFfmpegFilterPath(filePath: string): string {
+  return filePath
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]");
+}
+
+export async function runFfmpegStitch(options: {
+  clips: ProbedClip[];
+  outVideoPath: string;
+  srtPath: string | null;
+  muteAudio: boolean;
+  burnSubtitles: boolean;
+  transition: StitchTransition;
+  effectiveTransSec: number;
+}): Promise<void> {
+  const {
+    clips,
+    outVideoPath,
+    srtPath,
+    muteAudio,
+    burnSubtitles,
+    transition,
+    effectiveTransSec,
+  } = options;
+
+  const targetW = clips[0].width;
+  const targetH = clips[0].height;
+  const useXfade =
+    transition !== "none" && effectiveTransSec > 0 && clips.length > 1;
+
+  const cmd: string[] = ["ffmpeg", "-y"];
+  for (const clip of clips) {
+    cmd.push("-i", clip.filePath);
+  }
+
+  const filters: string[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    filters.push(
+      `[${i}:v]setpts=PTS-STARTPTS,fps=24,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v${i}]`
+    );
+    if (!muteAudio) {
+      if (clip.hasAudio) {
+        filters.push(
+          `[${i}:a]asetpts=PTS-STARTPTS,aresample=32000,aformat=channel_layouts=stereo[a${i}]`
+        );
+      } else {
+        filters.push(
+          `anullsrc=r=32000:cl=stereo,atrim=0:${clip.durationSec.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`
+        );
+      }
+    }
+  }
+
+  let vOut = "v0";
+  let aOut = "a0";
+
+  if (clips.length > 1) {
+    if (useXfade) {
+      let curV = "v0";
+      let curA = "a0";
+      let elapsed = clips[0].durationSec;
+      for (let i = 1; i < clips.length; i++) {
+        const offset = Math.max(0, elapsed - effectiveTransSec);
+        const nextV = `xv${i}`;
+        filters.push(
+          `[${curV}][v${i}]xfade=transition=${transition}:duration=${effectiveTransSec.toFixed(3)}:offset=${offset.toFixed(3)}[${nextV}]`
+        );
+        curV = nextV;
+        if (!muteAudio) {
+          const nextA = `xa${i}`;
+          filters.push(
+            `[${curA}][a${i}]acrossfade=d=${effectiveTransSec.toFixed(3)}:c1=tri:c2=tri[${nextA}]`
+          );
+          curA = nextA;
+        }
+        elapsed = offset + clips[i].durationSec;
+      }
+      vOut = curV;
+      aOut = curA;
+    } else {
+      const vInputs = clips.map((_, i) => `[v${i}]`).join("");
+      filters.push(`${vInputs}concat=n=${clips.length}:v=1:a=0[vcat]`);
+      vOut = "vcat";
+      if (!muteAudio) {
+        const aInputs = clips.map((_, i) => `[a${i}]`).join("");
+        filters.push(`${aInputs}concat=n=${clips.length}:v=0:a=1[acat]`);
+        aOut = "acat";
+      }
+    }
+  }
+
+  if (burnSubtitles && srtPath) {
+    const escaped = escapeFfmpegFilterPath(srtPath);
+    const style =
+      "FontName=PingFang SC,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=24";
+    filters.push(
+      `[${vOut}]subtitles='${escaped}':charenc=UTF-8:force_style='${style}'[vsub]`
+    );
+    vOut = "vsub";
+  }
+
+  cmd.push(
+    "-filter_complex",
+    filters.join(";"),
+    "-map",
+    `[${vOut}]`,
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-crf",
+    "18",
+    "-movflags",
+    "+faststart"
+  );
+
+  if (muteAudio) {
+    cmd.push("-an");
+  } else {
+    cmd.push("-map", `[${aOut}]`, "-c:a", "aac", "-b:a", "192k");
+  }
+
+  cmd.push(outVideoPath);
+
+  const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0) {
+    const tail = stderr.trim().split("\n").slice(-10).join("\n");
+    throw new Error(`ffmpeg 合成失败 (exit ${exitCode}): ${tail}`);
+  }
+}
+
+export async function stitchEpisode(
+  db: AppDb,
+  episodeId: string,
+  req: StitchEpisodeRequest
+): Promise<{ exportInfo: EpisodeExport; skipped: SkippedShot[] }> {
+  const ep = await db.query.episodes.findFirst({
+    where: eq(episodes.id, episodeId),
+  });
+  if (!ep) {
+    throw new Error("Episode not found");
+  }
+
+  // Persist any updated subtitles sent with the stitch request
+  if (req.subtitles && Object.keys(req.subtitles).length > 0) {
+    const now = nowIso();
+    for (const [shotId, subtitle] of Object.entries(req.subtitles)) {
+      await db
+        .update(shots)
+        .set({ subtitle, updatedAt: now })
+        .where(eq(shots.id, shotId));
+    }
+  }
+
+  const shotRows = await db
+    .select()
+    .from(shots)
+    .where(eq(shots.episodeId, episodeId))
+    .orderBy(asc(shots.createdAt));
+
+  const storyboard = ep.storyboardJson
+    ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
+    : null;
+  const canvas = parseJson<CanvasData>(ep.canvasJson, { nodes: [], edges: [] });
+
+  const orderedShots = orderEpisodeShots(shotRows, storyboard, req.shotIds);
+  const activeVersionMap = findActiveVersionByShotId(canvas);
+
+  const shotIds = orderedShots.map((s) => s.id);
+  const genRows =
+    shotIds.length > 0
+      ? await db
+          .select()
+          .from(generations)
+          .where(inArray(generations.shotId, shotIds))
+          .orderBy(asc(generations.createdAt))
+      : [];
+
+  const assetIds = Array.from(
+    new Set(genRows.map((g) => g.assetId).filter((id): id is string => Boolean(id)))
+  );
+  const assetRows =
+    assetIds.length > 0
+      ? await db.select().from(assets).where(inArray(assets.id, assetIds))
+      : [];
+  const assetById = new Map(assetRows.map((a) => [a.id, a]));
+
+  const assetsDir = getAssetsDir();
+  const resolvedClips: ResolvedClip[] = [];
+  const skipped: SkippedShot[] = [];
+
+  for (const shot of orderedShots) {
+    const doneGens = genRows.filter(
+      (g) => g.shotId === shot.id && g.status === "done" && g.assetId
+    );
+    if (doneGens.length === 0) {
+      skipped.push({ shotId: shot.id, shotName: shot.name, reason: "暂无已完成的视频" });
+      continue;
+    }
+
+    const activeId = activeVersionMap.get(shot.id);
+    const chosen =
+      (activeId ? doneGens.find((g) => g.id === activeId) : undefined) ??
+      doneGens[doneGens.length - 1];
+    const asset = chosen.assetId ? assetById.get(chosen.assetId) : undefined;
+    if (!asset) {
+      skipped.push({ shotId: shot.id, shotName: shot.name, reason: "视频资产记录缺失" });
+      continue;
+    }
+
+    const filePath = path.join(assetsDir, asset.relPath);
+    if (!fs.existsSync(filePath)) {
+      skipped.push({ shotId: shot.id, shotName: shot.name, reason: "视频文件不存在" });
+      continue;
+    }
+
+    resolvedClips.push({
+      shotId: shot.id,
+      shotName: shot.name,
+      subtitle: shot.subtitle,
+      generationId: chosen.id,
+      assetId: asset.id,
+      filePath,
+    });
+  }
+
+  if (resolvedClips.length === 0) {
+    throw new Error("当前分集没有可合成的已完成视频");
+  }
+
+  const probedClips: ProbedClip[] = [];
+  for (const clip of resolvedClips) {
+    const info = await probeClip(clip.filePath);
+    probedClips.push({ ...clip, ...info });
+  }
+
+  const { cues, totalDurationSec, effectiveTransSec } = computeTimelineCues(
+    probedClips,
+    req.transition,
+    req.transitionSec
+  );
+
+  const srtContent = buildSrt(cues);
+  const hasSubtitles = srtContent.trim().length > 0;
+  const now = nowIso();
+
+  let srtAssetId: string | null = null;
+  let srtUrl: string | null = null;
+  let srtAbsPath: string | null = null;
+
+  if (hasSubtitles) {
+    srtAssetId = newId("ast");
+    const srtRelPath = `${srtAssetId}.srt`;
+    srtAbsPath = path.join(assetsDir, srtRelPath);
+    await Bun.write(srtAbsPath, srtContent);
+    const srtStat = fs.statSync(srtAbsPath);
+    await db.insert(assets).values({
+      id: srtAssetId,
+      filename: `${ep.name}-subtitles.srt`,
+      mimeType: "application/x-subrip",
+      size: srtStat.size,
+      relPath: srtRelPath,
+      createdAt: now,
+    });
+    srtUrl = `/api/assets/${srtAssetId}/file`;
+  }
+
+  const videoAssetId = newId("ast");
+  const videoRelPath = `${videoAssetId}.mp4`;
+  const videoAbsPath = path.join(assetsDir, videoRelPath);
+
+  await runFfmpegStitch({
+    clips: probedClips,
+    outVideoPath: videoAbsPath,
+    srtPath: srtAbsPath,
+    muteAudio: req.muteAudio,
+    burnSubtitles: req.burnSubtitles && hasSubtitles,
+    transition: req.transition,
+    effectiveTransSec,
+  });
+
+  const videoStat = fs.statSync(videoAbsPath);
+  const suffix = req.muteAudio ? "-muted" : "";
+  await db.insert(assets).values({
+    id: videoAssetId,
+    filename: `${ep.name}-stitched${suffix}.mp4`,
+    mimeType: "video/mp4",
+    size: videoStat.size,
+    relPath: videoRelPath,
+    createdAt: now,
+  });
+
+  const exportInfo: EpisodeExport = {
+    videoAssetId,
+    videoUrl: `/api/assets/${videoAssetId}/file`,
+    srtAssetId,
+    srtUrl,
+    durationSec: Math.round(totalDurationSec * 100) / 100,
+    clipCount: probedClips.length,
+    skippedCount: skipped.length,
+    muteAudio: req.muteAudio,
+    burnSubtitles: req.burnSubtitles && hasSubtitles,
+    transition: req.transition,
+    transitionSec: effectiveTransSec,
+    createdAt: now,
+  };
+
+  await db
+    .update(episodes)
+    .set({
+      lastExportJson: JSON.stringify(exportInfo),
+      updatedAt: now,
+    })
+    .where(eq(episodes.id, episodeId));
+
+  return { exportInfo, skipped };
+}

@@ -58,6 +58,7 @@ export const episodes = sqliteTable("episodes", {
   defaultsJson: text("defaults_json").notNull().default("{}"),
   canvasJson: text("canvas_json").notNull().default('{"nodes":[],"edges":[]}'),
   storyboardJson: text("storyboard_json"),
+  lastExportJson: text("last_export_json"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -69,6 +70,7 @@ export const shots = sqliteTable("shots", {
     .references(() => episodes.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   prompt: text("prompt").notNull().default(""),
+  subtitle: text("subtitle").notNull().default(""),
   mode: text("mode").notNull().default("t2v"),
   modeManual: integer("mode_manual", { mode: "boolean" }).notNull().default(false),
   seed: integer("seed").notNull().default(42),

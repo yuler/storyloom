@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_VIDEO_PARAMS,
   JobSchema,
+  NO_BGM_PROMPT,
   NO_SUBTITLES_PROMPT,
+  formatH3SpokenDialogue,
   joinPromptParts,
   resolveShot,
 } from "./index";
@@ -60,20 +62,85 @@ describe("resolveShot", () => {
     });
   });
 
-  it("does not duplicate the no-subtitles guard when already present", () => {
+  it("does not duplicate the no-subtitles or no-bgm guards when already present", () => {
     const resolved = resolveShot(
       { stylePrefix: "", styleSuffix: "", defaults: {} },
       { defaults: {} },
       {
         id: "shot_03",
         name: "Shot 03",
-        prompt: `角色微笑说话。${NO_SUBTITLES_PROMPT}`,
+        prompt: `角色微笑说话。${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`,
         mode: "i2v",
         seed: 7,
         length: 73,
       }
     );
-    expect(resolved.prompt).toBe(`角色微笑说话。${NO_SUBTITLES_PROMPT}`);
+    expect(resolved.prompt).toBe(
+      `角色微笑说话。${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`
+    );
+  });
+
+  it("auto-appends no-bgm guard unless prompt mentions music/BGM", () => {
+    const silent = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_04",
+        name: "Shot 04",
+        prompt: "原野笑着说：“恭喜！”",
+        mode: "i2v",
+        seed: 8,
+        length: 73,
+      }
+    );
+    expect(silent.prompt).toBe(
+      `原野笑着说：<d>[Chinese] 恭喜！</d>${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`
+    );
+
+    const withBgm = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_05",
+        name: "Shot 05",
+        prompt: "轻松的吉他配乐响起，角色走过街道。",
+        mode: "i2v",
+        seed: 9,
+        length: 73,
+      }
+    );
+    expect(withBgm.prompt).toBe(
+      `轻松的吉他配乐响起，角色走过街道。${NO_SUBTITLES_PROMPT}`
+    );
+  });
+
+  it("picks mode-specific default steps (4 for ref2va, 8 for i2v/t2v) when not overridden", () => {
+    const ref2va = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_ref",
+        name: "Ref Shot",
+        prompt: "原野微笑。",
+        mode: "ref2va",
+        seed: 10,
+        length: 73,
+      }
+    );
+    const i2v = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_i2v",
+        name: "I2V Shot",
+        prompt: "原野微笑。",
+        mode: "i2v",
+        seed: 11,
+        length: 73,
+      }
+    );
+    expect(ref2va.steps).toBe(4);
+    expect(i2v.steps).toBe(8);
   });
 
   it("falls back to episode and system defaults when shot length is null", () => {
@@ -92,6 +159,60 @@ describe("resolveShot", () => {
     expect(resolved.length).toBe(100);
     expect(resolved.width).toBe(DEFAULT_VIDEO_PARAMS.width);
     expect(resolved.gpu).toBe(DEFAULT_VIDEO_PARAMS.gpu);
+  });
+
+  it("sends H3 dialogue tags in the final prompt when the shot body still uses quotes", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "2D 国漫高效风格", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_03",
+        name: "镜 3：原野询问",
+        prompt:
+          "客厅暖光近景特写，原野大声问道：“啥？不是早就确定小棉袄了吗，咋突然变卦了？”",
+        mode: "ref2va",
+        seed: 3371,
+        length: 96,
+      }
+    );
+    expect(resolved.prompt).toContain(
+      "<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>"
+    );
+    expect(resolved.prompt).not.toContain("“啥？");
+    expect(resolved.prompt).toContain(NO_SUBTITLES_PROMPT);
+  });
+});
+
+describe("formatH3SpokenDialogue", () => {
+  it("rewrites quoted spoken lines into H3 dialogue tags", () => {
+    expect(
+      formatH3SpokenDialogue(
+        "原野从困惑转为惊讶地大声问道：“啥？不是早就确定小棉袄了吗，咋突然变卦了？”"
+      )
+    ).toBe(
+      "原野从困惑转为惊讶地大声问道：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>"
+    );
+  });
+
+  it("keeps short on-screen labels and already tagged dialogue", () => {
+    expect(formatH3SpokenDialogue("灯箱招牌写着「口福居」。")).toBe(
+      "灯箱招牌写着「口福居」。"
+    );
+    expect(
+      formatH3SpokenDialogue(
+        "原野大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>"
+      )
+    ).toBe("原野大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>");
+  });
+
+  it("rewrites long corner-quoted spoken lines but not sign names", () => {
+    expect(
+      formatH3SpokenDialogue(
+        "旁白中文说：「那年冬天，五个年轻人以为这只是一顿普通晚饭。」"
+      )
+    ).toBe(
+      "旁白中文说：<d>[Chinese] 那年冬天，五个年轻人以为这只是一顿普通晚饭。</d>"
+    );
   });
 });
 

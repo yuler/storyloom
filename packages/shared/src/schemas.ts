@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EpisodeExportSchema } from "./stitch";
 
 export const ShotModeSchema = z.enum(["t2v", "i2v", "ref2va"]);
 export type ShotMode = z.infer<typeof ShotModeSchema>;
@@ -157,14 +158,24 @@ export const CanvasDataSchema = z.object({
 });
 export type CanvasData = z.infer<typeof CanvasDataSchema>;
 
+export const StoryboardModeStrategySchema = z.enum(["auto", "i2v", "ref2va"]);
+export type StoryboardModeStrategy = z.infer<
+  typeof StoryboardModeStrategySchema
+>;
+
+export const StoryboardShotModeSchema = z.enum(["i2v", "ref2va"]);
+export type StoryboardShotMode = z.infer<typeof StoryboardShotModeSchema>;
+
 export const StoryboardShotPlanSchema = z.object({
   id: z.string(),
   order: z.number().int().positive(),
   title: z.string(),
   durationSec: z.number().positive(),
+  mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),
-  imagePrompt: z.string(),
+  imagePrompt: z.string().default(""),
   videoPrompt: z.string(),
+  subtitle: z.string().optional().default(""),
   imageAssetId: z.string().nullable().optional(),
   imageAssetUrl: z.string().nullable().optional(),
   syncedShotId: z.string().nullable().optional(),
@@ -175,6 +186,7 @@ export const EpisodeStoryboardSchema = z.object({
   story: z.string().default(""),
   durationSec: z.number().positive().default(30),
   shotCount: z.number().int().positive().nullable().optional(),
+  modeStrategy: StoryboardModeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
   styleHint: z.string().default(""),
@@ -191,6 +203,7 @@ export const EpisodeSchema = z.object({
   defaults: VideoDefaultsSchema,
   canvas: CanvasDataSchema,
   storyboard: EpisodeStoryboardSchema.nullable().optional(),
+  lastExport: EpisodeExportSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -201,6 +214,7 @@ export const ShotSchema = z.object({
   episodeId: z.string(),
   name: z.string(),
   prompt: z.string(),
+  subtitle: z.string().default(""),
   mode: ShotModeSchema,
   modeManual: z.boolean().default(false),
   seed: z.number().int(),

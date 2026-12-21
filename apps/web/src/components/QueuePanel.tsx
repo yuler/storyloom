@@ -44,6 +44,16 @@ const GPU_OPTIONS = [
   { value: "L4", label: "仅 L4" },
 ];
 
+const QUEUE_EXPANDED_KEY = "storyloom:queueExpanded";
+
+function readQueueExpanded(): boolean {
+  try {
+    return localStorage.getItem(QUEUE_EXPANDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function formatCountdown(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
   const remainingSec = Math.max(0, Math.floor((Date.parse(deadlineIso) - nowMs) / 1000));
@@ -54,18 +64,14 @@ function formatCountdown(deadlineIso: string | null, nowMs: number): string | nu
 
 interface QueuePanelProps {
   queue: QueueSnapshot | undefined;
-  notice: string | null;
-  onDismissNotice: () => void;
   onEnqueueAll?: () => void;
 }
 
 export function QueuePanel({
   queue,
-  notice,
-  onDismissNotice,
   onEnqueueAll,
 }: QueuePanelProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(readQueueExpanded);
   const [gpu, setGpu] = useState("A100,L4");
   const [budget, setBudget] = useState("5");
   const [idleMin, setIdleMin] = useState("30");
@@ -165,14 +171,6 @@ export function QueuePanel({
 
   return (
     <section className="shrink-0 border-t bg-card">
-      {notice && (
-        <div className="flex items-start justify-between gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-          <span className="whitespace-pre-line">{notice}</span>
-          <button type="button" onClick={onDismissNotice} aria-label="关闭">
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
       {queue?.colabError && (
         <div className="flex items-center justify-between gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
           <span className="flex items-center gap-1.5">
@@ -342,7 +340,17 @@ export function QueuePanel({
             variant="ghost"
             size="sm"
             className="h-7 gap-1 px-2.5 text-xs"
-            onClick={() => setExpanded((v) => !v)}
+            onClick={() =>
+              setExpanded((v) => {
+                const next = !v;
+                try {
+                  localStorage.setItem(QUEUE_EXPANDED_KEY, next ? "1" : "0");
+                } catch {
+                  /* ignore quota / private mode */
+                }
+                return next;
+              })
+            }
           >
             {expanded ? "收起" : "展开"}
             {expanded ? (

@@ -14,6 +14,7 @@ export interface CanvasContextValue {
   queue: QueueSnapshot | undefined;
   /** Queue a generation for these shots (does not start the run). */
   enqueueShots: (shotIds: string[]) => void;
+  highlightedNodeId: string | null;
 }
 
 const CanvasContext = createContext<CanvasContextValue | null>(null);

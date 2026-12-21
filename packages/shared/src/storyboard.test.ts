@@ -108,7 +108,8 @@ describe("storyboard helpers", () => {
     const storyboard: EpisodeStoryboard = {
       story: "雨夜重逢，两人在老咖啡馆解开旧误会。",
       durationSec: 10,
-      shotCount: 2,
+      shotCount: 3,
+      modeStrategy: "auto",
       characterIds: ["chr_1", "chr_2", "chr_3"],
       characterImageMap: {},
       styleHint: "电影感暖色",
@@ -119,18 +120,33 @@ describe("storyboard helpers", () => {
           order: 1,
           title: "雨夜巷口",
           durationSec: 5,
+          mode: "i2v",
           characterIds: ["chr_1", "chr_2"],
           imagePrompt: "林深撑着黑伞站在雨夜巷口，路人甲在门檐下收摊",
           videoPrompt: "林深缓缓抬头望向远方，雨滴打在伞面上",
+          subtitle: "",
         },
         {
           id: "sb_2",
           order: 2,
           title: "咖啡馆门前",
           durationSec: 5,
+          mode: "i2v",
           characterIds: ["chr_1", "chr_3"],
           imagePrompt: "暖黄灯光下，苏晚推开咖啡馆木门看到林深",
           videoPrompt: "苏晚微笑着走向林深，风铃清脆响起",
+          subtitle: "",
+        },
+        {
+          id: "sb_3",
+          order: 3,
+          title: "苏晚特写",
+          durationSec: 4,
+          mode: "ref2va",
+          characterIds: ["chr_3"],
+          imagePrompt: "",
+          videoPrompt: "咖啡馆暖光特写，苏晚笑着说：“好久不见。”",
+          subtitle: "苏晚：好久不见。",
         },
       ],
     };
@@ -148,6 +164,8 @@ describe("storyboard helpers", () => {
 
     const all = buildGeminiStoryboardCopyAll(storyboard, chars, "日系动画");
     expect(all).toContain("2 张独立");
+    expect(all).toContain("已自动跳过 1 个 ref2va 角色参考镜头");
+    expect(all).not.toContain("【镜 3：苏晚特写】");
     expect(all).toContain("故事背景 / 剧情概要：\n雨夜重逢");
     expect(all).toContain("日系动画");
     expect(all).toContain(
