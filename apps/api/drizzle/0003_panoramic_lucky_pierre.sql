@@ -1,0 +1,1 @@
+ALTER TABLE `episodes` ADD `storyboard_json` text;

@@ -1,0 +1,180 @@
+import type { StoryboardCharacterRef } from "@storyloom/shared";
+
+export interface CharacterSheetEntry {
+  index: number;
+  name: string;
+  imageUrl: string;
+  assetId: string;
+  imageLabel?: string;
+}
+
+export function refsToSheetEntries(
+  refs: readonly StoryboardCharacterRef[]
+): CharacterSheetEntry[] {
+  const entries: CharacterSheetEntry[] = [];
+  for (const ref of refs) {
+    if (ref.imageIndex === null || !ref.image?.assetUrl) continue;
+    entries.push({
+      index: ref.imageIndex,
+      name: ref.character.name,
+      imageUrl: ref.image.assetUrl,
+      assetId: ref.image.assetId,
+      imageLabel: ref.image.label,
+    });
+  }
+  return entries;
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`加载图片失败：${url}`));
+    img.src = url;
+  });
+}
+
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error("生成 PNG 图片失败"));
+      }
+    }, "image/png");
+  });
+}
+
+async function writePngBlobToClipboard(blob: Blob): Promise<void> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.clipboard?.write ||
+    typeof ClipboardItem === "undefined"
+  ) {
+    throw new Error("当前浏览器环境不支持写入图片到剪贴板");
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}
+
+/**
+ * Copy a single image URL to the browser clipboard as PNG.
+ */
+export async function copySingleImageToClipboard(
+  imageUrl: string
+): Promise<void> {
+  const img = await loadImage(imageUrl);
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth || img.width;
+  canvas.height = img.naturalHeight || img.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 Canvas 绘图上下文");
+  ctx.drawImage(img, 0, 0);
+  const blob = await canvasToPngBlob(canvas);
+  await writePngBlobToClipboard(blob);
+}
+
+/**
+ * Stitch ordered character images into a single labeled PNG contact sheet
+ * ("图 1：角色名", "图 2：角色名", ...) without cropping, and copy to clipboard.
+ */
+export async function copyCharacterSheetToClipboard(
+  entries: readonly CharacterSheetEntry[]
+): Promise<void> {
+  if (entries.length === 0) {
+    throw new Error("当前没有可复制的角色图片");
+  }
+
+  const loaded = await Promise.all(
+    entries.map(async (entry) => ({
+      entry,
+      img: await loadImage(entry.imageUrl),
+    }))
+  );
+
+  const count = loaded.length;
+  const cols = count === 1 ? 1 : count <= 3 ? count : count === 4 ? 2 : 3;
+  const rows = Math.ceil(count / cols);
+
+  const padding = 28;
+  const gap = 24;
+  const cellWidth = count === 1 ? 760 : 620;
+  const headerHeight = 62;
+  const imageAreaHeight = count === 1 ? 760 : 620;
+  const cellHeight = headerHeight + imageAreaHeight;
+  const imageInset = 14;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = padding * 2 + cols * cellWidth + (cols - 1) * gap;
+  canvas.height = padding * 2 + rows * cellHeight + (rows - 1) * gap;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 Canvas 绘图上下文");
+
+  ctx.fillStyle = "#f1f5f9";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  loaded.forEach(({ entry, img }, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = padding + col * (cellWidth + gap);
+    const y = padding + row * (cellHeight + gap);
+
+    // Card background + border
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, cellWidth, cellHeight);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, cellWidth, cellHeight);
+
+    // Header bar
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(x, y, cellWidth, headerHeight);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font =
+      '600 26px system-ui, -apple-system, "Noto Sans CJK SC", "PingFang SC", sans-serif';
+    ctx.textBaseline = "middle";
+    const title = `图 ${entry.index}：${entry.name}`;
+    ctx.fillText(title, x + 20, y + headerHeight / 2, cellWidth - 40);
+
+    // Image area (contain fit, never crop)
+    const boxX = x + imageInset;
+    const boxY = y + headerHeight + imageInset;
+    const boxW = cellWidth - imageInset * 2;
+    const boxH = imageAreaHeight - imageInset * 2;
+
+    const naturalW = img.naturalWidth || img.width || 1;
+    const naturalH = img.naturalHeight || img.height || 1;
+    const scale = Math.min(boxW / naturalW, boxH / naturalH);
+    const drawW = naturalW * scale;
+    const drawH = naturalH * scale;
+    const drawX = boxX + (boxW - drawW) / 2;
+    const drawY = boxY + (boxH - drawH) / 2;
+
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+  });
+
+  const blob = await canvasToPngBlob(canvas);
+  await writePngBlobToClipboard(blob);
+}
+
+/**
+ * Extract the first image file from a paste event's clipboardData.
+ */
+export function extractFirstImageFileFromClipboard(
+  clipboard: DataTransfer | null
+): File | null {
+  if (!clipboard) return null;
+  for (const item of Array.from(clipboard.items)) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) return file;
+    }
+  }
+  for (const file of Array.from(clipboard.files)) {
+    if (file.type.startsWith("image/")) return file;
+  }
+  return null;
+}

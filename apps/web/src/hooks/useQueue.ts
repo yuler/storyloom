@@ -1,0 +1,32 @@
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueueSnapshot } from "@storyloom/shared";
+import { api } from "@/lib/api";
+
+export const QUEUE_KEY = ["queue"] as const;
+
+/** Task/run changes that should refresh episode generations. */
+function signature(s: QueueSnapshot): string {
+  return `${s.running}|${s.tasks.map((t) => `${t.id}:${t.status}`).join(",")}`;
+}
+
+/** Live queue state: initial fetch, then replaced by every SSE snapshot. */
+export function useQueue(): QueueSnapshot | undefined {
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: QUEUE_KEY, queryFn: api.queue.get });
+
+  useEffect(() => {
+    const source = new EventSource("/api/events");
+    source.onmessage = (event) => {
+      const next = JSON.parse(event.data) as QueueSnapshot;
+      const prev = queryClient.getQueryData<QueueSnapshot>(QUEUE_KEY);
+      queryClient.setQueryData(QUEUE_KEY, next);
+      if (!prev || signature(prev) !== signature(next)) {
+        void queryClient.invalidateQueries({ queryKey: ["generations"] });
+      }
+    };
+    return () => source.close();
+  }, [queryClient]);
+
+  return query.data;
+}

@@ -1,0 +1,143 @@
+import type { Job, RunnerEndStatus, RunnerEvent } from "@storyloom/shared";
+
+export interface ColabUsage {
+  balance: number | null;
+  ratePerHour: number | null;
+  activeAssignments: number;
+  raw: string;
+}
+
+export interface ColabSessionInfo {
+  name: string;
+  endpoint: string;
+  gpu: string;
+  shape: string;
+  variant: string;
+  /** False when server-side assignment has no local session name (`?`). */
+  stoppable: boolean;
+}
+
+export interface Upload {
+  local: string;
+  remote: string;
+}
+
+export type RemoteAction = "setup" | "render";
+
+/** Everything the runner needs from a Colab session; real CLI or dry-run fake. */
+export interface ColabBackend {
+  usage(): Promise<ColabUsage>;
+  listSessions(): Promise<ColabSessionInfo[]>;
+  /** Bind an existing server-side assignment (e.g. `[?]`) to a local session name. */
+  registerSession(name: string, info: ColabSessionInfo): Promise<void>;
+  allocate(session: string, gpu: string): Promise<void>;
+  /** Create remote dirs and upload remote_worker.py (for session pre-warming). */
+  uploadWorker(session: string): Promise<void>;
+  /** Create remote dirs, then upload job.json text, remote_worker.py and ref images. */
+  prepare(session: string, jobJson: string, uploads: Upload[]): Promise<void>;
+  /** Run a remote_worker phase to completion; throws if it fails. */
+  phase(session: string, action: RemoteAction, shotId?: string): Promise<void>;
+  remoteClipExists(session: string, fileName: string): Promise<boolean>;
+  download(session: string, fileName: string, localPath: string): Promise<void>;
+  remoteMetrics(session: string): Promise<unknown>;
+  /** Must work even after the run was aborted. */
+  stop(session: string): Promise<void>;
+}
+
+export interface RunJobOptions {
+  job: Job;
+  /** Directory that job-relative ref image paths resolve against. */
+  baseDir: string;
+  /** Where downloaded <shot_id>.mp4 files and metrics land. */
+  outDir: string;
+  backend: ColabBackend;
+  /** GPU or comma-separated fallback chain (e.g. "L4,A100"); defaults to job.gpu. */
+  gpu?: string;
+  /** Stop rendering new shots once this many CU were spent. */
+  budgetCu?: number;
+  /** Reuse an already-allocated session (skip `colab new` and `setup`). */
+  reuseSession?: boolean;
+  /** Keep the session alive when the run ends instead of calling `colab stop`. */
+  keepSession?: boolean;
+  signal?: AbortSignal;
+  onEvent?: (event: RunnerEvent) => void;
+  log?: (line: string) => void;
+}
+
+export interface CreateSessionOptions {
+  session: string;
+  /** GPU or comma-separated round-robin pool (e.g. "A100,L4"). */
+  gpu: string;
+  backend: ColabBackend;
+  /** Delay between failed GPU allocation attempts in ms (default 5000). */
+  allocRetryDelayMs?: number;
+  /** Maximum rounds through the GPU pool before giving up (default Infinity). */
+  maxAllocRounds?: number;
+  signal?: AbortSignal;
+  onEvent?: (event: RunnerEvent) => void;
+  log?: (line: string) => void;
+}
+
+export interface CreatedSessionResult {
+  session: string;
+  gpu: string;
+  cuBefore: number | null;
+  cuAfter: number | null;
+  cuUsed: number | null;
+  ratePerHour: number | null;
+  wallSec: number;
+}
+
+export interface RenderOnSessionOptions {
+  session: string;
+  job: Job;
+  baseDir: string;
+  outDir: string;
+  backend: ColabBackend;
+  /** Starting balance of the session (used to compute cumulative session CU). */
+  sessionCuBefore?: number | null;
+  /** Use an already-allocated session (job.session) instead of calling `colab new`. */
+  reuseSession?: boolean;
+  /** Leave the session running after the run (no `colab stop`). */
+  keepSession?: boolean;
+  /** Stop rendering new shots once cumulative session CU reaches this limit. */
+  budgetCu?: number;
+  signal?: AbortSignal;
+  onEvent?: (event: RunnerEvent) => void;
+  log?: (line: string) => void;
+}
+
+export interface ShotResult {
+  status: "done" | "failed" | "skipped";
+  path?: string;
+  error?: string;
+  sec?: number;
+}
+
+export interface RunSummary {
+  status: RunnerEndStatus;
+  gpu: string | null;
+  cuBefore: number | null;
+  cuAfter: number | null;
+  cuUsed: number | null;
+  wallSec: number;
+  error?: string;
+  shots: Record<string, ShotResult>;
+  remote?: unknown;
+}
+
+export class AbortedError extends Error {
+  constructor() {
+    super("Aborted");
+    this.name = "AbortedError";
+  }
+}
+
+export class ColabAuthError extends Error {
+  constructor(
+    message = "Colab CLI 未授权或授权已过期：请在终端运行 `colab usage` 完成浏览器授权后重试"
+  ) {
+    super(message);
+    this.name = "ColabAuthError";
+  }
+}

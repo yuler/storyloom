@@ -1,4 +1,8 @@
-import { CharacterGeminiPromptsSchema } from "@storyloom/shared";
+import {
+  CharacterGeminiPromptsSchema,
+  CharacterImageKindSchema,
+  MAX_REFERENCE_IMAGES,
+} from "@storyloom/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -24,14 +28,29 @@ const updateCharacterSchema = z.object({
 });
 
 const updateImageSchema = z.object({
+  kind: CharacterImageKindSchema.optional(),
   label: z.string().trim().min(1).optional(),
   isDefault: z.boolean().optional(),
 });
 
 const generatePromptsSchema = z.object({
   hint: z.string().optional().default(""),
-  language: z.enum(["en", "zh"]).optional().default("en"),
 });
+
+const REFERENCE_LIMIT_ERROR = `每个角色最多 ${MAX_REFERENCE_IMAGES} 张参考图`;
+
+async function countReferenceImages(db: AppDb, characterId: string) {
+  const rows = await db
+    .select()
+    .from(characterImages)
+    .where(
+      and(
+        eq(characterImages.characterId, characterId),
+        eq(characterImages.kind, "reference")
+      )
+    );
+  return rows.length;
+}
 
 function parseGeminiPrompts(raw: string | null | undefined) {
   if (!raw) return null;
@@ -173,16 +192,14 @@ export function createCharactersRoutes(
           description: existing.description,
           outfit: existing.outfit,
           hint: parsed.data.hint,
-          language: parsed.data.language,
         },
         fetchImpl
       );
 
       const now = nowIso();
       const record = {
-        portraitPrompt: generated.portraitPrompt,
-        fullBodyPrompt: generated.fullBodyPrompt,
-        language: parsed.data.language,
+        items: generated,
+        language: "zh" as const,
         hint: parsed.data.hint.trim(),
         updatedAt: now,
       };
@@ -220,6 +237,20 @@ export function createCharactersRoutes(
       return c.json({ error: "Missing multipart field 'file'" }, 400);
     }
 
+    const kindParsed = CharacterImageKindSchema.safeParse(
+      body.kind ?? "reference"
+    );
+    if (!kindParsed.success) {
+      return c.json({ error: "Invalid 'kind'" }, 400);
+    }
+    const kind = kindParsed.data;
+    if (
+      kind === "reference" &&
+      (await countReferenceImages(db, characterId)) >= MAX_REFERENCE_IMAGES
+    ) {
+      return c.json({ error: REFERENCE_LIMIT_ERROR }, 400);
+    }
+
     const label =
       typeof body.label === "string" && body.label.trim()
         ? body.label.trim()
@@ -244,6 +275,7 @@ export function createCharactersRoutes(
     await db.insert(characterImages).values({
       id,
       characterId,
+      kind,
       label,
       assetId: asset.id,
       isDefault,
@@ -272,6 +304,14 @@ export function createCharactersRoutes(
     const parsed = updateImageSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+    if (
+      parsed.data.kind === "reference" &&
+      img.kind !== "reference" &&
+      (await countReferenceImages(db, characterId)) >= MAX_REFERENCE_IMAGES
+    ) {
+      return c.json({ error: REFERENCE_LIMIT_ERROR }, 400);
+    }
+
     if (parsed.data.isDefault) {
       await db
         .update(characterImages)
@@ -282,6 +322,7 @@ export function createCharactersRoutes(
     await db
       .update(characterImages)
       .set({
+        ...(parsed.data.kind !== undefined ? { kind: parsed.data.kind } : {}),
         ...(parsed.data.label !== undefined ? { label: parsed.data.label } : {}),
         ...(parsed.data.isDefault !== undefined
           ? { isDefault: parsed.data.isDefault }

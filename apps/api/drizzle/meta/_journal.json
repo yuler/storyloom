@@ -15,6 +15,20 @@
       "when": 1797773754301,
       "tag": "0001_windy_morph",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797835081831,
+      "tag": "0002_burly_nightshade",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797838409603,
+      "tag": "0003_panoramic_lucky_pierre",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,11 @@ export const JobShotSchema = z.object({
   ref_image: z.string().optional(),
   ref_images: z.array(z.string()).optional(),
   length: z.number().int().positive().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  steps: z.number().int().positive().optional(),
+  fps: z.number().positive().optional(),
+  ref_image_size: z.string().optional(),
 });
 export type JobShot = z.infer<typeof JobShotSchema>;
 

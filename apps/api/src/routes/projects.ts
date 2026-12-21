@@ -89,7 +89,21 @@ export function createProjectsRoutes(db: AppDb) {
       updatedAt: now,
     };
     await db.insert(projects).values(row);
-    return c.json(toProjectDto(row, []), 201);
+
+    const firstEpisode = {
+      id: newId("ep"),
+      projectId: id,
+      name: "第 1 集",
+      sortOrder: 0,
+      defaultsJson: "{}",
+      canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+      storyboardJson: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(episodes).values(firstEpisode);
+
+    return c.json(toProjectDto(row, [firstEpisode]), 201);
   });
 
   app.get("/:id", async (c) => {

@@ -6,29 +6,29 @@
 
 ## 决策总表
 
-| #   | 主题       | 决策                                                                                                    |
-| --- | ---------- | ------------------------------------------------------------------------------------------------------- |
-| Q1  | 名字       | **Storyloom**，npm scope `@storyloom/*`                                                                 |
-| Q2  | 运行形态   | 本地优先：Web 前端 + 本机 Hono 服务，spawn Python 适配器；单用户，只监听 127.0.0.1，无登录              |
-| Q3  | 代码位置   | 新建独立 repo，explore-colab 继续当实验场                                                               |
-| Q4  | 画布       | React Flow（`@xyflow/react`），节点内部用 shadcn 组件                                                   |
-| Q5  | 画布粒度   | 一集（Episode）一块画布；角色库是跨项目全局侧栏，拖入即生成**引用**节点                                 |
-| Q6  | MVP 节点   | 角色、分镜（Shot）、图片、视频（保留历史版本）                                                          |
-| Q7  | 生成能力   | MVP 只接 Colab H3 视频适配器；图片手动上传；适配器接口留扩展位                                          |
-| Q8  | 并发       | 串行：同时 1 个 GPU 会话，排队镜头打包成批；并发数是配置项，默认 1                                      |
+| #   | 主题       | 决策                                                                                                  |
+| --- | ---------- | ----------------------------------------------------------------------------------------------------- |
+| Q1  | 名字       | **Storyloom**，npm scope `@storyloom/*`                                                               |
+| Q2  | 运行形态   | 本地优先：Web 前端 + 本机 Hono 服务，进程内调用 `@storyloom/colab`；单用户，只监听 127.0.0.1，无登录            |
+| Q3  | 代码位置   | 新建独立 repo，explore-colab 继续当实验场                                                             |
+| Q4  | 画布       | React Flow（`@xyflow/react`），节点内部用 shadcn 组件                                                 |
+| Q5  | 画布粒度   | 一集（Episode）一块画布；角色库是跨项目全局侧栏，拖入即生成**引用**节点                               |
+| Q6  | MVP 节点   | 角色、分镜（Shot）、图片、视频（保留历史版本）                                                        |
+| Q7  | 生成能力   | MVP 只接 Colab H3 视频适配器；图片手动上传；适配器接口留扩展位                                        |
+| Q8  | 并发       | 串行：同时 1 个 GPU 会话，排队镜头打包成批；并发数是配置项，默认 1                                    |
 | Q9  | 连线语义   | 连线即数据：角色→分镜 = `ref_images`（ref2va）；图片→分镜 = `ref_image`（i2v）；mode 自动推断，可手改 |
-| Q10 | Python     | 拷贝到 `adapters/colab-h3/`，新增 `--events` 输出 JSON Lines 进度事件；原版不动                         |
-| Q11 | 持久化     | SQLite + Drizzle 分表；画布布局 JSON 存在 episode 上；资产放 `~/.storyloom/assets`                      |
-| Q12 | 工具链     | `~/Projects/storyloom`，**bun** workspaces，不用 turbo；mise 管 bun/python 版本                          |
-| Q13 | 进度反馈   | SSE 推送；视频节点显示状态；底部全局队列面板（余额、当前会话）                                          |
-| Q14 | 队列启动   | 「生成」= 入队；「开始跑」/「自动开跑」；跑批期间复用会话接着跑新批次，空闲 5 分钟后 `colab stop`       |
-| Q15 | 安全网     | 单镜重试 1 次后标红跳过；GPU 回退链 L4 → A100；每次开跑设 CU 预算上限                                   |
-| Q16 | 角色形象   | 一个角色多张带标签的形象图，其中一张为默认；连线时可选用哪张                                            |
-| Q17 | 布局       | 左：项目/分集树 + 角色库；中：画布；右：属性面板；底：队列面板                                          |
-| Q18 | 导入导出   | 导入 01/02 项目并自动布局；可导出 job.json                                                              |
-| Q19 | 参数继承   | Project（风格前缀/后缀 + 默认参数）→ Episode 覆盖 → Shot 只写内容；右侧预览最终 prompt                  |
-| Q20 | 崩溃恢复   | 启动时把 running 任务放回队列，并 stop 孤儿 Colab 会话                                                  |
-| Q21 | 里程碑     | M1 骨架 → M2 导入导出 → M3 队列 + 适配器 + SSE → M4 拼接/剧本/图片生成                                  |
+| Q10 | Colab 执行 | `packages/colab`（TS）重写本机编排，`remote_worker.py` 原样放 `remote/`；进程内回调事件，带 dry-run   |
+| Q11 | 持久化     | SQLite + Drizzle 分表；画布 JSON 在 episode 上；资产放 `storage/`（图片提交进 git，生成的 mp4 不进）  |
+| Q12 | 工具链     | `~/Projects/storyloom`，**bun** workspaces，不用 turbo；mise 管 bun/python 版本                       |
+| Q13 | 进度反馈   | SSE 推送；视频节点显示状态；底部全局队列面板（余额、当前会话）                                        |
+| Q14 | 会话与队列 | 手动「创建 Session」（申卡 + 预热 ComfyUI 与 `fl2va` 权重，`ref2va` 权重按需补下并缓存）；Session 就绪时点「生成」立即串行开跑；支持「停止渲染」保留会话与「结束 Session」释放 GPU；空闲 30 分钟自动停机（底部倒计时可延长） |
+| Q15 | 安全网     | 单镜失败不中断整批；GPU 回退链默认 `L4 → A100`（底部可选单卡）；Session 级 CU 预算上限（默认 5 CU，可改或留空不限，超预算自动结束 Session） |
+| Q16 | 角色形象   | 一个角色多张带标签的形象图，其中一张为默认；连线时可选用哪张                                          |
+| Q17 | 布局       | 左：项目/分集树 + 角色库；中：画布；右：属性面板；底：队列面板                                        |
+| Q18 | 导入导出   | 导入 01/02 项目并自动布局；可导出 job.json                                                            |
+| Q19 | 参数继承   | Project（风格前缀/后缀 + 默认参数）→ Episode 覆盖 → Shot 只写内容；右侧预览最终 prompt                |
+| Q20 | 崩溃恢复   | 启动时把 running 任务放回队列；调用 `colab sessions` 检测本机活跃会话，`storyloom-*` 自动接管显示，其他外部会话展示并支持一键结束 |
+| Q21 | 里程碑     | M1 骨架 → M2 导入导出 → M3 队列 + 适配器 + SSE → M4 拼接/剧本/图片生成                                |
 
 ## Repo 结构
 
@@ -37,7 +37,7 @@ storyloom/
 ├── apps/web/            # Vite + React + shadcn (Base UI) + @xyflow/react
 ├── apps/api/            # Hono on bun + Drizzle (bun:sqlite) + 队列调度 + SSE
 ├── packages/shared/     # zod schema / 类型（含 Job 契约、事件协议）
-└── adapters/colab-h3/   # Python：run_job.py / remote_worker.py / allocate.py（加 --events）
+└── packages/colab/      # TS：runJob（GPU 回退/事件/dry-run）+ remote/remote_worker.py（跑在 Colab 上）
 ```
 
 ## 数据模型
@@ -54,9 +54,10 @@ erDiagram
     Task }o--o| Run : "batched into"
 ```
 
-- **Character**（全局）：名字、设定、穿搭描述；`CharacterImage`：标签、文件、是否默认。
-- **Project**：风格前缀/后缀、默认参数（width/height/length/steps/fps/gpu）。
-- **Episode**：可覆盖默认参数；`canvas` JSON（节点坐标、连线、视口）。
+- **Character**（全局）：名字、设定、穿搭描述、Gemini 角色设定图提示词（DeepSeek 生成 1 条 Q 版 Live2D 风格单张角色设定图 Prompt，含全身定妆、表情与服装/配饰细节）；`CharacterImage`：类型 `kind`（`reference` 参考图最多 3 张 / `portrait` 定妆照 / `detail` 细节图）、标签、文件、是否默认。Storyloom 只处理文字，不调用图片 API：参考图由用户带到 Gemini，生成的图再按类型上传回来。
+- 角色节点可勾选多张图作为分镜的 `ref_images`（每个分镜合计最多 4 张，超出时在分镜属性里提示）。
+- **Project**：风格前缀/后缀、默认参数（width/height/length/steps/fps/gpu）。新建项目时自动创建默认「第 1 集」，单集项目零额外步骤。
+- **Episode**：可覆盖默认参数；`canvas` JSON（节点坐标、连线、视口）；`storyboard` JSON（AI 分镜策划草稿：故事概要、目标时长、可选分镜数、出场角色、DeepSeek 生成的各镜 `imagePrompt` + `videoPrompt` 与回传首帧图绑定）。分集内置「AI 分镜策划」面板：一键复制全部或单镜 Prompt 到 Gemini 生成 16:9 独立首帧图，支持批量/单镜回传并同步到画布自动排布节点与连线（有首帧图自动切 `i2v`）。
 - **Shot**：prompt 正文、mode、seed、length 覆盖。
 - **Generation**：某次生成的参数快照 + 产物 mp4 + 状态；视频节点展示所选的当前版本。
 - **Task / Run**：队列项和一次 Colab 会话（GPU、CU 消耗、预算上限、状态）。
@@ -67,14 +68,14 @@ erDiagram
 sequenceDiagram
     participant W as Web 画布
     participant S as Server
-    participant P as adapters/colab-h3
+    participant P as packages/colab
     participant C as Colab GPU
     W->>S: 生成（入队）
     S-->>W: SSE queued
     S->>S: 开跑：打包 queued → job.json
-    S->>P: spawn run_job.py --events [--reuse-session]
+    S->>P: runJob(job, onEvent, signal)
     P->>C: colab new（L4→A100 回退）/ setup / render
-    P-->>S: JSONL: alloc / shot_start / shot_done(path) / cu
+    P-->>S: 事件: alloc / shot_start / shot_done(path) / cu
     S-->>W: SSE 状态 + 视频地址
     S->>S: 有新任务 → 复用会话；空闲 5 分钟 / 超预算 → colab stop
 ```

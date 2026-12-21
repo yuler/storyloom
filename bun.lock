@@ -12,6 +12,7 @@
       "name": "@storyloom/api",
       "version": "0.1.0",
       "dependencies": {
+        "@storyloom/colab": "workspace:*",
         "@storyloom/shared": "workspace:*",
         "drizzle-orm": "^0.41.0",
         "hono": "^4.7.4",
@@ -49,6 +50,16 @@
         "tailwindcss": "^4.0.9",
         "typescript": "^5.8.2",
         "vite": "^6.2.0",
+      },
+    },
+    "packages/colab": {
+      "name": "@storyloom/colab",
+      "version": "0.1.0",
+      "dependencies": {
+        "@storyloom/shared": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "^5.8.2",
       },
     },
     "packages/shared": {
@@ -290,6 +301,8 @@
     "@sindresorhus/merge-streams": ["@sindresorhus/merge-streams@4.0.0", "", {}, "sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ=="],
 
     "@storyloom/api": ["@storyloom/api@workspace:apps/api"],
+
+    "@storyloom/colab": ["@storyloom/colab@workspace:packages/colab"],
 
     "@storyloom/shared": ["@storyloom/shared@workspace:packages/shared"],
 

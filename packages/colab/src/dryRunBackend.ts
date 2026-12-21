@@ -1,0 +1,151 @@
+import { copyFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { sleep } from "./exec";
+import type { ColabBackend, ColabSessionInfo } from "./types";
+
+/** Shared mutable state so multiple dry-run backend instances see the same sessions & balance. */
+export interface DryRunState {
+  balance: number;
+  sessions: Map<string, ColabSessionInfo>;
+  rendered: Set<string>;
+  stopped: string[];
+}
+
+export function createDryRunState(
+  initial: { balance?: number; sessions?: ColabSessionInfo[] } = {}
+): DryRunState {
+  return {
+    balance: initial.balance ?? 100,
+    sessions: new Map((initial.sessions ?? []).map((s) => [s.name, s])),
+    rendered: new Set<string>(),
+    stopped: [],
+  };
+}
+
+export interface DryRunOptions {
+  signal?: AbortSignal;
+  /** Delay per backend step; 0 in tests. */
+  stepMs?: number;
+  startBalance?: number;
+  cuPerShot?: number;
+  /** Shot ids whose render phase fails. */
+  failShots?: string[];
+  /** GPU names whose allocation fails (exercise the fallback chain). */
+  failGpus?: string[];
+  /** Generate a real playable mp4 with ffmpeg (falls back to placeholder bytes). */
+  ffmpeg?: boolean;
+  /** Optional shared state across calls (tracks active sessions & balance). */
+  state?: DryRunState;
+  log?: (line: string) => void;
+}
+
+/** Fake Colab: same call sequence as the real backend, no network, fake mp4s. */
+export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend & {
+  readonly stopped: string[];
+  readonly state: DryRunState;
+} {
+  const {
+    signal,
+    stepMs = 300,
+    startBalance = 100,
+    cuPerShot = 0.2,
+    failShots = [],
+    failGpus = [],
+    ffmpeg = true,
+    log = () => {},
+  } = options;
+  const state = options.state ?? createDryRunState({ balance: startBalance });
+  let sampleClip: string | null = null;
+
+  async function makeSampleClip(): Promise<string> {
+    if (sampleClip) return sampleClip;
+    const out = path.join(os.tmpdir(), `storyloom-dryrun-${process.pid}.mp4`);
+    let ok = false;
+    if (ffmpeg && Bun.which("ffmpeg")) {
+      const proc = Bun.spawn(
+        [
+          "ffmpeg", "-y", "-loglevel", "error",
+          "-f", "lavfi", "-i", "color=c=0x223344:s=320x180:d=1:r=12",
+          "-f", "lavfi", "-i", "anullsrc=r=32000:cl=stereo",
+          "-t", "1", "-shortest",
+          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out,
+        ],
+        { stdout: "ignore", stderr: "ignore" }
+      );
+      ok = (await proc.exited) === 0;
+    }
+    if (!ok) await Bun.write(out, "storyloom dry-run placeholder\n");
+    sampleClip = out;
+    return out;
+  }
+
+  const step = (what: string) => {
+    log(`[dry-run] ${what}`);
+    return sleep(stepMs, signal);
+  };
+
+  return {
+    stopped: state.stopped,
+    state,
+    async usage() {
+      return {
+        balance: Number(state.balance.toFixed(4)),
+        ratePerHour: state.sessions.size > 0 ? 1.76 : 0,
+        activeAssignments: state.sessions.size,
+        raw: "dry-run",
+      };
+    },
+    async listSessions() {
+      return [...state.sessions.values()];
+    },
+    async registerSession(name, info) {
+      for (const [k, v] of state.sessions) {
+        if (v.endpoint === info.endpoint) state.sessions.delete(k);
+      }
+      state.sessions.set(name, { ...info, name, stoppable: true });
+    },
+    async allocate(session, gpu) {
+      await step(`colab new -s ${session} --gpu ${gpu}`);
+      if (failGpus.includes(gpu)) throw new Error(`503: no ${gpu} available (dry-run)`);
+      state.sessions.set(session, {
+        name: session,
+        endpoint: `dryrun-${session}`,
+        gpu,
+        shape: "STANDARD",
+        variant: "GPU",
+        stoppable: true,
+      });
+    },
+    async uploadWorker(session) {
+      await step(`upload remote_worker.py -> ${session}`);
+    },
+    async prepare() {
+      await step("upload job + refs");
+    },
+    async phase(_session, action, shotId) {
+      await step(`phase ${action}${shotId ? ` ${shotId}` : ""}`);
+      if (action !== "render" || !shotId) return;
+      if (failShots.includes(shotId)) throw new Error(`render failed for ${shotId} (dry-run)`);
+      state.balance -= cuPerShot;
+      state.rendered.add(`${shotId}.mp4`);
+    },
+    async remoteClipExists(_session, fileName) {
+      return state.rendered.has(fileName);
+    },
+    async download(_session, _fileName, localPath) {
+      await step(`download -> ${localPath}`);
+      copyFileSync(await makeSampleClip(), localPath);
+    },
+    async remoteMetrics() {
+      return { dryRun: true };
+    },
+    async stop(session) {
+      // Like the real backend: teardown ignores the abort signal.
+      log(`[dry-run] colab stop -s ${session}`);
+      await sleep(stepMs);
+      state.sessions.delete(session);
+      state.stopped.push(session);
+    },
+  };
+}

@@ -2,6 +2,9 @@ import type { Node } from "@xyflow/react";
 
 export interface CharacterNodeData extends Record<string, unknown> {
   characterId: string;
+  /** Images sent as ref_images; undefined = follow the character's default. */
+  imageIds?: string[];
+  /** @deprecated single selection, superseded by imageIds */
   imageId?: string;
 }
 
@@ -16,18 +19,9 @@ export interface ShotNodeData extends Record<string, unknown> {
   shotId: string;
 }
 
-export interface MockVideoVersion {
-  id: string;
-  label: string;
-  status: "done" | "queued" | "running" | "failed";
-  url?: string;
-  durationSec?: number;
-  createdAt: string;
-}
-
 export interface VideoNodeData extends Record<string, unknown> {
   label?: string;
-  versions: MockVideoVersion[];
+  /** Generation id shown in the player; defaults to the shot's latest generation. */
   activeVersionId?: string;
 }
 

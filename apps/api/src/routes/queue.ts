@@ -1,0 +1,198 @@
+import { eq, desc } from "drizzle-orm";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import type { AppDb } from "../db";
+import { assets, generations, shots } from "../db/schema";
+import { toAssetDto } from "../lib/assets";
+import { parseJson } from "../lib/ids";
+import { enqueueShots, SchedulerError, type Scheduler } from "../queue";
+
+const enqueueSchema = z
+  .object({
+    shotIds: z.array(z.string().min(1)).optional(),
+    episodeId: z.string().min(1).optional(),
+  })
+  .refine((v) => v.shotIds?.length || v.episodeId, "需要 shotIds 或 episodeId");
+
+const startSchema = z.object({
+  budget: z.number().positive().optional(),
+  gpu: z.string().min(1).optional(),
+});
+
+const createSessionSchema = z.object({
+  gpu: z.string().min(1).optional(),
+  budget: z.number().positive().nullable().optional(),
+  idleTimeoutMin: z.number().positive().optional(),
+});
+
+const extendSessionSchema = z.object({
+  minutes: z.number().positive().optional(),
+});
+
+export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
+  const app = new Hono();
+
+  app.get("/", async (c) => c.json(await scheduler.snapshot()));
+
+  app.post("/sync", async (c) => {
+    try {
+      return c.json(await scheduler.syncColab());
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 502);
+    }
+  });
+
+  app.post("/balance", async (c) => {
+    try {
+      return c.json(await scheduler.syncColab());
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 502);
+    }
+  });
+
+  app.post("/session", async (c) => {
+    const parsed = createSessionSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      return c.json(await scheduler.createSession(parsed.data), 202);
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/session/stop", async (c) => {
+    try {
+      await scheduler.stopSession();
+      return c.json({ ok: true }, 200);
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/session/extend", async (c) => {
+    const parsed = extendSessionSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      scheduler.extendIdle(parsed.data.minutes);
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/sessions/:name/stop", async (c) => {
+    try {
+      await scheduler.stopExternalSession(c.req.param("name"));
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      return c.json({ error: (err as Error).message }, 502);
+    }
+  });
+
+  app.post("/enqueue", async (c) => {
+    const parsed = enqueueSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const result = await enqueueShots(db, parsed.data);
+    scheduler.onTasksEnqueued();
+    return c.json(result);
+  });
+
+  app.post("/start", async (c) => {
+    const parsed = startSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      return c.json(await scheduler.start(parsed.data), 202);
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/stop", (c) => {
+    try {
+      scheduler.stop();
+      return c.json({ ok: true }, 202);
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.delete("/tasks/:id", async (c) => {
+    const ok = await scheduler.cancelQueued(c.req.param("id"));
+    return ok ? c.json({ ok: true }) : c.json({ error: "只能取消排队中的任务" }, 409);
+  });
+
+  return app;
+}
+
+export function createEventsRoutes(scheduler: Scheduler) {
+  const app = new Hono();
+  app.get("/", (c) =>
+    streamSSE(c, async (stream) => {
+      const send = (data: unknown) =>
+        stream.writeSSE({ data: JSON.stringify(data) }).catch(() => {});
+      await send(await scheduler.snapshot());
+      const unsubscribe = scheduler.subscribe((s) => void send(s));
+      stream.onAbort(unsubscribe);
+      while (!stream.aborted) {
+        await stream.sleep(15_000);
+        await stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+      }
+    })
+  );
+  return app;
+}
+
+/** GET /api/generations?episodeId= — every version of every shot in an episode. */
+export function createGenerationsRoutes(db: AppDb) {
+  const app = new Hono();
+  app.get("/", async (c) => {
+    const episodeId = c.req.query("episodeId");
+    if (!episodeId) return c.json({ error: "Query parameter 'episodeId' is required" }, 400);
+    const rows = await db
+      .select({ generation: generations, asset: assets })
+      .from(generations)
+      .innerJoin(shots, eq(generations.shotId, shots.id))
+      .leftJoin(assets, eq(generations.assetId, assets.id))
+      .where(eq(shots.episodeId, episodeId))
+      .orderBy(desc(generations.createdAt));
+    return c.json(
+      rows.map(({ generation, asset }) => {
+        const params = parseJson<{ mode?: string; seed?: number }>(
+          generation.paramsSnapshotJson,
+          {}
+        );
+        return {
+          id: generation.id,
+          shotId: generation.shotId,
+          status: generation.status,
+          error: generation.error,
+          assetId: generation.assetId,
+          assetUrl: asset ? toAssetDto(asset).url : null,
+          mode: params.mode ?? "",
+          seed: params.seed ?? 0,
+          createdAt: generation.createdAt,
+        };
+      })
+    );
+  });
+  return app;
+}

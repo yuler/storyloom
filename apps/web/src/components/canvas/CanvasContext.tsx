@@ -1,10 +1,19 @@
 import { createContext, useContext } from "react";
-import type { Character, Shot } from "@storyloom/shared";
+import type {
+  Character,
+  GenerationView,
+  QueueSnapshot,
+  Shot,
+} from "@storyloom/shared";
 
 export interface CanvasContextValue {
   charactersById: Map<string, Character>;
   shotsById: Map<string, Shot>;
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  generationsByShotId: Map<string, GenerationView[]>;
+  queue: QueueSnapshot | undefined;
+  /** Queue a generation for these shots (does not start the run). */
+  enqueueShots: (shotIds: string[]) => void;
 }
 
 const CanvasContext = createContext<CanvasContextValue | null>(null);

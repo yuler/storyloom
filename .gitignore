@@ -6,10 +6,14 @@ build/
 *.local
 *.log
 .DS_Store
-*.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.sqlite-journal
 coverage/
 __pycache__/
 *.pyc
 .venv/
+
+# Storyloom runtime
+storage/.tmp/
+storage/assets/*.mp4

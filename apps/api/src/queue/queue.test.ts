@@ -1,0 +1,330 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createDryRunBackend, createDryRunState, type DryRunState } from "@storyloom/colab";
+import type { QueueSnapshot } from "@storyloom/shared";
+import { createApp } from "../app";
+import { createDb, type DbContext } from "../db";
+import { saveUploadedFile } from "../lib/assets";
+import { Scheduler } from "./scheduler";
+
+let tmpDir: string;
+let ctx: DbContext;
+let app: ReturnType<typeof createApp>;
+let scheduler: Scheduler;
+let dryState: DryRunState;
+let failShots: string[] = [];
+let cuPerShot = 0.2;
+const prevHome = process.env.STORYLOOM_HOME;
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+beforeAll(() => {
+  tmpDir = mkdtempSync(path.join(os.tmpdir(), "storyloom-queue-"));
+  process.env.STORYLOOM_HOME = tmpDir;
+  ctx = createDb();
+  dryState = createDryRunState({ balance: 100 });
+  scheduler = new Scheduler(ctx.db, {
+    defaultBudget: 5,
+    defaultIdleTimeoutMin: 30,
+    idleMinuteMs: 50, // Fast idle timers in tests (1 min = 50ms)
+    log: () => {},
+    createBackend: ({ signal }) =>
+      createDryRunBackend({
+        signal,
+        stepMs: 0,
+        ffmpeg: false,
+        state: dryState,
+        failShots,
+        cuPerShot,
+      }),
+  });
+  app = createApp(ctx.db, { scheduler });
+});
+
+afterEach(async () => {
+  failShots = [];
+  cuPerShot = 0.2;
+  const snap = await scheduler.snapshot();
+  if (snap.session) {
+    await scheduler.stopSession().catch(() => {});
+  }
+  await scheduler.idle();
+  scheduler.dispose();
+});
+
+afterAll(() => {
+  scheduler.dispose();
+  ctx.sqlite.close();
+  if (prevHome === undefined) delete process.env.STORYLOOM_HOME;
+  else process.env.STORYLOOM_HOME = prevHome;
+  rmSync(tmpDir, { recursive: true, force: true });
+});
+
+async function post<T>(url: string, body?: unknown): Promise<{ status: number; data: T }> {
+  const res = await app.request(url, json("POST", body ?? {}));
+  return { status: res.status, data: (await res.json()) as T };
+}
+
+/** Project + episode with N i2v shots wired to image nodes (and an unwired one). */
+async function seedEpisode(withImages: number, withoutImage = 0) {
+  const project = (await (
+    await app.request("/api/projects", json("POST", { name: "P" }))
+  ).json()) as { id: string; episodes: Array<{ id: string }> };
+  const episodeId = project.episodes[0].id;
+  const asset = await saveUploadedFile(
+    ctx.db,
+    new File([new Uint8Array([1, 2, 3])], "frame.png", { type: "image/png" })
+  );
+
+  const nodes: unknown[] = [];
+  const edges: unknown[] = [];
+  const shotIds: string[] = [];
+  for (let i = 0; i < withImages + withoutImage; i++) {
+    const wired = i < withImages;
+    const shot = (await (
+      await app.request(
+        "/api/shots",
+        json("POST", {
+          episodeId,
+          prompt: `镜头 ${i}`,
+          mode: "i2v",
+        })
+      )
+    ).json()) as { id: string };
+    shotIds.push(shot.id);
+    nodes.push({
+      id: `n_shot_${i}`,
+      type: "shot",
+      position: { x: 0, y: 0 },
+      data: { shotId: shot.id },
+    });
+    if (wired) {
+      nodes.push({
+        id: `n_img_${i}`,
+        type: "image",
+        position: { x: 0, y: 0 },
+        data: { assetId: asset.id },
+      });
+      edges.push({ id: `e_${i}`, source: `n_img_${i}`, target: `n_shot_${i}` });
+    }
+  }
+  await app.request(`/api/episodes/${episodeId}/canvas`, json("PUT", { nodes, edges }));
+  return { episodeId, shotIds };
+}
+
+describe("persistent session & queue", () => {
+  it("creates a session, auto-renders enqueued shots, holds the session for reuse, then stops", async () => {
+    const { episodeId, shotIds } = await seedEpisode(2, 1);
+
+    // Enqueue before session exists: stays queued.
+    const enq = await post<{
+      queued: unknown[];
+      skipped: Array<{ shotId: string; reason: string }>;
+    }>("/api/queue/enqueue", { episodeId });
+    expect(enq.data.queued).toHaveLength(2);
+    expect(enq.data.skipped).toEqual([
+      expect.objectContaining({ shotId: shotIds[2], reason: expect.stringContaining("首帧图") }),
+    ]);
+
+    // Duplicate enqueue while queued is deduplicated.
+    const again = await post<{ queued: unknown[] }>("/api/queue/enqueue", {
+      shotIds: [shotIds[0]],
+    });
+    expect(again.data.queued).toHaveLength(0);
+
+    // Create session: allocates, pre-warms, and immediately renders queued tasks.
+    const created = await post<{ id: string }>("/api/queue/session", {
+      gpu: "L4,A100",
+      budget: 5,
+    });
+    expect(created.status).toBe(202);
+    expect((await post("/api/queue/session")).status).toBe(409);
+
+    await scheduler.idle();
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.status).toBe("ready");
+    expect(snap.session?.gpu).toBe("L4");
+    expect(snap.session?.idleDeadlineAt).not.toBeNull();
+    expect(snap.running).toBe(false);
+    expect(snap.tasks.map((t) => t.status)).toEqual(["done", "done"]);
+    expect(snap.balance).toBeCloseTo(99.6, 4);
+
+    // Videos written back and playable.
+    const gens = (await (
+      await app.request(`/api/generations?episodeId=${episodeId}`)
+    ).json()) as Array<{ status: string; assetUrl: string | null }>;
+    expect(gens).toHaveLength(2);
+    for (const g of gens) {
+      expect(g.status).toBe("done");
+      const file = await app.request(g.assetUrl!);
+      expect(file.status).toBe(200);
+      expect(file.headers.get("content-type")).toBe("video/mp4");
+    }
+    expect(readdirSync(path.join(tmpDir, "assets")).filter((f) => f.endsWith(".mp4"))).toHaveLength(2);
+
+    // Enqueue another shot on the SAME held session: renders immediately without recreating session!
+    const secondEnq = await post<{ queued: unknown[] }>("/api/queue/enqueue", {
+      shotIds: [shotIds[0]],
+    });
+    expect(secondEnq.data.queued).toHaveLength(1);
+    await scheduler.idle();
+
+    const snap2 = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap2.session?.runId).toBe(snap.session?.runId);
+    expect(snap2.session?.status).toBe("ready");
+    expect(snap2.tasks.filter((t) => t.status === "done")).toHaveLength(3);
+
+    // Manually stop session.
+    const stopped = await post("/api/queue/session/stop");
+    expect(stopped.status).toBe(200);
+    const snap3 = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap3.session).toBeNull();
+    expect(dryState.sessions.size).toBe(0);
+  });
+
+  it("marks a failing shot failed without losing the others or killing the session", async () => {
+    const { shotIds } = await seedEpisode(2);
+    await post("/api/queue/session", { gpu: "L4" });
+    await scheduler.idle();
+
+    const enq = await post<{ queued: Array<{ generationId: string }> }>(
+      "/api/queue/enqueue",
+      { shotIds }
+    );
+    // Note: onTasksEnqueued fires immediately, so test failure by queueing before creating session.
+    await scheduler.idle();
+    await post("/api/queue/session/stop");
+
+    const ep2 = await seedEpisode(2);
+    const enq2 = await post<{ queued: Array<{ generationId: string }> }>(
+      "/api/queue/enqueue",
+      { shotIds: ep2.shotIds }
+    );
+    failShots = [enq2.data.queued[0].generationId];
+    await post("/api/queue/session", { gpu: "L4" });
+    await scheduler.idle();
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.status).toBe("ready");
+    expect(snap.tasks.map((t) => t.status)).toEqual(["failed", "done"]);
+    expect(enq.data.queued).toHaveLength(2);
+  });
+
+  it("auto-stops the session after idle timeout and supports extending", async () => {
+    await post("/api/queue/session", { gpu: "L4", idleTimeoutMin: 2 });
+    await scheduler.idle();
+
+    const snapBefore = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapBefore.session?.status).toBe("ready");
+
+    // Extend to 1 minute (50ms in tests) and wait for auto-stop.
+    const ext = await post("/api/queue/session/extend", { minutes: 1 });
+    expect(ext.status).toBe(200);
+
+    await new Promise((r) => setTimeout(r, 120));
+    await scheduler.idle();
+
+    const snapAfter = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapAfter.session).toBeNull();
+    expect(dryState.sessions.size).toBe(0);
+  });
+
+  it("auto-stops the session and requeues remaining shots when session CU budget is exceeded", async () => {
+    const { shotIds } = await seedEpisode(3);
+    cuPerShot = 1;
+    await post("/api/queue/enqueue", { shotIds });
+    await post("/api/queue/session", { gpu: "L4", budget: 1.5 });
+    await scheduler.idle();
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session).toBeNull();
+    expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(2);
+    expect(snap.tasks.filter((t) => t.status === "queued")).toHaveLength(1);
+    // Clean up remaining queued task for subsequent tests.
+    for (const t of snap.tasks.filter((x) => x.status === "queued")) {
+      await app.request(`/api/queue/tasks/${t.id}`, { method: "DELETE" });
+    }
+  });
+
+  it("syncColab adopts storyloom-* sessions and exposes/stops external sessions", async () => {
+    dryState.sessions.set("storyloom-adopted", {
+      name: "storyloom-adopted",
+      endpoint: "m-s-1",
+      gpu: "A100",
+      shape: "STANDARD",
+      variant: "GPU",
+      stoppable: true,
+    });
+    dryState.sessions.set("manual-notebook", {
+      name: "manual-notebook",
+      endpoint: "m-s-2",
+      gpu: "L4",
+      shape: "STANDARD",
+      variant: "GPU",
+      stoppable: true,
+    });
+
+    const syncRes = await post("/api/queue/sync");
+    expect(syncRes.status).toBe(200);
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.name).toBe("storyloom-adopted");
+    expect(snap.session?.adopted).toBe(true);
+    expect(snap.session?.gpu).toBe("A100");
+    expect(snap.externalSessions).toHaveLength(1);
+    expect(snap.externalSessions[0].name).toBe("manual-notebook");
+
+    // Stop external session.
+    const stopExt = await post("/api/queue/sessions/manual-notebook/stop");
+    expect(stopExt.status).toBe(200);
+    const snap2 = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap2.externalSessions).toHaveLength(0);
+  });
+
+  it("syncColab registers and adopts anonymous [?] GPU assignments", async () => {
+    dryState.sessions.set("?", {
+      name: "?",
+      endpoint: "gpu-l4-s-ut-ass1a1-jsuo8csgn774",
+      gpu: "L4",
+      shape: "Standard",
+      variant: "GPU",
+      stoppable: false,
+    });
+
+    const syncRes = await post("/api/queue/sync");
+    expect(syncRes.status).toBe(200);
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.name).toBe("storyloom-uo8csgn774");
+    expect(snap.session?.adopted).toBe(true);
+    expect(snap.session?.status).toBe("ready");
+    expect(snap.session?.gpu).toBe("L4");
+    expect(snap.session?.shape).toBe("Standard");
+    expect(snap.session?.variant).toBe("GPU");
+    expect(snap.session?.endpoint).toBe("gpu-l4-s-ut-ass1a1-jsuo8csgn774");
+    expect(snap.externalSessions).toHaveLength(0);
+    expect(dryState.sessions.has("storyloom-uo8csgn774")).toBe(true);
+  });
+
+  it("returns 409 when starting without a session or stopping when idle", async () => {
+    expect((await post("/api/queue/start")).status).toBe(409);
+    expect((await post("/api/queue/stop")).status).toBe(409);
+    expect((await post("/api/queue/session/stop")).status).toBe(409);
+  });
+
+  it("recover() requeues tasks left running by a crash", async () => {
+    const { shotIds } = await seedEpisode(1);
+    await post("/api/queue/enqueue", { shotIds });
+    ctx.sqlite.exec("UPDATE tasks SET status='running' WHERE status='queued'");
+    await scheduler.recover();
+    const snap = await scheduler.snapshot();
+    expect(snap.tasks.some((t) => t.status === "queued")).toBe(true);
+  });
+});

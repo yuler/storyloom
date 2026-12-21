@@ -305,21 +305,11 @@ export function useEpisodeCanvas({
 
   const addVideoNode = useCallback(
     (position: { x: number; y: number }) => {
-      const now = new Date().toISOString();
-      const v1Id = makeNodeId("ver");
-      const v2Id = makeNodeId("ver");
       const newNode: StoryFlowNode = {
         id: makeNodeId("n_vid"),
         type: "video",
         position,
-        data: {
-          label: "视频输出",
-          activeVersionId: v1Id,
-          versions: [
-            { id: v1Id, label: "v1", status: "done", createdAt: now },
-            { id: v2Id, label: "v2", status: "done", createdAt: now },
-          ],
-        },
+        data: { label: "视频输出" },
       };
       const nextNodes = [...latestStateRef.current.nodes, newNode];
       setNodes(nextNodes);
@@ -345,6 +335,31 @@ export function useEpisodeCanvas({
     [scheduleSave]
   );
 
+  const replaceCanvas = useCallback(
+    async (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {
+      const epId = hydratedIdRef.current ?? episode?.id;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      latestStateRef.current = { nodes: nextNodes, edges: nextEdges };
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+      if (!epId) return;
+      setSaveStatus("saving");
+      try {
+        const payload = toCanvasPayload(
+          nextNodes,
+          nextEdges,
+          viewportRef.current
+        );
+        await api.episodes.saveCanvas(epId, payload);
+        setSaveStatus("saved");
+      } catch (err) {
+        console.error("Failed to save canvas:", err);
+        setSaveStatus("dirty");
+      }
+    },
+    [episode?.id]
+  );
+
   return {
     nodes,
     edges,
@@ -362,5 +377,6 @@ export function useEpisodeCanvas({
     addImageNode,
     addVideoNode,
     addCharacterNode,
+    replaceCanvas,
   };
 }

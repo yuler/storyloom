@@ -29,6 +29,7 @@ export const characterImages = sqliteTable("character_images", {
   characterId: text("character_id")
     .notNull()
     .references(() => characters.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull().default("reference"),
   label: text("label").notNull().default("默认形象"),
   assetId: text("asset_id")
     .notNull()
@@ -56,6 +57,7 @@ export const episodes = sqliteTable("episodes", {
   sortOrder: integer("sort_order").notNull().default(0),
   defaultsJson: text("defaults_json").notNull().default("{}"),
   canvasJson: text("canvas_json").notNull().default('{"nodes":[],"edges":[]}'),
+  storyboardJson: text("storyboard_json"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

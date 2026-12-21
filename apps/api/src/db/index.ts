@@ -18,7 +18,8 @@ export function createDb(dbPath?: string): DbContext {
   ensureDataDirs();
   const target = dbPath ?? getDbPath();
   const sqlite = new Database(target, { create: true });
-  sqlite.exec("PRAGMA journal_mode = WAL;");
+  // DELETE (not WAL) so db.sqlite is self-contained and safe to commit to git.
+  sqlite.exec("PRAGMA journal_mode = DELETE;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   const db = drizzle(sqlite, { schema });
   migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });

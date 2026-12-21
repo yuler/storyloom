@@ -1,0 +1,372 @@
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import type { ProjectWithEpisodes } from "@/lib/api";
+
+export interface CreateProjectInput {
+  name: string;
+  stylePrefix?: string;
+  styleSuffix?: string;
+}
+
+export interface CreateCharacterInput {
+  name: string;
+  description?: string;
+  outfit?: string;
+}
+
+interface CreateProjectDialogProps {
+  open: boolean;
+  defaultName: string;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (data: CreateProjectInput) => Promise<void>;
+}
+
+export function CreateProjectDialog({
+  open,
+  defaultName,
+  onOpenChange,
+  onSubmit,
+}: CreateProjectDialogProps) {
+  const [name, setName] = useState("");
+  const [stylePrefix, setStylePrefix] = useState("");
+  const [styleSuffix, setStyleSuffix] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName("");
+      setStylePrefix("");
+      setStyleSuffix("");
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        name: name.trim() || defaultName,
+        stylePrefix: stylePrefix.trim() || undefined,
+        styleSuffix: styleSuffix.trim() || undefined,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "新建项目失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit} className="grid gap-4">
+          <DialogHeader>
+            <DialogTitle>新建项目</DialogTitle>
+            <DialogDescription>
+              创建项目并可选配置默认画风前后缀，稍后也可以在右侧面板修改。
+            </DialogDescription>
+          </DialogHeader>
+
+          {error && (
+            <div className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
+
+          <div className="grid gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="create-project-name" className="text-xs">
+                项目名称
+              </Label>
+              <Input
+                id="create-project-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={defaultName}
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-project-style-prefix" className="text-xs">
+                风格前缀（可选）
+              </Label>
+              <Textarea
+                id="create-project-style-prefix"
+                rows={2}
+                value={stylePrefix}
+                onChange={(e) => setStylePrefix(e.target.value)}
+                placeholder="如：2D 国漫搞笑 Q 版动画，"
+                className="text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-project-style-suffix" className="text-xs">
+                风格后缀（可选）
+              </Label>
+              <Textarea
+                id="create-project-style-suffix"
+                rows={2}
+                value={styleSuffix}
+                onChange={(e) => setStyleSuffix(e.target.value)}
+                placeholder="如：无背景音乐。"
+                className="text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => onOpenChange(false)}
+            >
+              取消
+            </Button>
+            <Button type="submit" size="sm" disabled={submitting}>
+              {submitting ? "创建中..." : "创建项目"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface CreateEpisodeDialogProps {
+  project: ProjectWithEpisodes | null;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (projectId: string, name: string) => Promise<void>;
+}
+
+export function CreateEpisodeDialog({
+  project,
+  onOpenChange,
+  onSubmit,
+}: CreateEpisodeDialogProps) {
+  const [name, setName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const defaultName = project ? `第 ${project.episodes.length + 1} 集` : "";
+
+  useEffect(() => {
+    if (project) {
+      setName("");
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [project]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!project) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit(project.id, name.trim() || defaultName);
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "新建分集失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={project !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <form onSubmit={handleSubmit} className="grid gap-4">
+          <DialogHeader>
+            <DialogTitle>新增分集</DialogTitle>
+            <DialogDescription>
+              {project ? `在项目「${project.name}」下新建一个分集。` : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {error && (
+            <div className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="create-episode-name" className="text-xs">
+              分集名称
+            </Label>
+            <Input
+              id="create-episode-name"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={defaultName}
+              className="h-8 text-xs"
+            />
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => onOpenChange(false)}
+            >
+              取消
+            </Button>
+            <Button type="submit" size="sm" disabled={submitting}>
+              {submitting ? "创建中..." : "创建分集"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface CreateCharacterDialogProps {
+  open: boolean;
+  defaultName: string;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (data: CreateCharacterInput) => Promise<void>;
+}
+
+export function CreateCharacterDialog({
+  open,
+  defaultName,
+  onOpenChange,
+  onSubmit,
+}: CreateCharacterDialogProps) {
+  const [name, setName] = useState("");
+  const [outfit, setOutfit] = useState("");
+  const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName("");
+      setOutfit("");
+      setDescription("");
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        name: name.trim() || defaultName,
+        outfit: outfit.trim() || undefined,
+        description: description.trim() || undefined,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "新建角色失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit} className="grid gap-4">
+          <DialogHeader>
+            <DialogTitle>新建角色</DialogTitle>
+            <DialogDescription>
+              创建全局角色后，可从左侧拖拽到任意分集画布中引用。
+            </DialogDescription>
+          </DialogHeader>
+
+          {error && (
+            <div className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
+
+          <div className="grid gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="create-character-name" className="text-xs">
+                角色名
+              </Label>
+              <Input
+                id="create-character-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={defaultName}
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-character-outfit" className="text-xs">
+                穿搭描述（可选）
+              </Label>
+              <Input
+                id="create-character-outfit"
+                value={outfit}
+                onChange={(e) => setOutfit(e.target.value)}
+                placeholder="如：亮橙卫衣、藏青夹克..."
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-character-description" className="text-xs">
+                角色设定（可选）
+              </Label>
+              <Textarea
+                id="create-character-description"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="性格、外貌特征、备注..."
+                className="text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => onOpenChange(false)}
+            >
+              取消
+            </Button>
+            <Button type="submit" size="sm" disabled={submitting}>
+              {submitting ? "创建中..." : "创建角色"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

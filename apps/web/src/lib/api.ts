@@ -2,8 +2,12 @@ import type {
   Asset,
   CanvasData,
   Character,
+  CharacterImageKind,
   Episode,
+  EpisodeStoryboard,
+  GenerationView,
   Project,
+  QueueSnapshot,
   Shot,
   ShotMode,
   VideoDefaults,
@@ -11,6 +15,11 @@ import type {
 
 export interface ProjectWithEpisodes extends Project {
   episodes: Array<Omit<Episode, "canvas">>;
+}
+
+export interface EnqueueResult {
+  queued: Array<{ shotId: string; generationId: string; taskId: string }>;
+  skipped: Array<{ shotId: string; shotName: string; reason: string }>;
 }
 
 export interface EpisodeDetail extends Episode {
@@ -73,6 +82,25 @@ export const api = {
         `/api/episodes/${id}/canvas`,
         jsonInit("PUT", canvas)
       ),
+    saveStoryboard: (id: string, storyboard: EpisodeStoryboard) =>
+      request<EpisodeStoryboard>(
+        `/api/episodes/${id}/storyboard`,
+        jsonInit("PUT", storyboard)
+      ),
+    generateStoryboard: (
+      id: string,
+      data: {
+        story: string;
+        durationSec: number;
+        shotCount?: number | null;
+        characterIds?: string[];
+        styleHint?: string;
+      }
+    ) =>
+      request<EpisodeStoryboard>(
+        `/api/episodes/${id}/storyboard/generate`,
+        jsonInit("POST", data)
+      ),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/episodes/${id}`, { method: "DELETE" }),
   },
@@ -110,10 +138,7 @@ export const api = {
     ) => request<Character>(`/api/characters/${id}`, jsonInit("PATCH", data)),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/characters/${id}`, { method: "DELETE" }),
-    generatePrompts: (
-      id: string,
-      data: { hint?: string; language?: "en" | "zh" }
-    ) =>
+    generatePrompts: (id: string, data: { hint?: string }) =>
       request<Character>(
         `/api/characters/${id}/generate-prompts`,
         jsonInit("POST", data)
@@ -122,11 +147,13 @@ export const api = {
       characterId: string,
       file: File,
       label: string,
+      kind: CharacterImageKind = "reference",
       isDefault = false
     ) => {
       const form = new FormData();
       form.append("file", file);
       form.append("label", label);
+      form.append("kind", kind);
       if (isDefault) form.append("isDefault", "true");
       return request<Character>(`/api/characters/${characterId}/images`, {
         method: "POST",
@@ -136,7 +163,7 @@ export const api = {
     updateImage: (
       characterId: string,
       imageId: string,
-      data: { label?: string; isDefault?: boolean }
+      data: { label?: string; kind?: CharacterImageKind; isDefault?: boolean }
     ) =>
       request<Character>(
         `/api/characters/${characterId}/images/${imageId}`,
@@ -153,5 +180,51 @@ export const api = {
       form.append("file", file);
       return request<Asset>("/api/assets", { method: "POST", body: form });
     },
+    copyFilesToClipboard: (assetIds: string[]) =>
+      request<{ ok: boolean; count: number }>(
+        "/api/assets/copy-files",
+        jsonInit("POST", { assetIds })
+      ),
+  },
+  queue: {
+    get: () => request<QueueSnapshot>("/api/queue"),
+    sync: () =>
+      request<{ balance: number | null; ratePerHour: number | null }>(
+        "/api/queue/sync",
+        jsonInit("POST", {})
+      ),
+    createSession: (data: {
+      gpu?: string;
+      budget?: number | null;
+      idleTimeoutMin?: number;
+    } = {}) => request<unknown>("/api/queue/session", jsonInit("POST", data)),
+    stopSession: () =>
+      request<{ ok: boolean }>("/api/queue/session/stop", jsonInit("POST", {})),
+    extendSession: (minutes?: number) =>
+      request<{ ok: boolean }>(
+        "/api/queue/session/extend",
+        jsonInit("POST", minutes ? { minutes } : {})
+      ),
+    stopExternalSession: (name: string) =>
+      request<{ ok: boolean }>(
+        `/api/queue/sessions/${encodeURIComponent(name)}/stop`,
+        jsonInit("POST", {})
+      ),
+    enqueue: (data: { shotIds?: string[]; episodeId?: string }) =>
+      request<EnqueueResult>("/api/queue/enqueue", jsonInit("POST", data)),
+    start: (data: { budget?: number } = {}) =>
+      request<unknown>("/api/queue/start", jsonInit("POST", data)),
+    stop: () => request<unknown>("/api/queue/stop", jsonInit("POST", {})),
+    refreshBalance: () =>
+      request<{ balance: number | null; ratePerHour: number | null }>(
+        "/api/queue/balance",
+        jsonInit("POST", {})
+      ),
+    cancelTask: (id: string) =>
+      request<{ ok: boolean }>(`/api/queue/tasks/${id}`, { method: "DELETE" }),
+  },
+  generations: {
+    list: (episodeId: string) =>
+      request<GenerationView[]>(`/api/generations?episodeId=${episodeId}`),
   },
 };

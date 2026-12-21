@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 let envLoaded = false;
@@ -68,7 +67,10 @@ export function getDeepSeekConfig(): DeepSeekConfig {
 }
 
 export function getStoryloomHome(): string {
-  return process.env.STORYLOOM_HOME || path.join(os.homedir(), ".storyloom");
+  return (
+    process.env.STORYLOOM_HOME ||
+    path.resolve(import.meta.dir, "../../../storage")
+  );
 }
 
 export function getDbPath(): string {
@@ -77,6 +79,11 @@ export function getDbPath(): string {
 
 export function getAssetsDir(): string {
   return path.join(getStoryloomHome(), "assets");
+}
+
+/** Scratch space for in-flight Colab runs (git-ignored). */
+export function getRunsDir(): string {
+  return path.join(getStoryloomHome(), ".tmp", "runs");
 }
 
 export function ensureDataDirs(): void {

@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Character, Shot, ShotMode, VideoDefaults } from "@storyloom/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  Character,
+  CharacterImageKind,
+  GenerationView,
+  Shot,
+  ShotMode,
+  VideoDefaults,
+} from "@storyloom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ReactFlowProvider } from "@xyflow/react";
 import {
@@ -12,10 +19,14 @@ import {
 } from "react-router";
 import { CanvasProvider } from "@/components/canvas/CanvasContext";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
+import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar } from "@/components/Sidebar";
+import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
+import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
+import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
 import type { SelectionTarget } from "@/types/canvas";
 
@@ -41,6 +52,9 @@ function WorkspaceView() {
     localStorage.getItem(ACTIVE_EPISODE_KEY)
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [storyboardOpen, setStoryboardOpen] = useState(false);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const queue = useQueue();
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
 
@@ -53,6 +67,7 @@ function WorkspaceView() {
 
   useEffect(() => {
     setSelectedNodeId(null);
+    setStoryboardOpen(false);
   }, [location.pathname]);
 
   const healthQuery = useQuery({
@@ -106,6 +121,19 @@ function WorkspaceView() {
   });
 
   const activeEpisode = episodeQuery.data ?? null;
+
+  const generationsQuery = useQuery({
+    queryKey: ["generations", activeEpisodeId],
+    queryFn: () => api.generations.list(activeEpisodeId!),
+    enabled: Boolean(activeEpisodeId),
+  });
+  const generationsByShotId = useMemo(() => {
+    const map = new Map<string, GenerationView[]>();
+    for (const g of generationsQuery.data ?? []) {
+      map.set(g.shotId, [...(map.get(g.shotId) ?? []), g]);
+    }
+    return map;
+  }, [generationsQuery.data]);
   const activeProject = useMemo(
     () =>
       projects.find((p) => p.id === activeEpisode?.projectId) ?? null,
@@ -214,6 +242,34 @@ function WorkspaceView() {
     onDeleteShot: handleDeleteShot,
   });
 
+  const storyboard = useEpisodeStoryboard({
+    project: activeProject,
+    episode: activeEpisode,
+    nodes: canvas.nodes,
+    edges: canvas.edges,
+    shotsById,
+    queryClient,
+    replaceCanvas: canvas.replaceCanvas,
+    onUpdateShot: handleUpdateShot,
+  });
+
+  const canvasCharacterIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          canvas.nodes
+            .filter((n) => n.type === "character")
+            .map((n) => n.data.characterId)
+        )
+      ),
+    [canvas.nodes]
+  );
+
+  const existingCanvasShotCount = useMemo(
+    () => canvas.nodes.filter((n) => n.type === "shot").length,
+    [canvas.nodes]
+  );
+
   const handleTabChange = (tab: "projects" | "characters") => {
     setSelectedNodeId(null);
     if (tab === "characters") {
@@ -244,10 +300,21 @@ function WorkspaceView() {
     navigate(`/characters/${characterId}`);
   };
 
-  const handleCreateProject = async (name: string) => {
-    const created = await api.projects.create({ name });
+  const handleCreateProject = async (data: {
+    name: string;
+    stylePrefix?: string;
+    styleSuffix?: string;
+  }) => {
+    const created = await api.projects.create(data);
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
-    navigate(`/projects/${created.id}`);
+    const firstEp = created.episodes?.[0];
+    if (firstEp) {
+      setLastEpisodeId(firstEp.id);
+      localStorage.setItem(ACTIVE_EPISODE_KEY, firstEp.id);
+      navigate(`/projects/${created.id}/episodes/${firstEp.id}`);
+    } else {
+      navigate(`/projects/${created.id}`);
+    }
   };
 
   const handleUpdateProject = (
@@ -305,8 +372,12 @@ function WorkspaceView() {
     }
   };
 
-  const handleCreateCharacter = async (name: string) => {
-    const created = await api.characters.create({ name });
+  const handleCreateCharacter = async (data: {
+    name: string;
+    description?: string;
+    outfit?: string;
+  }) => {
+    const created = await api.characters.create(data);
     await queryClient.invalidateQueries({ queryKey: ["characters"] });
     navigate(`/characters/${created.id}`);
   };
@@ -330,7 +401,7 @@ function WorkspaceView() {
 
   const handleGenerateCharacterPrompts = async (
     characterId: string,
-    data: { hint?: string; language?: "en" | "zh" }
+    data: { hint?: string }
   ) => {
     const updated = await api.characters.generatePrompts(characterId, data);
     queryClient.setQueryData<Character[]>(["characters"], (prev) =>
@@ -342,9 +413,10 @@ function WorkspaceView() {
   const handleUploadCharacterImage = async (
     characterId: string,
     file: File,
-    label: string
+    label: string,
+    kind: CharacterImageKind
   ) => {
-    await api.characters.uploadImage(characterId, file, label);
+    await api.characters.uploadImage(characterId, file, label, kind);
     await queryClient.invalidateQueries({ queryKey: ["characters"] });
   };
 
@@ -365,13 +437,58 @@ function WorkspaceView() {
     });
   };
 
+  const saveStatusRef = useRef(canvas.saveStatus);
+  saveStatusRef.current = canvas.saveStatus;
+
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+
+  const handleEnqueue = useCallback(
+    async (input: { shotIds?: string[]; episodeId?: string }) => {
+      // Enqueue reads the saved canvas (connections), so let pending saves land first.
+      for (let i = 0; i < 50 && saveStatusRef.current !== "saved"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      try {
+        const res = await api.queue.enqueue(input);
+        const sessStatus = queueRef.current?.session?.status;
+        const queuedHint =
+          sessStatus === "ready" || sessStatus === "rendering"
+            ? `已加入队列 ${res.queued.length} 个分镜，正在当前 Session 上自动渲染。`
+            : sessStatus === "creating"
+              ? `已加入队列 ${res.queued.length} 个分镜，Session 就绪后将自动开始渲染。`
+              : `已加入队列 ${res.queued.length} 个分镜，请先在底部点击「创建 Session」申请 GPU。`;
+        const lines = [
+          res.queued.length > 0 ? queuedHint : "",
+          ...res.skipped.map((s) => `${s.shotName}：${s.reason}`),
+        ].filter(Boolean);
+        setQueueNotice(lines.length > 0 ? lines.join("\n") : "没有可加入队列的分镜");
+        void queryClient.invalidateQueries({ queryKey: ["queue"] });
+        void queryClient.invalidateQueries({ queryKey: ["generations"] });
+      } catch (err) {
+        setQueueNotice(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [queryClient]
+  );
+
   const canvasContextValue = useMemo(
     () => ({
       charactersById,
       shotsById,
       updateNodeData: canvas.updateNodeData,
+      generationsByShotId,
+      queue,
+      enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
     }),
-    [charactersById, shotsById, canvas.updateNodeData]
+    [
+      charactersById,
+      shotsById,
+      canvas.updateNodeData,
+      generationsByShotId,
+      queue,
+      handleEnqueue,
+    ]
   );
 
   return (
@@ -396,48 +513,93 @@ function WorkspaceView() {
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {activeEpisode && activeProject ? (
-            <ReactFlowProvider key={activeEpisode.id}>
-              <CanvasProvider value={canvasContextValue}>
-                <StoryCanvas
-                  episodeName={activeEpisode.name}
-                  projectName={activeProject.name}
-                  nodes={canvas.nodes}
-                  edges={canvas.edges}
-                  initialViewport={canvas.initialViewport}
-                  saveStatus={canvas.saveStatus}
-                  onNodesChange={canvas.onNodesChange}
-                  onEdgesChange={canvas.onEdgesChange}
-                  onConnect={canvas.onConnect}
-                  onNodesDelete={canvas.onNodesDelete}
-                  onEdgesDelete={canvas.onEdgesDelete}
-                  onViewportChange={canvas.onViewportChange}
-                  onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
-                  onInspectEpisode={() => {
-                    setSelectedNodeId(null);
-                    navigate(
-                      `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
-                    );
-                  }}
-                  onAddShotNode={async (pos) => {
-                    const id = await canvas.addShotNode(pos);
-                    if (id) setSelectedNodeId(id);
-                  }}
-                  onAddImageNode={(pos) => {
-                    const id = canvas.addImageNode(pos);
-                    setSelectedNodeId(id);
-                  }}
-                  onAddVideoNode={(pos) => {
-                    const id = canvas.addVideoNode(pos);
-                    setSelectedNodeId(id);
-                  }}
-                  onDropCharacter={(charId, pos) => {
-                    const id = canvas.addCharacterNode(charId, pos);
-                    setSelectedNodeId(id);
-                  }}
-                />
-              </CanvasProvider>
-            </ReactFlowProvider>
+          {activeTab === "characters" ? (
+            <CharacterWorkspace
+              characters={characters}
+              selectedCharacter={
+                params.characterId
+                  ? (charactersById.get(params.characterId) ?? null)
+                  : null
+              }
+              deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+              onSelectCharacter={handleSelectCharacter}
+              onBackToOverview={() => {
+                setSelectedNodeId(null);
+                navigate("/characters");
+              }}
+              onUpdateCharacter={handleUpdateCharacter}
+              onGeneratePrompts={handleGenerateCharacterPrompts}
+              onUploadImage={handleUploadCharacterImage}
+              onSetDefaultImage={handleSetDefaultCharacterImage}
+              onDeleteImage={handleDeleteCharacterImage}
+            />
+          ) : activeEpisode && activeProject ? (
+            storyboardOpen ? (
+              <StoryboardPlanner
+                project={activeProject}
+                episode={activeEpisode}
+                characters={characters}
+                charactersById={charactersById}
+                canvasCharacterIds={canvasCharacterIds}
+                existingCanvasShotCount={existingCanvasShotCount}
+                deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+                onBackToCanvas={() => setStoryboardOpen(false)}
+                onGenerateStoryboard={storyboard.generateStoryboard}
+                onSaveStoryboard={storyboard.saveStoryboard}
+                onUploadShotImage={storyboard.uploadShotImage}
+                onBatchUploadImages={storyboard.batchUploadImages}
+                onSyncToCanvas={storyboard.syncToCanvas}
+              />
+            ) : (
+              <ReactFlowProvider key={activeEpisode.id}>
+                <CanvasProvider value={canvasContextValue}>
+                  <StoryCanvas
+                    episodeName={activeEpisode.name}
+                    projectName={activeProject.name}
+                    nodes={canvas.nodes}
+                    edges={canvas.edges}
+                    initialViewport={canvas.initialViewport}
+                    saveStatus={canvas.saveStatus}
+                    onNodesChange={canvas.onNodesChange}
+                    onEdgesChange={canvas.onEdgesChange}
+                    onConnect={canvas.onConnect}
+                    onNodesDelete={canvas.onNodesDelete}
+                    onEdgesDelete={canvas.onEdgesDelete}
+                    onViewportChange={canvas.onViewportChange}
+                    onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+                    onInspectEpisode={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
+                      );
+                    }}
+                    onOpenStoryboard={() => {
+                      setSelectedNodeId(null);
+                      setStoryboardOpen(true);
+                    }}
+                    onEnqueueEpisode={() =>
+                      void handleEnqueue({ episodeId: activeEpisode.id })
+                    }
+                    onAddShotNode={async (pos) => {
+                      const id = await canvas.addShotNode(pos);
+                      if (id) setSelectedNodeId(id);
+                    }}
+                    onAddImageNode={(pos) => {
+                      const id = canvas.addImageNode(pos);
+                      setSelectedNodeId(id);
+                    }}
+                    onAddVideoNode={(pos) => {
+                      const id = canvas.addVideoNode(pos);
+                      setSelectedNodeId(id);
+                    }}
+                    onDropCharacter={(charId, pos) => {
+                      const id = canvas.addCharacterNode(charId, pos);
+                      setSelectedNodeId(id);
+                    }}
+                  />
+                </CanvasProvider>
+              </ReactFlowProvider>
+            )
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
               <p className="text-sm font-medium">还没有打开的分集画布</p>
@@ -448,33 +610,44 @@ function WorkspaceView() {
           )}
         </main>
 
-        <InspectorPanel
-          selection={selection}
-          projects={projects}
-          activeProject={activeProject}
-          activeEpisode={activeEpisode}
-          charactersById={charactersById}
-          shotsById={shotsById}
-          nodes={canvas.nodes}
-          edges={canvas.edges}
-          deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
-          onUpdateProject={handleUpdateProject}
-          onUpdateEpisode={handleUpdateEpisode}
-          onUpdateShot={handleUpdateShot}
-          onUpdateCharacter={handleUpdateCharacter}
-          onGenerateCharacterPrompts={handleGenerateCharacterPrompts}
-          onUploadCharacterImage={handleUploadCharacterImage}
-          onSetDefaultCharacterImage={handleSetDefaultCharacterImage}
-          onDeleteCharacterImage={handleDeleteCharacterImage}
-          onUpdateNodeData={canvas.updateNodeData}
-          onDeleteNode={(nodeId) => {
-            canvas.deleteNodeById(nodeId);
-            if (selectedNodeId === nodeId) setSelectedNodeId(null);
-          }}
-        />
+        {activeTab !== "characters" && !storyboardOpen && (
+          <InspectorPanel
+            activeTab={activeTab}
+            selection={selection}
+            projects={projects}
+            activeProject={activeProject}
+            activeEpisode={activeEpisode}
+            charactersById={charactersById}
+            shotsById={shotsById}
+            nodes={canvas.nodes}
+            edges={canvas.edges}
+            deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+            onUpdateProject={handleUpdateProject}
+            onUpdateEpisode={handleUpdateEpisode}
+            onOpenStoryboard={() => {
+              setSelectedNodeId(null);
+              setStoryboardOpen(true);
+            }}
+            onUpdateShot={handleUpdateShot}
+            onUpdateCharacter={handleUpdateCharacter}
+            onGenerateCharacterPrompts={handleGenerateCharacterPrompts}
+            onUploadCharacterImage={handleUploadCharacterImage}
+            onSetDefaultCharacterImage={handleSetDefaultCharacterImage}
+            onDeleteCharacterImage={handleDeleteCharacterImage}
+            onUpdateNodeData={canvas.updateNodeData}
+            onDeleteNode={(nodeId) => {
+              canvas.deleteNodeById(nodeId);
+              if (selectedNodeId === nodeId) setSelectedNodeId(null);
+            }}
+          />
+        )}
       </div>
 
-      <QueuePanel />
+      <QueuePanel
+        queue={queue}
+        notice={queueNotice}
+        onDismissNotice={() => setQueueNotice(null)}
+      />
     </div>
   );
 }

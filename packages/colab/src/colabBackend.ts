@@ -1,0 +1,250 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { exec, execRetry, resolveColabBin, sleep } from "./exec";
+import { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
+import type { ColabBackend, RemoteAction } from "./types";
+
+export const REMOTE_JOB_DIR = "/content/h3_job";
+export const REMOTE_WORKER_PATH = path.resolve(
+  import.meta.dir,
+  "../remote/remote_worker.py"
+);
+
+export interface ColabBackendOptions {
+  signal?: AbortSignal;
+  log?: (line: string) => void;
+  /** Seconds between remote log polls. */
+  pollSec?: number;
+  colabBin?: string;
+}
+
+/** Drive a real Colab VM through the local `colab` CLI. */
+export function createColabBackend(
+  options: ColabBackendOptions = {}
+): ColabBackend {
+  const { signal, log = () => {}, pollSec = 5 } = options;
+  const bin = options.colabBin ?? resolveColabBin();
+  const retryOpts = {
+    signal,
+    onRetry: (attempt: number, err: Error) =>
+      log(`[warn] command failed (attempt ${attempt}): ${err.message}`),
+  };
+  const run = (args: string[], input?: string, timeoutMs = 60_000) =>
+    execRetry([bin, ...args], { ...retryOpts, input, timeoutMs });
+
+  async function runRemotePhase(
+    session: string,
+    action: RemoteAction,
+    shotId?: string
+  ): Promise<void> {
+    const tag = shotId ? `${action}_${shotId}` : action;
+    const logFile = `${REMOTE_JOB_DIR}/${tag}.log`;
+    const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
+    const env = [`H3_ACTION=${action}`, ...(shotId ? [`H3_SHOT_ID=${shotId}`] : [])];
+
+    const launchPy = [
+      "import pathlib, subprocess",
+      `pathlib.Path(${JSON.stringify(rcFile)}).unlink(missing_ok=True)`,
+      `pathlib.Path(${JSON.stringify(logFile)}).write_text('', encoding='utf-8')`,
+      `cmd = f'PYTHONUNBUFFERED=1 ${env.join(" ")} python3 ${REMOTE_JOB_DIR}/remote_worker.py > ${logFile} 2>&1; echo $? > ${rcFile}'`,
+      "subprocess.Popen(['bash', '-c', cmd], start_new_session=True)",
+      "print('LAUNCHED')",
+    ].join("\n");
+    log(`[phase] Launching detached remote phase: ${tag}`);
+    await run(["exec", "-s", session], launchPy);
+
+    let offset = 0;
+    for (;;) {
+      await sleep(pollSec * 1000, signal);
+      const pollPy = [
+        "import json, pathlib",
+        `log_p = pathlib.Path(${JSON.stringify(logFile)})`,
+        `rc_p = pathlib.Path(${JSON.stringify(rcFile)})`,
+        "data = log_p.read_bytes() if log_p.exists() else b''",
+        `chunk = data[${offset}:].decode('utf-8', errors='replace')`,
+        "rc = int(rc_p.read_text().strip()) if rc_p.exists() and rc_p.read_text().strip() else None",
+        "print(json.dumps({'offset': len(data), 'chunk': chunk, 'rc': rc}))",
+      ].join("\n");
+
+      let payload: { offset: number; chunk: string; rc: number | null };
+      try {
+        const { stdout } = await execRetry([bin, "exec", "-s", session], {
+          ...retryOpts,
+          input: pollPy,
+          retries: 6,
+          baseDelayMs: 4000,
+        });
+        const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+        payload = JSON.parse(lines[lines.length - 1]);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
+        continue;
+      }
+
+      if (payload.chunk) log(payload.chunk.trimEnd());
+      offset = payload.offset ?? offset;
+      if (payload.rc !== null && payload.rc !== undefined) {
+        if (payload.rc !== 0) {
+          throw new Error(`Remote phase '${tag}' exited with status ${payload.rc}`);
+        }
+        return;
+      }
+    }
+  }
+
+  return {
+    async usage() {
+      const { stdout, stderr } = await execRetry([bin, "usage"], {
+        ...retryOpts,
+        retries: 3,
+        baseDelayMs: 2000,
+        timeoutMs: 30_000,
+      });
+      assertUsageAuthorized(`${stdout}\n${stderr}`);
+      return parseUsage(stdout);
+    },
+
+    async listSessions() {
+      const { stdout, stderr } = await execRetry([bin, "sessions"], {
+        ...retryOpts,
+        retries: 2,
+        baseDelayMs: 2000,
+        timeoutMs: 30_000,
+      });
+      assertUsageAuthorized(`${stdout}\n${stderr}`);
+      return parseSessions(stdout);
+    },
+
+    async registerSession(name, info) {
+      const storePath = path.join(os.homedir(), ".config", "colab-cli", "sessions.json");
+      mkdirSync(path.dirname(storePath), { recursive: true });
+      let current: Record<string, unknown> = {};
+      if (existsSync(storePath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(storePath, "utf-8"));
+          if (parsed && typeof parsed === "object") current = parsed;
+        } catch {
+          current = {};
+        }
+      }
+      const shape = /high/i.test(info.shape) ? "HIGHMEM" : "STANDARD";
+      current[name] = {
+        name,
+        token: "",
+        url: "",
+        endpoint: info.endpoint,
+        token_expires_at: null,
+        variant: info.variant.toUpperCase(),
+        accelerator: info.gpu.toUpperCase() === "CPU" ? "NONE" : info.gpu.toUpperCase(),
+        machine_shape: shape,
+      };
+      writeFileSync(storePath, JSON.stringify(current, null, 2), { mode: 0o600 });
+      // Trigger colab-cli sync_sessions() so it refreshes runtime_proxy_info (token + url).
+      await execRetry([bin, "sessions"], {
+        ...retryOpts,
+        retries: 2,
+        baseDelayMs: 2000,
+        timeoutMs: 30_000,
+      });
+    },
+
+    async allocate(session, gpu) {
+      log(`$ colab new -s ${session} --gpu ${gpu}`);
+      await exec([bin, "new", "-s", session, "--gpu", gpu], {
+        signal,
+        timeoutMs: 60_000,
+      });
+    },
+
+    async uploadWorker(session) {
+      log(`[upload] Uploading remote_worker.py -> ${session}`);
+      await run(
+        ["exec", "-s", session],
+        `import pathlib; pathlib.Path('${REMOTE_JOB_DIR}/refs').mkdir(parents=True, exist_ok=True)`
+      );
+      await run([
+        "upload",
+        "-s",
+        session,
+        REMOTE_WORKER_PATH,
+        `${REMOTE_JOB_DIR}/remote_worker.py`,
+      ]);
+    },
+
+    async prepare(session, jobJson, uploads) {
+      log(`[upload] Preparing job.json + ${uploads.length} ref(s) -> ${session}`);
+      await run(
+        ["exec", "-s", session],
+        `import pathlib; pathlib.Path('${REMOTE_JOB_DIR}/refs').mkdir(parents=True, exist_ok=True)`
+      );
+      const tmp = path.join(
+        process.env.TMPDIR ?? "/tmp",
+        `storyloom-job-${Date.now()}.json`
+      );
+      await Bun.write(tmp, jobJson);
+      try {
+        await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/job.json`]);
+      } finally {
+        await Bun.file(tmp).delete().catch(() => {});
+      }
+      await run([
+        "upload",
+        "-s",
+        session,
+        REMOTE_WORKER_PATH,
+        `${REMOTE_JOB_DIR}/remote_worker.py`,
+      ]);
+      for (const { local, remote } of uploads) {
+        await run(["upload", "-s", session, local, remote]);
+      }
+    },
+
+    phase: runRemotePhase,
+
+    async remoteClipExists(session, fileName) {
+      const py = `import pathlib; p = pathlib.Path('${REMOTE_JOB_DIR}/out/${fileName}'); print('EXISTS' if (p.is_file() and p.stat().st_size > 0) else 'MISSING')`;
+      const { stdout } = await run(["exec", "-s", session], py, 30_000);
+      return stdout.includes("EXISTS");
+    },
+
+    async download(session, fileName, localPath) {
+      log(`[download] Downloading ${fileName} from ${session}...`);
+      await run(
+        ["download", "-s", session, `${REMOTE_JOB_DIR}/out/${fileName}`, localPath],
+        undefined,
+        180_000
+      );
+      log(`[download] Saved ${fileName}`);
+    },
+
+    async remoteMetrics(session) {
+      const tmp = path.join(
+        process.env.TMPDIR ?? "/tmp",
+        `storyloom-metrics-${Date.now()}.json`
+      );
+      try {
+        await run([
+          "download",
+          "-s",
+          session,
+          `${REMOTE_JOB_DIR}/remote_metrics.json`,
+          tmp,
+        ]);
+        return JSON.parse(await Bun.file(tmp).text());
+      } finally {
+        await Bun.file(tmp).delete().catch(() => {});
+      }
+    },
+
+    async stop(session) {
+      // No signal: teardown must still run after an abort.
+      await execRetry([bin, "stop", "-s", session], {
+        retries: 5,
+        baseDelayMs: 4000,
+        timeoutMs: 60_000,
+      });
+    },
+  };
+}

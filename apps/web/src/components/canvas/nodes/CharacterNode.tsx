@@ -2,15 +2,14 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { CharacterFlowNode } from "@/types/canvas";
+import { resolveNodeImages } from "@/lib/characterRefs";
 import { useCanvasContext } from "../CanvasContext";
 
 export function CharacterNode({ data, selected }: NodeProps<CharacterFlowNode>) {
   const { charactersById } = useCanvasContext();
   const character = charactersById.get(data.characterId);
-  const chosenImage =
-    character?.images.find((img) => img.id === data.imageId) ??
-    character?.images.find((img) => img.isDefault) ??
-    character?.images[0];
+  const chosen = resolveNodeImages(character, data);
+  const chosenImage = chosen[0];
 
   return (
     <div
@@ -25,14 +24,26 @@ export function CharacterNode({ data, selected }: NodeProps<CharacterFlowNode>) 
         </span>
         {chosenImage && (
           <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-            {chosenImage.label}
+            {chosen.length > 1 ? `${chosen.length} 张参考图` : chosenImage.label}
           </Badge>
         )}
       </div>
 
       <div className="p-2.5">
         <div className="mb-2 aspect-square w-full overflow-hidden rounded-lg bg-muted">
-          {chosenImage?.assetUrl ? (
+          {chosen.length > 1 ? (
+            <div className="grid size-full grid-cols-2 gap-0.5">
+              {chosen.map((img) => (
+                <img
+                  key={img.id}
+                  src={img.assetUrl}
+                  alt={img.label}
+                  className="size-full object-cover"
+                  draggable={false}
+                />
+              ))}
+            </div>
+          ) : chosenImage?.assetUrl ? (
             <img
               src={chosenImage.assetUrl}
               alt={character?.name ?? "角色"}

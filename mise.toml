@@ -1,6 +1,11 @@
 [tools]
+gum = "0.17.0"
 bun = "1.4.5"
 python = "3.14.1"
+
+[tasks.setup]
+description = "Install dependencies"
+run = "bash scripts/setup.sh"
 
 [tasks.dev]
 description = "Run all dev servers in parallel"
@@ -80,4 +85,17 @@ run = "bun run test"
 [tasks."shared:typecheck"]
 description = "Typecheck shared package"
 dir = "packages/shared"
+run = "bun run typecheck"
+
+[tasks.prototypes]
+run = "./scripts/prototypes.sh"
+
+[tasks."colab:test"]
+description = "Run Colab runner tests"
+dir = "packages/colab"
+run = "bun run test"
+
+[tasks."colab:typecheck"]
+description = "Typecheck Colab runner"
+dir = "packages/colab"
 run = "bun run typecheck"

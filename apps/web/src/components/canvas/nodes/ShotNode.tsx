@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Clapperboard, Lock } from "lucide-react";
+import { Clapperboard, Lock, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { ShotFlowNode } from "@/types/canvas";
 import { useCanvasContext } from "../CanvasContext";
 
@@ -11,7 +12,7 @@ const MODE_STYLE: Record<string, string> = {
 };
 
 export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
-  const { shotsById } = useCanvasContext();
+  const { shotsById, enqueueShots } = useCanvasContext();
   const shot = shotsById.get(data.shotId);
 
   return (
@@ -56,6 +57,19 @@ export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
         <div className="flex items-center justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
           <span>seed: {shot?.seed ?? "-"}</span>
           <span>{shot?.length ? `${shot.length}f` : "默认帧数"}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="nodrag h-5 gap-1 px-1.5 text-[10px]"
+            disabled={!shot}
+            onClick={(e) => {
+              e.stopPropagation();
+              enqueueShots([data.shotId]);
+            }}
+          >
+            <Play className="size-2.5 fill-current" />
+            生成
+          </Button>
         </div>
       </div>
 

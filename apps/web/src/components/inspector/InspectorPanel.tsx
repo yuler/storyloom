@@ -1,5 +1,6 @@
 import type {
   Character,
+  CharacterImageKind,
   Episode,
   Project,
   Shot,
@@ -7,9 +8,10 @@ import type {
   VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { Plus, Trash2 } from "lucide-react";
+import { SlidersHorizontal, Trash2 } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
 import { Button } from "@/components/ui/button";
+import { countShotRefImages } from "@/lib/characterRefs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -22,6 +24,7 @@ import {
 import { ShotInspector } from "./ShotInspector";
 
 interface InspectorPanelProps {
+  activeTab: "projects" | "characters";
   selection: SelectionTarget;
   projects: Project[];
   activeProject: Project | null;
@@ -44,6 +47,7 @@ interface InspectorPanelProps {
     id: string,
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
+  onOpenStoryboard?: () => void;
   onUpdateShot: (
     id: string,
     patch: {
@@ -61,12 +65,13 @@ interface InspectorPanelProps {
   ) => void;
   onGenerateCharacterPrompts: (
     characterId: string,
-    data: { hint?: string; language?: "en" | "zh" }
+    data: { hint?: string }
   ) => Promise<Character>;
   onUploadCharacterImage: (
     characterId: string,
     file: File,
-    label: string
+    label: string,
+    kind: CharacterImageKind
   ) => Promise<void>;
   onSetDefaultCharacterImage: (characterId: string, imageId: string) => void;
   onDeleteCharacterImage: (characterId: string, imageId: string) => void;
@@ -75,6 +80,7 @@ interface InspectorPanelProps {
 }
 
 export function InspectorPanel({
+  activeTab,
   selection,
   projects,
   activeProject,
@@ -86,6 +92,7 @@ export function InspectorPanel({
   deepseekConfigured,
   onUpdateProject,
   onUpdateEpisode,
+  onOpenStoryboard,
   onUpdateShot,
   onUpdateCharacter,
   onGenerateCharacterPrompts,
@@ -97,12 +104,20 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const renderContent = () => {
     if (!selection) {
+      if (activeTab === "characters") {
+        return (
+          <div className="py-12 text-center text-xs text-muted-foreground">
+            在左侧或中间选择一个角色，即可在此编辑角色设定、生成 Prompt 与上传图片。
+          </div>
+        );
+      }
       if (activeProject && activeEpisode) {
         return (
           <EpisodeInspector
             project={activeProject}
             episode={activeEpisode}
             onUpdateEpisode={onUpdateEpisode}
+            onOpenStoryboard={onOpenStoryboard}
           />
         );
       }
@@ -128,6 +143,7 @@ export function InspectorPanel({
           project={activeProject}
           episode={activeEpisode}
           onUpdateEpisode={onUpdateEpisode}
+          onOpenStoryboard={onOpenStoryboard}
         />
       );
     }
@@ -162,6 +178,12 @@ export function InspectorPanel({
             episode={activeEpisode}
             shot={shot}
             inferredMode={inferred}
+            refImageCount={countShotRefImages(
+              node.id,
+              nodes,
+              edges,
+              charactersById
+            )}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
           />
@@ -188,9 +210,10 @@ export function InspectorPanel({
           <CharacterInspector
             character={char}
             deepseekConfigured={deepseekConfigured}
+            nodeImageIds={node.data.imageIds}
             nodeImageId={node.data.imageId}
-            onSelectNodeImage={(imageId) =>
-              onUpdateNodeData(node.id, { imageId })
+            onSelectNodeImages={(imageIds) =>
+              onUpdateNodeData(node.id, { imageIds, imageId: undefined })
             }
             onRemoveNode={() => onDeleteNode(node.id)}
             onUpdateCharacter={onUpdateCharacter}
@@ -241,11 +264,10 @@ export function InspectorPanel({
       }
 
       if (node.type === "video") {
-        const versions = node.data.versions ?? [];
         return (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">视频节点（M1 占位）</h3>
+              <h3 className="text-sm font-semibold">视频节点</h3>
               <Button
                 variant="ghost"
                 size="icon"
@@ -266,53 +288,9 @@ export function InspectorPanel({
                 className="h-8 text-xs"
               />
             </div>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">历史版本 ({versions.length})</Label>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 gap-1 px-2 text-[11px]"
-                  onClick={() => {
-                    const nextIdx = versions.length + 1;
-                    const newVer = {
-                      id: `mock_v${nextIdx}_${Date.now()}`,
-                      label: `v${nextIdx}`,
-                      status: "done" as const,
-                      createdAt: new Date().toISOString(),
-                    };
-                    onUpdateNodeData(node.id, {
-                      versions: [...versions, newVer],
-                      activeVersionId: newVer.id,
-                    });
-                  }}
-                >
-                  <Plus className="size-3" />
-                  新增模拟版本
-                </Button>
-              </div>
-              <div className="space-y-1">
-                {versions.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() =>
-                      onUpdateNodeData(node.id, { activeVersionId: v.id })
-                    }
-                    className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-xs ${
-                      v.id === node.data.activeVersionId
-                        ? "border-primary bg-primary/5 font-medium"
-                        : "hover:bg-muted/60"
-                    }`}
-                  >
-                    <span className="font-mono">{v.label}</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {v.status}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              连接分镜节点后，点分镜上的「生成」入队，在底部队列面板点「开始跑」。每次生成都会在这里的节点上保留一个版本（v1、v2…）。
+            </p>
           </div>
         );
       }
@@ -322,12 +300,13 @@ export function InspectorPanel({
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l bg-card">
-      <div className="flex h-11 shrink-0 items-center border-b px-3 text-xs font-semibold">
+    <aside className="flex h-full w-64 xl:w-72 2xl:w-80 shrink-0 flex-col border-l bg-card">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4 text-sm font-semibold">
+        <SlidersHorizontal className="size-4 text-primary" />
         属性面板
       </div>
-      <ScrollArea className="flex-1">
-        <div className="p-3">{renderContent()}</div>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="p-4">{renderContent()}</div>
       </ScrollArea>
     </aside>
   );

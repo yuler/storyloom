@@ -1,0 +1,55 @@
+import { ColabAuthError, type ColabSessionInfo, type ColabUsage } from "./types";
+
+function extract(text: string, pattern: RegExp): number | null {
+  const m = text.match(pattern);
+  return m ? Number.parseFloat(m[1]) : null;
+}
+
+/** Parse the text printed by `colab usage`. */
+export function parseUsage(text: string): ColabUsage {
+  return {
+    balance: extract(text, /balance:\s*([\d.]+)/i),
+    ratePerHour: extract(text, /rate:\s*([\d.]+)/i),
+    activeAssignments: Math.round(extract(text, /assignments:\s*(\d+)/i) ?? 0),
+    raw: text.trim(),
+  };
+}
+
+const AUTH_ERROR_RE =
+  /authorize colab-cli|authorization code|failed to fetch compute-unit|EOF when reading a line/i;
+
+export function isAuthPromptText(text: string): boolean {
+  return AUTH_ERROR_RE.test(text);
+}
+
+/** `colab usage` / `colab sessions` may print an OAuth prompt when token expired; catch that. */
+export function assertUsageAuthorized(text: string): void {
+  if (isAuthPromptText(text)) {
+    throw new ColabAuthError();
+  }
+}
+
+const SESSION_LINE_RE =
+  /^\[([^\]]+)\]\s+(\S+)\s+\|\s+Hardware:\s*([^|]+?)\s+\|\s+Shape:\s*([^|]+?)\s+\|\s+Variant:\s*([^|]+?)(?:\s+\|\s+Status:\s*(.+))?$/;
+
+/** Parse lines printed by `colab sessions`. */
+export function parseSessions(text: string): ColabSessionInfo[] {
+  assertUsageAuthorized(text);
+  const results: ColabSessionInfo[] = [];
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = line.match(SESSION_LINE_RE);
+    if (!match) continue;
+    const [, name, endpoint, gpu, shape, variant] = match;
+    results.push({
+      name: name.trim(),
+      endpoint: endpoint.trim(),
+      gpu: gpu.trim(),
+      shape: shape.trim(),
+      variant: variant.trim(),
+      stoppable: name.trim() !== "?",
+    });
+  }
+  return results;
+}

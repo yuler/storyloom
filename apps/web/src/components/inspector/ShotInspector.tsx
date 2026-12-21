@@ -3,6 +3,7 @@ import {
   resolveShot,
   type Episode,
   type Project,
+  MAX_SHOT_REF_IMAGES,
   type Shot,
   type ShotMode,
 } from "@storyloom/shared";
@@ -26,6 +27,8 @@ interface ShotInspectorProps {
   episode: Episode;
   shot: Shot;
   inferredMode: ShotMode;
+  /** Total character ref images wired into this shot. */
+  refImageCount: number;
   onUpdateShot: (
     shotId: string,
     patch: {
@@ -45,6 +48,7 @@ export function ShotInspector({
   episode,
   shot,
   inferredMode,
+  refImageCount,
   onUpdateShot,
   onDeleteNode,
 }: ShotInspectorProps) {
@@ -172,6 +176,19 @@ export function ShotInspector({
             <SelectItem value="ref2va">ref2va（角色参考生成）</SelectItem>
           </SelectContent>
         </Select>
+        {refImageCount > 0 && (
+          <p
+            className={`text-[11px] ${
+              refImageCount > MAX_SHOT_REF_IMAGES
+                ? "text-destructive"
+                : "text-muted-foreground"
+            }`}
+          >
+            角色参考图 {refImageCount}/{MAX_SHOT_REF_IMAGES}
+            {refImageCount > MAX_SHOT_REF_IMAGES &&
+              "：超出上限，请在角色节点里减少勾选"}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1.5">

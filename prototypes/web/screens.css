@@ -1,0 +1,105 @@
+/* Numbered annotation pins anchored directly on/beside the UI element they explain.
+   Place inside a `position: relative` target; use `.pin-r` near the right edge so text grows inward. */
+.pin {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pri);
+  color: var(--pri-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 8px var(--shadow);
+}
+
+.pin.on,
+body.inline-notes .pin {
+  z-index: 8;
+}
+
+.pin-r {
+  flex-direction: row-reverse;
+}
+
+.pin-r.on::after,
+body.inline-notes .pin-r::after {
+  padding: 0 6px 0 10px;
+}
+.bf-browser {width:1080px;height:680px}
+.studio {
+  --ink:#9c90ff;
+  --wash:color-mix(in srgb,var(--ink) 12%,var(--bg));
+  --muted:color-mix(in srgb,var(--fg) 60%,var(--bg));
+  font:14px/1.5 var(--sans);
+  height:100%;
+  display:grid;
+  grid-template-rows:58px 1fr 42px;
+}
+.light .studio {--ink:#5742cd}
+.sl-top,.sl-foot,.sl-actions,.sl-item,.sl-kicker {
+  display:flex;
+  align-items:center;
+  gap:14px;
+}
+.sl-top,.sl-foot {padding:0 22px;border-bottom:1px solid var(--line)}
+.sl-top b {font-size:18px;letter-spacing:-.5px}
+.sl-top em {font-style:normal;color:var(--ink);font-size:23px;vertical-align:middle}
+.sl-top span:empty,.sl-foot span {flex:1}
+.sl-foot {border-top:1px solid var(--line);font-size:13px}
+.sl-work {display:flex;min-height:0}
+.sl-heading h2 {font-size:23px;letter-spacing:-.6px}
+.studio small {display:block;font-size:13px;color:var(--muted);margin-top:5px}
+.sl-tag,.highlight {background:var(--wash);color:var(--ink);font-weight:600}
+.sl-tag {font-size:12px;padding:4px 9px;border-radius:5px;white-space:nowrap}
+.sl-form {display:flex;flex-direction:column;gap:18px}
+.sl-kicker {font-weight:bold;position:relative;padding-bottom:26px;border-bottom:1px solid var(--line)}
+.studio .pin {right:0;bottom:3px;background:var(--ink);color:var(--bg)}
+.field strong {display:block;font-weight:500;margin-top:6px;padding:11px;border-radius:6px;background:var(--surface);border:1px solid var(--line)}
+.code {font:12px var(--mono)}
+.sl-actions {margin-top:auto;justify-content:space-between;position:relative;padding-top:28px}
+.sl-actions .pin {bottom:auto;top:0}
+.sl-actions b {border-radius:7px;background:var(--ink);color:var(--bg);padding:11px 18px}
+.sl-item {background:var(--bg);position:relative}
+.sl-id {font:600 13px var(--mono);color:var(--muted)}
+.sl-copy {flex:1}
+.sl-item.chosen {background:var(--wash)}
+.sl-item.chosen .sl-id {color:var(--ink)}
+.art {width:76px;aspect-ratio:16/9;border-radius:5px;background:linear-gradient(160deg,transparent 50%,#777492 51%),linear-gradient(30deg,#565475 45%,#c7c5db 46%);display:grid;place-items:center}
+.art2 {background:radial-gradient(circle at 60% 40%,#ffdfab 12%,transparent 13%),linear-gradient(65deg,#6c6281 42%,#aaa6bd 43%)}
+.art3 {background:linear-gradient(165deg,#494463 44%,#f7dfb3 45% 59%,#817b98 60%)}
+.artx,.artp {border:1px dashed var(--line-strong);background:var(--surface);color:var(--muted);font-size:18px}
+.meter,.bars i {display:block;border-radius:6px;height:7px;background:var(--line-strong);margin:6px 0}
+.bars i+i {width:68%}
+.meter {background:linear-gradient(to right,var(--ink) 33%,var(--line) 33%)}
+.tree {padding:26px 16px;width:165px;border-right:1px solid var(--line);line-height:2.5}
+.branch {margin-top:12px}
+.highlight {display:block;padding:0 8px;border-radius:6px}
+.sl-dots {flex:1;padding:25px;background:radial-gradient(var(--line-strong) .8px,transparent .9px) 0 0/16px 16px var(--surface)}
+.sl-A .sl-form {width:321px;padding:24px;border-left:1px solid var(--line)}
+.sl-A .sl-grid {margin:33px 0 24px;display:grid;grid-template-columns:1fr 1fr;gap:34px 52px;position:relative}
+.sl-grid svg {position:absolute;width:100%;height:100%;fill:none;stroke:var(--ink);stroke-width:1.6}
+.sl-A .sl-item {height:158px;padding:14px;display:grid;grid-template-columns:auto 1fr;gap:9px;border:1px solid var(--line-strong);border-radius:11px;box-shadow:0 4px 10px #12102309}
+.sl-A .chosen {border-color:var(--ink);box-shadow:0 0 0 3px var(--wash)}
+.sl-A .sl-tag {grid-area:1/2;justify-self:end}
+.sl-A .art {grid-area:2/1/3/3;width:100%;height:37px}
+.sl-A .sl-copy {grid-column:1/-1}
+.sl-A .sl-item:after,.sl-A .sl-item:before {content:'';position:absolute;top:48%;width:7px;height:7px;border:2px solid var(--ink);border-radius:50%;background:var(--bg);left:-6px}
+.sl-A .sl-item:after {left:auto;right:-6px}
+.sl-tools {margin:auto;width:max-content;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 15px}
+.note {font-size:14px;margin-top:14px;color:var(--fg)}
+.links {position:relative;height:350px;margin:33px 0 24px}
+.links svg {display:block;width:100%;height:100%;fill:none;stroke:var(--ink);stroke-width:2}
+.asset {position:absolute;width:140px;padding:13px;border:1px solid var(--line-strong);background:var(--bg);border-radius:10px}
+.asset .art {width:100%;margin-top:9px}
+.asset.core {left:190px;top:93px;width:164px;height:164px;border:2px solid var(--ink)}
+.asset.core .bars {margin:17px 0}
+.asset.ref {top:0}
+.asset.still {top:174px}
+.asset.clip {right:0;top:100px}
+.strip {position:absolute;bottom:0;left:0;right:0;text-align:center;color:var(--ink);font-weight:600}

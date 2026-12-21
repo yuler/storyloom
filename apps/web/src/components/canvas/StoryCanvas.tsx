@@ -1,8 +1,9 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  Controls,
+  Panel,
+  useStore,
   MiniMap,
   ReactFlow,
   type Connection,
@@ -16,17 +17,23 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   Check,
+  ChevronRight,
+  Map,
+  Maximize,
+  Minus,
+  Plus,
+  Lock,
+  Unlock,
   Clapperboard,
   Film,
   Image as ImageIcon,
   Loader2,
+  Play,
   Settings2,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  CHARACTER_DND_MIME,
-  type StoryFlowNode,
-} from "@/types/canvas";
+import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
 import { isValidStoryloomConnection } from "./canvasRules";
 import { CharacterNode } from "./nodes/CharacterNode";
 import { ImageNode } from "./nodes/ImageNode";
@@ -55,6 +62,8 @@ interface StoryCanvasProps {
   onViewportChange: (viewport: Viewport) => void;
   onSelectNode: (nodeId: string | null) => void;
   onInspectEpisode: () => void;
+  onOpenStoryboard: () => void;
+  onEnqueueEpisode: () => void;
   onAddShotNode: (position: { x: number; y: number }) => Promise<void>;
   onAddImageNode: (position: { x: number; y: number }) => void;
   onAddVideoNode: (position: { x: number; y: number }) => void;
@@ -79,11 +88,15 @@ export function StoryCanvas({
   onViewportChange,
   onSelectNode,
   onInspectEpisode,
+  onOpenStoryboard,
+  onEnqueueEpisode,
   onAddShotNode,
   onAddImageNode,
   onAddVideoNode,
   onDropCharacter,
 }: StoryCanvasProps) {
+  const [showMap, setShowMap] = useState(false);
+  const [locked, setLocked] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const { screenToFlowPosition } = useReactFlow();
 
@@ -129,75 +142,68 @@ export function StoryCanvas({
   return (
     <div
       ref={wrapperRef}
-      className="relative flex min-h-0 flex-1 flex-col bg-muted/20"
+      className="relative flex min-h-0 flex-1 @container flex-col bg-background"
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
-      <div className="z-10 flex h-11 shrink-0 items-center justify-between border-b bg-background/95 px-3 backdrop-blur">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">{projectName}</span>
-          <span className="text-muted-foreground">/</span>
-          <span className="font-semibold">{episodeName}</span>
+      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
+        <button
+          type="button"
+          onClick={onInspectEpisode}
+          title={`${projectName} / ${episodeName} · 分集设置`}
+          className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
+        >
+          <span className="hidden max-w-[55%] truncate text-muted-foreground @[520px]:block">
+            {projectName}
+          </span>
+          <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
+          <span className="truncate font-semibold">{episodeName}</span>
+          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        <span
+          role="status"
+          className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+        >
+          {saveStatus === "saving" ? (
+            <>
+              <Loader2 className="size-3.5 animate-spin" />
+              保存中
+            </>
+          ) : saveStatus === "dirty" ? (
+            "待保存"
+          ) : (
+            <>
+              <Check
+                aria-label="已保存"
+                className="size-3.5 text-emerald-600"
+              />
+              <span className="hidden @[620px]:inline">已保存</span>
+            </>
+          )}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
-            onClick={onInspectEpisode}
+            title="AI 分镜策划"
+            onClick={onOpenStoryboard}
           >
-            <Settings2 className="size-3" />
-            分集设置
+            <Sparkles className="text-primary" />
+            <span className="hidden @[400px]:inline">AI 分镜策划</span>
+          </Button>
+          <Button size="sm" title="批量生成本集" onClick={onEnqueueEpisode}>
+            <Play className="fill-current" />
+            <span className="hidden @[400px]:inline">批量生成</span>
           </Button>
         </div>
-
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => void onAddShotNode(getCenterPosition())}
-          >
-            <Clapperboard className="size-3.5 text-violet-500" />
-            + 分镜
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => onAddImageNode(getCenterPosition())}
-          >
-            <ImageIcon className="size-3.5 text-sky-500" />
-            + 图片
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => onAddVideoNode(getCenterPosition())}
-          >
-            <Film className="size-3.5 text-emerald-500" />
-            + 视频
-          </Button>
-
-          <div className="ml-2 flex items-center gap-1 text-[11px] text-muted-foreground">
-            {saveStatus === "saving" ? (
-              <>
-                <Loader2 className="size-3 animate-spin" />
-                保存中
-              </>
-            ) : saveStatus === "dirty" ? (
-              <span>待保存...</span>
-            ) : (
-              <>
-                <Check className="size-3 text-emerald-500" />
-                已保存
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+      </header>
 
       <div className="min-h-0 flex-1">
         <ReactFlow
+          minZoom={0.05}
+          nodesDraggable={!locked}
+          nodesConnectable={!locked}
+          elementsSelectable={!locked}
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
@@ -214,11 +220,122 @@ export function StoryCanvas({
           deleteKeyCode={["Backspace", "Delete"]}
           fitView={!initialViewport && nodes.length > 0}
         >
-          <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
-          <Controls />
-          <MiniMap pannable zoomable />
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={20}
+            size={1.15}
+            color="var(--canvas-dot)"
+          />
+          {showMap && (
+            <MiniMap
+              position="top-right"
+              pannable
+              zoomable
+              nodeColor="var(--primary)"
+              maskColor="rgba(129, 116, 195, 0.14)"
+              style={{ width: 148, height: 94 }}
+            />
+          )}
+          <Panel
+            position="bottom-center"
+            className="canvas-tools flex items-center gap-0.5 rounded-xl border bg-card p-1.5 shadow-lg shadow-indigo-950/10"
+          >
+            <Button
+              variant="ghost"
+              size="sm"
+              title="添加分镜"
+              onClick={() => void onAddShotNode(getCenterPosition())}
+            >
+              <Clapperboard className="text-primary" />
+              <span>分镜</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="添加图片"
+              onClick={() => onAddImageNode(getCenterPosition())}
+            >
+              <ImageIcon className="text-sky-600" />
+              <span>图片</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              title="添加视频"
+              onClick={() => onAddVideoNode(getCenterPosition())}
+            >
+              <Film className="text-emerald-600" />
+              <span>视频</span>
+            </Button>
+            <div className="mx-1 h-5 border-l" />
+            <ZoomTools />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title="小地图"
+              aria-pressed={showMap}
+              onClick={() => setShowMap(!showMap)}
+            >
+              <Map />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={locked ? "解锁节点" : "锁定节点"}
+              aria-pressed={locked}
+              onClick={() => setLocked(!locked)}
+            >
+              {locked ? <Lock /> : <Unlock />}
+            </Button>
+          </Panel>
         </ReactFlow>
       </div>
     </div>
+  );
+}
+
+function ZoomTools() {
+  const zoom = useStore((state) => Math.round(state.transform[2] * 100));
+  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        title="缩小"
+        onClick={() => void zoomOut()}
+      >
+        <Minus />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-12 tabular-nums"
+        title="恢复 100%"
+        onClick={() => void zoomTo(1)}
+      >
+        {zoom}%
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        title="放大"
+        onClick={() => void zoomIn()}
+      >
+        <Plus />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        title="适应画布"
+        onClick={() =>
+          void fitView({
+            padding: { top: "5%", bottom: "15%", left: "5%", right: "5%" },
+          })
+        }
+      >
+        <Maximize />
+      </Button>
+    </>
   );
 }

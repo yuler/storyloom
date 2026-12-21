@@ -1,0 +1,1 @@
+ALTER TABLE `character_images` ADD `kind` text DEFAULT 'reference' NOT NULL;

@@ -25,7 +25,7 @@
 
 - [x] **1.1 初始化 monorepo**：`git init`；根 `package.json` 声明 bun workspaces（`apps/*`、`packages/*`）；`mise.toml` 固定 bun 和 python 版本；`.gitignore`；`AGENTS.md`；`README.md`。
 - [x] **1.2 packages/shared**：zod schema 和类型，包括 Character/CharacterImage/Project/Episode/Shot/Generation/Task/Run、Job 契约（与 explore-colab 的 job.json 兼容）、参数继承函数 `resolveShot(project, episode, shot)`（拼接风格前缀/后缀并合并默认参数），附单元测试（`bun test`）。
-- [x] **1.3 apps/api**：Hono on bun；Drizzle + `bun:sqlite`，数据目录 `~/.storyloom/`（`db.sqlite`、`assets/`），用环境变量 `STORYLOOM_HOME` 覆盖；用 drizzle-kit 生成迁移；只监听 `127.0.0.1`。
+- [x] **1.3 apps/api**：Hono on bun；Drizzle + `bun:sqlite`，数据目录 repo root `storage/`（`db.sqlite`、`assets/`，提交进 git 以便多机同步），用环境变量 `STORYLOOM_HOME` 覆盖；用 drizzle-kit 生成迁移；只监听 `127.0.0.1`。
   - REST：characters（含形象图上传，可设默认）、projects、episodes（含 `PUT /episodes/:id/canvas` 保存画布 JSON）、shots、assets 上传和静态访问。
 - [x] **1.4 apps/web**：Vite + React + TS；用 shadcn 初始化 **Base UI** 版本（先查 shadcn 官方文档里 Base UI 的初始化方式，不要用默认的 Radix）；Tailwind；TanStack Query；开发时 Vite 把 `/api` 代理到 api。
 - [x] **1.5 布局**：左侧栏两个 tab（项目 → 分集树 / 角色库），中间画布，右侧属性面板，底部可折叠的队列面板（M1 先放占位）。
@@ -48,33 +48,20 @@
 
 **M2 验收**：导入 02-koufuju 后，画布上能看到 5 个角色和全部分镜；导出的 job.json 与原文件对比，shots 的 prompt、mode、ref 在语义上一致。
 
-## M3 队列 + Colab 适配器 + SSE
+## M3 队列 + Colab 执行器 + SSE
 
-- [ ] **3.1 adapters/colab-h3**：从 explore-colab 拷贝 `run_job.py`、`remote_worker.py`、`allocate.py`、`term.py`，新增 `--events <path|->`，输出 JSON Lines 事件（彩色日志照常输出到 stderr）：
+决策变更（2026-12-21）：不再拷贝 Python 适配器，改为 `packages/colab`（TS）重写本机编排，`remote_worker.py` 原样放 `remote/`；api 进程内调用，事件走回调，取消走 `AbortSignal`。生成的 mp4 不进 git（`storage/assets/*.mp4` 已忽略）。
 
-  | event        | 字段                                   |
-  | ------------ | -------------------------------------- |
-  | `run_start`  | `cu_before`                            |
-  | `alloc`      | `gpu`, `attempt`, `ok`, `error?`       |
-  | `phase`      | `name`（setup/comfy_start…）, `sec`    |
-  | `shot_start` | `shot_id`                              |
-  | `shot_done`  | `shot_id`, `path`, `sec`               |
-  | `shot_error` | `shot_id`, `error`                     |
-  | `run_end`    | `cu_after`, `cu_used`, `status`        |
-
-  同时支持 GPU 回退链（如 `--gpu L4,A100`）。先用一个只有 1 镜的 job 手动跑通，确认事件完整。
-- [ ] **3.2 队列模型**：Task（关联 Generation：queued/running/done/failed/skipped，带 attempts）、Run（一次 Colab 会话：gpu、cu_used、budget、status、session 名）。
-- [ ] **3.3 调度器**（api 内的单例循环）：
-  - 「生成」= 给 Shot 新建 Generation，并加一个 queued 的 Task；
-  - 「开始跑」或开启「自动开跑」时：把当前所有 queued 任务打包成一个 job.json，spawn 适配器；跑完如果队列里又有任务，就用 `--reuse-session --keep-session` 接着跑下一批；空闲 5 分钟后 `colab stop`；
-  - 单镜失败自动重试 1 次，仍失败就标 failed 跳过；
-  - 累计 CU 超过本次预算：不再接新批次，并关闭会话；
-  - 启动恢复：running 状态的任务改回 queued；`colab sessions` 里不属于当前 Run 的 storyloom 会话一律 stop。
-  - 产物从适配器输出目录移到 `~/.storyloom/assets/`，写入 Generation。
-- [ ] **3.4 SSE**：`GET /events`，推送 task、run 状态和余额。前端视频节点显示 排队中/分配 GPU/渲染中/完成/失败，完成后可以直接播放；队列面板显示余额、当前会话、GPU、本次已用 CU、预算输入框、开始/停止按钮、自动开跑开关。
-- [ ] **3.5 测试**：适配器加 `--dry-run`（不连 Colab，按时序输出假事件和假 mp4），用它测调度器的批次、复用会话、重试、预算、崩溃恢复逻辑。
-
-**M3 验收**：先用 dry-run 跑通全部调度逻辑；再在真实 Colab 上对导入的 02 项目入队 2 镜，画布实时显示进度，出片可以播放，结束后 `colab sessions` 里没有残留会话，花费的 CU 记录在 Run 上。真实跑之前先征得用户同意（会花 CU）。
+- [x] **3.1 packages/colab**：`runJob`（GPU 回退链、上传、setup、逐镜渲染并下载、单镜失败不中断整批、超 CU 预算中止、`finally` 一定 `colab stop`）；`ColabBackend` 接口 + 真实 CLI 后端 + dry-run 后端（`ffmpeg` 现生成假 mp4）；CLI：`bun run --cwd packages/colab colab <job.json> [--dry-run]`；事件类型在 `packages/shared`（`run_start` / `alloc` / `phase` / `shot_start` / `shot_done` / `shot_error` / `cu` / `run_end`）。
+- [x] **3.2 队列模型**：`generations`（带参数快照）、`tasks`、`runs` 表；入队时把提示词（含风格前缀/后缀）、参数、首帧图或角色参考图冻结进 Generation；job 的镜头 id 用 Generation id。
+- [x] **3.3 调度器**（`apps/api/src/queue/`）：「生成」= 入队；「开始跑」把全部 queued 打包成一个 job，同一时刻只允许一个 Run（再点返回 409）；成片移入 `storage/assets/` 并写回 Generation；停止/超预算后未跑的任务回到队列；启动时 `recover()` 把 running 任务放回队列。
+- [x] **3.4 SSE + 界面**：`GET /api/events` 推完整快照；队列面板（余额、阶段、GPU、已用 CU、预算输入、开始/停止、移出队列）；分镜节点「生成」、画布「批量生成本集」、视频节点按 Generation 显示状态/版本并可播放。
+- [x] **3.5 测试**：dry-run 覆盖批次、GPU 回退、单镜失败、预算、中止、缺参考图；api 覆盖入队、跑批、失败、409/400、崩溃恢复。`STORYLOOM_COLAB_DRY_RUN=1 mise run dev` 可离线演示整条链路。
+- [ ] **3.6 真实 Colab 验收**：对第 1 集入队 2 镜（`L4,A100`、预算 5 CU），画布实时显示进度并可播放，结束后 `colab sessions` 无残留，CU 记录在 Run 上。真实跑之前先征得用户同意（会花 CU）。
+- [x] **3.7 常驻 Session 与 Web/CLI 打通**（2026-12-21 共识）：
+  - `packages/colab` 导出 Session 原语（`listSessions`、申卡+预热 `fl2va`、`ref2va` 按需补下、在已有会话上渲染、释放会话）并支持 dry-run；CLI 补充 `--keep-session` / `--reuse-session`。
+  - `apps/api` 重构调度器为常驻 Session + 自动消费队列：启动自动同步 `colab usage` + `colab sessions`（接管 `storyloom-*`、展示并可结束外部会话）；Session 级 CU 预算熔断；30 分钟空闲自动关机（渲染暂停、入队/渲染/手动延长重置）；拆分「停止渲染」与「结束 Session」。
+  - `apps/web` 底部栏常驻显示余额/速率/Session 状态/GPU/空闲倒计时，提供 GPU 选择、预算、创建/结束 Session、停止渲染、延长 30m、刷新与未授权提示。
 
 ## M4 扩展（每项单独排期，开始前和用户确认）
 

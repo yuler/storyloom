@@ -1,10 +1,11 @@
+import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { useState } from "react";
 import type { Character } from "@storyloom/shared";
 import {
   ChevronDown,
   ChevronRight,
   Film,
-  FolderPlus,
+  Layers3,
   GripVertical,
   Plus,
   Trash2,
@@ -12,9 +13,15 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CreateCharacterDialog,
+  CreateEpisodeDialog,
+  CreateProjectDialog,
+  type CreateCharacterInput,
+  type CreateProjectInput,
+} from "@/components/SidebarCreateDialogs";
 import type { ProjectWithEpisodes } from "@/lib/api";
 import { CHARACTER_DND_MIME, type SelectionTarget } from "@/types/canvas";
 
@@ -28,11 +35,11 @@ interface SidebarProps {
   onSelectEpisode: (projectId: string, episodeId: string) => void;
   onSelectProject: (projectId: string) => void;
   onSelectCharacter: (characterId: string) => void;
-  onCreateProject: (name: string) => Promise<void>;
+  onCreateProject: (data: CreateProjectInput) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onCreateEpisode: (projectId: string, name: string) => Promise<void>;
   onDeleteEpisode: (episodeId: string) => Promise<void>;
-  onCreateCharacter: (name: string) => Promise<void>;
+  onCreateCharacter: (data: CreateCharacterInput) => Promise<void>;
   onDeleteCharacter: (characterId: string) => Promise<void>;
 }
 
@@ -53,11 +60,10 @@ export function Sidebar({
   onCreateCharacter,
   onDeleteCharacter,
 }: SidebarProps) {
-  const [newProjectName, setNewProjectName] = useState("");
-  const [newCharName, setNewCharName] = useState("");
-  const [addingEpFor, setAddingEpFor] = useState<string | null>(null);
-  const [newEpName, setNewEpName] = useState("");
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [projectDialogOpen, setProjectDialogOpen] = useState(false);
+  const [characterDialogOpen, setCharacterDialogOpen] = useState(false);
+  const [episodeDialogProject, setEpisodeDialogProject] =
+    useState<ProjectWithEpisodes | null>(null);
   const [collapsedProjects, setCollapsedProjects] = useState<
     Record<string, boolean>
   >({});
@@ -73,71 +79,14 @@ export function Sidebar({
     return `${base} ${i}`;
   };
 
-  const handleAddProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setActionError(null);
-    const name =
-      newProjectName.trim() ||
-      nextDefaultName(
-        "未命名项目",
-        projects.map((p) => p.name)
-      );
-    try {
-      await onCreateProject(name);
-      setNewProjectName("");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "新建项目失败");
-    }
-  };
-
-  const handleAddEpisode = async (
-    e: React.FormEvent,
-    project: ProjectWithEpisodes
-  ) => {
-    e.preventDefault();
-    setActionError(null);
-    const name =
-      newEpName.trim() || `第 ${project.episodes.length + 1} 集`;
-    try {
-      await onCreateEpisode(project.id, name);
-      setNewEpName("");
-      setAddingEpFor(null);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "新建分集失败");
-    }
-  };
-
-  const handleAddCharacter = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setActionError(null);
-    const name =
-      newCharName.trim() ||
-      nextDefaultName(
-        "未命名角色",
-        characters.map((c) => c.name)
-      );
-    try {
-      await onCreateCharacter(name);
-      setNewCharName("");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "新建角色失败");
-    }
-  };
-
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r bg-card">
-      <div className="flex h-11 items-center justify-between border-b px-3">
-        <span className="text-sm font-semibold tracking-tight">Storyloom</span>
-        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-          M1
+    <aside className="flex h-full w-48 xl:w-56 2xl:w-60 shrink-0 flex-col border-r bg-card">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-4 text-lg font-bold tracking-tight">
+        <span className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
+          <Layers3 className="size-4.5" />
         </span>
+        Storyloom
       </div>
-
-      {actionError && (
-        <div className="border-b bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive">
-          {actionError}
-        </div>
-      )}
 
       <Tabs
         value={activeTab}
@@ -148,13 +97,19 @@ export function Sidebar({
         }}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
-        <div className="border-b px-2 py-2">
+        <div className="px-3 pt-3">
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="projects" className="gap-1 text-xs">
+            <TabsTrigger
+              value="projects"
+              className="gap-1 text-xs data-active:text-primary"
+            >
               <Film className="size-3.5" />
               项目
             </TabsTrigger>
-            <TabsTrigger value="characters" className="gap-1 text-xs">
+            <TabsTrigger
+              value="characters"
+              className="gap-1 text-xs data-active:text-primary"
+            >
               <Users className="size-3.5" />
               角色库
             </TabsTrigger>
@@ -165,26 +120,19 @@ export function Sidebar({
           value="projects"
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <form onSubmit={handleAddProject} className="flex gap-1.5 border-b p-2">
-            <Input
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder="新建项目..."
-              className="h-7 text-xs"
-            />
-            <Button
-              type="submit"
-              size="icon"
-              variant="secondary"
-              className="size-7 shrink-0"
-              title="新建项目"
-            >
-              <FolderPlus className="size-3.5" />
-            </Button>
-          </form>
-
-          <ScrollArea className="flex-1">
-            <div className="space-y-1 p-2">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="space-y-1 px-3 py-3">
+              <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
+                项目 · {projects.length}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="新建项目"
+                  onClick={() => setProjectDialogOpen(true)}
+                >
+                  <Plus />
+                </Button>
+              </div>
               {projects.length === 0 && (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                   暂无项目，先在上方新建一个吧
@@ -199,7 +147,7 @@ export function Sidebar({
                 return (
                   <div key={project.id} className="space-y-0.5">
                     <div
-                      className={`group flex items-center gap-1 rounded-md px-1.5 py-1 text-xs ${
+                      className={`group flex items-center gap-1 rounded-md px-1.5 py-2 text-[13px] ${
                         isProjectSelected
                           ? "bg-accent text-accent-foreground"
                           : "hover:bg-muted/70"
@@ -207,6 +155,8 @@ export function Sidebar({
                     >
                       <button
                         type="button"
+                        aria-label={isCollapsed ? "展开项目" : "折叠项目"}
+                        aria-expanded={!isCollapsed}
                         onClick={() => toggleProject(project.id)}
                         className="text-muted-foreground hover:text-foreground"
                       >
@@ -219,25 +169,15 @@ export function Sidebar({
                       <button
                         type="button"
                         onClick={() => onSelectProject(project.id)}
+                        title={project.name}
                         className="flex-1 truncate text-left font-medium"
                       >
                         {project.name}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setAddingEpFor(project.id);
-                          setNewEpName("");
-                        }}
-                        className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground"
-                        title="新增分集"
-                      >
-                        <Plus className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => void onDeleteProject(project.id)}
-                        className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
                         title="删除项目"
                       >
                         <Trash2 className="size-3" />
@@ -251,15 +191,18 @@ export function Sidebar({
                           return (
                             <div
                               key={ep.id}
-                              className={`group flex items-center gap-1 rounded-md px-2 py-1 text-xs ${
+                              className={`group flex items-center gap-1 rounded-md px-2 py-2 text-[13px] ${
                                 isActive
-                                  ? "bg-primary/10 font-medium text-primary"
+                                  ? "bg-accent font-semibold text-primary"
                                   : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                               }`}
                             >
                               <button
                                 type="button"
-                                onClick={() => onSelectEpisode(project.id, ep.id)}
+                                onClick={() =>
+                                  onSelectEpisode(project.id, ep.id)
+                                }
+                                title={ep.name}
                                 className="flex-1 truncate text-left"
                               >
                                 {ep.name}
@@ -267,7 +210,7 @@ export function Sidebar({
                               <button
                                 type="button"
                                 onClick={() => void onDeleteEpisode(ep.id)}
-                                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
                                 title="删除分集"
                               >
                                 <Trash2 className="size-3" />
@@ -275,36 +218,68 @@ export function Sidebar({
                             </div>
                           );
                         })}
-
-                        {addingEpFor === project.id && (
-                          <form
-                            onSubmit={(e) => handleAddEpisode(e, project)}
-                            className="flex gap-1 pt-1"
-                          >
-                            <Input
-                              autoFocus
-                              value={newEpName}
-                              onChange={(e) => setNewEpName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") setAddingEpFor(null);
-                              }}
-                              placeholder="分集名称..."
-                              className="h-6 text-xs"
-                            />
-                            <Button
-                              type="submit"
-                              size="sm"
-                              className="h-6 px-2 text-[11px]"
-                            >
-                              添加
-                            </Button>
-                          </form>
-                        )}
+                        <button
+                          type="button"
+                          className="flex items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground hover:text-primary"
+                          onClick={() => setEpisodeDialogProject(project)}
+                        >
+                          <Plus className="size-3" /> 新建分集
+                        </button>
                       </div>
                     )}
                   </div>
                 );
               })}
+            </div>
+            <div className="mx-3 space-y-1 border-t py-3">
+              <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
+                角色库 · {characters.length}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="新建角色"
+                  onClick={() => setCharacterDialogOpen(true)}
+                >
+                  <Plus />
+                </Button>
+              </div>
+              {characters.map((character) => {
+                const image =
+                  character.images.find((item) => item.isDefault) ??
+                  character.images[0];
+                return (
+                  <button
+                    type="button"
+                    key={character.id}
+                    draggable
+                    title={`${character.name} · 拖入画布或点击查看`}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(
+                        CHARACTER_DND_MIME,
+                        character.id
+                      );
+                      event.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={() => onSelectCharacter(character.id)}
+                    className="flex w-full cursor-grab items-center gap-2 rounded-lg px-1 py-1.5 text-[13px] hover:bg-muted active:cursor-grabbing"
+                  >
+                    <div className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full border bg-accent text-primary">
+                      {image?.assetUrl ? (
+                        <CharacterAvatar image={image} alt="" />
+                      ) : (
+                        character.name.slice(0, 1)
+                      )}
+                    </div>
+                    <span className="truncate">{character.name}</span>
+                    <GripVertical className="ml-auto size-3.5 shrink-0 text-muted-foreground/60" />
+                  </button>
+                );
+              })}
+              <p className="px-1 py-1 text-[11px] text-muted-foreground">
+                {characters.length
+                  ? "拖动角色到画布即可引用"
+                  : "新建角色后可拖入画布"}
+              </p>
             </div>
           </ScrollArea>
         </TabsContent>
@@ -313,29 +288,24 @@ export function Sidebar({
           value="characters"
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <form onSubmit={handleAddCharacter} className="flex gap-1.5 border-b p-2">
-            <Input
-              value={newCharName}
-              onChange={(e) => setNewCharName(e.target.value)}
-              placeholder="新建角色..."
-              className="h-7 text-xs"
-            />
+          <div className="border-b p-2">
             <Button
-              type="submit"
-              size="icon"
+              type="button"
               variant="secondary"
-              className="size-7 shrink-0"
-              title="新建角色"
+              size="sm"
+              className="h-8 w-full justify-center gap-1.5 text-xs"
+              onClick={() => setCharacterDialogOpen(true)}
             >
               <UserPlus className="size-3.5" />
+              新建角色
             </Button>
-          </form>
-
-          <div className="border-b bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-            拖拽角色卡片到中间画布即可引用
           </div>
 
-          <ScrollArea className="flex-1">
+          <div className="border-b bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            点击角色查看形象和设定
+          </div>
+
+          <ScrollArea className="min-h-0 flex-1">
             <div className="space-y-1.5 p-2">
               {characters.length === 0 && (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">
@@ -367,11 +337,7 @@ export function Sidebar({
                     <GripVertical className="size-3.5 shrink-0 text-muted-foreground/60" />
                     <div className="size-9 shrink-0 overflow-hidden rounded-md bg-muted">
                       {defaultImg?.assetUrl ? (
-                        <img
-                          src={defaultImg.assetUrl}
-                          alt={char.name}
-                          className="size-full object-cover"
-                        />
+                        <CharacterAvatar image={defaultImg} alt={char.name} />
                       ) : (
                         <div className="flex size-full items-center justify-center text-xs font-medium text-muted-foreground">
                           {char.name.slice(0, 1)}
@@ -383,7 +349,9 @@ export function Sidebar({
                         {char.name}
                       </div>
                       <div className="truncate text-[11px] text-muted-foreground">
-                        {char.outfit || char.description || `${char.images.length} 张形象图`}
+                        {char.outfit ||
+                          char.description ||
+                          `${char.images.length} 张形象图`}
                       </div>
                     </div>
                     <button
@@ -392,7 +360,7 @@ export function Sidebar({
                         e.stopPropagation();
                         void onDeleteCharacter(char.id);
                       }}
-                      className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
+                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
                       title="删除角色"
                     >
                       <Trash2 className="size-3.5" />
@@ -404,6 +372,37 @@ export function Sidebar({
           </ScrollArea>
         </TabsContent>
       </Tabs>
+
+      <CreateProjectDialog
+        open={projectDialogOpen}
+        defaultName={nextDefaultName(
+          "未命名项目",
+          projects.map((p) => p.name)
+        )}
+        onOpenChange={setProjectDialogOpen}
+        onSubmit={onCreateProject}
+      />
+
+      <CreateEpisodeDialog
+        project={episodeDialogProject}
+        onOpenChange={(open) => {
+          if (!open) setEpisodeDialogProject(null);
+        }}
+        onSubmit={async (projectId, name) => {
+          await onCreateEpisode(projectId, name);
+          setCollapsedProjects((prev) => ({ ...prev, [projectId]: false }));
+        }}
+      />
+
+      <CreateCharacterDialog
+        open={characterDialogOpen}
+        defaultName={nextDefaultName(
+          "未命名角色",
+          characters.map((c) => c.name)
+        )}
+        onOpenChange={setCharacterDialogOpen}
+        onSubmit={onCreateCharacter}
+      />
     </aside>
   );
 }

@@ -45,9 +45,38 @@ export const AssetSchema = z.object({
 });
 export type Asset = z.infer<typeof AssetSchema>;
 
+/** reference = 用户给 AI 的参考图；portrait = 定妆照；detail = 细节图 */
+export const CharacterImageKindSchema = z.enum([
+  "reference",
+  "portrait",
+  "detail",
+]);
+export type CharacterImageKind = z.infer<typeof CharacterImageKindSchema>;
+
+export const CHARACTER_IMAGE_KIND_LABELS: Record<CharacterImageKind, string> = {
+  reference: "参考图",
+  portrait: "定妆照",
+  detail: "细节图",
+};
+
+/** 每个角色最多 3 张参考图 */
+export const MAX_REFERENCE_IMAGES = 3;
+/** 每个分镜（ref2va）最多接收的角色参考图数量 */
+export const MAX_SHOT_REF_IMAGES = 4;
+
+/** DeepSeek 生成的 Gemini 角色设定图提示词槽位（单张含全身定妆与细节合集） */
+export const CHARACTER_PROMPT_SLOTS = [
+  { key: "character_sheet", label: "角色设定图", kind: "portrait" },
+] as const satisfies ReadonlyArray<{
+  key: string;
+  label: string;
+  kind: CharacterImageKind;
+}>;
+
 export const CharacterImageSchema = z.object({
   id: z.string(),
   characterId: z.string(),
+  kind: CharacterImageKindSchema.default("reference"),
   label: z.string(),
   assetId: z.string(),
   assetUrl: z.string().optional(),
@@ -56,9 +85,16 @@ export const CharacterImageSchema = z.object({
 });
 export type CharacterImage = z.infer<typeof CharacterImageSchema>;
 
+export const CharacterPromptItemSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  kind: CharacterImageKindSchema,
+  prompt: z.string(),
+});
+export type CharacterPromptItem = z.infer<typeof CharacterPromptItemSchema>;
+
 export const CharacterGeminiPromptsSchema = z.object({
-  portraitPrompt: z.string(),
-  fullBodyPrompt: z.string(),
+  items: z.array(CharacterPromptItemSchema),
   language: z.enum(["en", "zh"]),
   hint: z.string().default(""),
   updatedAt: z.string(),
@@ -121,6 +157,32 @@ export const CanvasDataSchema = z.object({
 });
 export type CanvasData = z.infer<typeof CanvasDataSchema>;
 
+export const StoryboardShotPlanSchema = z.object({
+  id: z.string(),
+  order: z.number().int().positive(),
+  title: z.string(),
+  durationSec: z.number().positive(),
+  characterIds: z.array(z.string()).default([]),
+  imagePrompt: z.string(),
+  videoPrompt: z.string(),
+  imageAssetId: z.string().nullable().optional(),
+  imageAssetUrl: z.string().nullable().optional(),
+  syncedShotId: z.string().nullable().optional(),
+});
+export type StoryboardShotPlan = z.infer<typeof StoryboardShotPlanSchema>;
+
+export const EpisodeStoryboardSchema = z.object({
+  story: z.string().default(""),
+  durationSec: z.number().positive().default(30),
+  shotCount: z.number().int().positive().nullable().optional(),
+  characterIds: z.array(z.string()).default([]),
+  characterImageMap: z.record(z.string()).default({}),
+  styleHint: z.string().default(""),
+  shots: z.array(StoryboardShotPlanSchema).default([]),
+  updatedAt: z.string(),
+});
+export type EpisodeStoryboard = z.infer<typeof EpisodeStoryboardSchema>;
+
 export const EpisodeSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -128,6 +190,7 @@ export const EpisodeSchema = z.object({
   sortOrder: z.number().int().default(0),
   defaults: VideoDefaultsSchema,
   canvas: CanvasDataSchema,
+  storyboard: EpisodeStoryboardSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

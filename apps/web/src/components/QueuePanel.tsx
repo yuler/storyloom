@@ -1,53 +1,575 @@
-import { useState } from "react";
-import { ChevronDown, ChevronUp, Cpu, ListVideo } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { QueueSnapshot } from "@storyloom/shared";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Cpu,
+  ListVideo,
+  Play,
+  Power,
+  PowerOff,
+  RefreshCw,
+  Square,
+  Terminal,
+  X,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ActiveSessionBanner } from "./ActiveSessionBanner";
+import { api } from "@/lib/api";
 
-export function QueuePanel() {
+const PHASE_LABEL: Record<string, string> = {
+  allocate: "分配 GPU",
+  upload: "上传素材",
+  setup: "预热环境",
+  render: "渲染中",
+  stop: "释放会话",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  done: "完成",
+  failed: "失败",
+  skipped: "跳过",
+};
+
+const GPU_OPTIONS = [
+  { value: "A100,L4", label: "A100 ⇄ L4 轮询" },
+  { value: "L4,A100", label: "L4 ⇄ A100 轮询" },
+  { value: "A100", label: "仅 A100" },
+  { value: "L4", label: "仅 L4" },
+];
+
+function formatCountdown(deadlineIso: string | null, nowMs: number): string | null {
+  if (!deadlineIso) return null;
+  const remainingSec = Math.max(0, Math.floor((Date.parse(deadlineIso) - nowMs) / 1000));
+  const min = Math.floor(remainingSec / 60);
+  const sec = remainingSec % 60;
+  return `${min}:${String(sec).padStart(2, "0")}`;
+}
+
+interface QueuePanelProps {
+  queue: QueueSnapshot | undefined;
+  notice: string | null;
+  onDismissNotice: () => void;
+}
+
+export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const [gpu, setGpu] = useState("A100,L4");
+  const [budget, setBudget] = useState("5");
+  const [idleMin, setIdleMin] = useState("30");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const tasks = queue?.tasks ?? [];
+  const logs = queue?.logs ?? [];
+  const queuedCount = tasks.filter((t) => t.status === "queued").length;
+  const session = queue?.session ?? null;
+  const externalSessions = queue?.externalSessions ?? [];
+  const running = queue?.running ?? false;
+  const run = queue?.run;
+  const currentTask =
+    tasks.find((t) => t.generationId === queue?.currentGenerationId) ?? null;
+  const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+  const logBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!expanded || !logBoxRef.current) return;
+    logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+  }, [expanded, logs.length]);
+
+  useEffect(() => {
+    if (!session?.idleDeadlineAt) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [session?.idleDeadlineAt]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createSession = () =>
+    act(() => {
+      const trimmedBudget = budget.trim();
+      const parsedBudget = trimmedBudget ? Number(trimmedBudget) : null;
+      const parsedIdle = Number(idleMin.trim());
+      return api.queue.createSession({
+        gpu,
+        budget: parsedBudget !== null && Number.isFinite(parsedBudget) ? parsedBudget : null,
+        idleTimeoutMin: Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : 30,
+      });
+    });
+
+  const countdown = formatCountdown(session?.idleDeadlineAt ?? null, nowMs);
+
+  const sessionSpec = session
+    ? [session.variant || "GPU", session.gpu, session.shape].filter(Boolean).join(" · ")
+    : null;
+
+  const sessionSummary = (() => {
+    if (!session) return "Colab 未连接";
+    const alloc = session.alloc;
+    if (session.status === "creating") {
+      if (alloc?.state === "trying") {
+        return `未申到 · 正在申请 ${alloc.gpu}（第 ${alloc.attempt} 次，已重试 ${alloc.retries} 次）`;
+      }
+      if (alloc?.state === "waiting") {
+        return `未申到 · ${alloc.gpu} 失败（已重试 ${alloc.retries} 次），即将切换重试...`;
+      }
+      if (alloc?.state === "allocated") {
+        return `已申到 ${alloc.gpu}（第 ${alloc.attempt} 次）· ${PHASE_LABEL[session.phase ?? "setup"] ?? "预热中"}`;
+      }
+      return `创建中 · ${PHASE_LABEL[session.phase ?? "allocate"] ?? "准备中"}`;
+    }
+    if (session.status === "stopping") {
+      return `释放中 · ${session.gpu ?? ""}`;
+    }
+    if (session.status === "rendering") {
+      const target = currentTask ? `「${currentTask.shotName}」` : "";
+      const tail = latestLog ? ` · ${latestLog.line}` : "";
+      return `渲染中${target} · 已用 ${session.cuUsed} CU${tail}`;
+    }
+    return session.adopted
+      ? `已检测到活跃会话 · 无需新建，可直接生成 · 已用 ${session.cuUsed} CU`
+      : `已就绪 · 无需新建，可直接生成 · 已用 ${session.cuUsed} CU`;
+  })();
+
+  const statusDotClass = !session
+    ? "bg-muted-foreground/50"
+    : session.status === "ready"
+      ? "bg-emerald-500"
+      : session.status === "rendering"
+        ? "bg-blue-500 animate-pulse"
+        : "bg-amber-500 animate-pulse";
 
   return (
     <section className="shrink-0 border-t bg-card">
-      <div className="flex h-9 items-center justify-between px-3">
-        <div className="flex items-center gap-2 text-xs">
-          <ListVideo className="size-3.5 text-muted-foreground" />
-          <span className="font-medium">渲染队列</span>
-          <Badge variant="secondary" className="h-5 text-[10px]">
-            0 排队
+      {notice && (
+        <div className="flex items-start justify-between gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+          <span className="whitespace-pre-line">{notice}</span>
+          <button type="button" onClick={onDismissNotice} aria-label="关闭">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {queue?.colabError && (
+        <div className="flex items-center justify-between gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>{queue.colabError}</span>
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 gap-1 px-2 text-[11px]"
+            disabled={busy}
+            onClick={() => void act(() => api.queue.sync())}
+          >
+            <RefreshCw className="size-3" />
+            重试同步
+          </Button>
+        </div>
+      )}
+
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2 text-xs">
+          <ListVideo className="size-4 shrink-0 text-primary" />
+          <span className="shrink-0 font-semibold">渲染队列</span>
+
+          <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
+            {queuedCount} 排队
           </Badge>
-          <span className="hidden items-center gap-1 text-muted-foreground sm:inline-flex">
-            <Cpu className="size-3" />
-            会话未启动 · M3 接入 Colab
+
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
+            <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
+            {session && sessionSpec && (session.status === "ready" || session.status === "rendering") && (
+              <Badge
+                variant="outline"
+                className="h-5 shrink-0 gap-1 border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <Cpu className="size-3" />
+                {sessionSpec}
+              </Badge>
+            )}
+            {(!session || (session.status !== "ready" && session.status !== "rendering")) && (
+              <Cpu className="size-3 shrink-0" />
+            )}
+            <span className="truncate">{sessionSummary}</span>
+          </span>
+
+          {countdown && session?.status === "ready" && (
+            <span className="hidden items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground md:inline-flex">
+              <Clock className="size-3" />
+              <span>{countdown} 后自动关机</span>
+              <button
+                type="button"
+                className="ml-0.5 font-medium text-foreground underline-offset-2 hover:underline"
+                disabled={busy}
+                onClick={() => void act(() => api.queue.extendSession())}
+              >
+                +{session.idleTimeoutMin}m
+              </button>
+            </span>
+          )}
+
+          {externalSessions.length > 0 && (
+            <Badge
+              variant="outline"
+              className="hidden h-5 shrink-0 border-amber-500/50 text-[10px] text-amber-700 sm:inline-flex dark:text-amber-300"
+            >
+              +{externalSessions.length} 外部会话
+            </Badge>
+          )}
+
+          <span className="hidden shrink-0 items-center gap-1 text-muted-foreground lg:inline-flex">
+            <span>
+              余额 {queue?.balance != null ? `${queue.balance} CU` : "--"}
+              {queue?.ratePerHour ? ` (${queue.ratePerHour}/hr)` : ""}
+            </span>
+            <button
+              type="button"
+              title="刷新余额与会话状态"
+              className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
+              disabled={busy}
+              onClick={() => void act(() => api.queue.sync())}
+            >
+              <RefreshCw className="size-3" />
+            </button>
           </span>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 gap-1 px-2 text-xs"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? "收起" : "展开"}
-          {expanded ? (
-            <ChevronDown className="size-3.5" />
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!session ? (
+            <>
+              <select
+                aria-label="选择 GPU"
+                value={gpu}
+                onChange={(e) => setGpu(e.target.value)}
+                disabled={busy}
+                className="h-7 rounded-md border bg-background px-1.5 text-xs text-foreground"
+              >
+                {GPU_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <Button
+                size="sm"
+                className="h-7 gap-1 px-2.5 text-xs"
+                disabled={busy}
+                onClick={() => void createSession()}
+              >
+                <Power className="size-3" />
+                创建 Session
+              </Button>
+            </>
           ) : (
-            <ChevronUp className="size-3.5" />
+            <>
+              {running && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  disabled={busy}
+                  onClick={() => void act(() => api.queue.stop())}
+                >
+                  <Square className="size-3" />
+                  停止渲染
+                </Button>
+              )}
+              {session.status === "ready" && queuedCount > 0 && (
+                <Button
+                  size="sm"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  disabled={busy}
+                  onClick={() => void act(() => api.queue.start())}
+                >
+                  <Play className="size-3 fill-current" />
+                  继续渲染
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-7 gap-1 px-2.5 text-xs"
+                disabled={busy || session.status === "stopping"}
+                onClick={() => void act(() => api.queue.stopSession())}
+              >
+                <PowerOff className="size-3" />
+                {session.status === "creating" ? "取消创建" : "结束 Session"}
+              </Button>
+            </>
           )}
-        </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2.5 text-xs"
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "收起" : "展开"}
+            {expanded ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronUp className="size-3.5" />
+            )}
+          </Button>
+        </div>
       </div>
 
       {expanded && (
-        <div className="border-t bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              队列调度、CU 余额监控、预算控制与 SSE 实时进度将在 M3 接入。
+        <div className="space-y-3 border-t bg-muted/20 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">GPU</span>
+              <select
+                value={gpu}
+                onChange={(e) => setGpu(e.target.value)}
+                disabled={Boolean(session) || busy}
+                className="h-7 rounded border bg-background px-2 text-xs"
+              >
+                {GPU_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">Session 预算 (CU)</span>
+              <Input
+                type="number"
+                min={0}
+                step="0.5"
+                value={budget}
+                placeholder="留空不限"
+                onChange={(e) => setBudget(e.target.value)}
+                disabled={Boolean(session)}
+                className="h-7 w-24 text-xs"
+              />
+            </label>
+
+            <label className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">空闲关机 (分)</span>
+              <Input
+                type="number"
+                min={1}
+                value={idleMin}
+                onChange={(e) => setIdleMin(e.target.value)}
+                className="h-7 w-16 text-xs"
+              />
+            </label>
+
+            {session?.status === "ready" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 px-2 text-xs"
+                disabled={busy}
+                onClick={() =>
+                  void act(() =>
+                    api.queue.extendSession(Number(idleMin.trim()) || undefined)
+                  )
+                }
+              >
+                <Clock className="size-3" />
+                重置空闲计时
+              </Button>
+            )}
+
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2 text-xs"
+              disabled={busy}
+              onClick={() => void act(() => api.queue.sync())}
+            >
+              <RefreshCw className="size-3" />
+              刷新余额与会话
+            </Button>
+
+            <span className="text-muted-foreground">
+              余额：{queue?.balance != null ? `${queue.balance} CU` : "--"}
+              {queue?.ratePerHour ? ` · ${queue.ratePerHour} CU/hr` : ""}
+            </span>
+
+            {session ? (
+              <span className="text-muted-foreground">
+                当前：{session.name}
+                {session.adopted ? " (已接管)" : ""}
+                {session.budget != null ? ` · 预算 ${session.budget} CU` : " · 不限预算"}
+              </span>
+            ) : (
+              run && (
+                <span className="text-muted-foreground">
+                  最近一次：{run.sessionName} · {run.status}
+                  {run.cuUsed ? ` · ${run.cuUsed} CU` : ""}
+                </span>
+              )
+            )}
+            {error && <span className="text-destructive">{error}</span>}
+          </div>
+
+          {session && (session.status === "ready" || session.status === "rendering") && (
+            <ActiveSessionBanner session={session} />
+          )}
+
+          {session?.alloc && session.status === "creating" && (
+            <div className="flex flex-wrap items-center gap-2 rounded border bg-card px-2.5 py-1.5">
+              <Badge
+                variant={session.alloc.state === "allocated" ? "secondary" : "outline"}
+                className="h-5 text-[10px]"
+              >
+                {session.alloc.state === "allocated" ? "已申请到卡" : "尚未申请到卡"}
+              </Badge>
+              <span>
+                {session.alloc.state === "allocated"
+                  ? `GPU：${session.alloc.gpu}`
+                  : `当前申请：${session.alloc.gpu}`}
+              </span>
+              <span className="text-muted-foreground">
+                尝试 {session.alloc.attempt} 次 · 重试 {session.alloc.retries} 次
+              </span>
+              {session.alloc.lastError && session.alloc.state !== "allocated" && (
+                <span
+                  className="max-w-md truncate text-amber-700 dark:text-amber-300"
+                  title={session.alloc.lastError}
+                >
+                  上次原因：{session.alloc.lastError}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" disabled className="h-7 text-xs">
-                开始跑
-              </Button>
-              <Button size="sm" variant="outline" disabled className="h-7 text-xs">
-                停止会话
-              </Button>
+          )}
+
+          {externalSessions.length > 0 && (
+            <div className="space-y-1">
+              <p className="font-medium text-amber-700 dark:text-amber-300">
+                检测到其他活跃 Colab 会话（注意按时释放防止漏费）：
+              </p>
+              <ul className="space-y-1">
+                {externalSessions.map((ext) => (
+                  <li
+                    key={`${ext.name}-${ext.endpoint}`}
+                    className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-card px-2 py-1"
+                  >
+                    <span className="truncate">
+                      <span className="font-medium">{ext.name}</span> · {ext.gpu} ·{" "}
+                      <span className="text-muted-foreground">{ext.endpoint}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-[11px]"
+                      disabled={busy || !ext.stoppable}
+                      title={
+                        ext.stoppable
+                          ? `结束会话 ${ext.name}`
+                          : "服务端孤儿会话无本地名称，请在 Colab 网页端释放"
+                      }
+                      onClick={() =>
+                        void act(() => api.queue.stopExternalSession(ext.name))
+                      }
+                    >
+                      {ext.stoppable ? "结束" : "无法按名停止"}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {tasks.length === 0 ? (
+            <p className="text-muted-foreground">
+              队列为空。先点击「创建 Session」申请并预热 GPU，就绪后在分镜节点上点「生成」即可立即出片调试。
+            </p>
+          ) : (
+            <ul className="max-h-40 space-y-1 overflow-y-auto">
+              {tasks.map((t) => {
+                const isCurrent = t.generationId === queue?.currentGenerationId;
+                return (
+                  <li
+                    key={t.id}
+                    className={`flex items-center justify-between gap-2 rounded border bg-card px-2 py-1 ${
+                      isCurrent ? "border-blue-500/50 bg-blue-500/5" : ""
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      {isCurrent && (
+                        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
+                      )}
+                      <span className="truncate">{t.shotName}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <Badge
+                        variant={t.status === "failed" ? "destructive" : "secondary"}
+                        className="h-4 px-1.5 text-[10px]"
+                        title={t.error ?? undefined}
+                      >
+                        {STATUS_LABEL[t.status] ?? t.status}
+                      </Badge>
+                      {t.status === "queued" && (
+                        <button
+                          type="button"
+                          title="移出队列"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => void act(() => api.queue.cancelTask(t.id))}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <Terminal className="size-3.5" />
+                Colab 执行日志
+                <span className="font-normal text-muted-foreground">({logs.length})</span>
+              </span>
+              {currentTask && (
+                <span className="text-[11px] text-blue-600 dark:text-blue-400">
+                  正在渲染：{currentTask.shotName} ({currentTask.generationId})
+                </span>
+              )}
+            </div>
+            <div
+              ref={logBoxRef}
+              className="max-h-48 overflow-y-auto rounded border bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200"
+            >
+              {logs.length === 0 ? (
+                <div className="text-zinc-500">暂无日志输出</div>
+              ) : (
+                logs.map((entry, idx) => (
+                  <div key={`${entry.ts}-${idx}`} className="whitespace-pre-wrap break-all">
+                    <span className="mr-2 select-none text-zinc-500">
+                      {new Date(entry.ts).toLocaleTimeString("zh-CN", { hour12: false })}
+                    </span>
+                    <span>{entry.line}</span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

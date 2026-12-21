@@ -1,3 +1,4 @@
+import { CHARACTER_PROMPT_SLOTS, type CharacterPromptItem } from "@storyloom/shared";
 import { z } from "zod";
 import { getDeepSeekConfig } from "../config";
 
@@ -6,18 +7,20 @@ export interface GenerateCharacterPromptsInput {
   description: string;
   outfit: string;
   hint?: string;
-  language: "en" | "zh";
-}
-
-export interface GeneratedCharacterPrompts {
-  portraitPrompt: string;
-  fullBodyPrompt: string;
 }
 
 const DeepSeekResponseSchema = z.object({
-  portraitPrompt: z.string().trim().min(1),
-  fullBodyPrompt: z.string().trim().min(1),
+  prompts: z.object(
+    Object.fromEntries(
+      CHARACTER_PROMPT_SLOTS.map((slot) => [slot.key, z.string().trim().min(1)])
+    ) as Record<(typeof CHARACTER_PROMPT_SLOTS)[number]["key"], z.ZodString>
+  ),
 });
+
+const SLOT_BRIEFS: Record<(typeof CHARACTER_PROMPT_SLOTS)[number]["key"], string> = {
+  character_sheet:
+    "a single comprehensive Live2D-style Q-version (stylized cute anime / semi-chibi, NOT photorealistic) character design reference sheet (角色设定图) combining full-body turnaround views (front, side, back), facial/expression close-ups, outfit fabric/layering details, and neatly arranged accessory/jewelry/decoration callouts all in ONE unified image.",
+};
 
 export class DeepSeekConfigError extends Error {
   constructor(message: string) {
@@ -29,7 +32,7 @@ export class DeepSeekConfigError extends Error {
 export async function generateCharacterGeminiPrompts(
   input: GenerateCharacterPromptsInput,
   fetchImpl: typeof fetch = fetch
-): Promise<GeneratedCharacterPrompts> {
+): Promise<CharacterPromptItem[]> {
   const { apiKey, baseUrl, model } = getDeepSeekConfig();
   if (!apiKey) {
     throw new DeepSeekConfigError(
@@ -38,17 +41,19 @@ export async function generateCharacterGeminiPrompts(
   }
 
   const langInstruction =
-    input.language === "zh"
-      ? "Write both prompts in natural, vivid Chinese optimized for Gemini image generation."
-      : "Write both prompts in natural, vivid English optimized for Gemini image generation.";
+    "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.";
 
   const systemPrompt = [
-    "You are an expert visual director crafting image-generation prompts for Google Gemini (gemini.app).",
-    "Given a character profile and optional user hint, produce TWO self-contained, ready-to-paste prompts for consistent character reference sheets:",
-    "1. portraitPrompt: A character costume portrait (定妆照) — head-and-shoulders / upper-body studio reference shot clearly showing facial features, hairstyle, expression, makeup/accessories, lighting, and upper outfit details.",
-    "2. fullBodyPrompt: A full-body reference photo (全身照) — head-to-toe standing full-body shot on a clean neutral studio backdrop, clearly showing body proportions, complete outfit, footwear, and matching the exact same character identity as the portrait.",
+    "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
+    "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized Live2D / anime character art style.",
+    "IMPORTANT STYLE REQUIREMENT: Do NOT make it photorealistic or like a real-life photograph. Keep both the full-body figures and close-ups Q-styled (偏Q版、可爱精致的二次元/Live2D角色设定稿画风), with clean linework, rich illustration details, and charming stylized proportions.",
+    "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (类似 Live2D 角色设定图 / 动画设定表，所有内容排版在同一张图里，方便直接作为单张参考图传给视频生成模型):",
+    `1. character_sheet: ${SLOT_BRIEFS.character_sheet}`,
+    "The single image should neatly arrange: (a) full-body Q-style costume turnaround views (front, side, back) showing silhouette and full outfit; (b) 2-3 close-up head/expression portraits highlighting facial traits and hairstyle; (c) outfit detail callouts (collar, sleeves, patterns, layering, shoes); (d) isolated close-up breakdown of all accessories, jewelry, and small decorations the character wears or carries.",
+    "All parts in the sheet must be 100% consistent in character identity, colors, outfit, and accessories, laid out cleanly on a bright neutral/light studio sheet background with soft even lighting and no cluttered background.",
+    "If the user provides an extra hint/style, blend it naturally while keeping the non-photorealistic Q-style single-sheet Live2D layout unless the user explicitly overrides it.",
     langInstruction,
-    "Return ONLY valid JSON with exact keys: {\"portraitPrompt\": \"...\", \"fullBodyPrompt\": \"...\"}. No markdown fences, no extra commentary.",
+    `Return ONLY valid JSON shaped as {"prompts": {${CHARACTER_PROMPT_SLOTS.map((s) => `"${s.key}": "..."`).join(", ")}}}. No markdown fences, no extra commentary.`,
   ].join("\n");
 
   const userLines = [
@@ -111,5 +116,10 @@ export async function generateCharacterGeminiPrompts(
     throw new Error("DeepSeek 返回的字段不完整，请重试");
   }
 
-  return validated.data;
+  return CHARACTER_PROMPT_SLOTS.map((slot) => ({
+    key: slot.key,
+    label: slot.label,
+    kind: slot.kind,
+    prompt: validated.data.prompts[slot.key],
+  }));
 }

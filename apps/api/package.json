@@ -13,6 +13,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@storyloom/colab": "workspace:*",
     "@storyloom/shared": "workspace:*",
     "drizzle-orm": "^0.41.0",
     "hono": "^4.7.4",

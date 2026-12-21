@@ -1,0 +1,115 @@
+import { rmSync } from "node:fs";
+import path from "node:path";
+import type { GenerationParams, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
+import { renderShotsOnSession, type ColabBackend, type RunSummary } from "@storyloom/colab";
+import { eq } from "drizzle-orm";
+import { getRunsDir } from "../config";
+import type { AppDb } from "../db";
+import { runs } from "../db/schema";
+import { gpuChain, writeRunFiles } from "./jobFiles";
+import {
+  failShotTask,
+  finishShotTask,
+  settleUnfinishedTasks,
+  type GenerationRow,
+  type TaskRow,
+} from "./store";
+
+export interface RenderBatchParams {
+  db: AppDb;
+  runId: string;
+  sessionName: string;
+  gpu: string | null;
+  cuBefore: number | null;
+  budget: number | null;
+  rows: Array<{
+    task: TaskRow;
+    generation: GenerationRow;
+    params: GenerationParams;
+  }>;
+  backend: ColabBackend;
+  signal: AbortSignal;
+  log: (line: string) => void;
+  onPhase: (phase: RunnerPhaseName) => void;
+  onShotStart: (generationId: string) => void;
+  onCu: (balance: number | null, used: number | null) => void;
+  notify: () => void;
+}
+
+export async function executeRenderBatch(
+  p: RenderBatchParams
+): Promise<RunSummary | null> {
+  const batchDir = path.join(getRunsDir(), `${p.runId}-${Date.now()}`);
+  const taskByGeneration = new Map(p.rows.map((r) => [r.generation.id, r]));
+  const pending: Promise<unknown>[] = [];
+  const patchRun = (patch: Partial<typeof runs.$inferInsert>) =>
+    p.db.update(runs).set(patch).where(eq(runs.id, p.runId));
+
+  const onEvent = (e: RunnerEvent) => {
+    const job = async () => {
+      switch (e.type) {
+        case "phase":
+          if (e.state === "start") p.onPhase(e.name);
+          break;
+        case "shot_start":
+          p.onShotStart(e.shot_id);
+          break;
+        case "shot_done": {
+          const row = taskByGeneration.get(e.shot_id);
+          if (row) await finishShotTask(p.db, row, e.path);
+          break;
+        }
+        case "shot_error": {
+          const row = taskByGeneration.get(e.shot_id);
+          if (row) await failShotTask(p.db, row.task.id, row.generation.id, e.error);
+          break;
+        }
+        case "cu":
+          p.onCu(e.balance, e.used);
+          if (e.used !== null) await patchRun({ cuUsed: e.used });
+          break;
+        default:
+          break;
+      }
+      p.notify();
+    };
+    pending.push(job().catch((err) => p.log(`render event ${e.type} failed: ${err}`)));
+  };
+
+  let summary: RunSummary | null = null;
+  let fatal: string | undefined;
+  try {
+    const job = await writeRunFiles(
+      p.db,
+      batchDir,
+      { session: p.sessionName, gpu: gpuChain(p.gpu ?? "L4") },
+      p.rows.map((r) => ({ id: r.generation.id, params: r.params }))
+    );
+    summary = await renderShotsOnSession({
+      session: p.sessionName,
+      job,
+      baseDir: batchDir,
+      outDir: path.join(batchDir, "out"),
+      backend: p.backend,
+      sessionCuBefore: p.cuBefore,
+      budgetCu: p.budget ?? undefined,
+      signal: p.signal,
+      onEvent,
+      log: p.log,
+    });
+  } catch (err) {
+    fatal = (err as Error).message;
+    p.log(`batch in run ${p.runId} crashed: ${fatal}`);
+  }
+  await Promise.all(pending);
+
+  const requeue = summary?.status === "aborted" || summary?.status === "budget";
+  await settleUnfinishedTasks(p.db, p.rows, requeue, fatal ?? summary?.error ?? "未完成");
+
+  if (summary?.cuAfter != null || summary?.cuUsed != null) {
+    p.onCu(summary.cuAfter, summary.cuUsed);
+    if (summary.cuUsed != null) await patchRun({ cuUsed: summary.cuUsed });
+  }
+  rmSync(batchDir, { recursive: true, force: true });
+  return summary;
+}

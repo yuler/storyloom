@@ -49,24 +49,25 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
+    --canvas-dot: #c8cbdd;
+    --background: #f7f8fc;
+    --foreground: #222335;
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
+    --primary: #5945ce;
     --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
+    --secondary: #efeefe;
+    --secondary-foreground: #503bc0;
+    --muted: #f2f3f8;
+    --muted-foreground: #676980;
+    --accent: #edeaff;
+    --accent-foreground: #503bc0;
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --border: #e3e4ee;
+    --input: #dcdeea;
+    --ring: #9182ef;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -84,6 +85,7 @@
 }
 
 .dark {
+    --canvas-dot: #464455;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -127,4 +129,29 @@
   html {
     @apply font-sans;
     }
+}
+
+@layer base {
+  button:enabled, select:enabled { cursor: pointer; }
+}
+
+.react-flow {
+  --xy-edge-stroke: #a5a4c7;
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--primary);
+}
+
+.react-flow .canvas-tools {
+  margin-bottom: 24px;
+  white-space: nowrap;
+}
+
+.canvas-tools button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+@container (width < 480px) {
+  .canvas-tools button span { display: none; }
+  .canvas-tools button { padding-inline: 5px; }
 }

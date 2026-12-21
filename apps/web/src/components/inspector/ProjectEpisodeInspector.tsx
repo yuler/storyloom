@@ -6,6 +6,8 @@ import {
   type Project,
   type VideoDefaults,
 } from "@storyloom/shared";
+import { Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -68,53 +70,53 @@ function DefaultsEditor({
   };
 
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-2 gap-3">
       <div className="space-y-1">
-        <Label className="text-[11px]">宽度 (width)</Label>
+        <Label className="text-xs text-muted-foreground">宽度 (px)</Label>
         <Input
           type="number"
           value={draft.width}
           placeholder={String(placeholders.width)}
           onChange={(e) => setDraft({ ...draft, width: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px]">高度 (height)</Label>
+        <Label className="text-xs text-muted-foreground">高度 (px)</Label>
         <Input
           type="number"
           value={draft.height}
           placeholder={String(placeholders.height)}
           onChange={(e) => setDraft({ ...draft, height: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px]">帧数 (length)</Label>
+        <Label className="text-xs text-muted-foreground">帧数</Label>
         <Input
           type="number"
           value={draft.length}
           placeholder={String(placeholders.length)}
           onChange={(e) => setDraft({ ...draft, length: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px]">步数 (steps)</Label>
+        <Label className="text-xs text-muted-foreground">步数</Label>
         <Input
           type="number"
           value={draft.steps}
           placeholder={String(placeholders.steps)}
           onChange={(e) => setDraft({ ...draft, steps: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px]">帧率 (fps)</Label>
+        <Label className="text-xs text-muted-foreground">帧率 (fps)</Label>
         <Input
           type="number"
           step="0.5"
@@ -122,21 +124,21 @@ function DefaultsEditor({
           placeholder={String(placeholders.fps)}
           onChange={(e) => setDraft({ ...draft, fps: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-[11px]">GPU 回退链</Label>
+        <Label className="text-xs text-muted-foreground">GPU 回退链</Label>
         <Input
           value={draft.gpu}
           placeholder={placeholders.gpu}
           onChange={(e) => setDraft({ ...draft, gpu: e.target.value })}
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
       <div className="col-span-2 space-y-1">
-        <Label className="text-[11px]">参考图尺寸 (ref_image_size)</Label>
+        <Label className="text-xs text-muted-foreground">参考图尺寸</Label>
         <Input
           value={draft.ref_image_size}
           placeholder="match（留空不传）"
@@ -144,7 +146,7 @@ function DefaultsEditor({
             setDraft({ ...draft, ref_image_size: e.target.value })
           }
           onBlur={() => commit()}
-          className="h-8 font-mono text-xs"
+          className="h-9 bg-background font-mono text-xs"
         />
       </div>
     </div>
@@ -254,12 +256,14 @@ interface EpisodeInspectorProps {
     id: string,
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
+  onOpenStoryboard?: () => void;
 }
 
 export function EpisodeInspector({
   project,
   episode,
   onUpdateEpisode,
+  onOpenStoryboard,
 }: EpisodeInspectorProps) {
   const [name, setName] = useState(episode.name);
 
@@ -272,11 +276,21 @@ export function EpisodeInspector({
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="text-sm font-semibold">分集设置</h3>
-        <p className="font-mono text-[11px] text-muted-foreground">
-          {episode.id}
-        </p>
+        <h3 title={episode.id} className="text-base font-semibold">分集设置</h3>
       </div>
+
+      {onOpenStoryboard && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="h-8 w-full gap-1.5 text-xs"
+          onClick={onOpenStoryboard}
+        >
+          <Sparkles className="size-3.5 text-primary" />
+          打开 AI 分镜策划
+        </Button>
+      )}
 
       <div className="space-y-1.5">
         <Label className="text-xs">分集名称</Label>
@@ -295,7 +309,8 @@ export function EpisodeInspector({
       <Separator />
 
       <div className="space-y-2">
-        <div className="text-xs font-medium">分集参数覆盖（留空继承项目）</div>
+        <div className="text-xs font-medium">生成参数</div>
+        <div className="pb-1 text-xs text-muted-foreground">留空时沿用项目默认值</div>
         <DefaultsEditor
           values={episode.defaults}
           placeholders={inherited}

@@ -1,0 +1,114 @@
+import type { RunnerPhaseName } from "./runnerEvents";
+import type { Run, TaskStatus } from "./schemas";
+
+export interface QueueLogEntry {
+  ts: string;
+  line: string;
+}
+
+/** One queue row as the UI sees it (task + generation + shot). */
+export interface QueueTaskView {
+  id: string;
+  generationId: string;
+  shotId: string;
+  shotName: string;
+  episodeId: string;
+  status: TaskStatus;
+  error: string | null;
+  assetId: string | null;
+}
+
+export type ActiveSessionStatus =
+  | "creating"
+  | "ready"
+  | "rendering"
+  | "stopping";
+
+/** An active Colab session detected via `colab sessions`. */
+export interface ExternalColabSession {
+  name: string;
+  endpoint: string;
+  gpu: string;
+  shape: string;
+  variant: string;
+  /** False for server-side orphaned sessions (`?`) that `colab stop -s` cannot target. */
+  stoppable: boolean;
+}
+
+export interface AllocProgressView {
+  /** GPU currently being requested, or the GPU that was allocated. */
+  gpu: string;
+  /** 1-based attempt number. */
+  attempt: number;
+  /** Number of failed retries so far. */
+  retries: number;
+  /** Live allocation stage: trying `colab new`, waiting before next GPU, or allocated. */
+  state: "trying" | "waiting" | "allocated";
+  lastError?: string;
+}
+
+/** The Storyloom-managed persistent Colab GPU session. */
+export interface ActiveSessionView {
+  runId: string;
+  name: string;
+  gpu: string | null;
+  /** Hardware machine shape from `colab sessions`, e.g. `Standard` / `High-RAM`. */
+  shape: string | null;
+  /** Runtime variant from `colab sessions`, e.g. `GPU`. */
+  variant: string | null;
+  /** Colab runtime endpoint id, e.g. `gpu-l4-s-...`. */
+  endpoint: string | null;
+  status: ActiveSessionStatus;
+  phase: RunnerPhaseName | null;
+  /** Live GPU allocation progress (current GPU, attempts, retries, acquired or not). */
+  alloc: AllocProgressView | null;
+  cuBefore: number | null;
+  cuUsed: number;
+  budget: number | null;
+  createdAt: string;
+  /** ISO timestamp when idle auto-stop fires; null while creating/rendering/stopping. */
+  idleDeadlineAt: string | null;
+  idleTimeoutMin: number;
+  /** True when adopted from an existing `colab sessions` entry after API restart. */
+  adopted: boolean;
+}
+
+/** Full queue state pushed over SSE (`GET /api/events`) and returned by `GET /api/queue`. */
+export interface QueueSnapshot {
+  /** True while actively rendering shots on the session. */
+  running: boolean;
+  /** Current runner phase while creating, rendering, or stopping a session. */
+  phase: RunnerPhaseName | null;
+  /** Generation being rendered right now. */
+  currentGenerationId: string | null;
+  /** Managed persistent Colab session, or null when no session is active. */
+  session: ActiveSessionView | null;
+  /** Other active Colab sessions found via `colab sessions`. */
+  externalSessions: ExternalColabSession[];
+  /** Active session's run record, or the latest finished one. */
+  run: Run | null;
+  /** Queued tasks plus every task of `run`. */
+  tasks: QueueTaskView[];
+  /** Recent Colab runner log lines (oldest -> newest). */
+  logs: QueueLogEntry[];
+  /** Last known Colab CU balance. */
+  balance: number | null;
+  /** Last known Colab CU burn rate per hour. */
+  ratePerHour: number | null;
+  /** Last Colab CLI error (e.g. OAuth not authorized or expired). */
+  colabError: string | null;
+  defaultBudget: number;
+  defaultIdleTimeoutMin: number;
+}
+
+export interface GenerationView {
+  id: string;
+  shotId: string;
+  status: TaskStatus;
+  error: string | null;
+  assetId: string | null;
+  assetUrl: string | null;
+  mode: string;
+  seed: number;
+  createdAt: string;
+}
