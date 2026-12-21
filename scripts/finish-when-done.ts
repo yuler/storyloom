@@ -27,7 +27,11 @@ async function git(...args: string[]) {
   if ((await p.exited) !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
+let finalizing = false;
+
 async function finalize(reason: string) {
+  if (finalizing) return;
+  finalizing = true;
   log(`finalizing: ${reason}`);
   try {
     const r = await api("/session/stop", { method: "POST" });
@@ -39,6 +43,14 @@ async function finalize(reason: string) {
   await git("commit", "-m", "🎬 [storage] Add generated shot videos", "--allow-empty");
   if (push) await git("push");
   log("done");
+}
+
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(sig, () => {
+    finalize(`received ${sig}`)
+      .catch((err) => log(`finalize failed: ${(err as Error).message}`))
+      .finally(() => process.exit(0));
+  });
 }
 
 let downSince: number | null = null;
