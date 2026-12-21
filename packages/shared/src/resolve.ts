@@ -22,6 +22,9 @@ export interface ResolvedShot {
   ref_image_size?: string;
 }
 
+export const NO_SUBTITLES_PROMPT =
+  "画面中严禁出现任何字幕、底部对白文字、弹幕或水印（no subtitles, no captions, no burned-in text, no watermark）。";
+
 const CJK_TRAILING_PUNCT = /[，。！？；：、\s]$/;
 const CJK_LEADING_PUNCT = /^[，。！？；：、\s]/;
 
@@ -39,6 +42,16 @@ export function joinPromptParts(
     }
     return `${acc} ${part}`;
   }, "");
+}
+
+/** Ensure every video prompt explicitly forbids burned-in subtitles without duplicating. */
+export function appendNoSubtitlesGuard(prompt: string): string {
+  const trimmed = prompt.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes(NO_SUBTITLES_PROMPT) || /no\s+subtitles/i.test(trimmed)) {
+    return trimmed;
+  }
+  return joinPromptParts("", trimmed, NO_SUBTITLES_PROMPT);
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
@@ -69,10 +82,12 @@ export function resolveShot(
 ): ResolvedShot {
   const merged = resolveDefaults(project, episode);
   const length = shot.length ?? merged.length;
-  const prompt = joinPromptParts(
-    project.stylePrefix ?? "",
-    shot.prompt ?? "",
-    project.styleSuffix ?? ""
+  const prompt = appendNoSubtitlesGuard(
+    joinPromptParts(
+      project.stylePrefix ?? "",
+      shot.prompt ?? "",
+      project.styleSuffix ?? ""
+    )
   );
 
   return {

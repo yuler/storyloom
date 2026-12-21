@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_VIDEO_PARAMS,
   JobSchema,
+  NO_SUBTITLES_PROMPT,
   joinPromptParts,
   resolveShot,
 } from "./index";
@@ -49,7 +50,7 @@ describe("resolveShot", () => {
       name: "Shot 01",
       mode: "ref2va",
       seed: 5101,
-      prompt: "2D 国漫，主角推开门。无背景音乐。",
+      prompt: `2D 国漫，主角推开门。无背景音乐。${NO_SUBTITLES_PROMPT}`,
       width: 1280,
       height: 544,
       length: 73,
@@ -57,6 +58,22 @@ describe("resolveShot", () => {
       fps: DEFAULT_VIDEO_PARAMS.fps,
       gpu: "A100,L4",
     });
+  });
+
+  it("does not duplicate the no-subtitles guard when already present", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_03",
+        name: "Shot 03",
+        prompt: `角色微笑说话。${NO_SUBTITLES_PROMPT}`,
+        mode: "i2v",
+        seed: 7,
+        length: 73,
+      }
+    );
+    expect(resolved.prompt).toBe(`角色微笑说话。${NO_SUBTITLES_PROMPT}`);
   });
 
   it("falls back to episode and system defaults when shot length is null", () => {
