@@ -193,7 +193,7 @@ export function StoryCanvas({
           </Button>
           <Button size="sm" title="批量生成本集" onClick={onEnqueueEpisode}>
             <Play className="fill-current" />
-            <span className="hidden @[400px]:inline">批量生成</span>
+            <span>批量生成</span>
           </Button>
         </div>
       </header>

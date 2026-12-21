@@ -549,6 +549,9 @@ function WorkspaceView() {
                 onUploadShotImage={storyboard.uploadShotImage}
                 onBatchUploadImages={storyboard.batchUploadImages}
                 onSyncToCanvas={storyboard.syncToCanvas}
+                onEnqueueEpisode={() =>
+                  void handleEnqueue({ episodeId: activeEpisode.id })
+                }
               />
             ) : (
               <ReactFlowProvider key={activeEpisode.id}>
@@ -628,6 +631,7 @@ function WorkspaceView() {
               setSelectedNodeId(null);
               setStoryboardOpen(true);
             }}
+            onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
             onUpdateShot={handleUpdateShot}
             onUpdateCharacter={handleUpdateCharacter}
             onGenerateCharacterPrompts={handleGenerateCharacterPrompts}
@@ -647,6 +651,11 @@ function WorkspaceView() {
         queue={queue}
         notice={queueNotice}
         onDismissNotice={() => setQueueNotice(null)}
+        onEnqueueAll={
+          activeEpisode
+            ? () => void handleEnqueue({ episodeId: activeEpisode.id })
+            : undefined
+        }
       />
     </div>
   );

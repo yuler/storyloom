@@ -7,7 +7,7 @@ import {
   type Shot,
   type ShotMode,
 } from "@storyloom/shared";
-import { Dices, RotateCcw, Trash2 } from "lucide-react";
+import { Dices, Play, RotateCcw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +41,7 @@ interface ShotInspectorProps {
     }
   ) => void;
   onDeleteNode: () => void;
+  onEnqueue?: () => void;
 }
 
 export function ShotInspector({
@@ -51,6 +52,7 @@ export function ShotInspector({
   refImageCount,
   onUpdateShot,
   onDeleteNode,
+  onEnqueue,
 }: ShotInspectorProps) {
   const [name, setName] = useState(shot.name);
   const [prompt, setPrompt] = useState(shot.prompt);
@@ -123,6 +125,13 @@ export function ShotInspector({
           <Trash2 className="size-3.5" />
         </Button>
       </div>
+
+      {onEnqueue && (
+        <Button size="sm" className="w-full gap-1.5" onClick={onEnqueue}>
+          <Play className="size-3 fill-current" />
+          生成此镜
+        </Button>
+      )}
 
       <div className="space-y-1.5">
         <Label className="text-xs">名称</Label>

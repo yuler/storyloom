@@ -2,10 +2,10 @@ import type { GenerationView, QueueSnapshot } from "@storyloom/shared";
 
 const PHASE_LABEL: Record<string, string> = {
   allocate: "分配 GPU",
-  upload: "上传素材",
-  setup: "准备环境",
-  render: "排队渲染",
-  stop: "收尾",
+  upload: "同步至 Colab",
+  setup: "预热 Colab",
+  render: "等待渲染",
+  stop: "收尾中",
 };
 
 /** Human-readable status for a generation, using live queue state when active. */
@@ -17,7 +17,7 @@ export function generationStatusLabel(
     case "queued":
       return "排队中";
     case "running":
-      if (queue?.currentGenerationId === gen.id) return "渲染中";
+      if (queue?.currentGenerationId === gen.id) return "Colab 生成中";
       return PHASE_LABEL[queue?.phase ?? "render"] ?? "运行中";
     case "done":
       return "完成";

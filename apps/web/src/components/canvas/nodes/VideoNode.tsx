@@ -38,7 +38,7 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
         </span>
         {active && (
           <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-            {active.label} · {generationStatusLabel(active, queue).slice(0, 8)}
+            {active.label} · {generationStatusLabel(active, queue).slice(0, 12)}
           </Badge>
         )}
       </div>

@@ -16,4 +16,4 @@ __pycache__/
 
 # Storyloom runtime
 storage/.tmp/
-storage/assets/*.mp4
+# storage/assets/*.mp4

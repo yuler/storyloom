@@ -56,9 +56,15 @@ interface QueuePanelProps {
   queue: QueueSnapshot | undefined;
   notice: string | null;
   onDismissNotice: () => void;
+  onEnqueueAll?: () => void;
 }
 
-export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) {
+export function QueuePanel({
+  queue,
+  notice,
+  onDismissNotice,
+  onEnqueueAll,
+}: QueuePanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [gpu, setGpu] = useState("A100,L4");
   const [budget, setBudget] = useState("5");
@@ -186,16 +192,16 @@ export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) 
         </div>
       )}
 
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2 text-xs">
-          <ListVideo className="size-4 shrink-0 text-primary" />
-          <span className="shrink-0 font-semibold">渲染队列</span>
+      <div className="flex min-h-12 items-center justify-between gap-3 px-4 py-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+            <ListVideo className="size-4 shrink-0 text-primary" />
+            <span className="shrink-0 font-semibold">渲染队列</span>
 
-          <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
-            {queuedCount} 排队
-          </Badge>
+            <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
+              {queuedCount} 排队
+            </Badge>
 
-          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
             <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
             {session && sessionSpec && (session.status === "ready" || session.status === "rendering") && (
               <Badge
@@ -206,51 +212,54 @@ export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) 
                 {sessionSpec}
               </Badge>
             )}
-            {(!session || (session.status !== "ready" && session.status !== "rendering")) && (
-              <Cpu className="size-3 shrink-0" />
-            )}
-            <span className="truncate">{sessionSummary}</span>
-          </span>
 
-          {countdown && session?.status === "ready" && (
-            <span className="hidden items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground md:inline-flex">
-              <Clock className="size-3" />
-              <span>{countdown} 后自动关机</span>
+            {countdown && session?.status === "ready" && (
+              <span className="hidden items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground md:inline-flex">
+                <Clock className="size-3" />
+                <span>{countdown} 后自动关机</span>
+                <button
+                  type="button"
+                  className="ml-0.5 font-medium text-foreground underline-offset-2 hover:underline"
+                  disabled={busy}
+                  onClick={() => void act(() => api.queue.extendSession())}
+                >
+                  +{session.idleTimeoutMin}m
+                </button>
+              </span>
+            )}
+
+            {externalSessions.length > 0 && (
+              <Badge
+                variant="outline"
+                className="hidden h-5 shrink-0 border-amber-500/50 text-[10px] text-amber-700 sm:inline-flex dark:text-amber-300"
+              >
+                +{externalSessions.length} 外部会话
+              </Badge>
+            )}
+
+            <span className="hidden shrink-0 items-center gap-1 text-muted-foreground lg:inline-flex">
+              <span>
+                余额 {queue?.balance != null ? `${queue.balance} CU` : "--"}
+                {queue?.ratePerHour ? ` (${queue.ratePerHour}/hr)` : ""}
+              </span>
               <button
                 type="button"
-                className="ml-0.5 font-medium text-foreground underline-offset-2 hover:underline"
+                title="刷新余额与会话状态"
+                className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
                 disabled={busy}
-                onClick={() => void act(() => api.queue.extendSession())}
+                onClick={() => void act(() => api.queue.sync())}
               >
-                +{session.idleTimeoutMin}m
+                <RefreshCw className="size-3" />
               </button>
             </span>
-          )}
+          </div>
 
-          {externalSessions.length > 0 && (
-            <Badge
-              variant="outline"
-              className="hidden h-5 shrink-0 border-amber-500/50 text-[10px] text-amber-700 sm:inline-flex dark:text-amber-300"
-            >
-              +{externalSessions.length} 外部会话
-            </Badge>
-          )}
-
-          <span className="hidden shrink-0 items-center gap-1 text-muted-foreground lg:inline-flex">
-            <span>
-              余额 {queue?.balance != null ? `${queue.balance} CU` : "--"}
-              {queue?.ratePerHour ? ` (${queue.ratePerHour}/hr)` : ""}
-            </span>
-            <button
-              type="button"
-              title="刷新余额与会话状态"
-              className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
-              disabled={busy}
-              onClick={() => void act(() => api.queue.sync())}
-            >
-              <RefreshCw className="size-3" />
-            </button>
-          </span>
+          <div
+            className="truncate pl-6 text-[11px] text-muted-foreground"
+            title={sessionSummary}
+          >
+            {sessionSummary}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -315,6 +324,18 @@ export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) 
                 {session.status === "creating" ? "取消创建" : "结束 Session"}
               </Button>
             </>
+          )}
+
+          {onEnqueueAll && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={onEnqueueAll}
+            >
+              <ListVideo className="size-3" />
+              全部入队
+            </Button>
           )}
 
           <Button
@@ -500,29 +521,44 @@ export function QueuePanel({ queue, notice, onDismissNotice }: QueuePanelProps) 
               队列为空。先点击「创建 Session」申请并预热 GPU，就绪后在分镜节点上点「生成」即可立即出片调试。
             </p>
           ) : (
-            <ul className="max-h-40 space-y-1 overflow-y-auto">
+            <ul className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {tasks.map((t) => {
                 const isCurrent = t.generationId === queue?.currentGenerationId;
+                const statusText = isCurrent
+                  ? "生成中"
+                  : t.status === "running" && queue?.currentGenerationId
+                    ? "等待中"
+                    : STATUS_LABEL[t.status] ?? t.status;
                 return (
                   <li
                     key={t.id}
-                    className={`flex items-center justify-between gap-2 rounded border bg-card px-2 py-1 ${
-                      isCurrent ? "border-blue-500/50 bg-blue-500/5" : ""
+                    className={`flex items-center justify-between gap-2 rounded-md border bg-card px-2.5 py-1.5 ${
+                      isCurrent
+                        ? "border-blue-500/60 bg-blue-500/10"
+                        : t.status === "done"
+                          ? "border-emerald-500/30 bg-emerald-500/5"
+                          : ""
                     }`}
                   >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <span className="flex min-w-0 items-center gap-1.5 truncate" title={t.shotName}>
                       {isCurrent && (
                         <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
                       )}
                       <span className="truncate">{t.shotName}</span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1.5">
+                    <span className="flex shrink-0 items-center gap-1">
                       <Badge
                         variant={t.status === "failed" ? "destructive" : "secondary"}
-                        className="h-4 px-1.5 text-[10px]"
+                        className={`h-4 px-1.5 text-[10px] ${
+                          isCurrent
+                            ? "bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                            : t.status === "done"
+                              ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                              : ""
+                        }`}
                         title={t.error ?? undefined}
                       >
-                        {STATUS_LABEL[t.status] ?? t.status}
+                        {statusText}
                       </Badge>
                       {t.status === "queued" && (
                         <button

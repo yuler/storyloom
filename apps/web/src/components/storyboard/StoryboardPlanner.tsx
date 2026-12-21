@@ -19,6 +19,7 @@ import {
   Images,
   Layers,
   Loader2,
+  Play,
   Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +57,7 @@ interface StoryboardPlannerProps {
   onUploadShotImage: (planShotId: string, file: File) => Promise<void>;
   onBatchUploadImages: (files: File[]) => Promise<void>;
   onSyncToCanvas: (mode: "replace" | "append") => Promise<void>;
+  onEnqueueEpisode: () => void;
 }
 
 export function StoryboardPlanner({
@@ -72,6 +74,7 @@ export function StoryboardPlanner({
   onUploadShotImage,
   onBatchUploadImages,
   onSyncToCanvas,
+  onEnqueueEpisode,
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
   const resolved = resolveDefaults(project, episode);
@@ -462,20 +465,38 @@ export function StoryboardPlanner({
                   </Button>
                 </div>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={syncing}
-                  className="h-8 gap-1.5 text-xs"
-                  onClick={handleRequestSync}
-                >
-                  {syncing ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Layers className="size-3.5" />
-                  )}
-                  {syncing ? "同步中..." : "同步到画布"}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={syncing}
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={handleRequestSync}
+                  >
+                    {syncing ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Layers className="size-3.5" />
+                    )}
+                    {syncing ? "同步中..." : "同步到画布"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={existingCanvasShotCount === 0}
+                    title={
+                      existingCanvasShotCount === 0
+                        ? "先同步到画布"
+                        : "把画布上全部分镜加入渲染队列"
+                    }
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={onEnqueueEpisode}
+                  >
+                    <Play className="size-3.5 fill-current" />
+                    批量生成（{existingCanvasShotCount} 镜）
+                  </Button>
+                </div>
               </div>
 
               <StoryboardCharacterBar

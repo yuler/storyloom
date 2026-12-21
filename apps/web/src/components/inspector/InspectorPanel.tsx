@@ -48,6 +48,7 @@ interface InspectorPanelProps {
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
   onOpenStoryboard?: () => void;
+  onEnqueueShot?: (shotId: string) => void;
   onUpdateShot: (
     id: string,
     patch: {
@@ -93,6 +94,7 @@ export function InspectorPanel({
   onUpdateProject,
   onUpdateEpisode,
   onOpenStoryboard,
+  onEnqueueShot,
   onUpdateShot,
   onUpdateCharacter,
   onGenerateCharacterPrompts,
@@ -186,6 +188,7 @@ export function InspectorPanel({
             )}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
+            onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}
           />
         );
       }
