@@ -27,10 +27,20 @@ export const NO_BGM_PROMPT = "无背景音乐。";
 export const NO_SUBTITLES_PROMPT =
   "画面中严禁出现任何字幕、底部对白文字、弹幕或水印（no subtitles, no captions, no burned-in text, no watermark）。";
 
+export const H3_I2VA_ALIGNMENT =
+  "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+
+export const H3_DEFAULT_SOUNDSCAPE =
+  "Natural room tone and the physical sounds of the visible action continue throughout.";
+
 const CJK_TRAILING_PUNCT = /[，。！？；：、”」』）\s]$/;
 const CJK_LEADING_PUNCT = /^[，。！？；：、\s]/;
 const BGM_MENTION_RE =
   /(?:背景音乐|配乐|\bBGM\b|no\s+bgm|no\s+background\s+music)/i;
+const OFFICIAL_PROMPT_RE = /integrated_multimodal_description\s*:/i;
+const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/;
+const SUBTITLE_BAN_RE =
+  /(?:画面中)?严禁出现任何字幕[^。]*。?|\(?\s*no subtitles[^)\n]*\)?\.?/gi;
 
 export function defaultStepsForMode(mode: ShotMode): number {
   return mode === "ref2va" ? 4 : DEFAULT_VIDEO_PARAMS.steps;
@@ -50,26 +60,6 @@ export function joinPromptParts(
     }
     return `${acc} ${part}`;
   }, "");
-}
-
-/** Ensure every video prompt defaults to no BGM unless the prompt explicitly mentions BGM/music. */
-export function appendNoBgmGuard(prompt: string): string {
-  const trimmed = prompt.trim();
-  if (!trimmed) return "";
-  if (BGM_MENTION_RE.test(trimmed)) {
-    return trimmed;
-  }
-  return joinPromptParts("", trimmed, NO_BGM_PROMPT);
-}
-
-/** Ensure every video prompt explicitly forbids burned-in subtitles without duplicating. */
-export function appendNoSubtitlesGuard(prompt: string): string {
-  const trimmed = prompt.trim();
-  if (!trimmed) return "";
-  if (trimmed.includes(NO_SUBTITLES_PROMPT) || /no\s+subtitles/i.test(trimmed)) {
-    return trimmed;
-  }
-  return joinPromptParts("", trimmed, NO_SUBTITLES_PROMPT);
 }
 
 const H3_DIALOGUE_TAG_RE = /<d>[\s\S]*?<\/d>/gi;
@@ -114,6 +104,58 @@ export function formatH3SpokenDialogue(prompt: string): string {
   return parts.join("");
 }
 
+function stripLegacyGuards(prompt: string): string {
+  return prompt
+    .replaceAll(NO_SUBTITLES_PROMPT, "")
+    .replace(SUBTITLE_BAN_RE, "")
+    .replaceAll(NO_BGM_PROMPT, "")
+    .replace(/[^\S\n]{2,}/g, " ")
+    .trim();
+}
+
+function ensureSpeakerIds(prompt: string): string {
+  if (!/<d>/i.test(prompt) || SPEAKER_ID_RE.test(prompt)) return prompt;
+  let nextId = 1;
+  return prompt.replace(/<d>/gi, () => `(S${nextId++}) <d>`);
+}
+
+function officialFields(description: string, music: string): string {
+  const shotBody = /^\[Shot\s*1\]/i.test(description)
+    ? description
+    : `[Shot 1] ${description}`;
+  return [
+    `integrated_multimodal_description: ${shotBody}`,
+    `overall_soundscape: ${H3_DEFAULT_SOUNDSCAPE}`,
+    `non_diegetic_music: ${music}`,
+  ].join("\n\n");
+}
+
+/** Wrap a shot body in MiniMax H3's official multimodal prompt structure. */
+export function formatH3OfficialPrompt(mode: ShotMode, prompt: string): string {
+  const spoken = formatH3SpokenDialogue(prompt);
+  const cleaned = stripLegacyGuards(spoken);
+  if (!cleaned) return "";
+
+  const music = BGM_MENTION_RE.test(cleaned)
+    ? "The background music described in the shot."
+    : "N/A";
+
+  let body = cleaned;
+  if (OFFICIAL_PROMPT_RE.test(cleaned)) {
+    body = cleaned
+      .replace(SUBTITLE_BAN_RE, "")
+      .replaceAll(NO_SUBTITLES_PROMPT, "")
+      .trim();
+  } else {
+    body = officialFields(ensureSpeakerIds(cleaned), music);
+  }
+
+  if (mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)) {
+    return `${H3_I2VA_ALIGNMENT}\n\n${body}`;
+  }
+  return body;
+}
+
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
   const result: Partial<T> = {};
   for (const [key, value] of Object.entries(obj)) {
@@ -144,15 +186,12 @@ export function resolveShot(
   const length = shot.length ?? merged.length;
   const explicitSteps = episode?.defaults?.steps ?? project.defaults?.steps;
   const steps = explicitSteps ?? defaultStepsForMode(shot.mode);
-  const prompt = formatH3SpokenDialogue(
-    appendNoSubtitlesGuard(
-      appendNoBgmGuard(
-        joinPromptParts(
-          project.stylePrefix ?? "",
-          shot.prompt ?? "",
-          project.styleSuffix ?? ""
-        )
-      )
+  const prompt = formatH3OfficialPrompt(
+    shot.mode,
+    joinPromptParts(
+      project.stylePrefix ?? "",
+      shot.prompt ?? "",
+      project.styleSuffix ?? ""
     )
   );
 

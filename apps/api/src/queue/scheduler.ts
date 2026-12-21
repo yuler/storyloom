@@ -103,7 +103,7 @@ export class Scheduler {
     private readonly db: AppDb,
     private readonly options: SchedulerOptions
   ) {
-    this.defaultBudget = options.defaultBudget ?? 5;
+    this.defaultBudget = options.defaultBudget ?? 20;
     this.defaultIdleTimeoutMin = options.defaultIdleTimeoutMin ?? 30;
     this.idleMinuteMs = options.idleMinuteMs ?? 60_000;
     this.allocRetryDelayMs = options.allocRetryDelayMs ?? 5_000;

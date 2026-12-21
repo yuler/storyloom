@@ -19,7 +19,7 @@ mise run dev
 - Web UI: `http://127.0.0.1:5173` (proxies `/api` to API)
 - API: `http://127.0.0.1:3001` (override data dir via `STORYLOOM_HOME`)
 - Offline queue demo (no Colab, no CU): `STORYLOOM_COLAB_DRY_RUN=1 mise run dev`
-- Run a job.json directly: `bun run --cwd packages/colab colab <job.json> [--dry-run] [--gpu L4,A100] [--budget 5]`
+- Run a job.json directly: `bun run --cwd packages/colab colab <job.json> [--dry-run] [--gpu L4,A100] [--budget 20]`
 
 ## Colab GPU allocation
 
@@ -40,9 +40,9 @@ Hands-on timings from real Colab runs are in [`docs/colab-practice.md`](./docs/c
 
 ## MiniMax H3 dialogue and burned-in subtitles
 
-H3 generates picture and native speech together. Keep the voice, and keep captions out of the frame. There is no ComfyUI subtitle switch: the current workflow uses `BasicGuider` at `cfg=1`, so the positive prompt is the only control.
+H3 generates picture and native speech together. Keep the voice, and keep captions out of the frame. There is no ComfyUI subtitle switch: the current workflow uses `BasicGuider` at `cfg=1`, so the positive prompt is the only control. Ban lists such as `no subtitles` add those concepts to the prompt, so Storyloom leaves them out.
 
-H3 treats quotation marks as **on-screen text**. A line such as `大声问道：“啥？不是早就确定小棉袄了吗？”` often gets painted across the bottom of the shot, even when the prompt also says `no subtitles`. Those model-drawn characters are blurry at `960×544` and cannot be used as the finished caption.
+H3 treats quotation marks as **on-screen text**. A line such as `大声问道：“啥？不是早就确定小棉袄了吗？”` often gets painted across the bottom of the shot. Those model-drawn characters are blurry at `960×544` and cannot be used as the finished caption.
 
 Write spoken lines with H3 dialogue tags. Put the speaker, action, and tone outside the tag:
 
@@ -59,9 +59,10 @@ Write spoken lines with H3 dialogue tags. Put the speaker, action, and tone outs
 Rules that keep a take usable:
 
 - Put the exact spoken words in `<d>[Chinese] ...</d>`. Do not wrap dialogue in quotes.
+- Give each speaking voice a stable ID such as `(S1)`.
 - Use quotes only for text that should actually appear in the scene, such as a shop sign.
 - Keep finished captions in the shot `subtitle` field. Stitch / export can burn or export SRT later.
-- `resolveShot` already appends the no-BGM and no-subtitle guards, and rewrites leftover quoted dialogue into `<d>` tags. The storyboard generator is instructed to emit the tags directly.
+- `resolveShot` rewrites leftover quoted dialogue into `<d>` tags, adds a speaker ID when missing, and wraps the shot in H3's official `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` fields. i2v shots also get the first-frame alignment line.
 - After changing a dialogue prompt, regenerate that shot. Older mp4s keep any burned-in text.
 
 ## Tasks

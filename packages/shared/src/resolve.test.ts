@@ -2,12 +2,28 @@ import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_VIDEO_PARAMS,
   JobSchema,
-  NO_BGM_PROMPT,
-  NO_SUBTITLES_PROMPT,
   formatH3SpokenDialogue,
   joinPromptParts,
   resolveShot,
 } from "./index";
+
+const I2VA_ALIGNMENT =
+  "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+const DEFAULT_SOUNDSCAPE =
+  "Natural room tone and the physical sounds of the visible action continue throughout.";
+
+function officialPrompt(opts: {
+  body: string;
+  i2v?: boolean;
+  music?: string;
+}): string {
+  const fields = [
+    `integrated_multimodal_description: [Shot 1] ${opts.body}`,
+    `overall_soundscape: ${DEFAULT_SOUNDSCAPE}`,
+    `non_diegetic_music: ${opts.music ?? "N/A"}`,
+  ].join("\n\n");
+  return opts.i2v ? `${I2VA_ALIGNMENT}\n\n${fields}` : fields;
+}
 
 describe("joinPromptParts", () => {
   it("joins English prefix, body, and suffix with spaces", () => {
@@ -52,7 +68,7 @@ describe("resolveShot", () => {
       name: "Shot 01",
       mode: "ref2va",
       seed: 5101,
-      prompt: `2D 国漫，主角推开门。无背景音乐。${NO_SUBTITLES_PROMPT}`,
+      prompt: officialPrompt({ body: "2D 国漫，主角推开门。" }),
       width: 1280,
       height: 544,
       length: 73,
@@ -62,25 +78,27 @@ describe("resolveShot", () => {
     });
   });
 
-  it("does not duplicate the no-subtitles or no-bgm guards when already present", () => {
+  it("wraps i2v prompts in the official H3 structure and drops subtitle ban lists", () => {
     const resolved = resolveShot(
       { stylePrefix: "", styleSuffix: "", defaults: {} },
       { defaults: {} },
       {
         id: "shot_03",
         name: "Shot 03",
-        prompt: `角色微笑说话。${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`,
+        prompt:
+          "角色微笑说话。无背景音乐。画面中严禁出现任何字幕、底部对白文字、弹幕或水印（no subtitles, no captions, no burned-in text, no watermark）。",
         mode: "i2v",
         seed: 7,
         length: 73,
       }
     );
     expect(resolved.prompt).toBe(
-      `角色微笑说话。${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`
+      officialPrompt({ i2v: true, body: "角色微笑说话。" })
     );
+    expect(resolved.prompt).not.toMatch(/字幕|subtitle|caption|watermark|水印/i);
   });
 
-  it("auto-appends no-bgm guard unless prompt mentions music/BGM", () => {
+  it("keeps spoken lines in dialogue tags, adds a speaker id, and uses N/A music", () => {
     const silent = resolveShot(
       { stylePrefix: "", styleSuffix: "", defaults: {} },
       { defaults: {} },
@@ -94,7 +112,10 @@ describe("resolveShot", () => {
       }
     );
     expect(silent.prompt).toBe(
-      `原野笑着说：<d>[Chinese] 恭喜！</d>${NO_BGM_PROMPT}${NO_SUBTITLES_PROMPT}`
+      officialPrompt({
+        i2v: true,
+        body: "原野笑着说：(S1) <d>[Chinese] 恭喜！</d>",
+      })
     );
 
     const withBgm = resolveShot(
@@ -110,7 +131,11 @@ describe("resolveShot", () => {
       }
     );
     expect(withBgm.prompt).toBe(
-      `轻松的吉他配乐响起，角色走过街道。${NO_SUBTITLES_PROMPT}`
+      officialPrompt({
+        i2v: true,
+        body: "轻松的吉他配乐响起，角色走过街道。",
+        music: "The background music described in the shot.",
+      })
     );
   });
 
@@ -159,6 +184,7 @@ describe("resolveShot", () => {
     expect(resolved.length).toBe(100);
     expect(resolved.width).toBe(DEFAULT_VIDEO_PARAMS.width);
     expect(resolved.gpu).toBe(DEFAULT_VIDEO_PARAMS.gpu);
+    expect(resolved.prompt).toBe(officialPrompt({ body: "Rainy alley" }));
   });
 
   it("sends H3 dialogue tags in the final prompt when the shot body still uses quotes", () => {
@@ -178,8 +204,10 @@ describe("resolveShot", () => {
     expect(resolved.prompt).toContain(
       "<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>"
     );
+    expect(resolved.prompt).toContain("(S1)");
     expect(resolved.prompt).not.toContain("“啥？");
-    expect(resolved.prompt).toContain(NO_SUBTITLES_PROMPT);
+    expect(resolved.prompt).toContain("integrated_multimodal_description:");
+    expect(resolved.prompt).not.toMatch(/字幕|subtitle|caption/i);
   });
 });
 

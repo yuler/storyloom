@@ -54,7 +54,9 @@ describe("generateEpisodeStoryboard", () => {
 
     expect(systemPrompt).toContain("<d>[Chinese]");
     expect(systemPrompt).toContain("严禁把对白放进任何引号");
+    expect(systemPrompt).toContain("(S1)");
     expect(systemPrompt).not.toContain("用中文双引号写出要说的原话");
+    expect(systemPrompt).not.toContain("严禁要求画面出现字幕");
     expect(shots[0]?.videoPrompt).toBe(
       "原野大声问道：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>"
     );

@@ -73,7 +73,7 @@ export function QueuePanel({
 }: QueuePanelProps) {
   const [expanded, setExpanded] = useState(readQueueExpanded);
   const [gpu, setGpu] = useState("A100,L4");
-  const [budget, setBudget] = useState("5");
+  const [budget, setBudget] = useState("20");
   const [idleMin, setIdleMin] = useState("30");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

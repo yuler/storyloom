@@ -57,7 +57,7 @@
 - [x] **3.3 调度器**（`apps/api/src/queue/`）：「生成」= 入队；「开始跑」把全部 queued 打包成一个 job，同一时刻只允许一个 Run（再点返回 409）；成片移入 `storage/assets/` 并写回 Generation；停止/超预算后未跑的任务回到队列；启动时 `recover()` 把 running 任务放回队列。
 - [x] **3.4 SSE + 界面**：`GET /api/events` 推完整快照；队列面板（余额、阶段、GPU、已用 CU、预算输入、开始/停止、移出队列）；分镜节点「生成」、画布「批量生成本集」、视频节点按 Generation 显示状态/版本并可播放。
 - [x] **3.5 测试**：dry-run 覆盖批次、GPU 回退、单镜失败、预算、中止、缺参考图；api 覆盖入队、跑批、失败、409/400、崩溃恢复。`STORYLOOM_COLAB_DRY_RUN=1 mise run dev` 可离线演示整条链路。
-- [ ] **3.6 真实 Colab 验收**：对第 1 集入队 2 镜（`L4,A100`、预算 5 CU），画布实时显示进度并可播放，结束后 `colab sessions` 无残留，CU 记录在 Run 上。真实跑之前先征得用户同意（会花 CU）。
+- [ ] **3.6 真实 Colab 验收**：对第 1 集入队 2 镜（`L4,A100`、预算 20 CU），画布实时显示进度并可播放，结束后 `colab sessions` 无残留，CU 记录在 Run 上。真实跑之前先征得用户同意（会花 CU）。
 - [x] **3.7 常驻 Session 与 Web/CLI 打通**（2026-12-21 共识）：
   - `packages/colab` 导出 Session 原语（`listSessions`、申卡+预热 `fl2va`、`ref2va` 按需补下、在已有会话上渲染、释放会话）并支持 dry-run；CLI 补充 `--keep-session` / `--reuse-session`。
   - `apps/api` 重构调度器为常驻 Session + 自动消费队列：启动自动同步 `colab usage` + `colab sessions`（接管 `storyloom-*`、展示并可结束外部会话）；Session 级 CU 预算熔断；30 分钟空闲自动关机（渲染暂停、入队/渲染/手动延长重置）；拆分「停止渲染」与「结束 Session」。

@@ -19,7 +19,7 @@ export function createScheduler(db: AppDb): Scheduler {
   const idleMin = Number(process.env.STORYLOOM_IDLE_TIMEOUT_MIN);
   const dryState = dryRun ? createDryRunState() : undefined;
   return new Scheduler(db, {
-    defaultBudget: Number.isFinite(budget) && budget > 0 ? budget : 5,
+    defaultBudget: Number.isFinite(budget) && budget > 0 ? budget : 20,
     defaultIdleTimeoutMin: Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 30,
     createBackend: ({ signal, log }) =>
       dryRun

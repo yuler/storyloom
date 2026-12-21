@@ -327,4 +327,18 @@ describe("persistent session & queue", () => {
     const snap = await scheduler.snapshot();
     expect(snap.tasks.some((t) => t.status === "queued")).toBe(true);
   });
+
+  it("defaults the session CU budget to 20", () => {
+    const fallback = new Scheduler(ctx.db, {
+      createBackend: ({ signal }) =>
+        createDryRunBackend({
+          signal,
+          stepMs: 0,
+          ffmpeg: false,
+          state: dryState,
+        }),
+    });
+    expect(fallback.defaultBudget).toBe(20);
+    fallback.dispose();
+  });
 });
