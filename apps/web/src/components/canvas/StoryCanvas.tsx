@@ -18,6 +18,7 @@ import "@xyflow/react/dist/style.css";
 import {
   Check,
   ChevronRight,
+  LayoutList,
   Map,
   Maximize,
   Minus,
@@ -31,6 +32,7 @@ import {
   Play,
   Settings2,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
@@ -67,6 +69,8 @@ interface StoryCanvasProps {
   onOpenStoryboard: () => void;
   onOpenStitch: () => void;
   onEnqueueEpisode: () => void;
+  onArrangeCanvas?: () => void;
+  onClearCanvas?: () => void;
   onAddShotNode: (position: { x: number; y: number }) => Promise<void>;
   onAddImageNode: (position: { x: number; y: number }) => void;
   onAddVideoNode: (position: { x: number; y: number }) => void;
@@ -96,6 +100,8 @@ export function StoryCanvas({
   onOpenStoryboard,
   onOpenStitch,
   onEnqueueEpisode,
+  onArrangeCanvas,
+  onClearCanvas,
   onAddShotNode,
   onAddImageNode,
   onAddVideoNode,
@@ -293,6 +299,29 @@ export function StoryCanvas({
               <span>视频</span>
             </Button>
             <div className="mx-1 h-5 border-l" />
+            {onArrangeCanvas && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="按分镜顺序重排画布节点位置"
+                onClick={onArrangeCanvas}
+              >
+                <LayoutList />
+                <span>整理</span>
+              </Button>
+            )}
+            {onClearCanvas && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="清空画布"
+                disabled={nodes.length === 0}
+                onClick={onClearCanvas}
+              >
+                <Trash2 className="text-destructive" />
+                <span>清空</span>
+              </Button>
+            )}
             <ZoomTools />
             <Button
               variant="ghost"

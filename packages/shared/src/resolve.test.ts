@@ -10,7 +10,7 @@ import {
 const I2VA_ALIGNMENT =
   "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
 const REF2VA_ALIGNMENT =
-  "The character's appearance and outfit strictly match <Picture 1>.";
+  "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
 const CLEAN_FRAME_CUE = "Clean full-bleed picture from edge to edge.";
 const DEFAULT_SOUNDSCAPE =
   "Natural room tone and the physical sounds of the visible action continue throughout.";
@@ -262,7 +262,7 @@ describe("formatH3SpokenDialogue", () => {
       }
     );
     expect(resolved.prompt).toContain(
-      "The characters' appearances and outfits strictly match <Picture 1>, <Picture 2>."
+      "Use <Picture 1>, <Picture 2> solely as the characters' appearance and outfit references; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grids, color swatches, or labels from the references."
     );
     expect(resolved.prompt).toContain(CLEAN_FRAME_CUE);
   });

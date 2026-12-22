@@ -390,10 +390,20 @@ export function useEpisodeCanvas({
     [episode?.id]
   );
 
+  /** Remove every node/edge; shot nodes also delete their shots (same as deleting the node). */
+  const clearCanvas = useCallback(async () => {
+    const shotIds = latestStateRef.current.nodes.flatMap((n) =>
+      n.type === "shot" ? [n.data.shotId] : []
+    );
+    await replaceCanvas([], []);
+    await Promise.all(shotIds.map((id) => onDeleteShot(id)));
+  }, [replaceCanvas, onDeleteShot]);
+
   return {
     nodes,
     edges,
     saveStatus,
+    clearCanvas,
     initialViewport: episode?.canvas.viewport,
     onNodesChange,
     onEdgesChange,

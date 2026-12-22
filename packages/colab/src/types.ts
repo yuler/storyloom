@@ -22,12 +22,7 @@ export interface Upload {
   remote: string;
 }
 
-export type RemoteAction = "setup" | "render" | "prefetch";
-
-export interface PhaseOptions {
-  /** Stop polling this phase early (the remote process keeps running). */
-  signal?: AbortSignal;
-}
+export type RemoteAction = "setup" | "render";
 
 /** Everything the runner needs from a Colab session; real CLI or dry-run fake. */
 export interface ColabBackend {
@@ -41,12 +36,7 @@ export interface ColabBackend {
   /** Create remote dirs, then upload job.json text, the remote worker files and ref images. */
   prepare(session: string, jobJson: string, uploads: Upload[]): Promise<void>;
   /** Run a remote_worker phase to completion; throws if it fails. */
-  phase(
-    session: string,
-    action: RemoteAction,
-    shotId?: string,
-    opts?: PhaseOptions
-  ): Promise<void>;
+  phase(session: string, action: RemoteAction, shotId?: string): Promise<void>;
   remoteClipExists(session: string, fileName: string): Promise<boolean>;
   download(session: string, fileName: string, localPath: string): Promise<void>;
   remoteMetrics(session: string): Promise<unknown>;
@@ -112,6 +102,10 @@ export interface RenderOnSessionOptions {
   keepSession?: boolean;
   /** Stop rendering new shots once cumulative session CU reaches this limit. */
   budgetCu?: number;
+  /** Live budget lookup, checked after each shot; overrides `budgetCu` so it can be raised mid-batch. */
+  getBudgetCu?: () => number | undefined;
+  /** Called before each shot with the unrendered shot ids; return the one to render next. */
+  pickNextShot?: (remainingIds: string[]) => string | undefined | Promise<string | undefined>;
   /** Checked before each shot; return true to skip it (e.g. removed from the queue). */
   shouldSkip?: (shotId: string) => boolean | Promise<boolean>;
   signal?: AbortSignal;

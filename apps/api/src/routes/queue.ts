@@ -31,6 +31,10 @@ const extendSessionSchema = z.object({
   minutes: z.number().positive().optional(),
 });
 
+const addBudgetSchema = z.object({ add: z.number().positive().max(1000) });
+
+const reorderSchema = z.object({ taskIds: z.array(z.string().min(1)).min(1) });
+
 export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
   const app = new Hono();
 
@@ -91,6 +95,19 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
     }
   });
 
+  app.post("/session/budget", async (c) => {
+    const parsed = addBudgetSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      return c.json({ budget: await scheduler.addBudget(parsed.data.add) });
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
   app.post("/sessions/:name/stop", async (c) => {
     try {
       await scheduler.stopExternalSession(c.req.param("name"));
@@ -143,6 +160,24 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
       : c.json({ error: "只能移除排队中或等待中的任务（正在渲染的不行）" }, 409);
   });
 
+  app.post("/tasks/reorder", async (c) => {
+    const parsed = reorderSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    await scheduler.reorderTasks(parsed.data.taskIds);
+    return c.json({ ok: true });
+  });
+
+  app.post("/tasks/:id/retry", async (c) => {
+    try {
+      return c.json(await scheduler.retryTask(c.req.param("id")));
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
   app.post("/tasks/clear-finished", async (c) =>
     c.json({ ok: true, cleared: await scheduler.clearFinished() })
   );
@@ -185,7 +220,7 @@ export function createEventsRoutes(
 }
 
 /** GET /api/generations?episodeId= — every version of every shot in an episode. */
-export function createGenerationsRoutes(db: AppDb) {
+export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
   const app = new Hono();
   app.get("/", async (c) => {
     const episodeId = c.req.query("episodeId");
@@ -217,5 +252,24 @@ export function createGenerationsRoutes(db: AppDb) {
       })
     );
   });
+
+  app.delete("/:id", async (c) => {
+    const id = c.req.param("id");
+    if (scheduler) {
+      const outcome = await scheduler.deleteGeneration(id);
+      if (outcome === "not_found") return c.json({ error: "生成记录不存在" }, 404);
+      if (outcome === "rendering") {
+        return c.json({ error: "该版本正在渲染中，无法删除" }, 409);
+      }
+      return c.json({ ok: true });
+    }
+    const row = await db.query.generations.findFirst({
+      where: eq(generations.id, id),
+    });
+    if (!row) return c.json({ error: "生成记录不存在" }, 404);
+    await db.delete(generations).where(eq(generations.id, id));
+    return c.json({ ok: true });
+  });
+
   return app;
 }

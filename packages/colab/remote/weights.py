@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import threading
 import time
@@ -47,6 +48,29 @@ def _download_progress(models_root: Path, subdir: str, filename: str) -> str:
     return f"已下载 {max(sizes) / (1024**3):.2f} GiB" if sizes else "等待开始"
 
 
+@contextmanager
+def _weight_lock(models_root: Path, subdir: str, filename: str, label: str) -> Iterator[None]:
+    """Serialize downloads of the same weight file across background prefetch and render."""
+    lock_dir = models_root / ".locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / f"{subdir}__{filename}.lock"
+    with open(lock_path, "a+") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"[weights] {label} 后台预取进行中，等待完成: {subdir}/{filename}...", flush=True)
+            with heartbeat(
+                "weights",
+                f"{label} 等待 {filename}",
+                lambda sd=subdir, fn=filename: _download_progress(models_root, sd, fn),
+            ):
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str], float]:
     """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
     t0 = time.time()
@@ -83,23 +107,25 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
     total = len(files)
     for idx, (subdir, filename) in enumerate(files, start=1):
         target = models_root / subdir / filename
-        if target.is_file() and target.stat().st_size > 0:
-            print(f"[weights] [{idx}/{total}] Cached: {subdir}/{filename}", flush=True)
-            continue
-        t_file = time.time()
-        print(f"[weights] [{idx}/{total}] Downloading {subdir}/{filename}...", flush=True)
-        with heartbeat(
-            "weights",
-            f"[{idx}/{total}] 下载 {filename}",
-            lambda sd=subdir, fn=filename: _download_progress(models_root, sd, fn),
-        ):
-            hf_hub_download(
-                repo_id=REPO_ID,
-                filename=f"{subdir}/{filename}",
-                local_dir=str(models_root),
-            )
-        size_gb = target.stat().st_size / (1024**3)
-        print(f"[weights] [{idx}/{total}] Done {filename} ({size_gb:.2f} GiB in {time.time() - t_file:.1f}s)", flush=True)
+        label = f"[{idx}/{total}]"
+        with _weight_lock(models_root, subdir, filename, label):
+            if target.is_file() and target.stat().st_size > 0:
+                print(f"[weights] {label} Cached: {subdir}/{filename}", flush=True)
+                continue
+            t_file = time.time()
+            print(f"[weights] {label} Downloading {subdir}/{filename}...", flush=True)
+            with heartbeat(
+                "weights",
+                f"{label} 下载 {filename}",
+                lambda sd=subdir, fn=filename: _download_progress(models_root, sd, fn),
+            ):
+                hf_hub_download(
+                    repo_id=REPO_ID,
+                    filename=f"{subdir}/{filename}",
+                    local_dir=str(models_root),
+                )
+            size_gb = target.stat().st_size / (1024**3)
+            print(f"[weights] {label} Done {filename} ({size_gb:.2f} GiB in {time.time() - t_file:.1f}s)", flush=True)
 
     active = {
         "variant": variant,

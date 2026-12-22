@@ -8,18 +8,20 @@ import {
   Cpu,
   ListVideo,
   Play,
+  Plus,
   Power,
   PowerOff,
   RefreshCw,
   Square,
   Terminal,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { ActiveSessionBanner } from "./ActiveSessionBanner";
+import { QueueTaskList } from "./QueueTaskList";
+import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { api } from "@/lib/api";
 
 const PHASE_LABEL: Record<string, string> = {
@@ -30,14 +32,6 @@ const PHASE_LABEL: Record<string, string> = {
   stop: "释放会话",
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  queued: "排队中",
-  running: "运行中",
-  done: "完成",
-  failed: "失败",
-  skipped: "跳过",
-};
-
 const GPU_OPTIONS = [
   { value: "A100,L4", label: "A100 ⇄ L4 轮询" },
   { value: "L4,A100", label: "L4 ⇄ A100 轮询" },
@@ -46,14 +40,7 @@ const GPU_OPTIONS = [
 ];
 
 const QUEUE_EXPANDED_KEY = "storyloom:queueExpanded";
-
-function readQueueExpanded(): boolean {
-  try {
-    return localStorage.getItem(QUEUE_EXPANDED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
+const BUDGET_STEP_CU = 5;
 
 function formatCountdown(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
@@ -72,7 +59,7 @@ export function QueuePanel({
   queue,
   onEnqueueAll,
 }: QueuePanelProps) {
-  const [expanded, setExpanded] = useState(readQueueExpanded);
+  const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
   const [gpu, setGpu] = useState("A100,L4");
   const [budget, setBudget] = useState("20");
   const [idleMin, setIdleMin] = useState("30");
@@ -131,6 +118,19 @@ export function QueuePanel({
         idleTimeoutMin: Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : 30,
       });
     });
+
+  const budgetButton = (
+    <button
+      type="button"
+      title={`给当前 Session 追加 ${BUDGET_STEP_CU} CU 预算（渲染中也立即生效）`}
+      className="inline-flex items-center font-medium text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+      disabled={busy}
+      onClick={() => void act(() => api.queue.addBudget(BUDGET_STEP_CU))}
+    >
+      <Plus className="size-3" />
+      {BUDGET_STEP_CU}
+    </button>
+  );
 
   const countdown = formatCountdown(session?.idleDeadlineAt ?? null, nowMs);
 
@@ -228,6 +228,15 @@ export function QueuePanel({
                 >
                   +{session.idleTimeoutMin}m
                 </button>
+              </span>
+            )}
+
+            {session && session.budget != null && session.status !== "stopping" && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                <span>
+                  CU {session.cuUsed} / {session.budget}
+                </span>
+                {budgetButton}
               </span>
             )}
 
@@ -360,17 +369,7 @@ export function QueuePanel({
             variant="ghost"
             size="sm"
             className="h-7 gap-1 px-2.5 text-xs"
-            onClick={() =>
-              setExpanded((v) => {
-                const next = !v;
-                try {
-                  localStorage.setItem(QUEUE_EXPANDED_KEY, next ? "1" : "0");
-                } catch {
-                  /* ignore quota / private mode */
-                }
-                return next;
-              })
-            }
+            onClick={() => setExpanded((v) => !v)}
           >
             {expanded ? "收起" : "展开"}
             {expanded ? (
@@ -382,8 +381,13 @@ export function QueuePanel({
         </div>
       </div>
 
-      {expanded && (
-        <div className="space-y-3 border-t bg-muted/20 px-4 py-3 text-xs">
+      <div
+        className={`grid transition-[grid-template-rows] duration-300 ease-out ${
+          expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden" inert={!expanded}>
+          <div className="max-h-[min(26rem,50vh)] space-y-3 overflow-y-auto border-t bg-muted/20 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">GPU</span>
@@ -464,6 +468,7 @@ export function QueuePanel({
                 当前：{session.name}
                 {session.adopted ? " (已接管)" : ""}
                 {session.budget != null ? ` · 预算 ${session.budget} CU` : " · 不限预算"}
+                {session.budget != null && <span className="ml-1.5">{budgetButton}</span>}
               </span>
             ) : (
               run && (
@@ -574,60 +579,14 @@ export function QueuePanel({
               队列为空。先点击「创建 Session」申请并预热 GPU，就绪后在分镜节点上点「生成」即可立即出片调试。
             </p>
           ) : (
-            <ul className="grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {tasks.map((t) => {
-                const isCurrent = t.generationId === queue?.currentGenerationId;
-                const statusText = isCurrent
-                  ? "生成中"
-                  : t.status === "running" && queue?.currentGenerationId
-                    ? "等待中"
-                    : STATUS_LABEL[t.status] ?? t.status;
-                return (
-                  <li
-                    key={t.id}
-                    className={`flex items-center justify-between gap-2 rounded-md border bg-card px-2.5 py-1.5 ${
-                      isCurrent
-                        ? "border-blue-500/60 bg-blue-500/10"
-                        : t.status === "done"
-                          ? "border-emerald-500/30 bg-emerald-500/5"
-                          : ""
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate" title={t.shotName}>
-                      {isCurrent && (
-                        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
-                      )}
-                      <span className="truncate">{t.shotName}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      <Badge
-                        variant={t.status === "failed" ? "destructive" : "secondary"}
-                        className={`h-4 px-1.5 text-[10px] ${
-                          isCurrent
-                            ? "bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                            : t.status === "done"
-                              ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-                              : ""
-                        }`}
-                        title={t.error ?? undefined}
-                      >
-                        {statusText}
-                      </Badge>
-                      {(t.status === "queued" || (t.status === "running" && !isCurrent)) && (
-                        <button
-                          type="button"
-                          title="移出队列"
-                          className="text-muted-foreground hover:text-destructive"
-                          onClick={() => void act(() => api.queue.cancelTask(t.id))}
-                        >
-                          <X className="size-3" />
-                        </button>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            <QueueTaskList
+              tasks={tasks}
+              currentGenerationId={queue?.currentGenerationId ?? null}
+              busy={busy}
+              onCancel={(id) => void act(() => api.queue.cancelTask(id))}
+              onRetry={(id) => void act(() => api.queue.retryTask(id))}
+              onReorder={(ids) => act(() => api.queue.reorderTasks(ids))}
+            />
           )}
 
           <div className="space-y-1">
@@ -645,7 +604,7 @@ export function QueuePanel({
             </div>
             <div
               ref={logBoxRef}
-              className="max-h-48 overflow-y-auto rounded border bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200"
+              className="max-h-40 overflow-y-auto rounded border bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200"
             >
               {logs.length === 0 ? (
                 <div className="text-zinc-500">暂无日志输出</div>
@@ -661,8 +620,9 @@ export function QueuePanel({
               )}
             </div>
           </div>
+          </div>
         </div>
-      )}
+      </div>
       {confirmDialog}
     </section>
   );

@@ -10,7 +10,7 @@ export interface DryRunState {
   sessions: Map<string, ColabSessionInfo>;
   rendered: Set<string>;
   stopped: string[];
-  /** Remote phases launched, e.g. "setup", "prefetch", "render:<shot>". */
+  /** Remote phases launched, e.g. "setup", "render:<shot>". */
   phases: string[];
 }
 

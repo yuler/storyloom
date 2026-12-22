@@ -96,6 +96,9 @@ export async function generateCharacterGeminiPrompt(
   const isAvatar = input.target === "avatar";
   const isOutfit = input.target === "outfit";
 
+  const noTextHardConstraint =
+    "HARD CONSTRAINT (HIGHEST PRIORITY — STRICTLY OVERRIDES ANY LAYOUT OR STYLE REQUIREMENT): The generated image must be 100% pure illustration with ZERO text, labels, annotations, arrows, color swatches/palettes, watermarks, or borders. Even if the user's requirement mentions annotations (标注), color palettes (色卡), exploded callouts (拆解), or journal/scrapbook style (手账), omit all text/labels/arrows/swatches/borders and express details visually on the character instead. ALWAYS end the generated Chinese prompt with: 「画面中不要出现任何文字、标签、箭头、色卡、水印或边框。」";
+
   const systemPrompt = isAvatar
     ? [
         "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
@@ -103,7 +106,8 @@ export async function generateCharacterGeminiPrompt(
         "REQUIREMENTS:",
         "- Composition: 1:1 square close-up portrait (head and shoulders / chest-up), centered, ideal as a profile avatar.",
         "- Style: Cute, clean Q-style / semi-chibi Live2D anime illustration, clean linework, expressive eyes, NOT photorealistic.",
-        "- Background: Clean soft solid or subtle pastel gradient background with no text, no watermark, no clutter.",
+        "- Background: Clean soft solid or subtle pastel gradient background with no clutter.",
+        noTextHardConstraint,
         "- Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
         'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
       ].join("\n")
@@ -112,7 +116,8 @@ export async function generateCharacterGeminiPrompt(
           "You are an expert visual director crafting an outfit costume-change character sheet prompt for Google Gemini (gemini.app).",
           "The user will attach 1-3 reference photos of the character in Gemini. The prompt must instruct Gemini to preserve the character's recognizable identity, facial features, hairstyle, and proportions while dressing them in the outfit style described in the user requirement below.",
           "IMPORTANT: Keep it an illustrated, Q-styled / Live2D / anime character design (NOT photorealistic).",
-          "LAYOUT: Compose into ONE single, clean full-body outfit sheet (换装设定图) with front view + 3/4 back view and key clothing/accessory callouts on a bright neutral studio background, no text/watermark.",
+          "LAYOUT: Compose into ONE single, clean full-body outfit sheet (换装设定图) with front view + 3/4 back view clearly showing clothing, shoes, and accessory details on a bright neutral studio background.",
+          noTextHardConstraint,
           "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
           'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
         ].join("\n")
@@ -120,8 +125,9 @@ export async function generateCharacterGeminiPrompt(
           "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
           "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized illustrated character art style (exact style given in the user requirement below).",
           "IMPORTANT: Do NOT make it photorealistic or like a real-life photograph; keep it an illustrated, Q-styled character design.",
-          "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (人物定妆照 / 角色设定图，方便直接作为参考图传给视频生成模型), laid out cleanly on a bright neutral studio background with soft even lighting and no text/watermark. All parts must be 100% consistent in character identity, colors, and proportions.",
-          "The user message contains a line starting with 「版式/画风要求」. Treat it as the PRIMARY and authoritative specification of the art style and the sheet's composition (which views, expressions and callouts to include) and follow it faithfully, expanding it into concrete, vivid instructions. If it is absent, default to a Live2D-style sheet: full-body Q-style turnaround (front, side, back), 2-3 close-up expression portraits, and key accessory callouts.",
+          "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (人物定妆照 / 角色设定图，方便直接作为参考图传给视频生成模型), laid out cleanly on a bright neutral studio background with soft even lighting. All parts must be 100% consistent in character identity, colors, and proportions.",
+          "The user message contains a line starting with 「版式/画风要求」. Follow it faithfully for art style, views, and expressions, expanding it into concrete, vivid instructions (subject to the hard constraint below). If it is absent, default to a Live2D-style sheet: full-body Q-style turnaround (front, side, back) and 2-3 close-up expression portraits clearly showcasing key accessories.",
+          noTextHardConstraint,
           "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
           'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
         ].join("\n");
@@ -202,7 +208,8 @@ export async function generateCharacterOutfitPrompt(
     "You are an expert visual director crafting an outfit/costume sheet prompt for Google Gemini (gemini.app).",
     "The user will attach the character's existing Q-style portrait/character sheet as reference in Gemini.",
     "The prompt must instruct Gemini to keep 100% consistency with the attached character's face, hairstyle, body proportions, and Q-style Live2D anime art style, while dressing them in the specified outfit.",
-    "LAYOUT REQUIREMENT: Compose into ONE clean costume reference sheet on a bright neutral studio background: full-body front view and 3/4 or back view wearing this complete outfit, plus neat isolated detail callouts of key garments, fabric textures, shoes, and matching accessories. No text, no watermark.",
+    "LAYOUT REQUIREMENT: Compose into ONE clean costume reference sheet on a bright neutral studio background: full-body front view and 3/4 or back view wearing this complete outfit, clearly showing garments, fabric textures, shoes, and matching accessories.",
+    "HARD CONSTRAINT (HIGHEST PRIORITY): The generated image must be 100% pure illustration with ZERO text, labels, annotations, arrows, color swatches/palettes, watermarks, or borders. Even if the user's requirement mentions annotations (标注), color palettes (色卡), exploded callouts (拆解), or journal style (手账), omit all text/labels/arrows/swatches/borders. ALWAYS end the generated Chinese prompt with: 「画面中不要出现任何文字、标签、箭头、色卡、水印或边框。」",
     "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
     'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
   ].join("\n");

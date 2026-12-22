@@ -268,6 +268,41 @@ export async function cancelPendingTask(
   return true;
 }
 
+/**
+ * Reorder tasks that have not started rendering (queued, or waiting in the running
+ * batch). `orderedIds` is the desired order; pending tasks it omits keep their relative
+ * order after it. Order is `createdAt`, so the pending tasks get fresh consecutive
+ * timestamps starting just after the earliest one.
+ */
+export async function reorderPendingTasks(
+  db: AppDb,
+  orderedIds: string[],
+  currentGenerationId: string | null
+): Promise<number> {
+  const pending = (
+    await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.dismissed, false), inArray(tasks.status, ["queued", "running"])))
+      .orderBy(asc(tasks.createdAt))
+  ).filter((t) => t.status === "queued" || t.generationId !== currentGenerationId);
+  if (pending.length === 0) return 0;
+
+  const byId = new Map(pending.map((t) => [t.id, t]));
+  const wanted = orderedIds.flatMap((id) => byId.get(id) ?? []);
+  const wantedIds = new Set(wanted.map((t) => t.id));
+  const ordered = [...wanted, ...pending.filter((t) => !wantedIds.has(t.id))];
+
+  const base = Date.parse(pending[0].createdAt);
+  for (const [i, task] of ordered.entries()) {
+    await db
+      .update(tasks)
+      .set({ createdAt: new Date(base + i + 1).toISOString() })
+      .where(eq(tasks.id, task.id));
+  }
+  return ordered.length;
+}
+
 /** Hide finished (done / failed / skipped) tasks from the queue panel. */
 export async function dismissFinishedTasks(db: AppDb): Promise<number> {
   const rows = await db

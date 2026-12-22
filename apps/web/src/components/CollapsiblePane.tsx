@@ -1,0 +1,62 @@
+import type { ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { usePersistedBool } from "@/hooks/usePersistedBool";
+import { cn } from "@/lib/utils";
+
+interface CollapsiblePaneProps {
+  side: "left" | "right";
+  storageKey: string;
+  label: string;
+  children: ReactNode;
+}
+
+/**
+ * Side pane that slides shut (width animates to 0) with a handle on its inner edge.
+ * The handle stays visible when collapsed so the pane can be reopened.
+ */
+export function CollapsiblePane({
+  side,
+  storageKey,
+  label,
+  children,
+}: CollapsiblePaneProps) {
+  const [collapsed, setCollapsed] = usePersistedBool(storageKey, false);
+  const left = side === "left";
+  // Chevron points where the pane will move when clicked.
+  const pointsLeft = left ? !collapsed : collapsed;
+  const Icon = pointsLeft ? ChevronLeft : ChevronRight;
+
+  return (
+    <div className="relative z-20 flex shrink-0">
+      <div
+        className={cn(
+          "grid transition-[grid-template-columns] duration-200 ease-out",
+          collapsed ? "grid-cols-[0fr]" : "grid-cols-[1fr]"
+        )}
+      >
+        <div className="flex min-w-0 overflow-hidden" inert={collapsed}>
+          {children}
+        </div>
+      </div>
+      <button
+        type="button"
+        title={collapsed ? `展开${label}` : `收起${label}`}
+        aria-label={collapsed ? `展开${label}` : `收起${label}`}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((v) => !v)}
+        className={cn(
+          "absolute top-4 grid size-6 place-items-center rounded-full border bg-card text-muted-foreground shadow-sm transition-[margin,color] duration-200 hover:text-foreground",
+          left
+            ? collapsed
+              ? "left-full ml-1"
+              : "left-full -ml-3"
+            : collapsed
+              ? "right-full mr-1"
+              : "right-full -mr-3"
+        )}
+      >
+        <Icon className="size-3.5" />
+      </button>
+    </div>
+  );
+}

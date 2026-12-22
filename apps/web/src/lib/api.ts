@@ -359,6 +359,16 @@ export const api = {
         "/api/queue/session/extend",
         jsonInit("POST", minutes ? { minutes } : {})
       ),
+    addBudget: (add: number) =>
+      request<{ budget: number }>(
+        "/api/queue/session/budget",
+        jsonInit("POST", { add })
+      ),
+    reorderTasks: (taskIds: string[]) =>
+      request<{ ok: boolean }>(
+        "/api/queue/tasks/reorder",
+        jsonInit("POST", { taskIds })
+      ),
     stopExternalSession: (name: string) =>
       request<{ ok: boolean }>(
         `/api/queue/sessions/${encodeURIComponent(name)}/stop`,
@@ -376,6 +386,11 @@ export const api = {
       ),
     cancelTask: (id: string) =>
       request<{ ok: boolean }>(`/api/queue/tasks/${id}`, { method: "DELETE" }),
+    retryTask: (id: string) =>
+      request<EnqueueResult>(
+        `/api/queue/tasks/${id}/retry`,
+        jsonInit("POST", {})
+      ),
     clearFinished: () =>
       request<{ ok: boolean; cleared: number }>(
         "/api/queue/tasks/clear-finished",
@@ -385,5 +400,7 @@ export const api = {
   generations: {
     list: (episodeId: string) =>
       request<GenerationView[]>(`/api/generations?episodeId=${episodeId}`),
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/generations/${id}`, { method: "DELETE" }),
   },
 };

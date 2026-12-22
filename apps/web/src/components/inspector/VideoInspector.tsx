@@ -1,30 +1,88 @@
 import { useRef, useState } from "react";
+import type { GenerationView, QueueSnapshot } from "@storyloom/shared";
 import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import { generationStatusLabel, labelGenerations } from "@/lib/generations";
 import {
   isMediaFile,
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
+import { cn } from "@/lib/utils";
 import type { VideoFlowNode } from "@/types/canvas";
 
 interface VideoInspectorProps {
   node: VideoFlowNode;
+  generations?: GenerationView[];
+  queue?: QueueSnapshot;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: () => void;
 }
 
 export function VideoInspector({
   node,
+  generations,
+  queue,
   onUpdateNodeData,
+  onDeleteGeneration,
   onDeleteNode,
 }: VideoInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { confirm, confirmDialog } = useConfirm();
+
+  const versions = labelGenerations(generations);
+  const active =
+    versions.find((v) => v.id === node.data.activeVersionId) ?? versions.at(-1);
+  const showUploaded =
+    Boolean(node.data.assetUrl) &&
+    (node.data.activeVersionId === "uploaded" || !active?.assetUrl);
+  const previewUrl = showUploaded ? node.data.assetUrl : active?.assetUrl;
+  const totalCount = versions.length + (node.data.assetUrl ? 1 : 0);
+
+  const handleDeleteVersion = async (ver: (typeof versions)[number]) => {
+    if (!onDeleteGeneration || deletingId) return;
+    if (ver.status === "done") {
+      const ok = await confirm({
+        title: `删除 ${ver.label} 视频`,
+        description: `确定要删除生成版本 ${ver.label} 吗？此操作不可撤销。`,
+        confirmLabel: "确认删除",
+      });
+      if (!ok) return;
+    }
+    setError(null);
+    setDeletingId(ver.id);
+    try {
+      await onDeleteGeneration(ver.id);
+      if (node.data.activeVersionId === ver.id) {
+        onUpdateNodeData(node.id, { activeVersionId: undefined });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除版本失败");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleRemoveUploaded = () => {
+    onUpdateNodeData(node.id, {
+      assetId: undefined,
+      assetUrl: undefined,
+      filename: undefined,
+      activeVersionId:
+        node.data.activeVersionId === "uploaded"
+          ? undefined
+          : node.data.activeVersionId,
+    });
+  };
 
   const applyAsset = (asset: {
     id: string;
@@ -144,11 +202,11 @@ export function VideoInspector({
         onChange={(e) => void handleUpload(e.target.files?.[0])}
       />
 
-      {node.data.assetUrl ? (
+      {previewUrl ? (
         <div className="overflow-hidden rounded-lg border bg-zinc-950">
           <video
-            key={node.data.assetUrl}
-            src={node.data.assetUrl}
+            key={previewUrl}
+            src={previewUrl}
             controls
             className="aspect-video w-full object-contain"
           />
@@ -166,6 +224,142 @@ export function VideoInspector({
           <span>{uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴视频"}</span>
         </Button>
       )}
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs">视频版本</Label>
+          <span className="text-[11px] text-muted-foreground">
+            共 {totalCount} 个
+          </span>
+        </div>
+        {totalCount === 0 ? (
+          <p className="rounded-md border border-dashed px-2.5 py-2 text-[11px] text-muted-foreground">
+            暂无视频版本。连接分镜后点「生成」，或上传本地视频。
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {versions.map((ver) => {
+              const isSelected = !showUploaded && ver.id === active?.id;
+              const isRendering = queue?.currentGenerationId === ver.id;
+              const statusText = generationStatusLabel(ver, queue);
+              return (
+                <li
+                  key={ver.id}
+                  className={cn(
+                    "flex items-start gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors",
+                    isSelected
+                      ? "border-primary bg-primary/5"
+                      : "border-border bg-card hover:bg-muted/40"
+                  )}
+                >
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() =>
+                      onUpdateNodeData(node.id, { activeVersionId: ver.id })
+                    }
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-semibold">
+                        {ver.label}
+                      </span>
+                      <Badge
+                        variant={
+                          ver.status === "failed" ? "destructive" : "secondary"
+                        }
+                        className={cn(
+                          "h-4 px-1.5 text-[10px]",
+                          ver.status === "done" &&
+                            "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300",
+                          isRendering &&
+                            "bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                        )}
+                        title={ver.error ?? undefined}
+                      >
+                        {ver.status === "failed" ? "失败" : statusText}
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+                      {ver.mode && <span>{ver.mode}</span>}
+                      {ver.seed ? <span>seed {ver.seed}</span> : null}
+                      <span>
+                        {new Date(ver.createdAt).toLocaleTimeString("zh-CN", {
+                          hour12: false,
+                        })}
+                      </span>
+                    </div>
+                    {ver.status === "failed" && ver.error && (
+                      <p
+                        className="mt-0.5 line-clamp-2 text-[10px] text-destructive"
+                        title={ver.error}
+                      >
+                        {ver.error}
+                      </p>
+                    )}
+                  </button>
+                  {onDeleteGeneration && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={isRendering || deletingId === ver.id}
+                      title={
+                        isRendering
+                          ? "正在渲染中，无法删除"
+                          : `删除 ${ver.label}`
+                      }
+                      className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => void handleDeleteVersion(ver)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+            {node.data.assetUrl && (
+              <li
+                className={cn(
+                  "flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors",
+                  showUploaded
+                    ? "border-primary bg-primary/5"
+                    : "border-border bg-card hover:bg-muted/40"
+                )}
+              >
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-left"
+                  onClick={() =>
+                    onUpdateNodeData(node.id, { activeVersionId: "uploaded" })
+                  }
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold">上传视频</span>
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      本地
+                    </Badge>
+                  </div>
+                  {node.data.filename && (
+                    <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+                      {node.data.filename}
+                    </p>
+                  )}
+                </button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  title="移除上传视频"
+                  className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                  onClick={handleRemoveUploaded}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-2">
         <Button
@@ -201,6 +395,7 @@ export function VideoInspector({
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         连接分镜节点后，点分镜上的「生成」入队，在底部队列面板点「开始跑」；也可以直接上传、拖入或按 Ctrl+V 粘贴本地视频。
       </p>
+      {confirmDialog}
     </div>
   );
 }

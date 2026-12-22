@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import type { GenerationParams, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
 import { renderShotsOnSession, type ColabBackend, type RunSummary } from "@storyloom/colab";
-import { eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
 import { runs, tasks } from "../db/schema";
@@ -22,6 +22,8 @@ export interface RenderBatchParams {
   gpu: string | null;
   cuBefore: number | null;
   budget: number | null;
+  /** Live budget lookup so "+5 CU" takes effect mid-batch; falls back to `budget`. */
+  getBudget?: () => number | null;
   rows: Array<{
     task: TaskRow;
     generation: GenerationRow;
@@ -100,6 +102,16 @@ export async function executeRenderBatch(
       backend: p.backend,
       sessionCuBefore: p.cuBefore,
       budgetCu: p.budget ?? undefined,
+      getBudgetCu: () => (p.getBudget ? p.getBudget() : p.budget) ?? undefined,
+      // Honour drag-and-drop reordering of waiting tasks (earliest createdAt first).
+      pickNextShot: async (ids) => {
+        const rows = await p.db
+          .select({ generationId: tasks.generationId })
+          .from(tasks)
+          .where(inArray(tasks.generationId, ids))
+          .orderBy(asc(tasks.createdAt));
+        return rows[0]?.generationId;
+      },
       signal: p.signal,
       // A waiting task removed from the queue has no row left: skip its shot.
       shouldSkip: async (id) =>

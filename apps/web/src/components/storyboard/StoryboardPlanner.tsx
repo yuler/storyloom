@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
   resolveDefaults,
   resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
-  sortNamedItemsNaturally,
   type Character,
   type CharacterStyling,
   type EpisodeStoryboard,
@@ -35,6 +34,7 @@ import {
   copySingleImageToClipboard,
   slotsToSheetEntries,
 } from "@/lib/characterSheet";
+import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
 import { StoryboardCharacterBar } from "./StoryboardCharacterBar";
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
 import { StoryboardShotCard } from "./StoryboardShotCard";
@@ -83,7 +83,6 @@ export function StoryboardPlanner({
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
   const resolved = resolveDefaults(project, episode);
-  const batchInputRef = useRef<HTMLInputElement>(null);
 
   const [story, setStory] = useState(storyboard?.story ?? "");
   const [durationStr, setDurationStr] = useState(
@@ -116,6 +115,7 @@ export function StoryboardPlanner({
   const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const [backfillDialogOpen, setBackfillDialogOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -377,20 +377,16 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleBatchFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const fileList = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = "";
-    if (fileList.length === 0) return;
-
-    const sorted = sortNamedItemsNaturally(fileList);
+  const handleBatchUploadFiles = async (files: File[]) => {
+    if (files.length === 0) return;
     setError(null);
     setBatchUploading(true);
     try {
-      await onBatchUploadImages(sorted);
+      await onBatchUploadImages(files);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "批量上传首帧图失败");
+      const msg = err instanceof Error ? err.message : "批量上传首帧图失败";
+      setError(msg);
+      throw err;
     } finally {
       setBatchUploading(false);
     }
@@ -524,28 +520,22 @@ export function StoryboardPlanner({
                     )}
                   </Button>
 
-                  <input
-                    ref={batchInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => void handleBatchFileChange(e)}
-                  />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={batchUploading || i2vShots.length === 0}
+                    disabled={i2vShots.length === 0}
                     className="h-8 gap-1.5 text-xs"
-                    onClick={() => batchInputRef.current?.click()}
+                    onClick={() => setBackfillDialogOpen(true)}
                   >
                     {batchUploading ? (
                       <Loader2 className="size-3.5 animate-spin" />
                     ) : (
                       <Images className="size-3.5" />
                     )}
-                    {batchUploading ? "批量上传中..." : "批量回传首帧图"}
+                    {batchUploading
+                      ? "批量上传中..."
+                      : `批量回传首帧图（${uploadedCount}/${i2vShots.length}）`}
                   </Button>
                 </div>
 
@@ -695,6 +685,21 @@ export function StoryboardPlanner({
           </ScrollArea>
         </section>
       </div>
+
+      <StoryboardBackfillDialog
+        open={backfillDialogOpen}
+        onOpenChange={setBackfillDialogOpen}
+        shots={i2vShots}
+        batchUploading={batchUploading}
+        onUploadShotImage={handleSingleUpload}
+        onClearShotImage={(planShotId) =>
+          handleUpdateShotPlan(planShotId, {
+            imageAssetId: null,
+            imageAssetUrl: null,
+          })
+        }
+        onBatchUploadImages={handleBatchUploadFiles}
+      />
 
       <StoryboardSyncDialog
         open={syncDialogOpen}

@@ -20,6 +20,7 @@ import {
   useParams,
 } from "react-router";
 import { CanvasProvider } from "@/components/canvas/CanvasContext";
+import { CollapsiblePane } from "@/components/CollapsiblePane";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
 import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
@@ -31,6 +32,7 @@ import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
+import { arrangeCanvasNodes } from "@/lib/arrangeCanvas";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
@@ -694,29 +696,35 @@ function WorkspaceView() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-          projects={projects}
-          characters={characters}
-          activeEpisodeId={activeEpisodeId}
-          selection={selection}
-          onSelectEpisode={handleSelectEpisode}
-          onSelectProject={handleSelectProject}
-          onSelectCharacter={handleSelectCharacter}
-          onCreateProject={handleCreateProject}
-          onDeleteProject={handleDeleteProject}
-          onUpdateProject={handleUpdateProject}
-          onArchiveProject={handleArchiveProject}
-          onUpdateEpisode={handleUpdateEpisode}
-          onCreateEpisode={handleCreateEpisode}
-          onExportEpisode={handleExportEpisodeBundle}
-          onImportEpisodeBundle={handleImportEpisodeBundle}
-          onDeleteEpisode={handleDeleteEpisode}
-          onCreateCharacter={handleCreateCharacter}
-          onDeleteCharacter={handleDeleteCharacter}
-          onReorderCharacters={handleReorderCharacters}
-        />
+        <CollapsiblePane
+          side="left"
+          storageKey="storyloom:sidebarCollapsed"
+          label="侧边栏"
+        >
+          <Sidebar
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+            projects={projects}
+            characters={characters}
+            activeEpisodeId={activeEpisodeId}
+            selection={selection}
+            onSelectEpisode={handleSelectEpisode}
+            onSelectProject={handleSelectProject}
+            onSelectCharacter={handleSelectCharacter}
+            onCreateProject={handleCreateProject}
+            onDeleteProject={handleDeleteProject}
+            onUpdateProject={handleUpdateProject}
+            onArchiveProject={handleArchiveProject}
+            onUpdateEpisode={handleUpdateEpisode}
+            onCreateEpisode={handleCreateEpisode}
+            onExportEpisode={handleExportEpisodeBundle}
+            onImportEpisodeBundle={handleImportEpisodeBundle}
+            onDeleteEpisode={handleDeleteEpisode}
+            onCreateCharacter={handleCreateCharacter}
+            onDeleteCharacter={handleDeleteCharacter}
+            onReorderCharacters={handleReorderCharacters}
+          />
+        </CollapsiblePane>
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeTab === "characters" ? (
@@ -798,6 +806,32 @@ function WorkspaceView() {
                     onEnqueueEpisode={() =>
                       void handleEnqueue({ episodeId: activeEpisode.id })
                     }
+                    onArrangeCanvas={() => {
+                      const arranged = arrangeCanvasNodes(
+                        canvas.nodes,
+                        canvas.edges,
+                        activeEpisode.storyboard
+                      );
+                      void canvas.replaceCanvas(arranged, canvas.edges);
+                      toast.add({
+                        type: "success",
+                        title: "已按分镜顺序整理画布",
+                      });
+                    }}
+                    onClearCanvas={async () => {
+                      const shotCount = canvas.nodes.filter(
+                        (n) => n.type === "shot"
+                      ).length;
+                      const ok = await confirm({
+                        title: "清空画布",
+                        description: `将移除画布上全部 ${canvas.nodes.length} 个节点和连线，并删除其中 ${shotCount} 个分镜及其生成记录。此操作不可撤销。`,
+                        confirmLabel: "确认清空",
+                      });
+                      if (!ok) return;
+                      setSelectedNodeId(null);
+                      await canvas.clearCanvas();
+                      toast.add({ type: "success", title: "画布已清空" });
+                    }}
                     onAddShotNode={async (pos) => {
                       const id = await canvas.addShotNode(pos);
                       if (id) setSelectedNodeId(id);
@@ -829,55 +863,70 @@ function WorkspaceView() {
         </main>
 
         {activeTab !== "characters" && !storyboardOpen && (
-          <InspectorPanel
-            activeTab={activeTab}
-            selection={selection}
-            projects={projects}
-            activeProject={activeProject}
-            activeEpisode={activeEpisode}
-            charactersById={charactersById}
-            shotsById={shotsById}
-            nodes={canvas.nodes}
-            edges={canvas.edges}
-            deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
-            onUpdateProject={handleUpdateProject}
-            onUpdateEpisode={handleUpdateEpisode}
-            onOpenStoryboard={() => {
-              setSelectedNodeId(null);
-              setStoryboardOpen(true);
-            }}
-            onExportEpisode={handleExportEpisodeBundle}
-            onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
-            onUpdateShot={handleUpdateShot}
-            onOpenCharacter={handleSelectCharacter}
-            onUpdateNodeData={canvas.updateNodeData}
-            highlightedNodeId={highlightedNodeId}
-            onHighlightNode={(nodeId) => {
-              setHighlightedNodeId(nodeId);
-              setHighlightNonce((n) => n + 1);
-            }}
-            onDeleteNode={(nodeId) => {
-              const target = canvas.nodes.find((n) => n.id === nodeId);
-              const shot =
-                target?.type === "shot"
-                  ? shotsById.get(target.data.shotId)
-                  : null;
-              const desc =
-                target?.type === "shot"
-                  ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
-                  : "确定要从画布移除该节点吗？";
-              void confirm({
-                title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
-                description: desc,
-                confirmLabel: "确认删除",
-              }).then((ok) => {
-                if (!ok) return;
-                canvas.deleteNodeById(nodeId);
-                if (selectedNodeId === nodeId) setSelectedNodeId(null);
-                if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
-              });
-            }}
-          />
+          <CollapsiblePane
+            side="right"
+            storageKey="storyloom:inspectorCollapsed"
+            label="属性面板"
+          >
+            <InspectorPanel
+              activeTab={activeTab}
+              selection={selection}
+              projects={projects}
+              activeProject={activeProject}
+              activeEpisode={activeEpisode}
+              charactersById={charactersById}
+              shotsById={shotsById}
+              generationsByShotId={generationsByShotId}
+              queue={queue}
+              nodes={canvas.nodes}
+              edges={canvas.edges}
+              deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+              onUpdateProject={handleUpdateProject}
+              onUpdateEpisode={handleUpdateEpisode}
+              onOpenStoryboard={() => {
+                setSelectedNodeId(null);
+                setStoryboardOpen(true);
+              }}
+              onExportEpisode={handleExportEpisodeBundle}
+              onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
+              onUpdateShot={handleUpdateShot}
+              onOpenCharacter={handleSelectCharacter}
+              onUpdateNodeData={canvas.updateNodeData}
+              onDeleteGeneration={async (generationId) => {
+                await api.generations.delete(generationId);
+                void queryClient.invalidateQueries({
+                  queryKey: ["generations"],
+                });
+                void queryClient.invalidateQueries({ queryKey: ["queue"] });
+              }}
+              highlightedNodeId={highlightedNodeId}
+              onHighlightNode={(nodeId) => {
+                setHighlightedNodeId(nodeId);
+                setHighlightNonce((n) => n + 1);
+              }}
+              onDeleteNode={(nodeId) => {
+                const target = canvas.nodes.find((n) => n.id === nodeId);
+                const shot =
+                  target?.type === "shot"
+                    ? shotsById.get(target.data.shotId)
+                    : null;
+                const desc =
+                  target?.type === "shot"
+                    ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
+                    : "确定要从画布移除该节点吗？";
+                void confirm({
+                  title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
+                  description: desc,
+                  confirmLabel: "确认删除",
+                }).then((ok) => {
+                  if (!ok) return;
+                  canvas.deleteNodeById(nodeId);
+                  if (selectedNodeId === nodeId) setSelectedNodeId(null);
+                  if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
+                });
+              }}
+            />
+          </CollapsiblePane>
         )}
       </div>
 

@@ -17,9 +17,10 @@ const round = (n: number, digits = 1) => Number(n.toFixed(digits));
 
 /**
  * Allocate a Colab GPU (with round-robin retry pool, e.g. A100 <-> L4), upload
- * `remote_worker.py`, and run `setup` (ComfyUI + default fl2va weights + server)
- * so the session is ready for instant rendering. If setup fails or is aborted,
- * stops the session before throwing.
+ * `remote_worker.py`, and run `setup` (ComfyUI + default fl2va weights + server,
+ * plus detached remote background prefetch of ref2va weights) so the session is
+ * ready for instant rendering. If setup fails or is aborted, stops the session
+ * before throwing.
  */
 export async function createColabSession(
   opts: CreateSessionOptions
@@ -167,27 +168,19 @@ export async function renderShotsOnSession(
 
   let status: RunnerEndStatus = "done";
   let error: string | undefined;
-  const prefetchAbort = new AbortController();
 
   try {
     await phase("upload", () =>
       backend.prepare(session, JSON.stringify(job, null, 2), uploads)
     );
 
-    // Session warm-up only fetches fl2va weights; pull ref2va ones in the background
-    // while earlier shots render. Failure is non-fatal: render falls back to on-demand.
-    if (job.shots.some((s) => s.mode === "ref2va")) {
-      void backend
-        .phase(session, "prefetch", undefined, { signal: prefetchAbort.signal })
-        .catch((err: Error) => {
-          if (prefetchAbort.signal.aborted || signal?.aborted) return;
-          log(`[warn] 后台预取 ref2va 权重失败，将在首个 ref2va 镜头时按需下载: ${err.message}`);
-        });
-    }
-
     await phase("render", async () => {
-      for (const shot of job.shots) {
+      const remaining = [...job.shots];
+      while (remaining.length > 0) {
         if (signal?.aborted) throw new AbortedError();
+        const preferredId = await opts.pickNextShot?.(remaining.map((s) => s.id));
+        const nextIdx = Math.max(0, remaining.findIndex((s) => s.id === preferredId));
+        const [shot] = remaining.splice(nextIdx, 1);
         if (await opts.shouldSkip?.(shot.id)) {
           log(`[skip] ${shot.id} 已从队列移除，跳过`);
           continue;
@@ -215,9 +208,10 @@ export async function renderShotsOnSession(
         }
 
         const used = await checkUsage();
-        if (budgetCu !== undefined && used !== null && used >= budgetCu) {
+        const limit = opts.getBudgetCu ? opts.getBudgetCu() : budgetCu;
+        if (limit !== undefined && used !== null && used >= limit) {
           status = "budget";
-          log(`[budget] Session spent ${used} CU >= budget ${budgetCu}, stopping.`);
+          log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
           return;
         }
       }
@@ -230,8 +224,6 @@ export async function renderShotsOnSession(
       error = (err as Error).message;
       log(`[error] ${error}`);
     }
-  } finally {
-    prefetchAbort.abort();
   }
 
   async function checkUsage(): Promise<number | null> {

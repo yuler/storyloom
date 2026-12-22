@@ -7,7 +7,8 @@ import type {
 import { AbortedError, createColabSession } from "@storyloom/colab";
 import { eq } from "drizzle-orm";
 import type { AppDb } from "../db";
-import { runs, tasks } from "../db/schema";
+import { generations, runs, tasks } from "../db/schema";
+import { enqueueShots } from "./enqueue";
 import { newId, nowIso } from "../lib/ids";
 import { executeRenderBatch } from "./renderBatch";
 import {
@@ -18,6 +19,7 @@ import {
   findOrCreateAdoptedRun,
   newRunningRunRow,
   recoverStaleTasks,
+  reorderPendingTasks,
   toRun,
 } from "./store";
 import { decorateShotNames } from "./logFormat";
@@ -35,7 +37,7 @@ import { toSessionView } from "./sessionView";
 
 /**
  * Persistent Colab session + serial render queue:
- * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights).
+ * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights, then background-prefetch ref2va).
  * - While session is ready, enqueued shots render immediately in serial order.
  * - Idle timer (default 30 min) auto-stops the session when idle; resets on render/enqueue/extend.
  * - Session-level CU budget auto-stops the session and requeues remaining shots if exceeded.
@@ -208,10 +210,68 @@ export class Scheduler {
     return cancelled;
   }
 
+  /** Drag-and-drop reorder of tasks that have not started rendering. */
+  async reorderTasks(orderedIds: string[]): Promise<void> {
+    await reorderPendingTasks(this.db, orderedIds, this.session?.generationId ?? null);
+    this.notify();
+  }
+
+  /** Raise the CU budget of the active session (takes effect mid-batch). */
+  async addBudget(amount: number): Promise<number> {
+    const sess = this.session;
+    if (!sess) throw new SchedulerError("当前没有活跃 Session", 409);
+    if (sess.budget === null) throw new SchedulerError("当前 Session 不限预算，无需追加", 409);
+    sess.budget = Number((sess.budget + amount).toFixed(4));
+    await this.db.update(runs).set({ budget: sess.budget }).where(eq(runs.id, sess.runId));
+    this.notify();
+    return sess.budget;
+  }
+
   async clearFinished(): Promise<number> {
     const n = await dismissFinishedTasks(this.db);
     if (n > 0) this.notify();
     return n;
+  }
+
+  /** Delete a generation version (including done/failed/queued) unless it is currently rendering. */
+  async deleteGeneration(
+    generationId: string
+  ): Promise<"deleted" | "not_found" | "rendering"> {
+    if (this.session?.generationId === generationId) return "rendering";
+    const row = await this.db.query.generations.findFirst({
+      where: eq(generations.id, generationId),
+    });
+    if (!row) return "not_found";
+    await this.db.delete(generations).where(eq(generations.id, generationId));
+    this.notify();
+    return "deleted";
+  }
+
+  /** Re-enqueue a failed or skipped task's shot and hide the old failed chip. */
+  async retryTask(taskId: string) {
+    const task = await this.db.query.tasks.findFirst({
+      where: eq(tasks.id, taskId),
+    });
+    if (!task) throw new SchedulerError("任务不存在", 404);
+    if (task.status !== "failed" && task.status !== "skipped") {
+      throw new SchedulerError("只能重试失败或已跳过的任务", 409);
+    }
+    const gen = await this.db.query.generations.findFirst({
+      where: eq(generations.id, task.generationId),
+    });
+    if (!gen) throw new SchedulerError("关联的分镜生成记录不存在", 404);
+
+    const result = await enqueueShots(this.db, { shotIds: [gen.shotId] });
+    if (result.queued.length === 0) {
+      const reason = result.skipped[0]?.reason ?? "无法重新加入队列";
+      throw new SchedulerError(reason, 400);
+    }
+    await this.db
+      .update(tasks)
+      .set({ dismissed: true })
+      .where(eq(tasks.id, taskId));
+    this.onTasksEnqueued();
+    return result;
   }
 
   async createSession(
@@ -413,6 +473,7 @@ export class Scheduler {
         gpu: this.session.gpu,
         cuBefore: this.session.cuBefore,
         budget: this.session.budget,
+        getBudget: () => this.session?.budget ?? null,
         rows,
         backend: this.options.createBackend({ signal: abort.signal, log: batchLog }),
         signal: abort.signal,

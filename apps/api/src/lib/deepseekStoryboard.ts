@@ -60,8 +60,8 @@ export async function generateEpisodeStoryboard(
   const hasCharacters = input.characters.length > 0;
 
   const targetCountText = input.shotCount
-    ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒。`
-    : `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（通常每镜 3~5 秒，总时长之和尽量贴近 ${input.durationSec} 秒）。`;
+    ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒（单镜 durationSec 只能在 3~5 之间）。`
+    : `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（每镜 durationSec 只能在 3~5 秒之间，总时长之和尽量贴近 ${input.durationSec} 秒）。`;
 
   const modeStrategyRule =
     modeStrategy === "i2v"
@@ -81,7 +81,7 @@ export async function generateEpisodeStoryboard(
     modeStrategyRule,
     "请为每个分镜输出 mode、imagePrompt、videoPrompt 与 subtitle：",
     "1. imagePrompt：",
-    "   - 当 mode=\"i2v\" 时必填（给 Gemini 生成 16:9 静态首帧图）：重点写清镜头景别/构图、场景环境、光线氛围、画面中各角色的静态姿态/站位/表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现文字或水印。",
+    "   - 当 mode=\"i2v\" 时必填（给 Gemini 生成 16:9 静态首帧图）：重点写清镜头景别/构图、场景环境、光线氛围、画面中各角色的静态姿态/站位/表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现任何文字、标签、箭头、色卡或水印。",
     "   - 当 mode=\"ref2va\" 时留空字符串 \"\"（该模式直接用角色参考图生成视频，无需首帧图）。",
     "2. videoPrompt（给 MiniMax H3 同步生成画面与原生声音，极其重要）：",
     "   - 当 mode=\"i2v\" 时：紧接首帧画面，写运镜（推进/横摇/拉远等）、角色连续动作与表情变化、光影动态，以及明确的声音设计（不要重复大段静态服装介绍）。",
@@ -95,6 +95,7 @@ export async function generateEpisodeStoryboard(
     "     * videoPrompt 只写看得见、听得见的内容。不要写字幕、caption、水印，也不要写「不要字幕」这类禁令。",
     "3. subtitle（用于成片外挂/烧录字幕）：",
     "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时写自然易读的字幕，必要时可带说话人如「原野：……」）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
+    "【单镜时长规则】每个镜头的 durationSec 必须在 3~5 秒之间，严禁超过 5 秒（视频模型超过 5 秒容易出现主体漂移与角色不一致）。偶尔需要长镜头、慢镜头或氛围镜头时，仍然把 durationSec 设为 5，不要加长数值；改为在 videoPrompt 里用时间感更长的描述来表现，如「缓慢持续的推进」「长镜头跟随」「镜头长时间停留」「动作舒缓拉长」「一镜到底般连续不切」，并配合更少的动作变化、更慢的节奏。需要更长的叙事时请拆成相邻的多个镜头，不要用加大 durationSec 来实现。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯、时间与光线一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
     '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "...", "videoPrompt": "...", "subtitle": "..."}]}。不要输出 markdown 代码块或任何多余解释。',
@@ -206,7 +207,7 @@ export async function generateEpisodeStoryboard(
       id: newId("sb"),
       order: idx + 1,
       title: shot.title,
-      durationSec: Math.round(shot.durationSec * 10) / 10,
+      durationSec: Math.min(5, Math.round(shot.durationSec * 10) / 10),
       mode: resolvedMode,
       characterIds,
       characterOutfitOverrides: {},

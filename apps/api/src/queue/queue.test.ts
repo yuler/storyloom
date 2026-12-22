@@ -400,6 +400,32 @@ describe("persistent session & queue", () => {
     expect(afterThird).toContain(67890);
   });
 
+  it("reorders queued tasks and renders them in the new order", async () => {
+    const { shotIds } = await seedEpisode(3);
+    const enq = await post<{ queued: Array<{ taskId: string }> }>("/api/queue/enqueue", {
+      shotIds,
+    });
+    const ids = enq.data.queued.map((q) => q.taskId);
+    const reversed = [...ids].reverse();
+
+    expect((await post("/api/queue/tasks/reorder", { taskIds: reversed })).status).toBe(200);
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.tasks.filter((t) => ids.includes(t.id)).map((t) => t.id)).toEqual(reversed);
+
+    for (const id of ids) await app.request(`/api/queue/tasks/${id}`, json("DELETE"));
+  });
+
+  it("adds CU budget to the active session and rejects it without one", async () => {
+    expect((await post("/api/queue/session/budget", { add: 5 })).status).toBe(409);
+    await post("/api/queue/session", { gpu: "L4", budget: 5 });
+    await scheduler.idle();
+    const added = await post<{ budget: number }>("/api/queue/session/budget", { add: 5 });
+    expect(added.data.budget).toBe(10);
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.budget).toBe(10);
+    await post("/api/queue/session/stop");
+  });
+
   // Keep last: clearing finished tasks hides earlier tests' done tasks from the snapshot.
   it("removes waiting tasks and hides finished ones without deleting generations", async () => {
     const { shotIds } = await seedEpisode(3);
@@ -430,5 +456,42 @@ describe("persistent session & queue", () => {
       .get(finished.generationId) as { n: number };
     expect(gen.n).toBe(1);
     await app.request(`/api/queue/tasks/${queued.taskId}`, json("DELETE"));
+  });
+
+  it("deletes done and failed generations and retries failed tasks", async () => {
+    const { episodeId, shotIds } = await seedEpisode(2);
+    const enq = await post<{ queued: Array<{ taskId: string; generationId: string; shotId: string }> }>(
+      "/api/queue/enqueue",
+      { shotIds }
+    );
+    const [doneItem, failedItem] = enq.data.queued;
+    ctx.sqlite.query("update tasks set status='done' where id=?").run(doneItem.taskId);
+    ctx.sqlite.query("update generations set status='done' where id=?").run(doneItem.generationId);
+    ctx.sqlite.query("update tasks set status='failed', error='boom' where id=?").run(failedItem.taskId);
+    ctx.sqlite.query("update generations set status='failed', error='boom' where id=?").run(failedItem.generationId);
+
+    // Retry the failed task: old failed task is dismissed, new queued task is created for the same shot.
+    const retried = await post<{ queued: Array<{ taskId: string; generationId: string; shotId: string }> }>(
+      `/api/queue/tasks/${failedItem.taskId}/retry`
+    );
+    expect(retried.status).toBe(200);
+    expect(retried.data.queued).toHaveLength(1);
+    expect(retried.data.queued[0].shotId).toBe(failedItem.shotId);
+    const snapAfterRetry = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    const taskIds = snapAfterRetry.tasks.map((t) => t.id);
+    expect(taskIds).not.toContain(failedItem.taskId);
+    expect(taskIds).toContain(retried.data.queued[0].taskId);
+
+    // Delete both the done generation and the failed generation via DELETE /api/generations/:id.
+    expect((await app.request(`/api/generations/${doneItem.generationId}`, json("DELETE"))).status).toBe(200);
+    expect((await app.request(`/api/generations/${failedItem.generationId}`, json("DELETE"))).status).toBe(200);
+    expect((await app.request(`/api/generations/gen_missing`, json("DELETE"))).status).toBe(404);
+
+    const remaining = (await (
+      await app.request(`/api/generations?episodeId=${episodeId}`)
+    ).json()) as Array<{ id: string }>;
+    expect(remaining.map((g) => g.id)).toEqual([retried.data.queued[0].generationId]);
+
+    await app.request(`/api/queue/tasks/${retried.data.queued[0].taskId}`, json("DELETE"));
   });
 });

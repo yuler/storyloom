@@ -132,10 +132,10 @@ function ensureSpeakerIds(prompt: string): string {
 export function formatH3Ref2vaAlignment(refCount = 1): string {
   const count = Math.max(1, Math.floor(refCount));
   if (count === 1) {
-    return "The character's appearance and outfit strictly match <Picture 1>.";
+    return "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
   }
   const refs = Array.from({ length: count }, (_, i) => `<Picture ${i + 1}>`).join(", ");
-  return `The characters' appearances and outfits strictly match ${refs}.`;
+  return `Use ${refs} solely as the characters' appearance and outfit references; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grids, color swatches, or labels from the references.`;
 }
 
 function officialFields(description: string, music: string): string {

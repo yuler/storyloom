@@ -49,7 +49,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.route("/api/shots", createShotsRoutes(db));
   app.route("/api/queue", createQueueRoutes(db, scheduler));
   app.route("/api/events", createEventsRoutes(scheduler, dataEvents));
-  app.route("/api/generations", createGenerationsRoutes(db));
+  app.route("/api/generations", createGenerationsRoutes(db, scheduler));
 
   app.onError((err, c) => {
     console.error("[storyloom-api]", err);

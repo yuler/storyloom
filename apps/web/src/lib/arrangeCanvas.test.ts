@@ -1,0 +1,48 @@
+import { describe, expect, it } from "bun:test";
+import type { EpisodeStoryboard } from "@storyloom/shared";
+import type { Edge } from "@xyflow/react";
+import type { StoryFlowNode } from "@/types/canvas";
+import { arrangeCanvasNodes } from "./arrangeCanvas";
+
+describe("arrangeCanvasNodes", () => {
+  it("re-orders misplaced shots and their linked image/video nodes by storyboard order", () => {
+    const nodes: StoryFlowNode[] = [
+      { id: "c1", type: "character", position: { x: 120, y: 400 }, data: { characterId: "chr_1" } },
+      { id: "s1", type: "shot", position: { x: 700, y: 80 }, data: { shotId: "sht_1" } },
+      { id: "v1", type: "video", position: { x: 1040, y: 80 }, data: {} },
+      { id: "s3", type: "shot", position: { x: 700, y: 620 }, data: { shotId: "sht_3" } },
+      { id: "v3", type: "video", position: { x: 1040, y: 620 }, data: {} },
+      // Misplaced shot 2 appended at the bottom
+      { id: "i2", type: "image", position: { x: 380, y: 9000 }, data: {} },
+      { id: "s2", type: "shot", position: { x: 700, y: 9000 }, data: { shotId: "sht_2" } },
+      { id: "v2", type: "video", position: { x: 1040, y: 9000 }, data: {} },
+    ];
+    const edges: Edge[] = [
+      { id: "e1", source: "s1", target: "v1" },
+      { id: "e2", source: "i2", target: "s2" },
+      { id: "e3", source: "s2", target: "v2" },
+      { id: "e4", source: "s3", target: "v3" },
+    ];
+    const storyboard = {
+      story: "",
+      characterIds: [],
+      shots: [
+        { id: "p1", order: 1, title: "1", syncedShotId: "sht_1" },
+        { id: "p2", order: 2, title: "2", syncedShotId: "sht_2" },
+        { id: "p3", order: 3, title: "3", syncedShotId: "sht_3" },
+      ],
+    } as unknown as EpisodeStoryboard;
+
+    const arranged = arrangeCanvasNodes(nodes, edges, storyboard);
+    const pos = Object.fromEntries(arranged.map((n) => [n.id, n.position]));
+
+    expect(pos.c1).toEqual({ x: 60, y: 80 });
+    expect(pos.s1).toEqual({ x: 700, y: 80 });
+    expect(pos.v1).toEqual({ x: 1040, y: 80 });
+    expect(pos.i2).toEqual({ x: 380, y: 350 });
+    expect(pos.s2).toEqual({ x: 700, y: 350 });
+    expect(pos.v2).toEqual({ x: 1040, y: 350 });
+    expect(pos.s3).toEqual({ x: 700, y: 620 });
+    expect(pos.v3).toEqual({ x: 1040, y: 620 });
+  });
+});

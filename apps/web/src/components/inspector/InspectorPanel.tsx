@@ -1,8 +1,10 @@
 import type {
   Character,
   Episode,
+  GenerationView,
   Project,
   ProjectCastMember,
+  QueueSnapshot,
   Shot,
   ShotMode,
   VideoDefaults,
@@ -31,6 +33,8 @@ interface InspectorPanelProps {
   activeEpisode: Episode | null;
   charactersById: Map<string, Character>;
   shotsById: Map<string, Shot>;
+  generationsByShotId: Map<string, GenerationView[]>;
+  queue?: QueueSnapshot;
   nodes: StoryFlowNode[];
   edges: Edge[];
   deepseekConfigured: boolean;
@@ -64,6 +68,7 @@ interface InspectorPanelProps {
   ) => void;
   onOpenCharacter: (characterId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
@@ -77,6 +82,8 @@ export function InspectorPanel({
   activeEpisode,
   charactersById,
   shotsById,
+  generationsByShotId,
+  queue,
   nodes,
   edges,
   deepseekConfigured,
@@ -88,6 +95,7 @@ export function InspectorPanel({
   onUpdateShot,
   onOpenCharacter,
   onUpdateNodeData,
+  onDeleteGeneration,
   onDeleteNode,
   highlightedNodeId,
   onHighlightNode,
@@ -229,10 +237,19 @@ export function InspectorPanel({
       }
 
       if (node.type === "video") {
+        const edge = edges.find((e) => e.target === node.id);
+        const source = edge ? nodes.find((n) => n.id === edge.source) : undefined;
+        const linkedShotId =
+          source?.type === "shot" ? source.data.shotId : undefined;
         return (
           <VideoInspector
             node={node}
+            generations={
+              linkedShotId ? generationsByShotId.get(linkedShotId) : undefined
+            }
+            queue={queue}
             onUpdateNodeData={onUpdateNodeData}
+            onDeleteGeneration={onDeleteGeneration}
             onDeleteNode={() => onDeleteNode(node.id)}
           />
         );

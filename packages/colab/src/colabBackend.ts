@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
 import { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
-import type { ColabBackend, PhaseOptions, RemoteAction } from "./types";
+import type { ColabBackend, RemoteAction } from "./types";
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
 /** Files uploaded next to each other (remote_worker.py imports weights.py). */
@@ -43,12 +43,8 @@ export function createColabBackend(
   async function runRemotePhase(
     session: string,
     action: RemoteAction,
-    shotId?: string,
-    phaseOpts: PhaseOptions = {}
+    shotId?: string
   ): Promise<void> {
-    const phaseSignal = phaseOpts.signal
-      ? AbortSignal.any([...(signal ? [signal] : []), phaseOpts.signal])
-      : signal;
     const tag = shotId ? `${action}_${shotId}` : action;
     const logFile = `${REMOTE_JOB_DIR}/${tag}.log`;
     const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
@@ -67,7 +63,7 @@ export function createColabBackend(
 
     let offset = 0;
     for (;;) {
-      await sleep(pollSec * 1000, phaseSignal);
+      await sleep(pollSec * 1000, signal);
       const pollPy = [
         "import json, pathlib",
         `log_p = pathlib.Path(${JSON.stringify(logFile)})`,
@@ -82,7 +78,7 @@ export function createColabBackend(
       try {
         const { stdout } = await execRetry([bin, "exec", "-s", session], {
           ...retryOpts,
-          signal: phaseSignal,
+          signal,
           input: pollPy,
           retries: 6,
           baseDelayMs: 4000,
@@ -90,7 +86,7 @@ export function createColabBackend(
         const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
         payload = JSON.parse(lines[lines.length - 1]);
       } catch (err) {
-        if (phaseSignal?.aborted) throw err;
+        if (signal?.aborted) throw err;
         log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
         continue;
       }

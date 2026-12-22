@@ -27,6 +27,7 @@ JOB_FILE = JOB_DIR / "job.json"
 OUT_DIR = JOB_DIR / "out"
 METRICS_FILE = JOB_DIR / "remote_metrics.json"
 COMFY_URL = "http://127.0.0.1:8188"
+COMFY_REPO = "https://github.com/comfyanonymous/ComfyUI.git"
 
 
 def check_gpu() -> dict[str, Any]:
@@ -56,16 +57,29 @@ def check_gpu() -> dict[str, Any]:
     return info
 
 
+def _clone_comfyui() -> None:
+    """Clone ComfyUI into COMFY_ROOT, preserving existing files (e.g. cached models/)."""
+    if not COMFY_ROOT.exists() or not any(COMFY_ROOT.iterdir()):
+        subprocess.run(
+            ["git", "clone", "--depth", "1", COMFY_REPO, str(COMFY_ROOT)],
+            check=True,
+        )
+        return
+    # Directory already exists and is non-empty (e.g. models/ pre-populated or interrupted clone).
+    shutil.rmtree(COMFY_ROOT / ".git", ignore_errors=True)
+    subprocess.run(["git", "-C", str(COMFY_ROOT), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(COMFY_ROOT), "remote", "add", "origin", COMFY_REPO], check=True)
+    subprocess.run(["git", "-C", str(COMFY_ROOT), "fetch", "--depth", "1", "origin", "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(COMFY_ROOT), "checkout", "-f", "FETCH_HEAD"], check=True)
+
+
 def ensure_comfyui() -> float:
     """Clone ComfyUI and install dependencies if not present. Returns elapsed seconds."""
     t0 = time.time()
     if not (COMFY_ROOT / "main.py").exists():
         print("[setup] Cloning ComfyUI...", flush=True)
         with heartbeat("setup", "克隆 ComfyUI"):
-            subprocess.run(
-                ["git", "clone", "--depth", "1", "https://github.com/comfyanonymous/ComfyUI.git", str(COMFY_ROOT)],
-                check=True,
-            )
+            _clone_comfyui()
         print("[setup] Installing ComfyUI requirements...", flush=True)
         with heartbeat("setup", "安装 ComfyUI 依赖"):
             subprocess.run(
@@ -363,10 +377,27 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
     raise TimeoutError(f"Shot {shot_id} timed out after {timeout_sec}s.")
 
 
+def _spawn_background_prefetch() -> None:
+    """Start a detached remote worker process to prefetch ref2va weights after setup."""
+    log_path = JOB_DIR / "prefetch.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "H3_ACTION": "prefetch"}
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve())],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    print(f"[setup] Started background ref2va prefetch (log: {log_path})", flush=True)
+
+
 def cmd_setup() -> None:
     t0 = time.time()
+    has_job = JOB_FILE.is_file()
     modes = {"i2v"}
-    if JOB_FILE.is_file():
+    if has_job:
         job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
         job_modes = {s.get("mode", "t2v").lower() for s in job.get("shots", [])}
         if job_modes:
@@ -388,18 +419,18 @@ def cmd_setup() -> None:
         "shots": [],
     }
     METRICS_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not has_job:
+        _spawn_background_prefetch()
     print(f"\n[setup] Ready for shots (total {state['timings_sec']['total_setup']}s).", flush=True)
 
 
 def cmd_prefetch() -> None:
-    """Download weights for every mode in job.json while other shots render (idempotent)."""
-    job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
-    modes = {s.get("mode", "t2v").lower() for s in job.get("shots", [])}
-    if METRICS_FILE.is_file():
-        cuda_version = json.loads(METRICS_FILE.read_text(encoding="utf-8"))["gpu"]["cuda_version"]
-    else:
-        cuda_version = check_gpu()["cuda_version"]
-    download_weights(cuda_version, modes)
+    """Download ref2va weights in the background after session setup (idempotent)."""
+    if not METRICS_FILE.is_file() or not (COMFY_ROOT / "main.py").exists():
+        print("[prefetch] Setup not complete yet; skipping background prefetch.", flush=True)
+        return
+    cuda_version = json.loads(METRICS_FILE.read_text(encoding="utf-8"))["gpu"]["cuda_version"]
+    download_weights(cuda_version, {"ref2va"})
     print("[prefetch] Weights ready.", flush=True)
 
 
