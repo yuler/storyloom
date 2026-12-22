@@ -56,6 +56,9 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("严禁把对白放进任何引号");
     expect(systemPrompt).toContain("(S1)");
     expect(systemPrompt).toContain("防止模型把抽象词画成漂浮气泡文字");
+    expect(systemPrompt).toContain("冷蓝环境光");
+    expect(systemPrompt).toContain("不要写色温、灯光颜色或光线色调");
+    expect(systemPrompt).not.toContain("光线色调与角色站位");
     expect(systemPrompt).not.toContain("用中文双引号写出要说的原话");
     expect(systemPrompt).not.toContain("严禁要求画面出现字幕");
     expect(shots[0]?.videoPrompt).toBe(
