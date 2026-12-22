@@ -6,7 +6,7 @@ import {
   type Project,
   type VideoDefaults,
 } from "@storyloom/shared";
-import { Sparkles } from "lucide-react";
+import { Download, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -257,6 +257,7 @@ interface EpisodeInspectorProps {
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
   onOpenStoryboard?: () => void;
+  onExportEpisode?: (episodeId: string, episodeName: string) => void;
 }
 
 export function EpisodeInspector({
@@ -264,6 +265,7 @@ export function EpisodeInspector({
   episode,
   onUpdateEpisode,
   onOpenStoryboard,
+  onExportEpisode,
 }: EpisodeInspectorProps) {
   const [name, setName] = useState(episode.name);
 
@@ -289,6 +291,19 @@ export function EpisodeInspector({
         >
           <Sparkles className="size-3.5 text-primary" />
           打开 AI 分镜策划
+        </Button>
+      )}
+
+      {onExportEpisode && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 w-full gap-1.5 text-xs"
+          onClick={() => onExportEpisode(episode.id, episode.name)}
+        >
+          <Download className="size-3.5" />
+          导出分集包 (.zip)
         </Button>
       )}
 

@@ -20,3 +20,9 @@ Guidelines for coding agents working in this repository.
 
 - **Clarify before assuming**: If something is unclear, ask questions.
 - **Table alignment**: Markdown tables must be auto-aligned (pad columns so pipes line up).
+
+### Operating Storyloom via CLI
+
+- **Use `storyloom` CLI**: When asked to read, edit, or sync Storyloom data (projects, episodes, characters, storyboards, shots, canvas, assets, render queue, or video stitching), use the `storyloom` CLI instead of mutating `storage/db.sqlite` directly. Run `mise run cli:install` if `storyloom` is not in `PATH`, and check `storyloom health` first.
+- **Skill reference**: See `skills/storyloom/SKILL.md` for workflows and command reference. Output is JSON automatically in non-TTY shells.
+- **Confirm irreversible operations**: Never pass `--yes` / `-y` to destructive or overwrite commands (`delete`, `canvas set`, `storyboard set/generate` over existing drafts, `sync-canvas --mode replace`, `generate-prompts` over existing prompts, `session stop*`) without first showing the affected data and getting explicit user confirmation.

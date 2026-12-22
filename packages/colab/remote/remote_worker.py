@@ -20,13 +20,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from weights import COMFY_ROOT, download_weights, heartbeat
+
 JOB_DIR = Path("/content/h3_job")
 JOB_FILE = JOB_DIR / "job.json"
 OUT_DIR = JOB_DIR / "out"
 METRICS_FILE = JOB_DIR / "remote_metrics.json"
-COMFY_ROOT = Path("/content/ComfyUI")
 COMFY_URL = "http://127.0.0.1:8188"
-REPO_ID = "Comfy-Org/MiniMax-H3"
 
 
 def check_gpu() -> dict[str, Any]:
@@ -61,88 +61,27 @@ def ensure_comfyui() -> float:
     t0 = time.time()
     if not (COMFY_ROOT / "main.py").exists():
         print("[setup] Cloning ComfyUI...", flush=True)
-        subprocess.run(
-            ["git", "clone", "--depth", "1", "https://github.com/comfyanonymous/ComfyUI.git", str(COMFY_ROOT)],
-            check=True,
-        )
+        with heartbeat("setup", "克隆 ComfyUI"):
+            subprocess.run(
+                ["git", "clone", "--depth", "1", "https://github.com/comfyanonymous/ComfyUI.git", str(COMFY_ROOT)],
+                check=True,
+            )
         print("[setup] Installing ComfyUI requirements...", flush=True)
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "-r", str(COMFY_ROOT / "requirements.txt")],
-            check=True,
-        )
+        with heartbeat("setup", "安装 ComfyUI 依赖"):
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", "-r", str(COMFY_ROOT / "requirements.txt")],
+                check=True,
+            )
     else:
         print("[setup] ComfyUI already present, verifying helper packages...", flush=True)
-    subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "hf_transfer", "safetensors", "accelerate"],
-        check=True,
-    )
+    with heartbeat("setup", "安装辅助依赖"):
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "hf_transfer", "safetensors", "accelerate"],
+            check=True,
+        )
     elapsed = round(time.time() - t0, 1)
     print(f"[setup] ComfyUI ready in {elapsed}s", flush=True)
     return elapsed
-
-
-def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str], float]:
-    """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
-    t0 = time.time()
-    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
-    from huggingface_hub import hf_hub_download
-
-    use_int8 = cuda_version.startswith("13.")
-    variant = "int8_convrot" if use_int8 else "fp8_scaled"
-    vae_file = "minimax_h3_video_vae_int8_convrot.safetensors" if use_int8 else "minimax_h3_video_vae_fp16.safetensors"
-    clip_file = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
-    audio_vae_file = "minimax_h3_audio_vae_fp32.safetensors"
-
-    need_fl2va = bool(modes - {"ref2va"}) or not modes
-    need_ref2va = "ref2va" in modes
-
-    fl2va_unet = f"minimax_h3_fl2va_pruned_{variant}.safetensors"
-    fl2va_lora = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
-    ref2va_unet = f"minimax_h3_ref2va_pruned_{variant}.safetensors"
-    ref2va_lora = "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
-
-    files: list[tuple[str, str]] = [
-        ("text_encoders", clip_file),
-        ("vae", vae_file),
-        ("vae", audio_vae_file),
-    ]
-    if need_fl2va:
-        files.extend([("diffusion_models", fl2va_unet), ("loras", fl2va_lora)])
-    if need_ref2va:
-        files.extend([("diffusion_models", ref2va_unet), ("loras", ref2va_lora)])
-
-    models_root = COMFY_ROOT / "models"
-    print(f"[weights] Variant={variant} (CUDA {cuda_version}), modes={sorted(modes)}, downloading to {models_root}...", flush=True)
-
-    total = len(files)
-    for idx, (subdir, filename) in enumerate(files, start=1):
-        target = models_root / subdir / filename
-        if target.is_file() and target.stat().st_size > 0:
-            print(f"[weights] [{idx}/{total}] Cached: {subdir}/{filename}", flush=True)
-            continue
-        t_file = time.time()
-        print(f"[weights] [{idx}/{total}] Downloading {subdir}/{filename}...", flush=True)
-        hf_hub_download(
-            repo_id=REPO_ID,
-            filename=f"{subdir}/{filename}",
-            local_dir=str(models_root),
-        )
-        size_gb = target.stat().st_size / (1024**3)
-        print(f"[weights] [{idx}/{total}] Done {filename} ({size_gb:.2f} GiB in {time.time() - t_file:.1f}s)", flush=True)
-
-    active = {
-        "variant": variant,
-        "unet": fl2va_unet,
-        "lora": fl2va_lora,
-        "ref2va_unet": ref2va_unet,
-        "ref2va_lora": ref2va_lora,
-        "clip": clip_file,
-        "video_vae": vae_file,
-        "audio_vae": audio_vae_file,
-    }
-    elapsed = round(time.time() - t0, 1)
-    print(f"[weights] All {len(files)} weight files ready in {elapsed}s", flush=True)
-    return active, elapsed
 
 
 def wait_comfyui(timeout: int = 120) -> bool:
@@ -175,14 +114,22 @@ def ensure_comfyui_server() -> float:
         start_new_session=True,
     )
 
+    def last_log_line() -> str:
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            return lines[-1][:120] if lines else ""
+        except Exception:
+            return ""
+
     deadline = time.time() + 120
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            break
-        if wait_comfyui(timeout=2):
-            elapsed = round(time.time() - t0, 1)
-            print(f"[comfyui] Ready in {elapsed}s", flush=True)
-            return elapsed
+    with heartbeat("comfyui", "ComfyUI 初始化中", last_log_line):
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            if wait_comfyui(timeout=2):
+                elapsed = round(time.time() - t0, 1)
+                print(f"[comfyui] Ready in {elapsed}s", flush=True)
+                return elapsed
 
     log_file.flush()
     tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
@@ -208,6 +155,8 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
 
     unet_name = weights["ref2va_unet"] if mode == "ref2va" else weights["unet"]
     lora_name = weights["ref2va_lora"] if mode == "ref2va" else weights["lora"]
+    use_turbo = steps < 16
+    model_ref = ["10", 0] if use_turbo else ["1", 0]
 
     wf: dict[str, Any] = {
         "1": {
@@ -226,14 +175,6 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             "inputs": {"vae_name": weights["audio_vae"]},
             "class_type": "VAELoader",
         },
-        "10": {
-            "inputs": {
-                "lora_name": lora_name,
-                "strength_model": 1.0,
-                "model": ["1", 0],
-            },
-            "class_type": "LoraLoaderModelOnly",
-        },
         "6": {
             "inputs": {
                 "prompt": shot["prompt"],
@@ -246,7 +187,7 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             "class_type": "MiniMaxH3ImageToVideo",
         },
         "7": {
-            "inputs": {"model": ["10", 0], "conditioning": ["6", 0]},
+            "inputs": {"model": model_ref, "conditioning": ["6", 0]},
             "class_type": "BasicGuider",
         },
         "14": {
@@ -262,7 +203,7 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
                 "steps": steps,
                 "denoise": 1.0,
                 "scheduler": "simple",
-                "model": ["10", 0],
+                "model": model_ref,
             },
             "class_type": "BasicScheduler",
         },
@@ -298,6 +239,16 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             "class_type": "SaveVideo",
         },
     }
+
+    if use_turbo:
+        wf["10"] = {
+            "inputs": {
+                "lora_name": lora_name,
+                "strength_model": 1.0,
+                "model": ["1", 0],
+            },
+            "class_type": "LoraLoaderModelOnly",
+        }
 
     if mode == "i2v":
         ref_name = shot.get("remote_ref_name")
@@ -405,7 +356,7 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
                     "size_mb": size_mb,
                 }
         if time.time() - last_log >= 20:
-            print(f"[render] Still rendering {shot_id} ({int(time.time() - t0)}s elapsed)...", flush=True)
+            print(f"[render] 渲染中 {shot_id} ... 已用 {int(time.time() - t0)}s", flush=True)
             last_log = time.time()
         time.sleep(3)
 
@@ -440,6 +391,18 @@ def cmd_setup() -> None:
     print(f"\n[setup] Ready for shots (total {state['timings_sec']['total_setup']}s).", flush=True)
 
 
+def cmd_prefetch() -> None:
+    """Download weights for every mode in job.json while other shots render (idempotent)."""
+    job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
+    modes = {s.get("mode", "t2v").lower() for s in job.get("shots", [])}
+    if METRICS_FILE.is_file():
+        cuda_version = json.loads(METRICS_FILE.read_text(encoding="utf-8"))["gpu"]["cuda_version"]
+    else:
+        cuda_version = check_gpu()["cuda_version"]
+    download_weights(cuda_version, modes)
+    print("[prefetch] Weights ready.", flush=True)
+
+
 def cmd_render(shot_id: str) -> None:
     job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
     if not METRICS_FILE.is_file():
@@ -464,6 +427,8 @@ def main() -> None:
     mode = os.environ.get("H3_ACTION", "all")
     if mode == "setup":
         cmd_setup()
+    elif mode == "prefetch":
+        cmd_prefetch()
     elif mode == "render":
         shot_id = os.environ.get("H3_SHOT_ID", "")
         if not shot_id:

@@ -1,6 +1,5 @@
 import type {
   Character,
-  CharacterImageKind,
   Episode,
   Project,
   Shot,
@@ -49,6 +48,7 @@ interface InspectorPanelProps {
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
   onOpenStoryboard?: () => void;
+  onExportEpisode?: (episodeId: string, episodeName: string) => void;
   onEnqueueShot?: (shotId: string) => void;
   onUpdateShot: (
     id: string,
@@ -61,22 +61,7 @@ interface InspectorPanelProps {
       length?: number | null;
     }
   ) => void;
-  onUpdateCharacter: (
-    id: string,
-    patch: { name?: string; description?: string; outfit?: string }
-  ) => void;
-  onGenerateCharacterPrompts: (
-    characterId: string,
-    data: { hint?: string }
-  ) => Promise<Character>;
-  onUploadCharacterImage: (
-    characterId: string,
-    file: File,
-    label: string,
-    kind: CharacterImageKind
-  ) => Promise<void>;
-  onSetDefaultCharacterImage: (characterId: string, imageId: string) => void;
-  onDeleteCharacterImage: (characterId: string, imageId: string) => void;
+  onOpenCharacter: (characterId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
@@ -97,13 +82,10 @@ export function InspectorPanel({
   onUpdateProject,
   onUpdateEpisode,
   onOpenStoryboard,
+  onExportEpisode,
   onEnqueueShot,
   onUpdateShot,
-  onUpdateCharacter,
-  onGenerateCharacterPrompts,
-  onUploadCharacterImage,
-  onSetDefaultCharacterImage,
-  onDeleteCharacterImage,
+  onOpenCharacter,
   onUpdateNodeData,
   onDeleteNode,
   highlightedNodeId,
@@ -125,6 +107,7 @@ export function InspectorPanel({
             episode={activeEpisode}
             onUpdateEpisode={onUpdateEpisode}
             onOpenStoryboard={onOpenStoryboard}
+            onExportEpisode={onExportEpisode}
           />
         );
       }
@@ -151,6 +134,7 @@ export function InspectorPanel({
           episode={activeEpisode}
           onUpdateEpisode={onUpdateEpisode}
           onOpenStoryboard={onOpenStoryboard}
+          onExportEpisode={onExportEpisode}
         />
       );
     }
@@ -161,12 +145,7 @@ export function InspectorPanel({
       return (
         <CharacterInspector
           character={char}
-          deepseekConfigured={deepseekConfigured}
-          onUpdateCharacter={onUpdateCharacter}
-          onGeneratePrompts={onGenerateCharacterPrompts}
-          onUploadImage={onUploadCharacterImage}
-          onSetDefaultImage={onSetDefaultCharacterImage}
-          onDeleteImage={onDeleteCharacterImage}
+          onOpenCharacter={onOpenCharacter}
         />
       );
     }
@@ -223,18 +202,13 @@ export function InspectorPanel({
         return (
           <CharacterInspector
             character={char}
-            deepseekConfigured={deepseekConfigured}
             nodeImageIds={node.data.imageIds}
             nodeImageId={node.data.imageId}
             onSelectNodeImages={(imageIds) =>
               onUpdateNodeData(node.id, { imageIds, imageId: undefined })
             }
             onRemoveNode={() => onDeleteNode(node.id)}
-            onUpdateCharacter={onUpdateCharacter}
-            onGeneratePrompts={onGenerateCharacterPrompts}
-            onUploadImage={onUploadCharacterImage}
-            onSetDefaultImage={onSetDefaultCharacterImage}
-            onDeleteImage={onDeleteCharacterImage}
+            onOpenCharacter={onOpenCharacter}
           />
         );
       }
@@ -253,7 +227,12 @@ export function InspectorPanel({
         return (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">视频节点</h3>
+              <div>
+                <h3 className="text-sm font-semibold">视频节点</h3>
+                <p className="select-all font-mono text-[11px] text-muted-foreground">
+                  {node.id}
+                </p>
+              </div>
               <Button
                 variant="ghost"
                 size="icon"

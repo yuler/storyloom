@@ -167,11 +167,23 @@ export async function renderShotsOnSession(
 
   let status: RunnerEndStatus = "done";
   let error: string | undefined;
+  const prefetchAbort = new AbortController();
 
   try {
     await phase("upload", () =>
       backend.prepare(session, JSON.stringify(job, null, 2), uploads)
     );
+
+    // Session warm-up only fetches fl2va weights; pull ref2va ones in the background
+    // while earlier shots render. Failure is non-fatal: render falls back to on-demand.
+    if (job.shots.some((s) => s.mode === "ref2va")) {
+      void backend
+        .phase(session, "prefetch", undefined, { signal: prefetchAbort.signal })
+        .catch((err: Error) => {
+          if (prefetchAbort.signal.aborted || signal?.aborted) return;
+          log(`[warn] 后台预取 ref2va 权重失败，将在首个 ref2va 镜头时按需下载: ${err.message}`);
+        });
+    }
 
     await phase("render", async () => {
       for (const shot of job.shots) {
@@ -214,6 +226,8 @@ export async function renderShotsOnSession(
       error = (err as Error).message;
       log(`[error] ${error}`);
     }
+  } finally {
+    prefetchAbort.abort();
   }
 
   async function checkUsage(): Promise<number | null> {

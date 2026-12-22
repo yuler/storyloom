@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AppDb } from "../db";
 import { assets, generations, shots } from "../db/schema";
 import { toAssetDto } from "../lib/assets";
+import type { DataEventBus } from "../lib/events";
 import { parseJson } from "../lib/ids";
 import { enqueueShots, SchedulerError, type Scheduler } from "../queue";
 
@@ -143,15 +144,31 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
   return app;
 }
 
-export function createEventsRoutes(scheduler: Scheduler) {
+export function createEventsRoutes(
+  scheduler: Scheduler,
+  dataEvents?: DataEventBus
+) {
   const app = new Hono();
   app.get("/", (c) =>
     streamSSE(c, async (stream) => {
       const send = (data: unknown) =>
         stream.writeSSE({ data: JSON.stringify(data) }).catch(() => {});
       await send(await scheduler.snapshot());
-      const unsubscribe = scheduler.subscribe((s) => void send(s));
-      stream.onAbort(unsubscribe);
+      const unsubscribeQueue = scheduler.subscribe((s) => void send(s));
+      const unsubscribeData = dataEvents
+        ? dataEvents.subscribe((event) => {
+            void stream
+              .writeSSE({
+                event: "data_changed",
+                data: JSON.stringify(event),
+              })
+              .catch(() => {});
+          })
+        : () => {};
+      stream.onAbort(() => {
+        unsubscribeQueue();
+        unsubscribeData();
+      });
       while (!stream.aborted) {
         await stream.sleep(15_000);
         await stream.writeSSE({ event: "ping", data: "" }).catch(() => {});

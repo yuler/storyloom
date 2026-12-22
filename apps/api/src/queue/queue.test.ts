@@ -288,6 +288,27 @@ describe("persistent session & queue", () => {
     expect(snap2.externalSessions).toHaveLength(0);
   });
 
+  it("syncColab resumes queued tasks right after adopting a session (API restart)", async () => {
+    const { shotIds } = await seedEpisode(1);
+    await post("/api/queue/enqueue", { shotIds });
+    dryState.sessions.set("storyloom-resume", {
+      name: "storyloom-resume",
+      endpoint: "m-s-9",
+      gpu: "L4",
+      shape: "STANDARD",
+      variant: "GPU",
+      stoppable: true,
+    });
+
+    await post("/api/queue/sync");
+    await scheduler.idle();
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session?.name).toBe("storyloom-resume");
+    expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(1);
+    expect(snap.tasks.filter((t) => t.status === "queued")).toHaveLength(0);
+  });
+
   it("syncColab registers and adopts anonymous [?] GPU assignments", async () => {
     dryState.sessions.set("?", {
       name: "?",
@@ -340,5 +361,42 @@ describe("persistent session & queue", () => {
     });
     expect(fallback.defaultBudget).toBe(20);
     fallback.dispose();
+  });
+
+  it("auto-rolls seed on re-enqueue when current seed was already used, but keeps fresh manual seeds", async () => {
+    const { episodeId, shotIds } = await seedEpisode(1);
+    const shotId = shotIds[0];
+
+    const listSeeds = async () => {
+      const gens = (await (
+        await app.request(`/api/generations?episodeId=${episodeId}`)
+      ).json()) as Array<{ shotId: string; seed: number }>;
+      return gens.filter((g) => g.shotId === shotId).map((g) => g.seed);
+    };
+
+    await app.request(`/api/shots/${shotId}`, json("PATCH", { seed: 12345 }));
+
+    // First enqueue keeps the initial unused seed.
+    await post("/api/queue/enqueue", { shotIds: [shotId] });
+    expect(await listSeeds()).toEqual([12345]);
+    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+
+    // Second enqueue with same seed auto-rolls a new seed and persists it to shots.seed.
+    await post("/api/queue/enqueue", { shotIds: [shotId] });
+    const afterSecond = await listSeeds();
+    expect(afterSecond).toHaveLength(2);
+    const secondSeed = afterSecond.find((s) => s !== 12345);
+    expect(secondSeed).toBeDefined();
+    const epData = (await (
+      await app.request(`/api/episodes/${episodeId}`)
+    ).json()) as { shots: Array<{ id: string; seed: number }> };
+    expect(epData.shots.find((s) => s.id === shotId)?.seed).toBe(secondSeed);
+    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+
+    // Manually choosing a fresh unused seed is respected on the next enqueue.
+    await app.request(`/api/shots/${shotId}`, json("PATCH", { seed: 67890 }));
+    await post("/api/queue/enqueue", { shotIds: [shotId] });
+    const afterThird = await listSeeds();
+    expect(afterThird).toContain(67890);
   });
 });

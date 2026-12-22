@@ -1,21 +1,28 @@
 import {
+  buildStoryboardCanvasSync,
   CanvasDataSchema,
+  durationSecToFrames,
   EpisodeStoryboardSchema,
+  resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
+  SyncStoryboardRequestSchema,
   VideoDefaultsSchema,
+  type CanvasData,
   type EpisodeExport,
   type EpisodeStoryboard,
+  type ShotMode,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characters, episodes, projects, shots } from "../db/schema";
+import { characterOutfits, characters, episodes, projects, shots } from "../db/schema";
 import { DeepSeekConfigError } from "../lib/deepseek";
 import { generateEpisodeStoryboard } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
-import { nowIso, parseJson } from "../lib/ids";
+import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
+import { newId, nowIso, parseJson } from "../lib/ids";
 import { orderEpisodeShots, stitchEpisode } from "../lib/stitch";
 
 const updateEpisodeSchema = z.object({
@@ -167,6 +174,20 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             .from(characters)
             .where(inArray(characters.id, uniqueCharIds))
         : [];
+    const outfitRows =
+      uniqueCharIds.length > 0
+        ? await db
+            .select()
+            .from(characterOutfits)
+            .where(inArray(characterOutfits.characterId, uniqueCharIds))
+            .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt))
+        : [];
+    const outfitsByChar = new Map<string, typeof outfitRows>();
+    for (const o of outfitRows) {
+      const list = outfitsByChar.get(o.characterId) ?? [];
+      list.push(o);
+      outfitsByChar.set(o.characterId, list);
+    }
 
     try {
       const generatedShots = await generateEpisodeStoryboard(
@@ -178,12 +199,24 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
-          characters: charRows.map((ch) => ({
-            id: ch.id,
-            name: ch.name,
-            description: ch.description,
-            outfit: ch.outfit,
-          })),
+          characters: charRows.map((ch) => {
+            const list = outfitsByChar.get(ch.id) ?? [];
+            const defOutfit = list.find((o) => o.isDefault) ?? list[0];
+            const outfitText = defOutfit
+              ? defOutfit.description.trim()
+                ? defOutfit.name !== "默认服装"
+                  ? `${defOutfit.name}（${defOutfit.description.trim()}）`
+                  : defOutfit.description.trim()
+                : defOutfit.name
+              : "";
+            return {
+              id: ch.id,
+              name: ch.name,
+              summary: ch.summary,
+              description: ch.description,
+              outfit: outfitText,
+            };
+          }),
         },
         fetchImpl
       );
@@ -223,6 +256,131 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         err instanceof Error ? err.message : "DeepSeek 分镜生成失败";
       return c.json({ error: message }, 502);
     }
+  });
+
+  app.post("/:id/storyboard/sync", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.episodes.findFirst({
+      where: eq(episodes.id, id),
+    });
+    if (!existing) return c.json({ error: "Episode not found" }, 404);
+
+    const storyboard = existing.storyboardJson
+      ? parseJson<EpisodeStoryboard | null>(existing.storyboardJson, null)
+      : null;
+    if (!storyboard || storyboard.shots.length === 0) {
+      return c.json({ error: "当前分集还没有可同步的分镜草稿" }, 400);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = SyncStoryboardRequestSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const { mode } = parsed.data;
+
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, existing.projectId),
+    });
+    const projectDefaults = project ? parseJson(project.defaultsJson, {}) : {};
+    const episodeDefaults = parseJson(existing.defaultsJson, {});
+    const resolved = resolveDefaults(
+      { defaults: projectDefaults },
+      { defaults: episodeDefaults }
+    );
+
+    if (mode === "replace") {
+      await db.delete(shots).where(eq(shots.episodeId, id));
+    }
+
+    const now = nowIso();
+    const createdShots: Array<typeof shots.$inferSelect> = [];
+    const pairs = [];
+
+    for (const plan of storyboard.shots) {
+      const isRef2va = (plan.mode ?? "i2v") === "ref2va";
+      const inferredMode: ShotMode = isRef2va
+        ? plan.characterIds.length > 0
+          ? "ref2va"
+          : "t2v"
+        : plan.imageAssetId
+          ? "i2v"
+          : plan.characterIds.length > 0
+            ? "ref2va"
+            : "t2v";
+
+      const row: typeof shots.$inferInsert = {
+        id: newId("sht"),
+        episodeId: id,
+        name: `镜 ${plan.order}：${plan.title}`,
+        prompt: plan.videoPrompt,
+        subtitle: plan.subtitle ?? "",
+        mode: inferredMode,
+        modeManual: false,
+        seed: Math.floor(Math.random() * 2_000_000_000) + 1,
+        length: durationSecToFrames(plan.durationSec, resolved.fps),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.insert(shots).values(row);
+      const inserted = row as typeof shots.$inferSelect;
+      createdShots.push(inserted);
+      pairs.push({ plan, shot: inserted });
+    }
+
+    const existingCanvas = parseJson<CanvasData>(existing.canvasJson, {
+      nodes: [],
+      edges: [],
+    });
+    const { nodes, edges } = buildStoryboardCanvasSync({
+      mode,
+      storyboard,
+      pairs,
+      existingNodes: existingCanvas.nodes,
+      existingEdges: existingCanvas.edges,
+    });
+    const nextCanvas: CanvasData = {
+      nodes,
+      edges,
+      ...(existingCanvas.viewport ? { viewport: existingCanvas.viewport } : {}),
+    };
+
+    const shotIdByPlanId = new Map(pairs.map((p) => [p.plan.id, p.shot.id]));
+    const nextStoryboard: EpisodeStoryboard = {
+      ...storyboard,
+      shots: storyboard.shots.map((s) => ({
+        ...s,
+        syncedShotId: shotIdByPlanId.get(s.id) ?? s.syncedShotId ?? null,
+      })),
+      updatedAt: now,
+    };
+
+    await db
+      .update(episodes)
+      .set({
+        canvasJson: JSON.stringify(nextCanvas),
+        storyboardJson: JSON.stringify(nextStoryboard),
+        updatedAt: now,
+      })
+      .where(eq(episodes.id, id));
+
+    const allShots = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, id))
+      .orderBy(asc(shots.createdAt));
+
+    return c.json({
+      mode,
+      createdShots,
+      episode: toEpisodeDto(
+        {
+          ...existing,
+          canvasJson: JSON.stringify(nextCanvas),
+          storyboardJson: JSON.stringify(nextStoryboard),
+          updatedAt: now,
+        },
+        allShots
+      ),
+    });
   });
 
   app.post("/:id/subtitles/generate", async (c) => {
@@ -320,6 +478,30 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       const message = err instanceof Error ? err.message : "视频合成失败";
       const status = message.includes("没有可合成") ? 400 : 500;
       return c.json({ error: message }, status);
+    }
+  });
+
+  app.get("/:id/bundle", async (c) => {
+    const id = c.req.param("id");
+    try {
+      const { filename, bytes } = await exportEpisodeBundle(db, id);
+      const asciiFallback =
+        filename.replace(/[^\x20-\x7e]+/g, "_").replace(/^_+|_+$/g, "") ||
+        `${id}.zip`;
+      const encoded = encodeURIComponent(filename);
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`,
+          "Content-Length": String(bytes.byteLength),
+        },
+      });
+    } catch (err) {
+      if (err instanceof BundleError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
     }
   });
 

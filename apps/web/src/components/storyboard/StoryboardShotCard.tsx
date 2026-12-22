@@ -260,6 +260,7 @@ export function StoryboardShotCard({
               variant="outline"
               size="sm"
               disabled={copyingImages}
+              title="多张人物图作为独立文件一次复制，Ctrl+V 可一次粘贴多张"
               className="h-7 gap-1 px-2 text-[11px]"
               onClick={onCopyImages}
             >

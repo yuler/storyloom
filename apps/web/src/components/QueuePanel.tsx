@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { ActiveSessionBanner } from "./ActiveSessionBanner";
 import { api } from "@/lib/api";
@@ -78,6 +79,7 @@ export function QueuePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const { confirm, confirmDialog } = useConfirm();
 
   const tasks = queue?.tasks ?? [];
   const logs = queue?.logs ?? [];
@@ -316,7 +318,22 @@ export function QueuePanel({
                 variant="destructive"
                 className="h-7 gap-1 px-2.5 text-xs"
                 disabled={busy || session.status === "stopping"}
-                onClick={() => void act(() => api.queue.stopSession())}
+                onClick={() =>
+                  void confirm({
+                    title:
+                      session.status === "creating"
+                        ? "取消创建 Session"
+                        : "结束 Colab Session",
+                    description:
+                      session.status === "creating"
+                        ? "确定要取消正在创建的 Colab GPU 会话吗？"
+                        : `确定要结束当前 Colab 会话「${session.name}」并释放 GPU 吗？正在渲染的任务将被中断并退回队列。`,
+                    confirmLabel:
+                      session.status === "creating" ? "确认取消" : "确认结束",
+                  }).then((ok) => {
+                    if (ok) void act(() => api.queue.stopSession());
+                  })
+                }
               >
                 <PowerOff className="size-3" />
                 {session.status === "creating" ? "取消创建" : "结束 Session"}
@@ -513,7 +530,17 @@ export function QueuePanel({
                           : "服务端孤儿会话无本地名称，请在 Colab 网页端释放"
                       }
                       onClick={() =>
-                        void act(() => api.queue.stopExternalSession(ext.name))
+                        void confirm({
+                          title: "结束外部 Colab 会话",
+                          description: `确定要停止外部 Colab 会话「${ext.name}」(${ext.gpu}) 吗？该会话上未保存的运行进度将丢失。`,
+                          confirmLabel: "确认结束",
+                        }).then((ok) => {
+                          if (ok) {
+                            void act(() =>
+                              api.queue.stopExternalSession(ext.name)
+                            );
+                          }
+                        })
                       }
                     >
                       {ext.stoppable ? "结束" : "无法按名停止"}
@@ -618,6 +645,7 @@ export function QueuePanel({
           </div>
         </div>
       )}
+      {confirmDialog}
     </section>
   );
 }

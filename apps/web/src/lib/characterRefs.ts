@@ -1,4 +1,5 @@
 import {
+  getCharacterDefaultRefImage,
   MAX_SHOT_REF_IMAGES,
   type Character,
   type CharacterImage,
@@ -13,7 +14,7 @@ interface CharacterNodeImageData {
 
 /**
  * Images a character node sends as ref_images to connected shots.
- * Explicit selection wins; otherwise follow the character's default image.
+ * Explicit selection wins; otherwise follow the character's default ref image.
  */
 export function resolveNodeImages(
   character: Character | undefined,
@@ -27,8 +28,7 @@ export function resolveNodeImages(
     .slice(0, MAX_SHOT_REF_IMAGES);
   if (picked.length > 0) return picked;
 
-  const fallback =
-    character.images.find((img) => img.isDefault) ?? character.images[0];
+  const fallback = getCharacterDefaultRefImage(character);
   return fallback ? [fallback] : [];
 }
 

@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   CHARACTER_IMAGE_KIND_LABELS,
-  MAX_REFERENCE_IMAGES,
+  getCharacterAvatarImage,
+  getCharacterSubtitle,
+  MAX_REAL_IMAGES,
   type Character,
   type CharacterImage,
   type CharacterImageKind,
+  type CharacterPromptTarget,
 } from "@storyloom/shared";
-import { ArrowLeft, Users } from "lucide-react";
-import { CharacterImageGroupSection } from "@/components/inspector/CharacterImagesSection";
-import { CharacterPromptsSection } from "@/components/inspector/CharacterPromptsSection";
+import { ArrowLeft, Image as ImageIcon, Shirt, Users } from "lucide-react";
+import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,10 +19,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CharacterOutfitsTab } from "./CharacterOutfitsTab";
+import { CharacterProfileCard } from "./CharacterProfileCard";
+import { CharacterPortraitTab } from "./CharacterPortraitTab";
+import { CharacterRealPhotos } from "./CharacterRealPhotos";
 
 interface CharacterWorkspaceProps {
   characters: Character[];
@@ -30,24 +34,35 @@ interface CharacterWorkspaceProps {
   onBackToOverview: () => void;
   onUpdateCharacter: (
     id: string,
-    patch: { name?: string; description?: string; outfit?: string }
-  ) => void;
+    patch: { name?: string; summary?: string; description?: string }
+  ) => Promise<void>;
   onGeneratePrompts: (
     characterId: string,
+    data: { target: CharacterPromptTarget; hint?: string }
+  ) => Promise<Character>;
+  onCreateOutfit: (
+    characterId: string,
+    data: { name: string; description?: string; isDefault?: boolean }
+  ) => Promise<void>;
+  onUpdateOutfit: (
+    characterId: string,
+    outfitId: string,
+    patch: { name?: string; description?: string; isDefault?: boolean }
+  ) => Promise<void>;
+  onDeleteOutfit: (characterId: string, outfitId: string) => Promise<void>;
+  onGenerateOutfitPrompt: (
+    characterId: string,
+    outfitId: string,
     data: { hint?: string }
   ) => Promise<Character>;
   onUploadImage: (
     characterId: string,
     file: File,
-    label: string,
-    kind: CharacterImageKind
+    options: { kind: CharacterImageKind; label?: string; outfitId?: string }
   ) => Promise<void>;
+  onRenameImage: (characterId: string, imageId: string, label: string) => void;
   onSetDefaultImage: (characterId: string, imageId: string) => void;
   onDeleteImage: (characterId: string, imageId: string) => void;
-}
-
-function getCoverImage(char: Character): CharacterImage | undefined {
-  return char.images.find((img) => img.isDefault) ?? char.images[0];
 }
 
 export function CharacterWorkspace({
@@ -58,63 +73,28 @@ export function CharacterWorkspace({
   onBackToOverview,
   onUpdateCharacter,
   onGeneratePrompts,
+  onCreateOutfit,
+  onUpdateOutfit,
+  onDeleteOutfit,
+  onGenerateOutfitPrompt,
   onUploadImage,
+  onRenameImage,
   onSetDefaultImage,
   onDeleteImage,
 }: CharacterWorkspaceProps) {
   const [previewImage, setPreviewImage] = useState<CharacterImage | null>(null);
-  const [name, setName] = useState(selectedCharacter?.name ?? "");
-  const [outfit, setOutfit] = useState(selectedCharacter?.outfit ?? "");
-  const [description, setDescription] = useState(
-    selectedCharacter?.description ?? ""
-  );
-
-  useEffect(() => {
-    if (!selectedCharacter) return;
-    setName(selectedCharacter.name);
-    setOutfit(selectedCharacter.outfit);
-    setDescription(selectedCharacter.description);
-  }, [
-    selectedCharacter?.id,
-    selectedCharacter?.name,
-    selectedCharacter?.outfit,
-    selectedCharacter?.description,
-  ]);
+  const [detailTab, setDetailTab] = useState<"portrait" | "outfits">("portrait");
 
   if (selectedCharacter) {
-    const cover = getCoverImage(selectedCharacter);
-    const refCount = selectedCharacter.images.filter(
-      (i) => i.kind === "reference"
-    ).length;
-    const portraitCount = selectedCharacter.images.filter(
+    const realImages = selectedCharacter.images.filter(
+      (i) => i.kind === "real"
+    );
+    const portraitImages = selectedCharacter.images.filter(
       (i) => i.kind === "portrait"
+    );
+    const outfitImagesCount = selectedCharacter.images.filter(
+      (i) => i.kind === "outfit"
     ).length;
-    const detailCount = selectedCharacter.images.filter(
-      (i) => i.kind === "detail"
-    ).length;
-
-    const commitName = () => {
-      const trimmed = name.trim();
-      if (!trimmed) {
-        setName(selectedCharacter.name);
-        return;
-      }
-      if (trimmed !== selectedCharacter.name) {
-        onUpdateCharacter(selectedCharacter.id, { name: trimmed });
-      }
-    };
-
-    const commitOutfit = () => {
-      if (outfit !== selectedCharacter.outfit) {
-        onUpdateCharacter(selectedCharacter.id, { outfit });
-      }
-    };
-
-    const commitDescription = () => {
-      if (description !== selectedCharacter.description) {
-        onUpdateCharacter(selectedCharacter.id, { description });
-      }
-    };
 
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
@@ -137,135 +117,131 @@ export function CharacterWorkspace({
           </div>
           <div className="flex items-center gap-1.5">
             <Badge variant="secondary" className="text-[11px] font-normal">
-              参考图 {refCount}/{MAX_REFERENCE_IMAGES}
+              真实照 {realImages.length}/{MAX_REAL_IMAGES}
             </Badge>
             <Badge variant="secondary" className="text-[11px] font-normal">
-              定妆照 {portraitCount}
+              定妆照 {portraitImages.length}
             </Badge>
             <Badge variant="secondary" className="text-[11px] font-normal">
-              细节图 {detailCount}
+              服装 {selectedCharacter.outfits.length} 套 · {outfitImagesCount} 图
             </Badge>
           </div>
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto max-w-6xl space-y-5 p-6">
-            <div className="flex flex-col gap-5 rounded-xl border bg-card p-5 sm:flex-row">
-              <button
-                type="button"
-                disabled={!cover?.assetUrl}
-                onClick={() => cover && setPreviewImage(cover)}
-                className="group relative size-36 shrink-0 overflow-hidden rounded-xl border bg-muted text-left disabled:cursor-default"
-              >
-                {cover?.assetUrl ? (
-                  <img
-                    src={cover.assetUrl}
-                    alt={selectedCharacter.name}
-                    className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="flex size-full items-center justify-center text-3xl font-semibold text-muted-foreground/60">
-                    {selectedCharacter.name.slice(0, 1)}
-                  </div>
-                )}
-              </button>
+          <div className="mx-auto max-w-5xl space-y-5 p-6">
+            <CharacterProfileCard
+              character={selectedCharacter}
+              deepseekConfigured={deepseekConfigured}
+              onSaveProfile={onUpdateCharacter}
+              onUploadAvatar={(charId, file) =>
+                onUploadImage(charId, file, { kind: "avatar" })
+              }
+              onDeleteAvatar={onDeleteImage}
+              onGeneratePrompt={async (charId, target, hint) => {
+                await onGeneratePrompts(charId, { target, hint });
+              }}
+              onPreviewImage={setPreviewImage}
+            />
 
-              <div className="min-w-0 flex-1 space-y-3">
-                <div className="space-y-0.5">
-                  <Input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onBlur={commitName}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
-                    }}
-                    placeholder="角色名"
-                    className="-ml-2 h-9 border-transparent bg-transparent px-2 text-lg font-semibold tracking-tight shadow-none hover:border-border focus-visible:border-input focus-visible:bg-background"
-                  />
-                  <p className="font-mono text-[11px] text-muted-foreground">
-                    {selectedCharacter.id}
-                  </p>
-                </div>
+            <CharacterRealPhotos
+              images={realImages}
+              onUploadFiles={async (files) => {
+                for (const file of files) {
+                  await onUploadImage(selectedCharacter.id, file, {
+                    kind: "real",
+                  });
+                }
+              }}
+              onRenameImage={(imageId, label) =>
+                onRenameImage(selectedCharacter.id, imageId, label)
+              }
+              onDeleteImage={(imageId) =>
+                onDeleteImage(selectedCharacter.id, imageId)
+              }
+              onPreviewImage={setPreviewImage}
+            />
 
-                <div className="grid gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">
-                      穿搭描述
-                    </Label>
-                    <Input
-                      value={outfit}
-                      onChange={(e) => setOutfit(e.target.value)}
-                      onBlur={commitOutfit}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                      }}
-                      placeholder="点击填写穿搭描述（如：亮橙卫衣、藏青夹克...）"
-                      className="h-8 border-transparent bg-muted/40 text-xs shadow-none hover:border-border focus-visible:border-input focus-visible:bg-background"
-                    />
-                  </div>
+            <Tabs
+              value={detailTab}
+              onValueChange={(v) => {
+                if (v === "portrait" || v === "outfits") setDetailTab(v);
+              }}
+              className="space-y-4"
+            >
+              <TabsList>
+                <TabsTrigger value="portrait" className="gap-1.5 text-xs">
+                  <ImageIcon className="size-3.5" />
+                  人物定妆照
+                  <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
+                    {portraitImages.length}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="outfits" className="gap-1.5 text-xs">
+                  <Shirt className="size-3.5" />
+                  服装衣橱
+                  <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
+                    {selectedCharacter.outfits.length}
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
 
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">
-                      角色设定
-                    </Label>
-                    <Textarea
-                      rows={3}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      onBlur={commitDescription}
-                      placeholder="点击填写性格、外貌特征、备注..."
-                      className="border-transparent bg-muted/40 text-xs leading-relaxed shadow-none hover:border-border focus-visible:border-input focus-visible:bg-background"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
+              <TabsContent value="portrait">
+                <CharacterPortraitTab
+                  character={selectedCharacter}
+                  images={portraitImages}
+                  deepseekConfigured={deepseekConfigured}
+                  onGenerate={async (requirement) => {
+                    await onGeneratePrompts(selectedCharacter.id, {
+                      target: "portrait",
+                      hint: requirement,
+                    });
+                  }}
+                  onUploadFiles={async (files) => {
+                    for (const file of files) {
+                      await onUploadImage(selectedCharacter.id, file, {
+                        kind: "portrait",
+                      });
+                    }
+                  }}
+                  onRenameImage={(imageId, label) =>
+                    onRenameImage(selectedCharacter.id, imageId, label)
+                  }
+                  onSetDefaultImage={(imageId) =>
+                    onSetDefaultImage(selectedCharacter.id, imageId)
+                  }
+                  onDeleteImage={(imageId) =>
+                    onDeleteImage(selectedCharacter.id, imageId)
+                  }
+                  onPreviewImage={setPreviewImage}
+                />
+              </TabsContent>
 
-            <section className="rounded-xl border bg-card p-5">
-              <CharacterImageGroupSection
-                kind="reference"
-                character={selectedCharacter}
-                maxCount={MAX_REFERENCE_IMAGES}
-                enableWindowPaste
-                layout="wide"
-                onPreviewImage={setPreviewImage}
-                onUploadImage={onUploadImage}
-                onSetDefaultImage={onSetDefaultImage}
-                onDeleteImage={onDeleteImage}
-              />
-            </section>
-
-            <section className="rounded-xl border bg-card p-5">
-              <CharacterPromptsSection
-                character={selectedCharacter}
-                deepseekConfigured={deepseekConfigured}
-                onGeneratePrompts={onGeneratePrompts}
-              />
-            </section>
-
-            <section className="rounded-xl border bg-card p-5">
-              <CharacterImageGroupSection
-                kind="portrait"
-                character={selectedCharacter}
-                layout="wide"
-                onPreviewImage={setPreviewImage}
-                onUploadImage={onUploadImage}
-                onSetDefaultImage={onSetDefaultImage}
-                onDeleteImage={onDeleteImage}
-              />
-            </section>
-
-            <section className="rounded-xl border bg-card p-5">
-              <CharacterImageGroupSection
-                kind="detail"
-                character={selectedCharacter}
-                layout="wide"
-                onPreviewImage={setPreviewImage}
-                onUploadImage={onUploadImage}
-                onSetDefaultImage={onSetDefaultImage}
-                onDeleteImage={onDeleteImage}
-              />
-            </section>
+              <TabsContent value="outfits">
+                <CharacterOutfitsTab
+                  character={selectedCharacter}
+                  deepseekConfigured={deepseekConfigured}
+                  onCreateOutfit={onCreateOutfit}
+                  onUpdateOutfit={onUpdateOutfit}
+                  onDeleteOutfit={onDeleteOutfit}
+                  onGenerateOutfitPrompt={async (charId, outfitId, hint) => {
+                    await onGenerateOutfitPrompt(charId, outfitId, { hint });
+                  }}
+                  onUploadOutfitImages={async (charId, outfitId, files) => {
+                    for (const file of files) {
+                      await onUploadImage(charId, file, {
+                        kind: "outfit",
+                        outfitId,
+                      });
+                    }
+                  }}
+                  onRenameImage={onRenameImage}
+                  onSetDefaultImage={onSetDefaultImage}
+                  onDeleteImage={onDeleteImage}
+                  onPreviewImage={setPreviewImage}
+                />
+              </TabsContent>
+            </Tabs>
           </div>
         </ScrollArea>
 
@@ -325,16 +301,14 @@ export function CharacterWorkspace({
         ) : (
           <div className="mx-auto grid max-w-6xl grid-cols-2 gap-4 p-6 md:grid-cols-3 xl:grid-cols-4">
             {characters.map((char) => {
-              const cover = getCoverImage(char);
-              const refCount = char.images.filter(
-                (i) => i.kind === "reference"
+              const avatar = getCharacterAvatarImage(char);
+              const realCount = char.images.filter(
+                (i) => i.kind === "real"
               ).length;
               const portraitCount = char.images.filter(
                 (i) => i.kind === "portrait"
               ).length;
-              const detailCount = char.images.filter(
-                (i) => i.kind === "detail"
-              ).length;
+              const subtitle = getCharacterSubtitle(char);
 
               return (
                 <button
@@ -344,12 +318,8 @@ export function CharacterWorkspace({
                   className="group flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-all hover:border-primary/60 hover:shadow-sm"
                 >
                   <div className="aspect-square w-full overflow-hidden bg-muted">
-                    {cover?.assetUrl ? (
-                      <img
-                        src={cover.assetUrl}
-                        alt={char.name}
-                        className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
-                      />
+                    {avatar?.assetUrl ? (
+                      <CharacterAvatar image={avatar} alt={char.name} />
                     ) : (
                       <div className="flex size-full items-center justify-center text-4xl font-semibold text-muted-foreground/50">
                         {char.name.slice(0, 1)}
@@ -361,14 +331,14 @@ export function CharacterWorkspace({
                       {char.name}
                     </div>
                     <p className="line-clamp-2 min-h-[2rem] text-xs leading-relaxed text-muted-foreground">
-                      {char.outfit || char.description || "暂无角色描述"}
+                      {subtitle || "暂无角色简介"}
                     </p>
                     <div className="mt-auto flex flex-wrap gap-1 pt-1">
                       <Badge
                         variant="secondary"
                         className="h-5 px-1.5 text-[10px] font-normal"
                       >
-                        参考 {refCount}/{MAX_REFERENCE_IMAGES}
+                        真实 {realCount}/{MAX_REAL_IMAGES}
                       </Badge>
                       <Badge
                         variant="secondary"
@@ -380,7 +350,7 @@ export function CharacterWorkspace({
                         variant="secondary"
                         className="h-5 px-1.5 text-[10px] font-normal"
                       >
-                        细节 {detailCount}
+                        服装 {char.outfits.length} 套
                       </Badge>
                     </div>
                   </div>

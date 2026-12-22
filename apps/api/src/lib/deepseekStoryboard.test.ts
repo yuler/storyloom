@@ -55,10 +55,60 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("<d>[Chinese]");
     expect(systemPrompt).toContain("严禁把对白放进任何引号");
     expect(systemPrompt).toContain("(S1)");
+    expect(systemPrompt).toContain("防止模型把抽象词画成漂浮气泡文字");
     expect(systemPrompt).not.toContain("用中文双引号写出要说的原话");
     expect(systemPrompt).not.toContain("严禁要求画面出现字幕");
     expect(shots[0]?.videoPrompt).toBe(
       "原野大声问道：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>"
     );
+  });
+
+  it("steers Chinese dialogue shots toward i2v in auto modeStrategy", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let systemPrompt = "";
+
+    await generateEpisodeStoryboard(
+      {
+        story: "原野和李明星对话",
+        durationSec: 8,
+        modeStrategy: "auto",
+        characters: [
+          { id: "chr_1", name: "原野", description: "短寸", outfit: "卫衣" },
+        ],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        systemPrompt = body.messages[0]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "对话",
+                        durationSec: 4,
+                        mode: "i2v",
+                        characterIds: ["chr_1"],
+                        imagePrompt: "原野坐在桌前",
+                        videoPrompt: "原野 (S1) 说：<d>[Chinese] 准备好了。</d>",
+                        subtitle: "原野：准备好了。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(systemPrompt).toContain('所有带中文对白的镜头默认优先设为 mode="i2v"');
+    expect(systemPrompt).toContain("适合无对白的单人或双人中近景/特写");
   });
 });

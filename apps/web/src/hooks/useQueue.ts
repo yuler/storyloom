@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { QueueSnapshot } from "@storyloom/shared";
+import type { DataChangedEvent, QueueSnapshot } from "@storyloom/shared";
 import { api } from "@/lib/api";
 
 export const QUEUE_KEY = ["queue"] as const;
@@ -10,7 +10,7 @@ function signature(s: QueueSnapshot): string {
   return `${s.running}|${s.tasks.map((t) => `${t.id}:${t.status}`).join(",")}`;
 }
 
-/** Live queue state: initial fetch, then replaced by every SSE snapshot. */
+/** Live queue state + live data invalidation via /api/events SSE. */
 export function useQueue(): QueueSnapshot | undefined {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: QUEUE_KEY, queryFn: api.queue.get });
@@ -25,7 +25,39 @@ export function useQueue(): QueueSnapshot | undefined {
         void queryClient.invalidateQueries({ queryKey: ["generations"] });
       }
     };
-    return () => source.close();
+
+    const onDataChanged = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(event.data) as DataChangedEvent;
+        const resources = new Set(payload.resources);
+        if (resources.has("projects")) {
+          void queryClient.invalidateQueries({ queryKey: ["projects"] });
+        }
+        if (resources.has("characters")) {
+          void queryClient.invalidateQueries({ queryKey: ["characters"] });
+        }
+        if (resources.has("episodes") || resources.has("shots")) {
+          if (payload.episodeId) {
+            void queryClient.invalidateQueries({
+              queryKey: ["episode", payload.episodeId],
+            });
+          } else {
+            void queryClient.invalidateQueries({ queryKey: ["episode"] });
+          }
+        }
+        if (resources.has("generations")) {
+          void queryClient.invalidateQueries({ queryKey: ["generations"] });
+        }
+      } catch {
+        // Ignore malformed SSE payloads.
+      }
+    };
+
+    source.addEventListener("data_changed", onDataChanged);
+    return () => {
+      source.removeEventListener("data_changed", onDataChanged);
+      source.close();
+    };
   }, [queryClient]);
 
   return query.data;

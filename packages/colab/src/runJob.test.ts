@@ -209,6 +209,65 @@ describe("persistent session primitives", () => {
     expect(state.sessions.has("storyloom-s1")).toBe(true);
   });
 
+  test("renderShotsOnSession prefetches ref2va weights only when the batch has ref2va shots", async () => {
+    const state = createDryRunState({ balance: 50 });
+    const backend = createDryRunBackend({ stepMs: 0, ffmpeg: false, state });
+    const base = {
+      session: "storyloom-pf",
+      baseDir: dir,
+      outDir: path.join(dir, "out"),
+      backend,
+    };
+
+    const i2vOnly = await renderShotsOnSession({ ...base, job: makeJob(["g1"]) });
+    expect(i2vOnly.status).toBe("done");
+    expect(state.phases).not.toContain("prefetch");
+
+    const job = makeJob(["g2", "g3"]);
+    job.shots[1] = {
+      id: "g3",
+      mode: "ref2va",
+      prompt: "p",
+      seed: 1,
+      ref_images: ["refs/a.png", "refs/b.png"],
+    };
+    const mixed = await renderShotsOnSession({ ...base, job });
+    expect(mixed.status).toBe("done");
+    expect(state.phases.filter((p) => p === "prefetch")).toHaveLength(1);
+  });
+
+  test("a failing prefetch does not fail the batch", async () => {
+    const state = createDryRunState({ balance: 50 });
+    const base = createDryRunBackend({ stepMs: 0, ffmpeg: false, state });
+    const logs: string[] = [];
+    const backend = {
+      ...base,
+      async phase(...args: Parameters<typeof base.phase>) {
+        if (args[1] === "prefetch") throw new Error("hf down");
+        return base.phase(...args);
+      },
+    };
+    const job = makeJob(["g1"]);
+    job.shots[0] = {
+      id: "g1",
+      mode: "ref2va",
+      prompt: "p",
+      seed: 1,
+      ref_images: ["refs/a.png"],
+    };
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pf2",
+      job,
+      baseDir: dir,
+      outDir: path.join(dir, "out"),
+      backend,
+      log: (l) => logs.push(l),
+    });
+    expect(summary.status).toBe("done");
+    expect(summary.shots.g1.status).toBe("done");
+    expect(logs.some((l) => l.includes("后台预取"))).toBe(true);
+  });
+
   test("createColabSession loops round-robin A100 <-> L4 until a GPU is allocated", async () => {
     const state = createDryRunState({ balance: 50 });
     const base = createDryRunBackend({ stepMs: 0, ffmpeg: false, state });

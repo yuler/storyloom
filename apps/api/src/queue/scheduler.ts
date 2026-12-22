@@ -1,77 +1,36 @@
-import {
-  GenerationParamsSchema,
-  type ActiveSessionStatus,
-  type ActiveSessionView,
-  type AllocProgressView,
-  type ExternalColabSession,
-  type QueueLogEntry,
-  type QueueSnapshot,
-  type Run,
-  type RunnerEvent,
-  type RunnerPhaseName,
+import type {
+  ExternalColabSession,
+  QueueSnapshot,
+  Run,
+  RunnerEvent,
 } from "@storyloom/shared";
-import {
-  AbortedError,
-  createColabSession,
-  type ColabBackend,
-} from "@storyloom/colab";
-import { asc, eq, inArray } from "drizzle-orm";
+import { AbortedError, createColabSession } from "@storyloom/colab";
+import { eq } from "drizzle-orm";
 import type { AppDb } from "../db";
-import { generations, runs, tasks } from "../db/schema";
-import { newId, nowIso, parseJson } from "../lib/ids";
+import { runs, tasks } from "../db/schema";
+import { newId, nowIso } from "../lib/ids";
 import { executeRenderBatch } from "./renderBatch";
 import {
   buildQueueSnapshot,
+  cancelQueuedTask,
+  claimQueuedBatch,
   findOrCreateAdoptedRun,
+  newRunningRunRow,
   recoverStaleTasks,
   toRun,
 } from "./store";
-
-export class SchedulerError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 409
-  ) {
-    super(message);
-  }
-}
-
-export interface SchedulerOptions {
-  createBackend: (ctx: {
-    signal: AbortSignal;
-    log: (line: string) => void;
-  }) => ColabBackend;
-  defaultBudget?: number;
-  defaultIdleTimeoutMin?: number;
-  /** Override idle timer unit in ms (60_000 in prod; small in tests). */
-  idleMinuteMs?: number;
-  /** Delay between round-robin GPU allocation retries in ms (default 5000). */
-  allocRetryDelayMs?: number;
-  log?: (line: string) => void;
-}
-
-interface ManagedSession {
-  runId: string;
-  name: string;
-  gpu: string | null;
-  shape: string | null;
-  variant: string | null;
-  endpoint: string | null;
-  status: ActiveSessionStatus;
-  phase: RunnerPhaseName | null;
-  alloc: AllocProgressView | null;
-  generationId: string | null;
-  cuBefore: number | null;
-  cuUsed: number;
-  budget: number | null;
-  createdAt: string;
-  idleTimeoutMin: number;
-  idleDeadlineAt: number | null;
-  idleTimer: ReturnType<typeof setTimeout> | null;
-  adopted: boolean;
-  createAbort: AbortController | null;
-  renderAbort: AbortController | null;
-}
+import { decorateShotNames } from "./logFormat";
+import { QueueLogBuffer } from "./queueLog";
+import { SchedulerError, type ManagedSession, type SchedulerOptions } from "./schedulerTypes";
+import { applyCreateEvent } from "./sessionEvents";
+import {
+  adoptableLocalName,
+  applyLiveInfo,
+  buildAdoptedSession,
+  buildCreatingSession,
+  pickAdoptable,
+} from "./sessionFactory";
+import { toSessionView } from "./sessionView";
 
 /**
  * Persistent Colab session + serial render queue:
@@ -86,7 +45,7 @@ export class Scheduler {
   private balance: number | null = null;
   private ratePerHour: number | null = null;
   private colabError: string | null = null;
-  private logs: QueueLogEntry[] = [];
+  private readonly logBuffer = new QueueLogBuffer();
   private listeners = new Set<(s: QueueSnapshot) => void>();
   private broadcastChain: Promise<void> = Promise.resolve();
   private createOp: Promise<void> | null = null;
@@ -110,19 +69,7 @@ export class Scheduler {
     const rawLog = options.log ?? ((l) => console.log(`[queue] ${l}`));
     this.log = (msg: string) => {
       rawLog(msg);
-      const lines = msg
-        .split(/\r?\n/)
-        .map((l) => l.trimEnd())
-        .filter((l) => l.trim().length > 0);
-      if (lines.length === 0) return;
-      const ts = nowIso();
-      for (const line of lines) {
-        this.logs.push({ ts, line });
-      }
-      if (this.logs.length > 120) {
-        this.logs = this.logs.slice(-120);
-      }
-      this.notify();
+      if (this.logBuffer.add(msg)) this.notify();
     };
   }
 
@@ -158,31 +105,8 @@ export class Scheduler {
   }
 
   async snapshot(): Promise<QueueSnapshot> {
-    const sessionView: ActiveSessionView | null = this.session
-      ? {
-          runId: this.session.runId,
-          name: this.session.name,
-          gpu: this.session.gpu,
-          shape: this.session.shape,
-          variant: this.session.variant,
-          endpoint: this.session.endpoint,
-          status: this.session.status,
-          phase: this.session.phase,
-          alloc: this.session.alloc,
-          cuBefore: this.session.cuBefore,
-          cuUsed: this.session.cuUsed,
-          budget: this.session.budget,
-          createdAt: this.session.createdAt,
-          idleDeadlineAt: this.session.idleDeadlineAt
-            ? new Date(this.session.idleDeadlineAt).toISOString()
-            : null,
-          idleTimeoutMin: this.session.idleTimeoutMin,
-          adopted: this.session.adopted,
-        }
-      : null;
-
     return buildQueueSnapshot(this.db, {
-      session: sessionView,
+      session: this.session ? toSessionView(this.session) : null,
       externalSessions: this.externalSessions,
       balance: this.balance,
       ratePerHour: this.ratePerHour,
@@ -190,7 +114,7 @@ export class Scheduler {
       defaultBudget: this.defaultBudget,
       defaultIdleTimeoutMin: this.defaultIdleTimeoutMin,
       currentGenerationId: this.session?.generationId ?? null,
-      logs: this.logs,
+      logs: this.logBuffer.entries,
     });
   }
 
@@ -221,24 +145,16 @@ export class Scheduler {
             .set({ status: "stopped", endedAt: nowIso() })
             .where(eq(runs.id, runId));
         } else {
-          this.session.gpu = matched.gpu;
-          this.session.shape = matched.shape;
-          this.session.variant = matched.variant;
-          this.session.endpoint = matched.endpoint;
+          applyLiveInfo(this.session, matched);
         }
       }
 
       let adoptedEndpoint: string | null = null;
       if (!this.session) {
-        const adoptable =
-          liveSessions.find((s) => s.stoppable && s.name.startsWith("storyloom-")) ??
-          liveSessions.find((s) => s.variant.toUpperCase() === "GPU");
+        const adoptable = pickAdoptable(liveSessions);
         if (adoptable) {
-          let localName = adoptable.name;
-          if (!adoptable.stoppable || localName === "?") {
-            const suffix =
-              adoptable.endpoint.replace(/[^a-zA-Z0-9_-]/g, "").slice(-10) || "adopted";
-            localName = `storyloom-${suffix}`;
+          const localName = adoptableLocalName(adoptable);
+          if (!adoptable.stoppable || adoptable.name === "?") {
             await backend.registerSession(localName, adoptable);
           }
           const adopted = await findOrCreateAdoptedRun(
@@ -249,31 +165,16 @@ export class Scheduler {
             this.defaultBudget
           );
           adoptedEndpoint = adoptable.endpoint;
-          this.session = {
-            ...adopted,
-            name: localName,
-            gpu: adoptable.gpu,
-            shape: adoptable.shape,
-            variant: adoptable.variant,
-            endpoint: adoptable.endpoint,
-            status: "ready",
-            phase: null,
-            alloc: {
-              gpu: adoptable.gpu,
-              attempt: 1,
-              retries: 0,
-              state: "allocated",
-            },
-            generationId: null,
-            idleTimeoutMin: this.defaultIdleTimeoutMin,
-            idleDeadlineAt: null,
-            idleTimer: null,
-            adopted: true,
-            createAbort: null,
-            renderAbort: null,
-          };
+          this.session = buildAdoptedSession(
+            adopted,
+            localName,
+            adoptable,
+            this.defaultIdleTimeoutMin
+          );
           this.armIdleTimer();
           this.log(`[session] Adopted existing Colab session ${localName} (${adoptable.gpu})`);
+          // After an API restart, stale running tasks were reset to queued: resume them.
+          this.onTasksEnqueued();
         }
       }
 
@@ -296,11 +197,9 @@ export class Scheduler {
   }
 
   async cancelQueued(taskId: string): Promise<boolean> {
-    const task = await this.db.query.tasks.findFirst({ where: eq(tasks.id, taskId) });
-    if (!task || task.status !== "queued") return false;
-    await this.db.delete(generations).where(eq(generations.id, task.generationId));
-    this.notify();
-    return true;
+    const cancelled = await cancelQueuedTask(this.db, taskId);
+    if (cancelled) this.notify();
+    return cancelled;
   }
 
   async createSession(
@@ -320,43 +219,18 @@ export class Scheduler {
         ? opts.idleTimeoutMin
         : this.defaultIdleTimeoutMin;
 
-    const runRow = {
-      id: runId,
-      sessionName,
-      gpu: null,
-      cuBefore: null,
-      cuAfter: null,
-      cuUsed: 0,
-      budget,
-      status: "running",
-      createdAt: now,
-      endedAt: null,
-    };
+    const runRow = newRunningRunRow({ id: runId, sessionName, budget, createdAt: now });
     await this.db.insert(runs).values(runRow);
 
     const createAbort = new AbortController();
-    this.session = {
+    this.session = buildCreatingSession({
       runId,
       name: sessionName,
-      gpu: null,
-      shape: null,
-      variant: "GPU",
-      endpoint: null,
-      status: "creating",
-      phase: "allocate",
-      alloc: null,
-      generationId: null,
-      cuBefore: null,
-      cuUsed: 0,
       budget,
       createdAt: now,
       idleTimeoutMin,
-      idleDeadlineAt: null,
-      idleTimer: null,
-      adopted: false,
       createAbort,
-      renderAbort: null,
-    };
+    });
     this.colabError = null;
     this.notify();
 
@@ -380,54 +254,9 @@ export class Scheduler {
     const onEvent = (e: RunnerEvent) => {
       const job = async () => {
         if (!this.session || this.session.runId !== runId) return;
-        switch (e.type) {
-          case "run_start":
-            this.balance = e.cu_before ?? this.balance;
-            this.session.cuBefore = e.cu_before;
-            await patchRun({ cuBefore: e.cu_before });
-            break;
-          case "alloc_start":
-            this.session.alloc = {
-              gpu: e.gpu,
-              attempt: e.attempt,
-              retries: e.attempt - 1,
-              state: "trying",
-              lastError: this.session.alloc?.lastError,
-            };
-            break;
-          case "alloc":
-            if (e.ok) {
-              this.session.gpu = e.gpu;
-              this.session.alloc = {
-                gpu: e.gpu,
-                attempt: e.attempt,
-                retries: e.attempt - 1,
-                state: "allocated",
-              };
-              await patchRun({ gpu: e.gpu });
-            } else {
-              this.session.alloc = {
-                gpu: e.gpu,
-                attempt: e.attempt,
-                retries: e.attempt,
-                state: "waiting",
-                lastError: e.error,
-              };
-            }
-            break;
-          case "phase":
-            if (e.state === "start") this.session.phase = e.name;
-            break;
-          case "cu":
-            if (e.balance !== null) this.balance = e.balance;
-            if (e.used !== null) {
-              this.session.cuUsed = e.used;
-              await patchRun({ cuUsed: e.used });
-            }
-            break;
-          default:
-            break;
-        }
+        const { balance, runPatch } = applyCreateEvent(this.session, e);
+        if (balance != null) this.balance = balance;
+        if (runPatch) await patchRun(runPatch);
         this.notify();
       };
       pending.push(job().catch((err) => this.log(`session event ${e.type} failed: ${err}`)));
@@ -457,11 +286,7 @@ export class Scheduler {
       if (res.ratePerHour !== null) this.ratePerHour = res.ratePerHour;
       const liveAfterCreate = await backend.listSessions().catch(() => []);
       const createdInfo = liveAfterCreate.find((s) => s.name === sessionName);
-      if (createdInfo) {
-        this.session.shape = createdInfo.shape;
-        this.session.variant = createdInfo.variant;
-        this.session.endpoint = createdInfo.endpoint;
-      }
+      if (createdInfo) applyLiveInfo(this.session, createdInfo, false);
       await patchRun({
         gpu: res.gpu,
         cuBefore: res.cuBefore,
@@ -559,30 +384,15 @@ export class Scheduler {
     while (this.session && this.session.runId === runId && this.session.status === "rendering") {
       if (abort.signal.aborted) break;
 
-      const queued = await this.db
-        .select({ task: tasks, generation: generations })
-        .from(tasks)
-        .innerJoin(generations, eq(tasks.generationId, generations.id))
-        .where(eq(tasks.status, "queued"))
-        .orderBy(asc(tasks.createdAt));
-      if (queued.length === 0) break;
-
-      const now = nowIso();
-      const rows = queued.map(({ task, generation }) => ({
-        task,
-        generation,
-        params: GenerationParamsSchema.parse(parseJson(generation.paramsSnapshotJson, {})),
-      }));
-
-      await this.db
-        .update(tasks)
-        .set({ status: "running", runId, attempts: 1, updatedAt: now })
-        .where(inArray(tasks.id, rows.map((r) => r.task.id)));
-      await this.db
-        .update(generations)
-        .set({ status: "running" })
-        .where(inArray(generations.id, rows.map((r) => r.generation.id)));
+      const rows = await claimQueuedBatch(this.db, runId);
+      if (rows.length === 0) break;
       this.notify();
+
+      const nameById = new Map(
+        rows.map((r) => [r.generation.id, r.params.shotName] as const)
+      );
+      const batchLog = (line: string) =>
+        this.log(decorateShotNames(line, nameById));
 
       const summary = await executeRenderBatch({
         db: this.db,
@@ -592,9 +402,9 @@ export class Scheduler {
         cuBefore: this.session.cuBefore,
         budget: this.session.budget,
         rows,
-        backend: this.options.createBackend({ signal: abort.signal, log: this.log }),
+        backend: this.options.createBackend({ signal: abort.signal, log: batchLog }),
         signal: abort.signal,
-        log: this.log,
+        log: batchLog,
         onPhase: (phase) => {
           if (this.session) this.session.phase = phase;
         },

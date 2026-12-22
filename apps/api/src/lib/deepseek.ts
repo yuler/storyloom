@@ -1,26 +1,31 @@
-import { CHARACTER_PROMPT_SLOTS, type CharacterPromptItem } from "@storyloom/shared";
+import {
+  type CharacterPromptItem,
+  type CharacterPromptTarget,
+} from "@storyloom/shared";
 import { z } from "zod";
 import { getDeepSeekConfig } from "../config";
 
-export interface GenerateCharacterPromptsInput {
+export interface GenerateCharacterPromptInput {
   name: string;
+  summary: string;
   description: string;
-  outfit: string;
+  target: CharacterPromptTarget;
+  outfitSummary?: string;
   hint?: string;
 }
 
-const DeepSeekResponseSchema = z.object({
-  prompts: z.object(
-    Object.fromEntries(
-      CHARACTER_PROMPT_SLOTS.map((slot) => [slot.key, z.string().trim().min(1)])
-    ) as Record<(typeof CHARACTER_PROMPT_SLOTS)[number]["key"], z.ZodString>
-  ),
-});
+export interface GenerateCharacterOutfitPromptInput {
+  characterName: string;
+  summary: string;
+  description: string;
+  outfitName: string;
+  outfitDescription: string;
+  hint?: string;
+}
 
-const SLOT_BRIEFS: Record<(typeof CHARACTER_PROMPT_SLOTS)[number]["key"], string> = {
-  character_sheet:
-    "a single comprehensive Live2D-style Q-version (stylized cute anime / semi-chibi, NOT photorealistic) character design reference sheet (角色设定图) combining full-body turnaround views (front, side, back), facial/expression close-ups, outfit fabric/layering details, and neatly arranged accessory/jewelry/decoration callouts all in ONE unified image.",
-};
+const SinglePromptResponseSchema = z.object({
+  prompt: z.string().trim().min(1),
+});
 
 export class DeepSeekConfigError extends Error {
   constructor(message: string) {
@@ -29,41 +34,17 @@ export class DeepSeekConfigError extends Error {
   }
 }
 
-export async function generateCharacterGeminiPrompts(
-  input: GenerateCharacterPromptsInput,
-  fetchImpl: typeof fetch = fetch
-): Promise<CharacterPromptItem[]> {
+async function callDeepSeekJson(
+  systemPrompt: string,
+  userPrompt: string,
+  fetchImpl: typeof fetch
+): Promise<unknown> {
   const { apiKey, baseUrl, model } = getDeepSeekConfig();
   if (!apiKey) {
     throw new DeepSeekConfigError(
       "未配置 DEEPSEEK_API_KEY，请在项目根目录 .env 或 .env.local 中设置后重试"
     );
   }
-
-  const langInstruction =
-    "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.";
-
-  const systemPrompt = [
-    "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
-    "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized Live2D / anime character art style.",
-    "IMPORTANT STYLE REQUIREMENT: Do NOT make it photorealistic or like a real-life photograph. Keep both the full-body figures and close-ups Q-styled (偏Q版、可爱精致的二次元/Live2D角色设定稿画风), with clean linework, rich illustration details, and charming stylized proportions.",
-    "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (类似 Live2D 角色设定图 / 动画设定表，所有内容排版在同一张图里，方便直接作为单张参考图传给视频生成模型):",
-    `1. character_sheet: ${SLOT_BRIEFS.character_sheet}`,
-    "The single image should neatly arrange: (a) full-body Q-style costume turnaround views (front, side, back) showing silhouette and full outfit; (b) 2-3 close-up head/expression portraits highlighting facial traits and hairstyle; (c) outfit detail callouts (collar, sleeves, patterns, layering, shoes); (d) isolated close-up breakdown of all accessories, jewelry, and small decorations the character wears or carries.",
-    "All parts in the sheet must be 100% consistent in character identity, colors, outfit, and accessories, laid out cleanly on a bright neutral/light studio sheet background with soft even lighting and no cluttered background.",
-    "If the user provides an extra hint/style, blend it naturally while keeping the non-photorealistic Q-style single-sheet Live2D layout unless the user explicitly overrides it.",
-    langInstruction,
-    `Return ONLY valid JSON shaped as {"prompts": {${CHARACTER_PROMPT_SLOTS.map((s) => `"${s.key}": "..."`).join(", ")}}}. No markdown fences, no extra commentary.`,
-  ].join("\n");
-
-  const userLines = [
-    `Character Name: ${input.name}`,
-    input.outfit.trim() ? `Outfit: ${input.outfit.trim()}` : null,
-    input.description.trim()
-      ? `Description / Traits: ${input.description.trim()}`
-      : null,
-    input.hint?.trim() ? `User Extra Hint / Style: ${input.hint.trim()}` : null,
-  ].filter(Boolean);
 
   const response = await fetchImpl(`${baseUrl}/chat/completions`, {
     method: "POST",
@@ -77,12 +58,7 @@ export async function generateCharacterGeminiPrompts(
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: systemPrompt },
-        {
-          role: "user",
-          content:
-            userLines.join("\n") ||
-            `Character Name: ${input.name}\nGenerate a cohesive, distinctive visual design.`,
-        },
+        { role: "user", content: userPrompt },
       ],
     }),
   });
@@ -104,22 +80,138 @@ export async function generateCharacterGeminiPrompts(
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "");
 
-  let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(cleaned);
+    return JSON.parse(cleaned);
   } catch {
     throw new Error("DeepSeek 返回的内容不是合法 JSON，请重试");
   }
+}
 
-  const validated = DeepSeekResponseSchema.safeParse(parsedJson);
+export async function generateCharacterGeminiPrompt(
+  input: GenerateCharacterPromptInput,
+  fetchImpl: typeof fetch = fetch
+): Promise<CharacterPromptItem> {
+  const isAvatar = input.target === "avatar";
+
+  const systemPrompt = isAvatar
+    ? [
+        "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
+        "The user will attach 1-3 real reference photos of the character in Gemini. The prompt must instruct Gemini to preserve the character's recognizable identity, facial features, hairstyle, expression vibe, and signature traits from the attached reference photos, while transforming them into a cute, stylized Q-version / Live2D anime avatar headshot (Q版头像).",
+        "REQUIREMENTS:",
+        "- Composition: 1:1 square close-up portrait (head and shoulders / chest-up), centered, ideal as a profile avatar.",
+        "- Style: Cute, clean Q-style / semi-chibi Live2D anime illustration, clean linework, expressive eyes, NOT photorealistic.",
+        "- Background: Clean soft solid or subtle pastel gradient background with no text, no watermark, no clutter.",
+        "- Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+        'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+      ].join("\n")
+    : [
+        "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
+        "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized illustrated character art style (exact style given in the user requirement below).",
+        "IMPORTANT: Do NOT make it photorealistic or like a real-life photograph; keep it an illustrated, Q-styled character design.",
+        "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (人物定妆照 / 角色设定图，方便直接作为参考图传给视频生成模型), laid out cleanly on a bright neutral studio background with soft even lighting and no text/watermark. All parts must be 100% consistent in character identity, colors, and proportions.",
+        "The user message contains a line starting with 「版式/画风要求」. Treat it as the PRIMARY and authoritative specification of the art style and the sheet's composition (which views, expressions and callouts to include) and follow it faithfully, expanding it into concrete, vivid instructions. If it is absent, default to a Live2D-style sheet: full-body Q-style turnaround (front, side, back), 2-3 close-up expression portraits, and key accessory callouts.",
+        "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+        'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+      ].join("\n");
+
+  const userLines = [
+    `角色名：${input.name}`,
+    input.summary.trim() ? `角色简介：${input.summary.trim()}` : null,
+    input.description.trim() ? `角色设定：${input.description.trim()}` : null,
+    input.outfitSummary?.trim()
+      ? `参考穿搭：${input.outfitSummary.trim()}`
+      : null,
+    input.hint?.trim()
+      ? `${isAvatar ? "补充风格/要求" : "版式/画风要求"}：${input.hint.trim()}`
+      : null,
+  ].filter(Boolean);
+
+  const parsedJson = await callDeepSeekJson(
+    systemPrompt,
+    userLines.join("\n"),
+    fetchImpl
+  );
+  const validated = SinglePromptResponseSchema.safeParse(parsedJson);
   if (!validated.success) {
     throw new Error("DeepSeek 返回的字段不完整，请重试");
   }
 
-  return CHARACTER_PROMPT_SLOTS.map((slot) => ({
-    key: slot.key,
-    label: slot.label,
-    kind: slot.kind,
-    prompt: validated.data.prompts[slot.key],
-  }));
+  return {
+    key: input.target,
+    label: isAvatar ? "Q 版头像" : "人物定妆照",
+    kind: input.target,
+    prompt: validated.data.prompt,
+  };
+}
+
+const RefineHintResponseSchema = z.object({
+  hint: z.string().trim().min(1),
+});
+
+/** 优化（或在为空时撰写）用于生成 Q 版头像的风格 / 要求描述。 */
+export async function refineAvatarHint(
+  input: { name: string; summary: string; description: string; hint: string },
+  fetchImpl: typeof fetch = fetch
+): Promise<string> {
+  const systemPrompt = [
+    "You help refine a short style/requirement description used to generate a cute Q-version (chibi / Live2D anime) 1:1 avatar headshot of a character.",
+    "Rewrite the user's draft into a clearer, richer, more concrete Chinese description covering: art style, facial expression, hair/accessory details, color palette/lighting, and background.",
+    "Keep every intent in the draft; stay consistent with the character info; keep it within 2-3 sentences (under 120 Chinese characters). If the draft is empty, write a fitting one from the character info.",
+    "Do not mention the Gemini tool, do not write a full image prompt, no markdown.",
+    'Return ONLY valid JSON shaped as {"hint": "..."}.',
+  ].join("\n");
+
+  const userLines = [
+    `角色名：${input.name}`,
+    input.summary.trim() ? `角色简介：${input.summary.trim()}` : null,
+    input.description.trim() ? `角色设定：${input.description.trim()}` : null,
+    `当前描述：${input.hint.trim() || "（空）"}`,
+  ].filter(Boolean);
+
+  const parsedJson = await callDeepSeekJson(
+    systemPrompt,
+    userLines.join("\n"),
+    fetchImpl
+  );
+  const validated = RefineHintResponseSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    throw new Error("DeepSeek 返回的字段不完整，请重试");
+  }
+  return validated.data.hint;
+}
+
+export async function generateCharacterOutfitPrompt(
+  input: GenerateCharacterOutfitPromptInput,
+  fetchImpl: typeof fetch = fetch
+): Promise<string> {
+  const systemPrompt = [
+    "You are an expert visual director crafting an outfit/costume sheet prompt for Google Gemini (gemini.app).",
+    "The user will attach the character's existing Q-style portrait/character sheet as reference in Gemini.",
+    "The prompt must instruct Gemini to keep 100% consistency with the attached character's face, hairstyle, body proportions, and Q-style Live2D anime art style, while dressing them in the specified outfit.",
+    "LAYOUT REQUIREMENT: Compose into ONE clean costume reference sheet on a bright neutral studio background: full-body front view and 3/4 or back view wearing this complete outfit, plus neat isolated detail callouts of key garments, fabric textures, shoes, and matching accessories. No text, no watermark.",
+    "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+    'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+  ].join("\n");
+
+  const userLines = [
+    `角色名：${input.characterName}`,
+    input.summary.trim() ? `角色简介：${input.summary.trim()}` : null,
+    input.description.trim() ? `角色设定：${input.description.trim()}` : null,
+    `服装名称：${input.outfitName}`,
+    input.outfitDescription.trim()
+      ? `服装穿搭描述：${input.outfitDescription.trim()}`
+      : null,
+    input.hint?.trim() ? `补充风格/要求：${input.hint.trim()}` : null,
+  ].filter(Boolean);
+
+  const parsedJson = await callDeepSeekJson(
+    systemPrompt,
+    userLines.join("\n"),
+    fetchImpl
+  );
+  const validated = SinglePromptResponseSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    throw new Error("DeepSeek 返回的字段不完整，请重试");
+  }
+  return validated.data.prompt;
 }

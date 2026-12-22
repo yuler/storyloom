@@ -1,84 +1,58 @@
-import { useEffect, useState } from "react";
 import {
-  MAX_REFERENCE_IMAGES,
+  getCharacterAvatarImage,
   type Character,
-  type CharacterImageKind,
 } from "@storyloom/shared";
-import { Trash2 } from "lucide-react";
+import { ExternalLink, Shirt, Trash2 } from "lucide-react";
+import { CharacterAvatar } from "@/components/CharacterAvatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Textarea } from "@/components/ui/textarea";
-import { CharacterImageGroupSection } from "./CharacterImagesSection";
-import { CharacterPromptsSection } from "./CharacterPromptsSection";
 import { NodeImagePicker } from "./NodeImagePicker";
 
 interface CharacterInspectorProps {
   character: Character;
-  deepseekConfigured?: boolean;
-  /** Set when inspecting a canvas node (enables the ref image picker). */
   nodeImageIds?: string[];
   nodeImageId?: string;
   onSelectNodeImages?: (imageIds: string[] | undefined) => void;
   onRemoveNode?: () => void;
-  onUpdateCharacter: (
-    id: string,
-    patch: { name?: string; description?: string; outfit?: string }
-  ) => void;
-  onGeneratePrompts: (
-    characterId: string,
-    data: { hint?: string }
-  ) => Promise<Character>;
-  onUploadImage: (
-    characterId: string,
-    file: File,
-    label: string,
-    kind: CharacterImageKind
-  ) => Promise<void>;
-  onSetDefaultImage: (characterId: string, imageId: string) => void;
-  onDeleteImage: (characterId: string, imageId: string) => void;
+  onOpenCharacter?: (characterId: string) => void;
 }
 
 export function CharacterInspector({
   character,
-  deepseekConfigured = true,
   nodeImageIds,
   nodeImageId,
   onSelectNodeImages,
   onRemoveNode,
-  onUpdateCharacter,
-  onGeneratePrompts,
-  onUploadImage,
-  onSetDefaultImage,
-  onDeleteImage,
+  onOpenCharacter,
 }: CharacterInspectorProps) {
-  const [name, setName] = useState(character.name);
-  const [description, setDescription] = useState(character.description);
-  const [outfit, setOutfit] = useState(character.outfit);
-
-  useEffect(() => {
-    setName(character.name);
-    setDescription(character.description);
-    setOutfit(character.outfit);
-  }, [character.id, character.name, character.description, character.outfit]);
+  const avatar = getCharacterAvatarImage(character);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold">
-            {onSelectNodeImages ? "角色节点 / 全局角色" : "角色设定"}
-          </h3>
-          <p className="font-mono text-[11px] text-muted-foreground">
-            {character.id}
-          </p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="size-10 shrink-0 overflow-hidden rounded-lg border bg-muted">
+            {avatar?.assetUrl ? (
+              <CharacterAvatar image={avatar} alt={character.name} />
+            ) : (
+              <div className="flex size-full items-center justify-center text-sm font-semibold text-muted-foreground">
+                {character.name.slice(0, 1)}
+              </div>
+            )}
+          </div>
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold">{character.name}</h3>
+            <p className="font-mono text-[10px] text-muted-foreground">
+              {character.id}
+            </p>
+          </div>
         </div>
         {onRemoveNode && (
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 text-muted-foreground hover:text-destructive"
+            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
             title="从画布移除"
             onClick={onRemoveNode}
           >
@@ -86,6 +60,19 @@ export function CharacterInspector({
           </Button>
         )}
       </div>
+
+      {onOpenCharacter && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 w-full gap-1.5 text-xs"
+          onClick={() => onOpenCharacter(character.id)}
+        >
+          <ExternalLink className="size-3.5" />
+          前往角色库编辑资料与服装
+        </Button>
+      )}
 
       {onSelectNodeImages && character.images.length > 0 && (
         <NodeImagePicker
@@ -96,90 +83,66 @@ export function CharacterInspector({
         />
       )}
 
-      <div className="space-y-1.5">
-        <Label className="text-xs">角色名</Label>
-        <Input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={() => {
-            if (name.trim() && name.trim() !== character.name) {
-              onUpdateCharacter(character.id, { name: name.trim() });
-            }
-          }}
-          className="h-8 text-xs"
-        />
+      {onSelectNodeImages && character.images.length === 0 && (
+        <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+          该角色还没有上传参考图，请前往角色库上传定妆照或服装照片。
+        </p>
+      )}
+
+      <Separator />
+
+      <div className="space-y-2.5 text-xs">
+        {character.summary && (
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-medium text-muted-foreground">
+              简介
+            </div>
+            <p className="leading-relaxed">{character.summary}</p>
+          </div>
+        )}
+
+        {character.description && (
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-medium text-muted-foreground">
+              角色设定
+            </div>
+            <p className="whitespace-pre-wrap leading-relaxed text-muted-foreground">
+              {character.description}
+            </p>
+          </div>
+        )}
+
+        {character.outfits.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <Shirt className="size-3" />
+              服装衣橱（{character.outfits.length}）
+            </div>
+            <div className="space-y-1.5">
+              {character.outfits.map((outfit) => (
+                <div
+                  key={outfit.id}
+                  className="rounded-md border bg-muted/30 px-2.5 py-1.5"
+                >
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <span className="truncate">{outfit.name}</span>
+                    {outfit.isDefault && (
+                      <Badge variant="secondary" className="h-4 px-1 text-[9px]">
+                        默认
+                      </Badge>
+                    )}
+                  </div>
+                  {outfit.description && (
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                      {outfit.description}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
-
-      <div className="space-y-1.5">
-        <Label className="text-xs">穿搭描述</Label>
-        <Input
-          value={outfit}
-          onChange={(e) => setOutfit(e.target.value)}
-          onBlur={() => {
-            if (outfit !== character.outfit) {
-              onUpdateCharacter(character.id, { outfit });
-            }
-          }}
-          placeholder="如：亮橙卫衣、藏青夹克..."
-          className="h-8 text-xs"
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label className="text-xs">角色设定</Label>
-        <Textarea
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          onBlur={() => {
-            if (description !== character.description) {
-              onUpdateCharacter(character.id, { description });
-            }
-          }}
-          placeholder="性格、外貌特征、备注..."
-          className="text-xs"
-        />
-      </div>
-
-      <Separator />
-
-      <CharacterImageGroupSection
-        kind="reference"
-        character={character}
-        maxCount={MAX_REFERENCE_IMAGES}
-        enableWindowPaste
-        onUploadImage={onUploadImage}
-        onSetDefaultImage={onSetDefaultImage}
-        onDeleteImage={onDeleteImage}
-      />
-
-      <Separator />
-
-      <CharacterPromptsSection
-        character={character}
-        deepseekConfigured={deepseekConfigured}
-        onGeneratePrompts={onGeneratePrompts}
-      />
-
-      <Separator />
-
-      <CharacterImageGroupSection
-        kind="portrait"
-        character={character}
-        onUploadImage={onUploadImage}
-        onSetDefaultImage={onSetDefaultImage}
-        onDeleteImage={onDeleteImage}
-      />
-
-      <Separator />
-
-      <CharacterImageGroupSection
-        kind="detail"
-        character={character}
-        onUploadImage={onUploadImage}
-        onSetDefaultImage={onSetDefaultImage}
-        onDeleteImage={onDeleteImage}
-      />
     </div>
   );
 }

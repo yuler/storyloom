@@ -1,8 +1,10 @@
 import { CharacterAvatar } from "@/components/CharacterAvatar";
-import type {
-  Character,
-  Project,
-  StoryboardModeStrategy,
+import {
+  getCharacterAvatarImage,
+  getCharacterSubtitle,
+  type Character,
+  type Project,
+  type StoryboardModeStrategy,
 } from "@storyloom/shared";
 import { Loader2, Sparkles, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -185,7 +187,8 @@ export function StoryboardFormSidebar({
               <div className="grid grid-cols-2 gap-1.5">
                 {characters.map((ch) => {
                   const active = selectedCharIds.includes(ch.id);
-                  const thumb = getCharacterThumb(ch);
+                  const thumb = getCharacterAvatarImage(ch);
+                  const subtitle = getCharacterSubtitle(ch);
                   return (
                     <button
                       key={ch.id}
@@ -210,9 +213,9 @@ export function StoryboardFormSidebar({
                         <div className="truncate text-xs font-medium">
                           {ch.name}
                         </div>
-                        {ch.outfit && (
+                        {subtitle && (
                           <div className="truncate text-[10px] text-muted-foreground">
-                            {ch.outfit}
+                            {subtitle}
                           </div>
                         )}
                       </div>

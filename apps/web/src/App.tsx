@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Character,
   CharacterImageKind,
+  CharacterPromptTarget,
   GenerationView,
   Shot,
   ShotMode,
@@ -29,6 +30,7 @@ import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
 
@@ -71,6 +73,7 @@ function WorkspaceView() {
   const [highlightNonce, setHighlightNonce] = useState(0);
   const [storyboardOpen, setStoryboardOpen] = useState(false);
   const [stitchOpen, setStitchOpen] = useState(false);
+  const { confirm, confirmDialog } = useConfirm();
   const queue = useQueue();
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
@@ -108,9 +111,11 @@ function WorkspaceView() {
 
   useEffect(() => {
     if (projects.length === 0) return;
-    const allEps = projects.flatMap((p) =>
-      p.episodes.map((ep) => ({ projectId: p.id, episodeId: ep.id }))
-    );
+    const allEps = projects
+      .filter((p) => !p.archivedAt)
+      .flatMap((p) =>
+        p.episodes.map((ep) => ({ projectId: p.id, episodeId: ep.id }))
+      );
 
     if (
       lastEpisodeId &&
@@ -342,6 +347,7 @@ function WorkspaceView() {
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
+      archived?: boolean;
     }
   ) => {
     void api.projects.update(id, patch).then(() => {
@@ -349,11 +355,85 @@ function WorkspaceView() {
     });
   };
 
+  const handleArchiveProject = async (projectId: string, archived: boolean) => {
+    await api.projects.update(projectId, { archived });
+    await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    if (archived && activeProject?.id === projectId) {
+      setLastEpisodeId(null);
+      localStorage.removeItem(ACTIVE_EPISODE_KEY);
+      navigate("/projects", { replace: true });
+    }
+  };
+
   const handleDeleteProject = async (projectId: string) => {
+    const target = projects.find((p) => p.id === projectId);
+    const ok = await confirm({
+      title: "删除项目",
+      description: `确定要永久删除项目「${target?.name ?? projectId}」及其全部分集、分镜和生成记录吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    });
+    if (!ok) return;
     await api.projects.delete(projectId);
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
     if (params.projectId === projectId) {
       navigate("/projects", { replace: true });
+    }
+  };
+
+  const handleExportEpisodeBundle = (
+    episodeId: string,
+    episodeName: string
+  ) => {
+    void api.episodes
+      .exportBundle(episodeId, episodeName)
+      .then(({ filename }) => {
+        toast.add({
+          type: "success",
+          title: `已导出分集包：${filename}`,
+        });
+      })
+      .catch((err) => {
+        toast.add({
+          type: "error",
+          title: "导出分集包失败",
+          description: err instanceof Error ? err.message : String(err),
+        });
+      });
+  };
+
+  const handleImportEpisodeBundle = async (projectId: string, file: File) => {
+    try {
+      const result = await api.episodes.importBundle(projectId, file);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({ queryKey: ["characters"] }),
+      ]);
+      const { summary, episode } = result;
+      const details: string[] = [
+        `${summary.shotsCreated} 个镜头`,
+        `${summary.assetsImported} 张图片`,
+      ];
+      if (summary.charactersCreated.length > 0) {
+        details.push(`新建角色：${summary.charactersCreated.join("、")}`);
+      }
+      if (summary.charactersReused.length > 0) {
+        details.push(`复用角色：${summary.charactersReused.join("、")}`);
+      }
+      toast.add({
+        type: "success",
+        title: `已导入分集「${summary.episodeName}」`,
+        description: details.join(" · "),
+      });
+      setSelectedNodeId(null);
+      setLastEpisodeId(episode.id);
+      localStorage.setItem(ACTIVE_EPISODE_KEY, episode.id);
+      navigate(`/projects/${projectId}/episodes/${episode.id}`);
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "导入分集包失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -376,6 +456,15 @@ function WorkspaceView() {
   };
 
   const handleDeleteEpisode = async (episodeId: string) => {
+    const epName =
+      projects.flatMap((p) => p.episodes).find((e) => e.id === episodeId)
+        ?.name ?? episodeId;
+    const ok = await confirm({
+      title: "删除分集",
+      description: `确定要永久删除分集「${epName}」及其画布、分镜和生成记录吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    });
+    if (!ok) return;
     await api.episodes.delete(episodeId);
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
     if (activeEpisodeId === episodeId) {
@@ -390,26 +479,56 @@ function WorkspaceView() {
     }
   };
 
+  const upsertCharacterCache = useCallback(
+    (updated: Character) => {
+      queryClient.setQueryData<Character[]>(["characters"], (prev) =>
+        prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : [updated]
+      );
+    },
+    [queryClient]
+  );
+
   const handleCreateCharacter = async (data: {
     name: string;
+    summary?: string;
     description?: string;
-    outfit?: string;
   }) => {
     const created = await api.characters.create(data);
     await queryClient.invalidateQueries({ queryKey: ["characters"] });
     navigate(`/characters/${created.id}`);
   };
 
-  const handleUpdateCharacter = (
+  const handleUpdateCharacter = async (
     id: string,
-    patch: { name?: string; description?: string; outfit?: string }
+    patch: { name?: string; summary?: string; description?: string }
   ) => {
-    void api.characters.update(id, patch).then(() => {
-      void queryClient.invalidateQueries({ queryKey: ["characters"] });
+    const updated = await api.characters.update(id, patch);
+    upsertCharacterCache(updated);
+  };
+
+  const handleReorderCharacters = (ids: string[]) => {
+    queryClient.setQueryData<Character[]>(["characters"], (prev) => {
+      if (!prev) return prev;
+      const byId = new Map(prev.map((c) => [c.id, c]));
+      const ordered = ids.flatMap((id) => byId.get(id) ?? []);
+      return [...ordered, ...prev.filter((c) => !ids.includes(c.id))];
     });
+    void api.characters
+      .reorder(ids)
+      .catch(() => undefined)
+      .finally(() =>
+        queryClient.invalidateQueries({ queryKey: ["characters"] })
+      );
   };
 
   const handleDeleteCharacter = async (id: string) => {
+    const target = charactersById.get(id);
+    const ok = await confirm({
+      title: "删除角色",
+      description: `确定要永久删除角色「${target?.name ?? id}」及其所有形象图和服装吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    });
+    if (!ok) return;
     await api.characters.delete(id);
     await queryClient.invalidateQueries({ queryKey: ["characters"] });
     if (params.characterId === id) {
@@ -419,23 +538,85 @@ function WorkspaceView() {
 
   const handleGenerateCharacterPrompts = async (
     characterId: string,
-    data: { hint?: string }
+    data: { target: CharacterPromptTarget; hint?: string }
   ) => {
     const updated = await api.characters.generatePrompts(characterId, data);
-    queryClient.setQueryData<Character[]>(["characters"], (prev) =>
-      prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : [updated]
+    upsertCharacterCache(updated);
+    return updated;
+  };
+
+  const handleCreateCharacterOutfit = async (
+    characterId: string,
+    data: { name: string; description?: string; isDefault?: boolean }
+  ) => {
+    const updated = await api.characters.createOutfit(characterId, data);
+    upsertCharacterCache(updated);
+  };
+
+  const handleUpdateCharacterOutfit = async (
+    characterId: string,
+    outfitId: string,
+    patch: { name?: string; description?: string; isDefault?: boolean }
+  ) => {
+    const updated = await api.characters.updateOutfit(
+      characterId,
+      outfitId,
+      patch
     );
+    upsertCharacterCache(updated);
+  };
+
+  const handleDeleteCharacterOutfit = async (
+    characterId: string,
+    outfitId: string
+  ) => {
+    const char = charactersById.get(characterId);
+    const outfit = char?.outfits.find((o) => o.id === outfitId);
+    const ok = await confirm({
+      title: "删除服装",
+      description: `确定要删除服装「${outfit?.name ?? outfitId}」及其关联的服装照片吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    });
+    if (!ok) return;
+    const updated = await api.characters.deleteOutfit(characterId, outfitId);
+    upsertCharacterCache(updated);
+  };
+
+  const handleGenerateOutfitPrompt = async (
+    characterId: string,
+    outfitId: string,
+    data: { hint?: string }
+  ) => {
+    const updated = await api.characters.generateOutfitPrompt(
+      characterId,
+      outfitId,
+      data
+    );
+    upsertCharacterCache(updated);
     return updated;
   };
 
   const handleUploadCharacterImage = async (
     characterId: string,
     file: File,
-    label: string,
-    kind: CharacterImageKind
+    options: { kind: CharacterImageKind; label?: string; outfitId?: string }
   ) => {
-    await api.characters.uploadImage(characterId, file, label, kind);
-    await queryClient.invalidateQueries({ queryKey: ["characters"] });
+    const updated = await api.characters.uploadImage(
+      characterId,
+      file,
+      options
+    );
+    upsertCharacterCache(updated);
+  };
+
+  const handleRenameCharacterImage = (
+    characterId: string,
+    imageId: string,
+    label: string
+  ) => {
+    void api.characters
+      .updateImage(characterId, imageId, { label })
+      .then(upsertCharacterCache);
   };
 
   const handleSetDefaultCharacterImage = (
@@ -444,14 +625,21 @@ function WorkspaceView() {
   ) => {
     void api.characters
       .updateImage(characterId, imageId, { isDefault: true })
-      .then(() => {
-        void queryClient.invalidateQueries({ queryKey: ["characters"] });
-      });
+      .then(upsertCharacterCache);
   };
 
   const handleDeleteCharacterImage = (characterId: string, imageId: string) => {
-    void api.characters.deleteImage(characterId, imageId).then(() => {
-      void queryClient.invalidateQueries({ queryKey: ["characters"] });
+    const char = charactersById.get(characterId);
+    const img = char?.images.find((i) => i.id === imageId);
+    void confirm({
+      title: "删除角色图片",
+      description: `确定要删除「${char?.name ?? characterId}」的图片「${img?.label ?? imageId}」吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    }).then((ok) => {
+      if (!ok) return;
+      void api.characters
+        .deleteImage(characterId, imageId)
+        .then(upsertCharacterCache);
     });
   };
 
@@ -539,10 +727,16 @@ function WorkspaceView() {
           onSelectCharacter={handleSelectCharacter}
           onCreateProject={handleCreateProject}
           onDeleteProject={handleDeleteProject}
+          onUpdateProject={handleUpdateProject}
+          onArchiveProject={handleArchiveProject}
+          onUpdateEpisode={handleUpdateEpisode}
           onCreateEpisode={handleCreateEpisode}
+          onExportEpisode={handleExportEpisodeBundle}
+          onImportEpisodeBundle={handleImportEpisodeBundle}
           onDeleteEpisode={handleDeleteEpisode}
           onCreateCharacter={handleCreateCharacter}
           onDeleteCharacter={handleDeleteCharacter}
+          onReorderCharacters={handleReorderCharacters}
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -562,7 +756,12 @@ function WorkspaceView() {
               }}
               onUpdateCharacter={handleUpdateCharacter}
               onGeneratePrompts={handleGenerateCharacterPrompts}
+              onCreateOutfit={handleCreateCharacterOutfit}
+              onUpdateOutfit={handleUpdateCharacterOutfit}
+              onDeleteOutfit={handleDeleteCharacterOutfit}
+              onGenerateOutfitPrompt={handleGenerateOutfitPrompt}
               onUploadImage={handleUploadCharacterImage}
+              onRenameImage={handleRenameCharacterImage}
               onSetDefaultImage={handleSetDefaultCharacterImage}
               onDeleteImage={handleDeleteCharacterImage}
             />
@@ -670,13 +869,10 @@ function WorkspaceView() {
               setSelectedNodeId(null);
               setStoryboardOpen(true);
             }}
+            onExportEpisode={handleExportEpisodeBundle}
             onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
             onUpdateShot={handleUpdateShot}
-            onUpdateCharacter={handleUpdateCharacter}
-            onGenerateCharacterPrompts={handleGenerateCharacterPrompts}
-            onUploadCharacterImage={handleUploadCharacterImage}
-            onSetDefaultCharacterImage={handleSetDefaultCharacterImage}
-            onDeleteCharacterImage={handleDeleteCharacterImage}
+            onOpenCharacter={handleSelectCharacter}
             onUpdateNodeData={canvas.updateNodeData}
             highlightedNodeId={highlightedNodeId}
             onHighlightNode={(nodeId) => {
@@ -684,9 +880,25 @@ function WorkspaceView() {
               setHighlightNonce((n) => n + 1);
             }}
             onDeleteNode={(nodeId) => {
-              canvas.deleteNodeById(nodeId);
-              if (selectedNodeId === nodeId) setSelectedNodeId(null);
-              if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
+              const target = canvas.nodes.find((n) => n.id === nodeId);
+              const shot =
+                target?.type === "shot"
+                  ? shotsById.get(target.data.shotId)
+                  : null;
+              const desc =
+                target?.type === "shot"
+                  ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
+                  : "确定要从画布移除该节点吗？";
+              void confirm({
+                title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
+                description: desc,
+                confirmLabel: "确认删除",
+              }).then((ok) => {
+                if (!ok) return;
+                canvas.deleteNodeById(nodeId);
+                if (selectedNodeId === nodeId) setSelectedNodeId(null);
+                if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
+              });
             }}
           />
         )}
@@ -715,6 +927,8 @@ function WorkspaceView() {
           }}
         />
       )}
+
+      {confirmDialog}
     </div>
   );
 }

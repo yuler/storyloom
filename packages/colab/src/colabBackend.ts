@@ -3,13 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
 import { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
-import type { ColabBackend, RemoteAction } from "./types";
+import type { ColabBackend, PhaseOptions, RemoteAction } from "./types";
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
-export const REMOTE_WORKER_PATH = path.resolve(
-  import.meta.dir,
-  "../remote/remote_worker.py"
-);
+/** Files uploaded next to each other (remote_worker.py imports weights.py). */
+export const REMOTE_WORKER_FILES = ["remote_worker.py", "weights.py"].map((name) => ({
+  name,
+  local: path.resolve(import.meta.dir, "../remote", name),
+}));
 
 export interface ColabBackendOptions {
   signal?: AbortSignal;
@@ -33,11 +34,21 @@ export function createColabBackend(
   const run = (args: string[], input?: string, timeoutMs = 60_000) =>
     execRetry([bin, ...args], { ...retryOpts, input, timeoutMs });
 
+  async function uploadWorkerFiles(session: string): Promise<void> {
+    for (const { name, local } of REMOTE_WORKER_FILES) {
+      await run(["upload", "-s", session, local, `${REMOTE_JOB_DIR}/${name}`]);
+    }
+  }
+
   async function runRemotePhase(
     session: string,
     action: RemoteAction,
-    shotId?: string
+    shotId?: string,
+    phaseOpts: PhaseOptions = {}
   ): Promise<void> {
+    const phaseSignal = phaseOpts.signal
+      ? AbortSignal.any([...(signal ? [signal] : []), phaseOpts.signal])
+      : signal;
     const tag = shotId ? `${action}_${shotId}` : action;
     const logFile = `${REMOTE_JOB_DIR}/${tag}.log`;
     const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
@@ -56,7 +67,7 @@ export function createColabBackend(
 
     let offset = 0;
     for (;;) {
-      await sleep(pollSec * 1000, signal);
+      await sleep(pollSec * 1000, phaseSignal);
       const pollPy = [
         "import json, pathlib",
         `log_p = pathlib.Path(${JSON.stringify(logFile)})`,
@@ -71,6 +82,7 @@ export function createColabBackend(
       try {
         const { stdout } = await execRetry([bin, "exec", "-s", session], {
           ...retryOpts,
+          signal: phaseSignal,
           input: pollPy,
           retries: 6,
           baseDelayMs: 4000,
@@ -78,7 +90,7 @@ export function createColabBackend(
         const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
         payload = JSON.parse(lines[lines.length - 1]);
       } catch (err) {
-        if (signal?.aborted) throw err;
+        if (phaseSignal?.aborted) throw err;
         log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
         continue;
       }
@@ -159,18 +171,12 @@ export function createColabBackend(
     },
 
     async uploadWorker(session) {
-      log(`[upload] Uploading remote_worker.py -> ${session}`);
+      log(`[upload] Uploading remote worker -> ${session}`);
       await run(
         ["exec", "-s", session],
         `import pathlib; pathlib.Path('${REMOTE_JOB_DIR}/refs').mkdir(parents=True, exist_ok=True)`
       );
-      await run([
-        "upload",
-        "-s",
-        session,
-        REMOTE_WORKER_PATH,
-        `${REMOTE_JOB_DIR}/remote_worker.py`,
-      ]);
+      await uploadWorkerFiles(session);
     },
 
     async prepare(session, jobJson, uploads) {
@@ -185,20 +191,18 @@ export function createColabBackend(
       );
       await Bun.write(tmp, jobJson);
       try {
-        await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/job.json`]);
+        log("[upload] job.json");
+      await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/job.json`]);
       } finally {
         await Bun.file(tmp).delete().catch(() => {});
       }
-      await run([
-        "upload",
-        "-s",
-        session,
-        REMOTE_WORKER_PATH,
-        `${REMOTE_JOB_DIR}/remote_worker.py`,
-      ]);
-      for (const { local, remote } of uploads) {
+      log("[upload] remote_worker.py + weights.py");
+      await uploadWorkerFiles(session);
+      for (const [i, { local, remote }] of uploads.entries()) {
+        log(`[upload] 参考图 ${i + 1}/${uploads.length} ${path.basename(remote)}`);
         await run(["upload", "-s", session, local, remote]);
       }
+      log("[upload] 上传完成，准备启动远端任务");
     },
 
     phase: runRemotePhase,

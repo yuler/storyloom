@@ -22,7 +22,12 @@ export interface Upload {
   remote: string;
 }
 
-export type RemoteAction = "setup" | "render";
+export type RemoteAction = "setup" | "render" | "prefetch";
+
+export interface PhaseOptions {
+  /** Stop polling this phase early (the remote process keeps running). */
+  signal?: AbortSignal;
+}
 
 /** Everything the runner needs from a Colab session; real CLI or dry-run fake. */
 export interface ColabBackend {
@@ -31,12 +36,17 @@ export interface ColabBackend {
   /** Bind an existing server-side assignment (e.g. `[?]`) to a local session name. */
   registerSession(name: string, info: ColabSessionInfo): Promise<void>;
   allocate(session: string, gpu: string): Promise<void>;
-  /** Create remote dirs and upload remote_worker.py (for session pre-warming). */
+  /** Create remote dirs and upload the remote worker files (for session pre-warming). */
   uploadWorker(session: string): Promise<void>;
-  /** Create remote dirs, then upload job.json text, remote_worker.py and ref images. */
+  /** Create remote dirs, then upload job.json text, the remote worker files and ref images. */
   prepare(session: string, jobJson: string, uploads: Upload[]): Promise<void>;
   /** Run a remote_worker phase to completion; throws if it fails. */
-  phase(session: string, action: RemoteAction, shotId?: string): Promise<void>;
+  phase(
+    session: string,
+    action: RemoteAction,
+    shotId?: string,
+    opts?: PhaseOptions
+  ): Promise<void>;
   remoteClipExists(session: string, fileName: string): Promise<boolean>;
   download(session: string, fileName: string, localPath: string): Promise<void>;
   remoteMetrics(session: string): Promise<unknown>;

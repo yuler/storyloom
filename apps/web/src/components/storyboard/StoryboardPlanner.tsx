@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { api, type EpisodeDetail } from "@/lib/api";
@@ -102,6 +103,7 @@ export function StoryboardPlanner({
   const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const { confirm, confirmDialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyCopyKey, setBusyCopyKey] = useState<string | null>(null);
@@ -181,6 +183,15 @@ export function StoryboardPlanner({
       return;
     }
 
+    if (shots.length > 0) {
+      const ok = await confirm({
+        title: "覆盖已有分镜草稿",
+        description: `当前分集已有 ${shots.length} 个分镜草稿，重新生成将覆盖现有分镜内容（含已绑定的首帧图引用）。确定继续吗？`,
+        confirmLabel: "确认覆盖",
+      });
+      if (!ok) return;
+    }
+
     setError(null);
     setGenerating(true);
     try {
@@ -241,17 +252,22 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleCopyCharacterFiles = async () => {
-    const entries = refsToSheetEntries(episodeCharRefs);
+  const handleCopyCharacterFiles = async (
+    refs: readonly StoryboardCharacterRef[] = episodeCharRefs,
+    key = "__files__"
+  ) => {
+    const entries = refsToSheetEntries(refs);
     if (entries.length === 0) {
       setError("当前出场角色还没有可用的设定图，请先在角色库上传");
       return;
     }
     setError(null);
-    setBusyCopyKey("__files__");
+    setBusyCopyKey(key);
     try {
-      await api.assets.copyFilesToClipboard(entries.map((e) => e.assetId));
-      markCopied("__files__");
+      await api.assets.copyFilesToClipboard(
+        Array.from(new Set(entries.map((e) => e.assetId)))
+      );
+      markCopied(key);
     } catch (err) {
       setError(
         err instanceof Error
@@ -610,7 +626,7 @@ export function StoryboardPlanner({
                           )
                         }
                         onCopyImages={() =>
-                          void handleCopyCharacterSheet(shotRefs, shotImgKey)
+                          void handleCopyCharacterFiles(shotRefs, shotImgKey)
                         }
                         onUploadImage={(file) =>
                           handleSingleUpload(shot.id, file)
@@ -631,6 +647,7 @@ export function StoryboardPlanner({
         onOpenChange={setSyncDialogOpen}
         onConfirm={(mode) => void executeSync(mode)}
       />
+      {confirmDialog}
     </div>
   );
 }

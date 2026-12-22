@@ -47,26 +47,26 @@ describe("storyboard helpers", () => {
     ]);
   });
 
-  it("picks storyboard character image with explicit -> default -> portrait -> first priority", () => {
-    const refImg = makeImg("img_ref", "chr_1", "reference", false);
+  it("picks storyboard character image with explicit -> default portrait/outfit -> portrait -> outfit -> first priority", () => {
+    const realImg = makeImg("img_real", "chr_1", "real", false);
     const portraitImg = makeImg("img_port", "chr_1", "portrait", false);
-    const defaultImg = makeImg("img_def", "chr_1", "detail", true);
+    const outfitImg = makeImg("img_out", "chr_1", "outfit", true);
 
     expect(
       pickStoryboardCharacterImage(
-        { images: [refImg, portraitImg, defaultImg] },
-        "img_ref"
+        { images: [realImg, portraitImg, outfitImg] },
+        "img_real"
       )?.id
-    ).toBe("img_ref");
+    ).toBe("img_real");
     expect(
-      pickStoryboardCharacterImage({ images: [refImg, portraitImg, defaultImg] })
+      pickStoryboardCharacterImage({ images: [realImg, portraitImg, outfitImg] })
         ?.id
-    ).toBe("img_def");
+    ).toBe("img_out");
     expect(
-      pickStoryboardCharacterImage({ images: [refImg, portraitImg] })?.id
+      pickStoryboardCharacterImage({ images: [realImg, portraitImg] })?.id
     ).toBe("img_port");
-    expect(pickStoryboardCharacterImage({ images: [refImg] })?.id).toBe(
-      "img_ref"
+    expect(pickStoryboardCharacterImage({ images: [realImg] })?.id).toBe(
+      "img_real"
     );
     expect(pickStoryboardCharacterImage({ images: [] })).toBeNull();
   });
@@ -78,8 +78,20 @@ describe("storyboard helpers", () => {
         {
           id: "chr_1",
           name: "林深",
+          summary: "",
           description: "冷静瘦削的年轻男侦探",
-          outfit: "深灰风衣",
+          outfits: [
+            {
+              id: "coft_1",
+              characterId: "chr_1",
+              name: "默认服装",
+              description: "深灰风衣",
+              isDefault: true,
+              sortOrder: 0,
+              createdAt: "2026-12-21T00:00:00.000Z",
+              updatedAt: "2026-12-21T00:00:00.000Z",
+            },
+          ],
           images: [makeImg("img_1", "chr_1", "portrait", true)],
         },
       ],
@@ -88,8 +100,20 @@ describe("storyboard helpers", () => {
         {
           id: "chr_2",
           name: "路人甲",
+          summary: "",
           description: "书店老板",
-          outfit: "棕色围裙",
+          outfits: [
+            {
+              id: "coft_2",
+              characterId: "chr_2",
+              name: "默认服装",
+              description: "棕色围裙",
+              isDefault: true,
+              sortOrder: 0,
+              createdAt: "2026-12-21T00:00:00.000Z",
+              updatedAt: "2026-12-21T00:00:00.000Z",
+            },
+          ],
           images: [],
         },
       ],
@@ -98,8 +122,20 @@ describe("storyboard helpers", () => {
         {
           id: "chr_3",
           name: "苏晚",
+          summary: "",
           description: "温柔短发女生",
-          outfit: "米白毛衣",
+          outfits: [
+            {
+              id: "coft_3",
+              characterId: "chr_3",
+              name: "默认服装",
+              description: "米白毛衣",
+              isDefault: true,
+              sortOrder: 0,
+              createdAt: "2026-12-21T00:00:00.000Z",
+              updatedAt: "2026-12-21T00:00:00.000Z",
+            },
+          ],
           images: [makeImg("img_3", "chr_3", "portrait", true)],
         },
       ],

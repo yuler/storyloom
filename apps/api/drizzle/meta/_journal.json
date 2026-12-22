@@ -36,6 +36,27 @@
       "when": 1797857696045,
       "tag": "0004_rainy_shinobi_shaw",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797903836343,
+      "tag": "0005_amused_rockslide",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797904290835,
+      "tag": "0006_loose_krista_starr",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797905140437,
+      "tag": "0007_overconfident_wong",
+      "breakpoints": true
     }
   ]
 }

@@ -1,52 +1,64 @@
 import {
+  CHARACTER_IMAGE_KIND_LABELS,
   CharacterGeminiPromptsSchema,
   CharacterImageKindSchema,
-  MAX_REFERENCE_IMAGES,
+  CharacterOutfitPromptSchema,
+  CharacterPromptTargetSchema,
+  MAX_REAL_IMAGES,
+  resolveCharacterOutfitText,
 } from "@storyloom/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characterImages, characters } from "../db/schema";
+import { characterImages, characterOutfits, characters } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
   DeepSeekConfigError,
-  generateCharacterGeminiPrompts,
+  generateCharacterGeminiPrompt,
+  refineAvatarHint,
 } from "../lib/deepseek";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { registerCharacterOutfitRoutes } from "./characterOutfits";
 
 const createCharacterSchema = z.object({
   name: z.string().trim().min(1),
+  summary: z.string().optional().default(""),
   description: z.string().optional().default(""),
-  outfit: z.string().optional().default(""),
 });
 
 const updateCharacterSchema = z.object({
   name: z.string().trim().min(1).optional(),
+  summary: z.string().optional(),
   description: z.string().optional(),
-  outfit: z.string().optional(),
+});
+
+const reorderCharactersSchema = z.object({
+  ids: z.array(z.string()),
 });
 
 const updateImageSchema = z.object({
   kind: CharacterImageKindSchema.optional(),
+  outfitId: z.string().nullable().optional(),
   label: z.string().trim().min(1).optional(),
   isDefault: z.boolean().optional(),
 });
 
 const generatePromptsSchema = z.object({
+  target: CharacterPromptTargetSchema.optional().default("portrait"),
   hint: z.string().optional().default(""),
 });
 
-const REFERENCE_LIMIT_ERROR = `每个角色最多 ${MAX_REFERENCE_IMAGES} 张参考图`;
+const REAL_LIMIT_ERROR = `每个角色最多 ${MAX_REAL_IMAGES} 张真实照片`;
 
-async function countReferenceImages(db: AppDb, characterId: string) {
+async function countRealImages(db: AppDb, characterId: string) {
   const rows = await db
     .select()
     .from(characterImages)
     .where(
       and(
         eq(characterImages.characterId, characterId),
-        eq(characterImages.kind, "reference")
+        eq(characterImages.kind, "real")
       )
     );
   return rows.length;
@@ -58,37 +70,85 @@ function parseGeminiPrompts(raw: string | null | undefined) {
   return parsed.success ? parsed.data : null;
 }
 
+function parseOutfitPrompt(raw: string | null | undefined) {
+  if (!raw) return null;
+  const parsed = CharacterOutfitPromptSchema.safeParse(parseJson(raw, null));
+  return parsed.success ? parsed.data : null;
+}
+
+function toOutfitDto(row: typeof characterOutfits.$inferSelect) {
+  return {
+    id: row.id,
+    characterId: row.characterId,
+    name: row.name,
+    description: row.description,
+    geminiPrompt: parseOutfitPrompt(row.geminiPromptJson),
+    isDefault: row.isDefault,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
 function toCharacterDto(
   row: typeof characters.$inferSelect,
+  outfits: Array<typeof characterOutfits.$inferSelect>,
   imgs: Array<typeof characterImages.$inferSelect>
 ) {
   return {
     id: row.id,
     name: row.name,
+    summary: row.summary,
     description: row.description,
-    outfit: row.outfit,
+    sortOrder: row.sortOrder,
     geminiPrompts: parseGeminiPrompts(row.geminiPromptsJson),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
+    outfits: outfits.map(toOutfitDto),
     images: imgs.map((img) => ({
       ...img,
       assetUrl: `/api/assets/${img.assetId}/file`,
     })),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
-async function loadCharacterWithImages(db: AppDb, id: string) {
+async function loadCharacterFull(db: AppDb, id: string) {
   const row = await db.query.characters.findFirst({
     where: eq(characters.id, id),
   });
   if (!row) return null;
-  const imgs = await db
+  const [outfits, imgs] = await Promise.all([
+    db
+      .select()
+      .from(characterOutfits)
+      .where(eq(characterOutfits.characterId, id))
+      .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt)),
+    db
+      .select()
+      .from(characterImages)
+      .where(eq(characterImages.characterId, id))
+      .orderBy(asc(characterImages.createdAt)),
+  ]);
+
+  return toCharacterDto(row, outfits, imgs);
+}
+
+async function ensureDefaultRefImage(db: AppDb, characterId: string) {
+  const remaining = await db
     .select()
     .from(characterImages)
-    .where(eq(characterImages.characterId, id))
+    .where(eq(characterImages.characterId, characterId))
     .orderBy(asc(characterImages.createdAt));
-
-  return toCharacterDto(row, imgs);
+  if (remaining.some((img) => img.isDefault)) return;
+  const next =
+    remaining.find((i) => i.kind === "portrait") ??
+    remaining.find((i) => i.kind === "outfit");
+  if (next) {
+    await db
+      .update(characterImages)
+      .set({ isDefault: true })
+      .where(eq(characterImages.id, next.id));
+  }
 }
 
 export function createCharactersRoutes(
@@ -98,23 +158,44 @@ export function createCharactersRoutes(
   const app = new Hono();
 
   app.get("/", async (c) => {
-    const rows = await db
-      .select()
-      .from(characters)
-      .orderBy(asc(characters.createdAt));
-    const allImages = await db
-      .select()
-      .from(characterImages)
-      .orderBy(asc(characterImages.createdAt));
+    const [rows, allOutfits, allImages] = await Promise.all([
+      db
+        .select()
+        .from(characters)
+        .orderBy(asc(characters.sortOrder), asc(characters.createdAt)),
+      db
+        .select()
+        .from(characterOutfits)
+        .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt)),
+      db
+        .select()
+        .from(characterImages)
+        .orderBy(asc(characterImages.createdAt)),
+    ]);
 
-    const byChar = new Map<string, typeof allImages>();
-    for (const img of allImages) {
-      const list = byChar.get(img.characterId) ?? [];
-      list.push(img);
-      byChar.set(img.characterId, list);
+    const outfitsByChar = new Map<string, typeof allOutfits>();
+    for (const o of allOutfits) {
+      const list = outfitsByChar.get(o.characterId) ?? [];
+      list.push(o);
+      outfitsByChar.set(o.characterId, list);
     }
 
-    return c.json(rows.map((row) => toCharacterDto(row, byChar.get(row.id) ?? [])));
+    const imagesByChar = new Map<string, typeof allImages>();
+    for (const img of allImages) {
+      const list = imagesByChar.get(img.characterId) ?? [];
+      list.push(img);
+      imagesByChar.set(img.characterId, list);
+    }
+
+    return c.json(
+      rows.map((row) =>
+        toCharacterDto(
+          row,
+          outfitsByChar.get(row.id) ?? [],
+          imagesByChar.get(row.id) ?? []
+        )
+      )
+    );
   });
 
   app.post("/", async (c) => {
@@ -123,21 +204,38 @@ export function createCharactersRoutes(
 
     const now = nowIso();
     const id = newId("chr");
+    const [{ top }] = await db
+      .select({ top: max(characters.sortOrder) })
+      .from(characters);
     await db.insert(characters).values({
       id,
       name: parsed.data.name,
+      summary: parsed.data.summary,
       description: parsed.data.description,
-      outfit: parsed.data.outfit,
+      sortOrder: (top ?? -1) + 1,
       createdAt: now,
       updatedAt: now,
     });
 
-    const created = await loadCharacterWithImages(db, id);
+    const created = await loadCharacterFull(db, id);
     return c.json(created, 201);
   });
 
+  app.put("/order", async (c) => {
+    const parsed = reorderCharactersSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    for (const [index, id] of parsed.data.ids.entries()) {
+      await db
+        .update(characters)
+        .set({ sortOrder: index })
+        .where(eq(characters.id, id));
+    }
+    return c.json({ ok: true });
+  });
+
   app.get("/:id", async (c) => {
-    const item = await loadCharacterWithImages(db, c.req.param("id"));
+    const item = await loadCharacterFull(db, c.req.param("id"));
     if (!item) return c.json({ error: "Character not found" }, 404);
     return c.json(item);
   });
@@ -160,7 +258,7 @@ export function createCharactersRoutes(
       })
       .where(eq(characters.id, id));
 
-    const updated = await loadCharacterWithImages(db, id);
+    const updated = await loadCharacterFull(db, id);
     return c.json(updated);
   });
 
@@ -176,29 +274,35 @@ export function createCharactersRoutes(
 
   app.post("/:id/generate-prompts", async (c) => {
     const id = c.req.param("id");
-    const existing = await db.query.characters.findFirst({
-      where: eq(characters.id, id),
-    });
-    if (!existing) return c.json({ error: "Character not found" }, 404);
+    const full = await loadCharacterFull(db, id);
+    if (!full) return c.json({ error: "Character not found" }, 404);
 
     const rawBody = await c.req.json().catch(() => ({}));
     const parsed = generatePromptsSchema.safeParse(rawBody);
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
     try {
-      const generated = await generateCharacterGeminiPrompts(
+      const generatedItem = await generateCharacterGeminiPrompt(
         {
-          name: existing.name,
-          description: existing.description,
-          outfit: existing.outfit,
+          name: full.name,
+          summary: full.summary,
+          description: full.description,
+          target: parsed.data.target,
+          outfitSummary: resolveCharacterOutfitText({ outfits: full.outfits }),
           hint: parsed.data.hint,
         },
         fetchImpl
       );
 
+      const prevItems = full.geminiPrompts?.items ?? [];
+      const mergedItems = [
+        ...prevItems.filter((item) => item.key !== generatedItem.key),
+        generatedItem,
+      ];
+
       const now = nowIso();
       const record = {
-        items: generated,
+        items: mergedItems,
         language: "zh" as const,
         hint: parsed.data.hint.trim(),
         updatedAt: now,
@@ -212,7 +316,7 @@ export function createCharactersRoutes(
         })
         .where(eq(characters.id, id));
 
-      const updated = await loadCharacterWithImages(db, id);
+      const updated = await loadCharacterFull(db, id);
       return c.json(updated);
     } catch (err) {
       if (err instanceof DeepSeekConfigError) {
@@ -222,6 +326,42 @@ export function createCharactersRoutes(
         err instanceof Error ? err.message : "生成 Gemini 提示词失败";
       return c.json({ error: message }, 502);
     }
+  });
+
+  app.post("/:id/refine-hint", async (c) => {
+    const id = c.req.param("id");
+    const full = await loadCharacterFull(db, id);
+    if (!full) return c.json({ error: "Character not found" }, 404);
+
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = z
+      .object({ hint: z.string().optional().default("") })
+      .safeParse(rawBody);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    try {
+      const hint = await refineAvatarHint(
+        {
+          name: full.name,
+          summary: full.summary,
+          description: full.description,
+          hint: parsed.data.hint,
+        },
+        fetchImpl
+      );
+      return c.json({ hint });
+    } catch (err) {
+      if (err instanceof DeepSeekConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message = err instanceof Error ? err.message : "优化描述失败";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  registerCharacterOutfitRoutes(app, db, fetchImpl, {
+    loadCharacterFull,
+    ensureDefaultRefImage,
   });
 
   app.post("/:id/images", async (c) => {
@@ -237,24 +377,56 @@ export function createCharactersRoutes(
       return c.json({ error: "Missing multipart field 'file'" }, 400);
     }
 
-    const kindParsed = CharacterImageKindSchema.safeParse(
-      body.kind ?? "reference"
-    );
+    const kindParsed = CharacterImageKindSchema.safeParse(body.kind ?? "real");
     if (!kindParsed.success) {
       return c.json({ error: "Invalid 'kind'" }, 400);
     }
     const kind = kindParsed.data;
+
     if (
-      kind === "reference" &&
-      (await countReferenceImages(db, characterId)) >= MAX_REFERENCE_IMAGES
+      kind === "real" &&
+      (await countRealImages(db, characterId)) >= MAX_REAL_IMAGES
     ) {
-      return c.json({ error: REFERENCE_LIMIT_ERROR }, 400);
+      return c.json({ error: REAL_LIMIT_ERROR }, 400);
     }
 
+    let outfitId: string | null = null;
+    let outfitName: string | null = null;
+    if (kind === "outfit") {
+      const rawOutfitId =
+        typeof body.outfitId === "string" ? body.outfitId.trim() : "";
+      if (!rawOutfitId) {
+        return c.json({ error: "服装照片必须关联 outfitId" }, 400);
+      }
+      const outfit = await db.query.characterOutfits.findFirst({
+        where: and(
+          eq(characterOutfits.id, rawOutfitId),
+          eq(characterOutfits.characterId, characterId)
+        ),
+      });
+      if (!outfit) {
+        return c.json({ error: "关联的服装不存在" }, 400);
+      }
+      outfitId = outfit.id;
+      outfitName = outfit.name;
+    }
+
+    if (kind === "avatar") {
+      await db
+        .delete(characterImages)
+        .where(
+          and(
+            eq(characterImages.characterId, characterId),
+            eq(characterImages.kind, "avatar")
+          )
+        );
+    }
+
+    const defaultLabel = outfitName ?? CHARACTER_IMAGE_KIND_LABELS[kind];
     const label =
       typeof body.label === "string" && body.label.trim()
         ? body.label.trim()
-        : "默认形象";
+        : defaultLabel;
     const wantDefault = body.isDefault === "true" || body.isDefault === "1";
 
     const currentImages = await db
@@ -262,7 +434,12 @@ export function createCharactersRoutes(
       .from(characterImages)
       .where(eq(characterImages.characterId, characterId));
 
-    const isDefault = wantDefault || currentImages.length === 0;
+    const isRefKind = kind === "portrait" || kind === "outfit";
+    const hasDefaultRef = currentImages.some(
+      (i) => i.isDefault && (i.kind === "portrait" || i.kind === "outfit")
+    );
+    const isDefault = wantDefault || (isRefKind && !hasDefaultRef);
+
     if (isDefault) {
       await db
         .update(characterImages)
@@ -272,21 +449,23 @@ export function createCharactersRoutes(
 
     const asset = await saveUploadedFile(db, file);
     const id = newId("cimg");
+    const now = nowIso();
     await db.insert(characterImages).values({
       id,
       characterId,
+      outfitId,
       kind,
       label,
       assetId: asset.id,
       isDefault,
-      createdAt: nowIso(),
+      createdAt: now,
     });
     await db
       .update(characters)
-      .set({ updatedAt: nowIso() })
+      .set({ updatedAt: now })
       .where(eq(characters.id, characterId));
 
-    const updated = await loadCharacterWithImages(db, characterId);
+    const updated = await loadCharacterFull(db, characterId);
     return c.json(updated, 201);
   });
 
@@ -304,12 +483,13 @@ export function createCharactersRoutes(
     const parsed = updateImageSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+    const nextKind = parsed.data.kind ?? img.kind;
     if (
-      parsed.data.kind === "reference" &&
-      img.kind !== "reference" &&
-      (await countReferenceImages(db, characterId)) >= MAX_REFERENCE_IMAGES
+      nextKind === "real" &&
+      img.kind !== "real" &&
+      (await countRealImages(db, characterId)) >= MAX_REAL_IMAGES
     ) {
-      return c.json({ error: REFERENCE_LIMIT_ERROR }, 400);
+      return c.json({ error: REAL_LIMIT_ERROR }, 400);
     }
 
     if (parsed.data.isDefault) {
@@ -323,6 +503,9 @@ export function createCharactersRoutes(
       .update(characterImages)
       .set({
         ...(parsed.data.kind !== undefined ? { kind: parsed.data.kind } : {}),
+        ...(parsed.data.outfitId !== undefined
+          ? { outfitId: parsed.data.outfitId }
+          : {}),
         ...(parsed.data.label !== undefined ? { label: parsed.data.label } : {}),
         ...(parsed.data.isDefault !== undefined
           ? { isDefault: parsed.data.isDefault }
@@ -335,7 +518,7 @@ export function createCharactersRoutes(
       .set({ updatedAt: nowIso() })
       .where(eq(characters.id, characterId));
 
-    const updated = await loadCharacterWithImages(db, characterId);
+    const updated = await loadCharacterFull(db, characterId);
     return c.json(updated);
   });
 
@@ -353,21 +536,10 @@ export function createCharactersRoutes(
     await db.delete(characterImages).where(eq(characterImages.id, imageId));
 
     if (img.isDefault) {
-      const next = await db
-        .select()
-        .from(characterImages)
-        .where(eq(characterImages.characterId, characterId))
-        .orderBy(asc(characterImages.createdAt))
-        .limit(1);
-      if (next[0]) {
-        await db
-          .update(characterImages)
-          .set({ isDefault: true })
-          .where(eq(characterImages.id, next[0].id));
-      }
+      await ensureDefaultRefImage(db, characterId);
     }
 
-    const updated = await loadCharacterWithImages(db, characterId);
+    const updated = await loadCharacterFull(db, characterId);
     return c.json(updated);
   });
 

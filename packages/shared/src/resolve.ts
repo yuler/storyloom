@@ -30,6 +30,9 @@ export const NO_SUBTITLES_PROMPT =
 export const H3_I2VA_ALIGNMENT =
   "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
 
+export const H3_CLEAN_FRAME_CUE =
+  "Clean full-bleed picture from edge to edge.";
+
 export const H3_DEFAULT_SOUNDSCAPE =
   "Natural room tone and the physical sounds of the visible action continue throughout.";
 
@@ -64,6 +67,8 @@ export function joinPromptParts(
 
 const H3_DIALOGUE_TAG_RE = /<d>[\s\S]*?<\/d>/gi;
 const SPOKEN_PUNCT_RE = /[，。！？、：；…]/;
+const SPEECH_INTRO_RE =
+  /(?:说|说道|问|问道|喊|喊道|叫|叫道|答|答道|回应|回复|笑|笑着说|叹|叹气|嘀咕|喃喃|自语|念|唱|吐槽|道|低语|质问|追问|解释|提醒|催促)\s*[：:]?\s*$|[:：]\s*$/;
 
 function wrapH3SpokenLine(line: string): string {
   const trimmed = line.trim();
@@ -71,19 +76,24 @@ function wrapH3SpokenLine(line: string): string {
   return `<d>[Chinese] ${trimmed}</d>`;
 }
 
-function looksLikeSpokenCornerQuote(inner: string): boolean {
+function looksLikeSpokenQuote(inner: string, preceding: string): boolean {
   const text = inner.trim();
   if (!text) return false;
-  return text.length >= 8 || SPOKEN_PUNCT_RE.test(text);
+  if (text.length >= 8 || SPOKEN_PUNCT_RE.test(text)) return true;
+  return SPEECH_INTRO_RE.test(preceding);
 }
 
 function convertQuotedSpeech(text: string): string {
-  return text
-    .replace(/“([^”]*)”/g, (full, inner: string) => wrapH3SpokenLine(inner) || full)
-    .replace(/"([^"]*)"/g, (full, inner: string) => wrapH3SpokenLine(inner) || full)
-    .replace(/「([^」]*)」/g, (full, inner: string) =>
-      looksLikeSpokenCornerQuote(inner) ? wrapH3SpokenLine(inner) || full : full
-    );
+  return text.replace(
+    /“([^”]*)”|"([^"]*)"|「([^」]*)」/g,
+    (full, curly?: string, straight?: string, corner?: string, offset?: number) => {
+      const inner = curly ?? straight ?? corner ?? "";
+      const preceding = text.slice(Math.max(0, (offset ?? 0) - 16), offset ?? 0);
+      return looksLikeSpokenQuote(inner, preceding)
+        ? wrapH3SpokenLine(inner) || full
+        : full;
+    }
+  );
 }
 
 /**
@@ -119,19 +129,35 @@ function ensureSpeakerIds(prompt: string): string {
   return prompt.replace(/<d>/gi, () => `(S${nextId++}) <d>`);
 }
 
+export function formatH3Ref2vaAlignment(refCount = 1): string {
+  const count = Math.max(1, Math.floor(refCount));
+  if (count === 1) {
+    return "The character's appearance and outfit strictly match <Picture 1>.";
+  }
+  const refs = Array.from({ length: count }, (_, i) => `<Picture ${i + 1}>`).join(", ");
+  return `The characters' appearances and outfits strictly match ${refs}.`;
+}
+
 function officialFields(description: string, music: string): string {
   const shotBody = /^\[Shot\s*1\]/i.test(description)
     ? description
     : `[Shot 1] ${description}`;
+  const framedBody = shotBody.includes(H3_CLEAN_FRAME_CUE)
+    ? shotBody
+    : `${shotBody} ${H3_CLEAN_FRAME_CUE}`;
   return [
-    `integrated_multimodal_description: ${shotBody}`,
+    `integrated_multimodal_description: ${framedBody}`,
     `overall_soundscape: ${H3_DEFAULT_SOUNDSCAPE}`,
     `non_diegetic_music: ${music}`,
   ].join("\n\n");
 }
 
 /** Wrap a shot body in MiniMax H3's official multimodal prompt structure. */
-export function formatH3OfficialPrompt(mode: ShotMode, prompt: string): string {
+export function formatH3OfficialPrompt(
+  mode: ShotMode,
+  prompt: string,
+  opts?: { refCount?: number }
+): string {
   const spoken = formatH3SpokenDialogue(prompt);
   const cleaned = stripLegacyGuards(spoken);
   if (!cleaned) return "";
@@ -147,7 +173,12 @@ export function formatH3OfficialPrompt(mode: ShotMode, prompt: string): string {
       .replaceAll(NO_SUBTITLES_PROMPT, "")
       .trim();
   } else {
-    body = officialFields(ensureSpeakerIds(cleaned), music);
+    const withSpeaker = ensureSpeakerIds(cleaned);
+    const withRef =
+      mode === "ref2va" && !/<Picture\s*\d+>/i.test(withSpeaker)
+        ? `${formatH3Ref2vaAlignment(opts?.refCount)} ${withSpeaker}`
+        : withSpeaker;
+    body = officialFields(withRef, music);
   }
 
   if (mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)) {
@@ -180,7 +211,9 @@ export function resolveDefaults(
 export function resolveShot(
   project: Pick<Project, "stylePrefix" | "styleSuffix" | "defaults">,
   episode: Pick<Episode, "defaults">,
-  shot: Pick<Shot, "id" | "name" | "prompt" | "mode" | "seed" | "length">
+  shot: Pick<Shot, "id" | "name" | "prompt" | "mode" | "seed" | "length"> & {
+    refCount?: number;
+  }
 ): ResolvedShot {
   const merged = resolveDefaults(project, episode);
   const length = shot.length ?? merged.length;
@@ -192,7 +225,8 @@ export function resolveShot(
       project.stylePrefix ?? "",
       shot.prompt ?? "",
       project.styleSuffix ?? ""
-    )
+    ),
+    { refCount: shot.refCount }
   );
 
   return {

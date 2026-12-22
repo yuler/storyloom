@@ -17,9 +17,24 @@ export const assets = sqliteTable("assets", {
 export const characters = sqliteTable("characters", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  summary: text("summary").notNull().default(""),
   description: text("description").notNull().default(""),
-  outfit: text("outfit").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
   geminiPromptsJson: text("gemini_prompts_json"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const characterOutfits = sqliteTable("character_outfits", {
+  id: text("id").primaryKey(),
+  characterId: text("character_id")
+    .notNull()
+    .references(() => characters.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  geminiPromptJson: text("gemini_prompt_json"),
+  isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -29,7 +44,10 @@ export const characterImages = sqliteTable("character_images", {
   characterId: text("character_id")
     .notNull()
     .references(() => characters.id, { onDelete: "cascade" }),
-  kind: text("kind").notNull().default("reference"),
+  outfitId: text("outfit_id").references(() => characterOutfits.id, {
+    onDelete: "cascade",
+  }),
+  kind: text("kind").notNull().default("real"),
   label: text("label").notNull().default("默认形象"),
   assetId: text("asset_id")
     .notNull()
@@ -44,6 +62,7 @@ export const projects = sqliteTable("projects", {
   stylePrefix: text("style_prefix").notNull().default(""),
   styleSuffix: text("style_suffix").notNull().default(""),
   defaultsJson: text("defaults_json").notNull().default("{}"),
+  archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

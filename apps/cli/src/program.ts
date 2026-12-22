@@ -1,0 +1,152 @@
+import { Command } from "commander";
+import { ApiClient, CliError, type CliRuntime } from "./client";
+import { registerAssetCommands } from "./commands/asset";
+import { registerCharacterCommands } from "./commands/character";
+import { registerEpisodeCommands } from "./commands/episode";
+import { registerProjectCommands } from "./commands/project";
+import { registerQueueCommands } from "./commands/queue";
+import { registerShotCommands } from "./commands/shot";
+import { emitResult, shouldOutputJson } from "./io";
+
+export interface RunCliOptions {
+  argv: string[];
+  apiUrl?: string;
+  isTTY?: boolean;
+  fetchImpl?: typeof fetch;
+  writeOut?: (text: string) => void;
+  writeErr?: (text: string) => void;
+  readStdin?: () => Promise<string>;
+  promptConfirm?: (message: string) => Promise<boolean>;
+}
+
+async function defaultReadStdin(): Promise<string> {
+  return await new Response(Bun.stdin.stream()).text();
+}
+
+async function defaultPromptConfirm(message: string): Promise<boolean> {
+  process.stderr.write(message);
+  const reader = Bun.stdin.stream().getReader();
+  try {
+    let acc = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      acc += new TextDecoder().decode(value);
+      if (acc.includes("\n")) break;
+    }
+    const answer = acc.trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function runCli(options: RunCliOptions): Promise<number> {
+  const defaultApiUrl =
+    options.apiUrl ?? process.env.STORYLOOM_API_URL ?? "http://127.0.0.1:3001";
+  const writeOut = options.writeOut ?? ((s) => process.stdout.write(s));
+  const writeErr = options.writeErr ?? ((s) => process.stderr.write(s));
+  const isTTY = options.isTTY ?? Boolean(process.stdout.isTTY);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const readStdin = options.readStdin ?? defaultReadStdin;
+  const promptConfirm = options.promptConfirm ?? defaultPromptConfirm;
+
+  const program = new Command();
+  program
+    .name("storyloom")
+    .description("Storyloom CLI — operate Storyloom projects, scripts, canvas, and render queue")
+    .version("0.1.0")
+    .option("--api-url <url>", "Storyloom API base URL", defaultApiUrl)
+    .option("--json", "Force JSON output even in a TTY", false)
+    .option("-y, --yes", "Confirm irreversible operations without prompting", false)
+    .exitOverride()
+    .configureOutput({
+      writeOut,
+      writeErr,
+    });
+
+  const getCtx = (): { rt: CliRuntime; api: ApiClient } => {
+    const opts = program.opts<{ apiUrl: string; json: boolean; yes: boolean }>();
+    const rt: CliRuntime = {
+      apiUrl: opts.apiUrl,
+      forceJson: Boolean(opts.json),
+      yes: Boolean(opts.yes),
+      isTTY,
+      fetchImpl,
+      writeOut,
+      writeErr,
+      readStdin,
+      promptConfirm,
+    };
+    return { rt, api: new ApiClient(opts.apiUrl, fetchImpl) };
+  };
+
+  program
+    .command("health")
+    .description("Check Storyloom API health and DeepSeek configuration")
+    .action(async () => {
+      const { rt, api } = getCtx();
+      const data = await api.get<{ ok: boolean; deepseekConfigured?: boolean }>(
+        "/api/health"
+      );
+      emitResult(
+        rt,
+        data,
+        () =>
+          `API OK (deepseek: ${data.deepseekConfigured ? "configured" : "not configured"})`
+      );
+    });
+
+  registerProjectCommands(program, getCtx);
+  registerEpisodeCommands(program, getCtx);
+  registerShotCommands(program, getCtx);
+  registerCharacterCommands(program, getCtx);
+  registerAssetCommands(program, getCtx);
+  registerQueueCommands(program, getCtx);
+
+  try {
+    await program.parseAsync(options.argv, { from: "user" });
+    return 0;
+  } catch (err) {
+    // Commander exits cleanly for --help / --version
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "exitCode" in err &&
+      (err as { exitCode: number }).exitCode === 0
+    ) {
+      return 0;
+    }
+
+    const opts = program.opts<{ json?: boolean }>();
+    const rtStub = { forceJson: Boolean(opts.json), isTTY } as CliRuntime;
+
+    if (err instanceof CliError) {
+      if (shouldOutputJson(rtStub)) {
+        writeErr(
+          `${JSON.stringify({ error: err.message, ...(err.details ? { details: err.details } : {}) }, null, 2)}\n`
+        );
+      } else {
+        writeErr(`Error: ${err.message}\n`);
+      }
+      return err.exitCode;
+    }
+
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "exitCode" in err &&
+      typeof (err as { exitCode: number }).exitCode === "number"
+    ) {
+      return (err as { exitCode: number }).exitCode;
+    }
+
+    const msg = err instanceof Error ? err.message : String(err);
+    if (shouldOutputJson(rtStub)) {
+      writeErr(`${JSON.stringify({ error: msg }, null, 2)}\n`);
+    } else {
+      writeErr(`Error: ${msg}\n`);
+    }
+    return 1;
+  }
+}

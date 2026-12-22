@@ -1,0 +1,136 @@
+import type { Command } from "commander";
+import type { ApiClient, CliRuntime } from "../client";
+import { requireConfirmation } from "../confirm";
+import {
+  emitResult,
+  formatTable,
+  parseOptionalInt,
+  readTextInput,
+} from "../io";
+
+interface ShotItem {
+  id: string;
+  episodeId: string;
+  name: string;
+  prompt: string;
+  subtitle?: string;
+  mode: string;
+  seed: number;
+  length?: number | null;
+}
+
+export function registerShotCommands(
+  program: Command,
+  getCtx: () => { rt: CliRuntime; api: ApiClient }
+): void {
+  const shot = program
+    .command("shot")
+    .description("Manage shots (list, create, update, delete)");
+
+  shot
+    .command("list <episodeId>")
+    .description("List all shots in an episode")
+    .action(async (episodeId: string) => {
+      const { rt, api } = getCtx();
+      const data = await api.get<ShotItem[]>(
+        `/api/shots?episodeId=${encodeURIComponent(episodeId)}`
+      );
+      emitResult(rt, data, () => {
+        if (data.length === 0) return "No shots.";
+        return formatTable(
+          ["ID", "NAME", "MODE", "LENGTH", "PROMPT"],
+          data.map((s) => [
+            s.id,
+            s.name,
+            s.mode,
+            s.length ? String(s.length) : "-",
+            s.prompt.slice(0, 50) + (s.prompt.length > 50 ? "..." : ""),
+          ])
+        );
+      });
+    });
+
+  shot
+    .command("create <episodeId>")
+    .description("Create a new shot in an episode")
+    .option("--name <name>", "Shot name")
+    .option("--prompt <text>", "Video prompt text")
+    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("--subtitle <text>", "Subtitle text")
+    .option("--mode <mode>", "t2v | i2v | ref2va")
+    .option("--mode-manual", "Lock mode from automatic inference")
+    .option("--seed <n>", "Random seed integer")
+    .option("--length <frames>", "Frame length integer")
+    .action(async (episodeId: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = { episodeId };
+      if (opts.name !== undefined) body.name = opts.name;
+      if (opts.promptFile !== undefined) {
+        body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
+      } else if (opts.prompt !== undefined) {
+        body.prompt = opts.prompt;
+      }
+      if (opts.subtitle !== undefined) body.subtitle = opts.subtitle;
+      if (opts.mode !== undefined) body.mode = opts.mode;
+      if (opts.modeManual !== undefined) body.modeManual = Boolean(opts.modeManual);
+      const seed = parseOptionalInt(opts.seed, "--seed");
+      if (seed !== undefined) body.seed = seed;
+      const length = parseOptionalInt(opts.length, "--length");
+      if (length !== undefined) body.length = length;
+
+      const data = await api.post<ShotItem>("/api/shots", body);
+      emitResult(rt, data, () => `Created shot ${data.id} (${data.name})`);
+    });
+
+  shot
+    .command("update <id>")
+    .description("Update an existing shot")
+    .option("--name <name>", "Shot name")
+    .option("--prompt <text>", "Video prompt text")
+    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("--subtitle <text>", "Subtitle text")
+    .option("--mode <mode>", "t2v | i2v | ref2va")
+    .option("--mode-manual <bool>", "true | false")
+    .option("--seed <n>", "Random seed integer")
+    .option("--length <frames>", "Frame length integer (or 'null' to clear)")
+    .action(async (id: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = {};
+      if (opts.name !== undefined) body.name = opts.name;
+      if (opts.promptFile !== undefined) {
+        body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
+      } else if (opts.prompt !== undefined) {
+        body.prompt = opts.prompt;
+      }
+      if (opts.subtitle !== undefined) body.subtitle = opts.subtitle;
+      if (opts.mode !== undefined) body.mode = opts.mode;
+      if (opts.modeManual !== undefined) {
+        body.modeManual = opts.modeManual === "true";
+      }
+      const seed = parseOptionalInt(opts.seed, "--seed");
+      if (seed !== undefined) body.seed = seed;
+      if (opts.length === "null") {
+        body.length = null;
+      } else {
+        const length = parseOptionalInt(opts.length, "--length");
+        if (length !== undefined) body.length = length;
+      }
+
+      const data = await api.patch<ShotItem>(`/api/shots/${id}`, body);
+      emitResult(rt, data, () => `Updated shot ${data.id} (${data.name})`);
+    });
+
+  shot
+    .command("delete <id>")
+    .description("Permanently delete a shot and its generation history")
+    .action(async (id: string) => {
+      const { rt, api } = getCtx();
+      await requireConfirmation(rt, {
+        action: "shot delete",
+        target: id,
+        summary: `Permanently delete shot ${id} and its associated generation records.`,
+      });
+      const data = await api.delete<{ ok: boolean }>(`/api/shots/${id}`);
+      emitResult(rt, data, () => `Deleted shot ${id}`);
+    });
+}

@@ -1,12 +1,19 @@
+import {
+  getCharacterDefaultRefImage,
+  resolveCharacterOutfitText,
+} from "./character";
 import type {
   Character,
   CharacterImage,
+  CharacterOutfit,
   EpisodeStoryboard,
   StoryboardShotPlan,
 } from "./schemas";
 
-export type StoryboardCharacterLike = Pick<Character, "id" | "name" | "outfit"> & {
+export type StoryboardCharacterLike = Pick<Character, "id" | "name"> & {
+  summary?: string;
   description?: string;
+  outfits?: CharacterOutfit[];
   images?: CharacterImage[];
 };
 
@@ -42,7 +49,7 @@ export function sortNamedItemsNaturally<T extends { name: string }>(
 
 /**
  * Pick the reference image for a character in storyboard mode:
- * explicit selection -> default image -> first portrait -> first image.
+ * explicit selection -> default portrait/outfit -> first portrait -> first outfit -> first image.
  */
 export function pickStoryboardCharacterImage(
   character: Pick<Character, "images"> | { images?: CharacterImage[] },
@@ -54,12 +61,7 @@ export function pickStoryboardCharacterImage(
     const explicit = images.find((img) => img.id === selectedImageId);
     if (explicit) return explicit;
   }
-  return (
-    images.find((img) => img.isDefault) ??
-    images.find((img) => img.kind === "portrait") ??
-    images[0] ??
-    null
-  );
+  return getCharacterDefaultRefImage(character);
 }
 
 /**
@@ -109,16 +111,20 @@ export function resolveStoryboardCharacterRefs(
 }
 
 function formatCharacterDetail(ref: StoryboardCharacterRef): string {
-  const { character, imageIndex } = ref;
+  const { character, image, imageIndex } = ref;
   const details: string[] = [];
   if (imageIndex === null) {
     details.push("暂无参考图，请按文字设定绘制");
   }
+  if (character.summary?.trim()) {
+    details.push(`简介：${character.summary.trim()}`);
+  }
   if (character.description?.trim()) {
     details.push(`设定：${character.description.trim()}`);
   }
-  if (character.outfit.trim()) {
-    details.push(`穿搭：${character.outfit.trim()}`);
+  const outfitText = resolveCharacterOutfitText(character, image);
+  if (outfitText) {
+    details.push(`穿搭：${outfitText}`);
   }
   const suffix = details.length > 0 ? `（${details.join("；")}）` : "";
   if (imageIndex !== null) {

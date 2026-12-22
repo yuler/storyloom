@@ -1,21 +1,15 @@
 import { useCallback } from "react";
-import {
-  durationSecToFrames,
-  resolveDefaults,
-  type EpisodeStoryboard,
-  type Project,
-  type Shot,
-  type ShotMode,
-  type StoryboardModeStrategy,
+import type {
+  EpisodeStoryboard,
+  Project,
+  Shot,
+  ShotMode,
+  StoryboardModeStrategy,
 } from "@storyloom/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Edge } from "@xyflow/react";
 import { api, type EpisodeDetail } from "@/lib/api";
-import {
-  buildStoryboardCanvasSync,
-  upsertShotImageOnCanvas,
-  type SyncedShotPair,
-} from "@/lib/storyboardCanvas";
+import { upsertShotImageOnCanvas } from "@/lib/storyboardCanvas";
 import type { StoryFlowNode } from "@/types/canvas";
 
 interface UseEpisodeStoryboardArgs {
@@ -190,78 +184,13 @@ export function useEpisodeStoryboard({
   const syncToCanvas = useCallback(
     async (mode: "replace" | "append") => {
       if (!project || !episode?.storyboard) return;
-      const storyboard = episode.storyboard;
-      const resolved = resolveDefaults(project, episode);
-
-      if (mode === "replace" && episode.shots.length > 0) {
-        await Promise.all(episode.shots.map((s) => api.shots.delete(s.id)));
-      }
-
-      const pairs: SyncedShotPair[] = [];
-      for (const plan of storyboard.shots) {
-        const isRef2va = (plan.mode ?? "i2v") === "ref2va";
-        const inferredMode: ShotMode = isRef2va
-          ? plan.characterIds.length > 0
-            ? "ref2va"
-            : "t2v"
-          : plan.imageAssetId
-            ? "i2v"
-            : plan.characterIds.length > 0
-              ? "ref2va"
-              : "t2v";
-        const created = await api.shots.create({
-          episodeId: episode.id,
-          name: `镜 ${plan.order}：${plan.title}`,
-          prompt: plan.videoPrompt,
-          subtitle: plan.subtitle ?? "",
-          mode: inferredMode,
-          modeManual: false,
-          length: durationSecToFrames(plan.durationSec, resolved.fps),
-        });
-        pairs.push({ plan, shot: created });
-      }
-
-      const { nodes: nextNodes, edges: nextEdges } = buildStoryboardCanvasSync({
-        mode,
-        storyboard,
-        pairs,
-        existingNodes: nodes,
-        existingEdges: edges,
-      });
-
-      const shotIdByPlanId = new Map(pairs.map((p) => [p.plan.id, p.shot.id]));
-      const nextStoryboard: EpisodeStoryboard = {
-        ...storyboard,
-        shots: storyboard.shots.map((s) => ({
-          ...s,
-          syncedShotId: shotIdByPlanId.get(s.id) ?? s.syncedShotId ?? null,
-        })),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await Promise.all([
-        replaceCanvas(nextNodes, nextEdges),
-        api.episodes.saveStoryboard(episode.id, nextStoryboard),
-      ]);
-
-      const nextShots =
-        mode === "replace"
-          ? pairs.map((p) => p.shot)
-          : [...episode.shots, ...pairs.map((p) => p.shot)];
-
+      const res = await api.episodes.syncStoryboard(episode.id, mode);
       queryClient.setQueryData<EpisodeDetail>(
         ["episode", episode.id],
-        (prev) =>
-          prev
-            ? {
-                ...prev,
-                shots: nextShots,
-                storyboard: nextStoryboard,
-              }
-            : prev
+        res.episode
       );
     },
-    [project, episode, nodes, edges, queryClient, replaceCanvas]
+    [project, episode, queryClient]
   );
 
   return {

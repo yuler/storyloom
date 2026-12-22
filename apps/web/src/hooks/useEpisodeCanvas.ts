@@ -67,6 +67,9 @@ export function useEpisodeCanvas({
   );
 
   const hydratedIdRef = useRef<string | null>(null);
+  const lastLocalSaveAtRef = useRef<string | null>(null);
+  const saveStatusRef = useRef(saveStatus);
+  saveStatusRef.current = saveStatus;
   const viewportRef = useRef<Viewport | undefined>(undefined);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestStateRef = useRef({ nodes, edges });
@@ -75,12 +78,37 @@ export function useEpisodeCanvas({
   useEffect(() => {
     if (!episode) {
       hydratedIdRef.current = null;
+      lastLocalSaveAtRef.current = null;
       setNodes([]);
       setEdges([]);
       setSaveStatus("saved");
       return;
     }
-    if (hydratedIdRef.current === episode.id) return;
+
+    const isSameEpisode = hydratedIdRef.current === episode.id;
+    if (isSameEpisode) {
+      // Skip re-hydration while local edits are pending or when this update came from our own save.
+      if (
+        saveStatusRef.current !== "saved" ||
+        (lastLocalSaveAtRef.current &&
+          episode.updatedAt === lastLocalSaveAtRef.current)
+      ) {
+        return;
+      }
+      const incomingSig = JSON.stringify({
+        nodes: episode.canvas.nodes,
+        edges: episode.canvas.edges,
+      });
+      const currentPayload = toCanvasPayload(
+        latestStateRef.current.nodes,
+        latestStateRef.current.edges
+      );
+      const currentSig = JSON.stringify({
+        nodes: currentPayload.nodes,
+        edges: currentPayload.edges,
+      });
+      if (incomingSig === currentSig) return;
+    }
 
     hydratedIdRef.current = episode.id;
     viewportRef.current = episode.canvas.viewport;
@@ -122,7 +150,8 @@ export function useEpisodeCanvas({
       saveTimerRef.current = setTimeout(async () => {
         setSaveStatus("saving");
         try {
-          await api.episodes.saveCanvas(epId, payload);
+          const res = await api.episodes.saveCanvas(epId, payload);
+          lastLocalSaveAtRef.current = res.updatedAt;
           setSaveStatus("saved");
         } catch (err) {
           console.error("Failed to save canvas:", err);
@@ -350,7 +379,8 @@ export function useEpisodeCanvas({
           nextEdges,
           viewportRef.current
         );
-        await api.episodes.saveCanvas(epId, payload);
+        const res = await api.episodes.saveCanvas(epId, payload);
+        lastLocalSaveAtRef.current = res.updatedAt;
         setSaveStatus("saved");
       } catch (err) {
         console.error("Failed to save canvas:", err);

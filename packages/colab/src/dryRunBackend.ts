@@ -10,6 +10,8 @@ export interface DryRunState {
   sessions: Map<string, ColabSessionInfo>;
   rendered: Set<string>;
   stopped: string[];
+  /** Remote phases launched, e.g. "setup", "prefetch", "render:<shot>". */
+  phases: string[];
 }
 
 export function createDryRunState(
@@ -20,6 +22,7 @@ export function createDryRunState(
     sessions: new Map((initial.sessions ?? []).map((s) => [s.name, s])),
     rendered: new Set<string>(),
     stopped: [],
+    phases: [],
   };
 }
 
@@ -124,6 +127,7 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
       await step("upload job + refs");
     },
     async phase(_session, action, shotId) {
+      state.phases.push(shotId ? `${action}:${shotId}` : action);
       await step(`phase ${action}${shotId ? ` ${shotId}` : ""}`);
       if (action !== "render" || !shotId) return;
       if (failShots.includes(shotId)) throw new Error(`render failed for ${shotId} (dry-run)`);

@@ -17,6 +17,14 @@ import {
 } from "../db/schema";
 import { newId, nowIso, parseJson } from "../lib/ids";
 
+function nextUnusedSeed(usedSeeds: Set<number>): number {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const candidate = Math.floor(Math.random() * 2_000_000_000) + 1;
+    if (!usedSeeds.has(candidate)) return candidate;
+  }
+  return ((Math.max(...usedSeeds, 0) + 1) % 2_000_000_000) + 1;
+}
+
 export interface EnqueueSkip {
   shotId: string;
   shotName: string;
@@ -147,6 +155,26 @@ export async function enqueueShots(
       continue;
     }
 
+    const now = nowIso();
+    const priorGens = await db
+      .select({ paramsSnapshotJson: generations.paramsSnapshotJson })
+      .from(generations)
+      .where(eq(generations.shotId, shot.id));
+    const usedSeeds = new Set<number>();
+    for (const row of priorGens) {
+      const snap = parseJson<{ seed?: number }>(row.paramsSnapshotJson, {});
+      if (typeof snap.seed === "number") usedSeeds.add(snap.seed);
+    }
+
+    let seed = shot.seed;
+    if (usedSeeds.has(seed)) {
+      seed = nextUnusedSeed(usedSeeds);
+      await db
+        .update(shots)
+        .set({ seed, updatedAt: now })
+        .where(eq(shots.id, shot.id));
+    }
+
     const mode = shot.mode as ShotMode;
     const resolved = resolveShot(
       {
@@ -155,13 +183,18 @@ export async function enqueueShots(
         defaults: parseJson(project.defaultsJson, {}),
       },
       { defaults: parseJson(episode.defaultsJson, {}) },
-      { ...shot, mode }
+      {
+        ...shot,
+        mode,
+        seed,
+        ...(mode === "ref2va" ? { refCount: refImageAssetIds.length } : {}),
+      }
     );
     const params: GenerationParams = {
       shotName: shot.name,
       mode,
       prompt: resolved.prompt,
-      seed: shot.seed,
+      seed: resolved.seed,
       width: resolved.width,
       height: resolved.height,
       length: resolved.length,
@@ -173,7 +206,6 @@ export async function enqueueShots(
       ...(mode === "ref2va" ? { refImageAssetIds } : {}),
     };
 
-    const now = nowIso();
     const generationId = newId("gen");
     const taskId = newId("tsk");
     await db.insert(generations).values({

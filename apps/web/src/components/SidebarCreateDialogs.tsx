@@ -21,8 +21,8 @@ export interface CreateProjectInput {
 
 export interface CreateCharacterInput {
   name: string;
+  summary?: string;
   description?: string;
-  outfit?: string;
 }
 
 interface CreateProjectDialogProps {
@@ -258,7 +258,7 @@ export function CreateCharacterDialog({
   onSubmit,
 }: CreateCharacterDialogProps) {
   const [name, setName] = useState("");
-  const [outfit, setOutfit] = useState("");
+  const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -266,7 +266,7 @@ export function CreateCharacterDialog({
   useEffect(() => {
     if (open) {
       setName("");
-      setOutfit("");
+      setSummary("");
       setDescription("");
       setError(null);
       setSubmitting(false);
@@ -280,7 +280,7 @@ export function CreateCharacterDialog({
     try {
       await onSubmit({
         name: name.trim() || defaultName,
-        outfit: outfit.trim() || undefined,
+        summary: summary.trim() || undefined,
         description: description.trim() || undefined,
       });
       onOpenChange(false);
@@ -298,7 +298,7 @@ export function CreateCharacterDialog({
           <DialogHeader>
             <DialogTitle>新建角色</DialogTitle>
             <DialogDescription>
-              创建全局角色后，可从左侧拖拽到任意分集画布中引用。
+              创建全局角色后，可在角色详情中上传头像、定妆照与多套服装，并拖入任意分集画布引用。
             </DialogDescription>
           </DialogHeader>
 
@@ -311,7 +311,7 @@ export function CreateCharacterDialog({
           <div className="grid gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="create-character-name" className="text-xs">
-                角色名
+                角色名字
               </Label>
               <Input
                 id="create-character-name"
@@ -324,14 +324,14 @@ export function CreateCharacterDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="create-character-outfit" className="text-xs">
-                穿搭描述（可选）
+              <Label htmlFor="create-character-summary" className="text-xs">
+                简单简介（可选）
               </Label>
               <Input
-                id="create-character-outfit"
-                value={outfit}
-                onChange={(e) => setOutfit(e.target.value)}
-                placeholder="如：亮橙卫衣、藏青夹克..."
+                id="create-character-summary"
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
+                placeholder="一句话概括人设（如：表面稳重实则劝酒狂魔）"
                 className="h-8 text-xs"
               />
             </div>
@@ -345,7 +345,7 @@ export function CreateCharacterDialog({
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="性格、外貌特征、备注..."
+                placeholder="外貌特征、性格、说话习惯、备注..."
                 className="text-xs"
               />
             </div>

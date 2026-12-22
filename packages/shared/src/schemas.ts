@@ -46,30 +46,37 @@ export const AssetSchema = z.object({
 });
 export type Asset = z.infer<typeof AssetSchema>;
 
-/** reference = 用户给 AI 的参考图；portrait = 定妆照；detail = 细节图 */
+/** real = 真实参考照；avatar = Q 版头像；portrait = 人物定妆照；outfit = 服装照片 */
 export const CharacterImageKindSchema = z.enum([
-  "reference",
+  "real",
+  "avatar",
   "portrait",
-  "detail",
+  "outfit",
 ]);
 export type CharacterImageKind = z.infer<typeof CharacterImageKindSchema>;
 
 export const CHARACTER_IMAGE_KIND_LABELS: Record<CharacterImageKind, string> = {
-  reference: "参考图",
-  portrait: "定妆照",
-  detail: "细节图",
+  real: "真实照片",
+  avatar: "Q 版头像",
+  portrait: "人物定妆照",
+  outfit: "服装照片",
 };
 
-/** 每个角色最多 3 张参考图 */
-export const MAX_REFERENCE_IMAGES = 3;
+/** 每个角色最多 3 张真实照片 */
+export const MAX_REAL_IMAGES = 3;
+/** @deprecated use MAX_REAL_IMAGES */
+export const MAX_REFERENCE_IMAGES = MAX_REAL_IMAGES;
 /** 每个分镜（ref2va）最多接收的角色参考图数量 */
 export const MAX_SHOT_REF_IMAGES = 4;
 
-/** DeepSeek 生成的 Gemini 角色设定图提示词槽位（单张含全身定妆与细节合集） */
+export const CharacterPromptTargetSchema = z.enum(["avatar", "portrait"]);
+export type CharacterPromptTarget = z.infer<typeof CharacterPromptTargetSchema>;
+
 export const CHARACTER_PROMPT_SLOTS = [
-  { key: "character_sheet", label: "角色设定图", kind: "portrait" },
+  { key: "avatar", label: "Q 版头像", kind: "avatar" },
+  { key: "portrait", label: "人物定妆照", kind: "portrait" },
 ] as const satisfies ReadonlyArray<{
-  key: string;
+  key: CharacterPromptTarget;
   label: string;
   kind: CharacterImageKind;
 }>;
@@ -77,7 +84,8 @@ export const CHARACTER_PROMPT_SLOTS = [
 export const CharacterImageSchema = z.object({
   id: z.string(),
   characterId: z.string(),
-  kind: CharacterImageKindSchema.default("reference"),
+  outfitId: z.string().nullable().optional(),
+  kind: CharacterImageKindSchema.default("real"),
   label: z.string(),
   assetId: z.string(),
   assetUrl: z.string().optional(),
@@ -85,6 +93,26 @@ export const CharacterImageSchema = z.object({
   createdAt: z.string(),
 });
 export type CharacterImage = z.infer<typeof CharacterImageSchema>;
+
+export const CharacterOutfitPromptSchema = z.object({
+  prompt: z.string(),
+  hint: z.string().default(""),
+  updatedAt: z.string(),
+});
+export type CharacterOutfitPrompt = z.infer<typeof CharacterOutfitPromptSchema>;
+
+export const CharacterOutfitSchema = z.object({
+  id: z.string(),
+  characterId: z.string(),
+  name: z.string(),
+  description: z.string().default(""),
+  geminiPrompt: CharacterOutfitPromptSchema.nullable().optional(),
+  isDefault: z.boolean().default(false),
+  sortOrder: z.number().int().default(0),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type CharacterOutfit = z.infer<typeof CharacterOutfitSchema>;
 
 export const CharacterPromptItemSchema = z.object({
   key: z.string(),
@@ -107,9 +135,11 @@ export type CharacterGeminiPrompts = z.infer<
 export const CharacterSchema = z.object({
   id: z.string(),
   name: z.string(),
-  description: z.string(),
-  outfit: z.string(),
+  summary: z.string().default(""),
+  description: z.string().default(""),
+  sortOrder: z.number().int().default(0).optional(),
   geminiPrompts: CharacterGeminiPromptsSchema.nullable().optional(),
+  outfits: z.array(CharacterOutfitSchema).default([]),
   images: z.array(CharacterImageSchema).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -122,6 +152,7 @@ export const ProjectSchema = z.object({
   stylePrefix: z.string(),
   styleSuffix: z.string(),
   defaults: VideoDefaultsSchema,
+  archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

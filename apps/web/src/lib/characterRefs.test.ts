@@ -5,7 +5,7 @@ import { resolveNodeImages } from "./characterRefs";
 const img = (id: string, isDefault = false) => ({
   id,
   characterId: "c1",
-  kind: "reference" as const,
+  kind: "portrait" as const,
   label: id,
   assetId: `a_${id}`,
   isDefault,

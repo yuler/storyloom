@@ -1,18 +1,19 @@
 import { copyFileSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import type {
-  ActiveSessionView,
-  ExternalColabSession,
-  QueueLogEntry,
-  QueueSnapshot,
-  QueueTaskView,
-  Run,
+import {
+  GenerationParamsSchema,
+  type ActiveSessionView,
+  type ExternalColabSession,
+  type QueueLogEntry,
+  type QueueSnapshot,
+  type QueueTaskView,
+  type Run,
 } from "@storyloom/shared";
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets, generations, runs, shots, tasks } from "../db/schema";
-import { newId, nowIso } from "../lib/ids";
+import { newId, nowIso, parseJson } from "../lib/ids";
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type GenerationRow = typeof generations.$inferSelect;
@@ -222,4 +223,59 @@ export async function findOrCreateAdoptedRun(
     endedAt: null,
   });
   return { runId, cuBefore: balance, cuUsed: 0, budget: defaultBudget, createdAt: now };
+}
+
+/** Fresh `runs` row for a session that is being created. */
+export function newRunningRunRow(p: {
+  id: string;
+  sessionName: string;
+  budget: number | null;
+  createdAt: string;
+}) {
+  return {
+    id: p.id,
+    sessionName: p.sessionName,
+    gpu: null,
+    cuBefore: null,
+    cuAfter: null,
+    cuUsed: 0,
+    budget: p.budget,
+    status: "running",
+    createdAt: p.createdAt,
+    endedAt: null,
+  };
+}
+
+/** Delete a still-queued task (via its generation). Returns false if it is not queued. */
+export async function cancelQueuedTask(db: AppDb, taskId: string): Promise<boolean> {
+  const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId) });
+  if (!task || task.status !== "queued") return false;
+  await db.delete(generations).where(eq(generations.id, task.generationId));
+  return true;
+}
+
+/** Mark every queued task as running for this run and return them with parsed params. */
+export async function claimQueuedBatch(db: AppDb, runId: string) {
+  const queued = await db
+    .select({ task: tasks, generation: generations })
+    .from(tasks)
+    .innerJoin(generations, eq(tasks.generationId, generations.id))
+    .where(eq(tasks.status, "queued"))
+    .orderBy(asc(tasks.createdAt));
+  const rows = queued.map(({ task, generation }) => ({
+    task,
+    generation,
+    params: GenerationParamsSchema.parse(parseJson(generation.paramsSnapshotJson, {})),
+  }));
+  if (rows.length === 0) return rows;
+
+  await db
+    .update(tasks)
+    .set({ status: "running", runId, attempts: 1, updatedAt: nowIso() })
+    .where(inArray(tasks.id, rows.map((r) => r.task.id)));
+  await db
+    .update(generations)
+    .set({ status: "running" })
+    .where(inArray(generations.id, rows.map((r) => r.generation.id)));
+  return rows;
 }

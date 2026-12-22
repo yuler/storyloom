@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
 import { episodes, projects } from "../db/schema";
+import { BundleError, importEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
 
 const createProjectSchema = z.object({
@@ -18,6 +19,7 @@ const updateProjectSchema = z.object({
   stylePrefix: z.string().optional(),
   styleSuffix: z.string().optional(),
   defaults: VideoDefaultsSchema.optional(),
+  archived: z.boolean().optional(),
 });
 
 function toProjectDto(
@@ -30,6 +32,7 @@ function toProjectDto(
     stylePrefix: row.stylePrefix,
     styleSuffix: row.styleSuffix,
     defaults: parseJson(row.defaultsJson, {}),
+    archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     ...(epRows
@@ -85,6 +88,7 @@ export function createProjectsRoutes(db: AppDb) {
       stylePrefix: parsed.data.stylePrefix,
       styleSuffix: parsed.data.styleSuffix,
       defaultsJson: JSON.stringify(parsed.data.defaults),
+      archivedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -140,6 +144,12 @@ export function createProjectsRoutes(db: AppDb) {
         parsed.data.defaults !== undefined
           ? JSON.stringify(parsed.data.defaults)
           : existing.defaultsJson,
+      archivedAt:
+        parsed.data.archived === undefined
+          ? existing.archivedAt
+          : parsed.data.archived
+            ? (existing.archivedAt ?? now)
+            : null,
       updatedAt: now,
     };
 
@@ -205,6 +215,37 @@ export function createProjectsRoutes(db: AppDb) {
       },
       201
     );
+  });
+
+  app.post("/:id/episodes/import-bundle", async (c) => {
+    const projectId = c.req.param("id");
+    const contentType = c.req.header("content-type") ?? "";
+    let zipBytes: Uint8Array;
+
+    if (contentType.includes("multipart/form-data")) {
+      const form = await c.req.formData();
+      const file = form.get("file");
+      if (!(file instanceof File)) {
+        return c.json({ error: "请上传分集包文件（字段名 file）" }, 400);
+      }
+      zipBytes = new Uint8Array(await file.arrayBuffer());
+    } else {
+      zipBytes = new Uint8Array(await c.req.arrayBuffer());
+    }
+
+    if (zipBytes.byteLength === 0) {
+      return c.json({ error: "上传的文件为空" }, 400);
+    }
+
+    try {
+      const result = await importEpisodeBundle(db, projectId, zipBytes);
+      return c.json(result, 201);
+    } catch (err) {
+      if (err instanceof BundleError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
   });
 
   return app;

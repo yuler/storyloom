@@ -1,17 +1,23 @@
 import { CharacterAvatar } from "@/components/CharacterAvatar";
-import { useState } from "react";
-import type { Character } from "@storyloom/shared";
+import { useRef, useState } from "react";
+import { getCharacterAvatarImage, type Character } from "@storyloom/shared";
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   ChevronRight,
+  Download,
   Film,
   Layers3,
   GripVertical,
+  Pencil,
   Plus,
   Trash2,
-  UserPlus,
+  Upload,
   Users,
 } from "lucide-react";
+import { SidebarCharacterList } from "@/components/SidebarCharacterList";
+import { InlineRename } from "@/components/InlineRename";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -37,10 +43,16 @@ interface SidebarProps {
   onSelectCharacter: (characterId: string) => void;
   onCreateProject: (data: CreateProjectInput) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
+  onUpdateProject: (id: string, patch: { name?: string }) => void;
+  onArchiveProject: (projectId: string, archived: boolean) => Promise<void>;
+  onUpdateEpisode: (id: string, patch: { name?: string }) => void;
   onCreateEpisode: (projectId: string, name: string) => Promise<void>;
+  onExportEpisode: (episodeId: string, episodeName: string) => void;
+  onImportEpisodeBundle: (projectId: string, file: File) => Promise<void>;
   onDeleteEpisode: (episodeId: string) => Promise<void>;
   onCreateCharacter: (data: CreateCharacterInput) => Promise<void>;
   onDeleteCharacter: (characterId: string) => Promise<void>;
+  onReorderCharacters: (ids: string[]) => void;
 }
 
 export function Sidebar({
@@ -55,10 +67,16 @@ export function Sidebar({
   onSelectCharacter,
   onCreateProject,
   onDeleteProject,
+  onUpdateProject,
+  onArchiveProject,
+  onUpdateEpisode,
   onCreateEpisode,
+  onExportEpisode,
+  onImportEpisodeBundle,
   onDeleteEpisode,
   onCreateCharacter,
   onDeleteCharacter,
+  onReorderCharacters,
 }: SidebarProps) {
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [characterDialogOpen, setCharacterDialogOpen] = useState(false);
@@ -67,6 +85,20 @@ export function Sidebar({
   const [collapsedProjects, setCollapsedProjects] = useState<
     Record<string, boolean>
   >({});
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [importingProjectId, setImportingProjectId] = useState<string | null>(
+    null
+  );
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const activeProjects = projects.filter((p) => !p.archivedAt);
+  const archivedProjects = projects.filter((p) => p.archivedAt);
+
+  const triggerImportForProject = (projectId: string) => {
+    setImportingProjectId(projectId);
+    importInputRef.current?.click();
+  };
 
   const toggleProject = (id: string) =>
     setCollapsedProjects((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -123,7 +155,7 @@ export function Sidebar({
           <ScrollArea className="min-h-0 flex-1">
             <div className="space-y-1 px-3 py-3">
               <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
-                项目 · {projects.length}
+                项目 · {activeProjects.length}
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -133,13 +165,13 @@ export function Sidebar({
                   <Plus />
                 </Button>
               </div>
-              {projects.length === 0 && (
+              {activeProjects.length === 0 && (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                   暂无项目，先在上方新建一个吧
                 </p>
               )}
 
-              {projects.map((project) => {
+              {activeProjects.map((project) => {
                 const isCollapsed = !!collapsedProjects[project.id];
                 const isProjectSelected =
                   selection?.kind === "project" && selection.id === project.id;
@@ -166,13 +198,39 @@ export function Sidebar({
                           <ChevronDown className="size-3.5" />
                         )}
                       </button>
+                      <InlineRename
+                        value={project.name}
+                        editing={renamingId === project.id}
+                        onEditingChange={(v) =>
+                          setRenamingId(v ? project.id : null)
+                        }
+                        onCommit={(name) => onUpdateProject(project.id, { name })}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectProject(project.id)}
+                          onDoubleClick={() => setRenamingId(project.id)}
+                          title={project.name}
+                          className="flex-1 truncate text-left font-medium"
+                        >
+                          {project.name}
+                        </button>
+                      </InlineRename>
                       <button
                         type="button"
-                        onClick={() => onSelectProject(project.id)}
-                        title={project.name}
-                        className="flex-1 truncate text-left font-medium"
+                        onClick={() => setRenamingId(project.id)}
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                        title="重命名项目"
                       >
-                        {project.name}
+                        <Pencil className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onArchiveProject(project.id, true)}
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                        title="归档项目"
+                      >
+                        <Archive className="size-3" />
                       </button>
                       <button
                         type="button"
@@ -197,15 +255,43 @@ export function Sidebar({
                                   : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                               }`}
                             >
+                              <InlineRename
+                                value={ep.name}
+                                editing={renamingId === ep.id}
+                                onEditingChange={(v) =>
+                                  setRenamingId(v ? ep.id : null)
+                                }
+                                onCommit={(name) =>
+                                  onUpdateEpisode(ep.id, { name })
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectEpisode(project.id, ep.id)
+                                  }
+                                  onDoubleClick={() => setRenamingId(ep.id)}
+                                  title={ep.name}
+                                  className="flex-1 truncate text-left"
+                                >
+                                  {ep.name}
+                                </button>
+                              </InlineRename>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onSelectEpisode(project.id, ep.id)
-                                }
-                                title={ep.name}
-                                className="flex-1 truncate text-left"
+                                onClick={() => onExportEpisode(ep.id, ep.name)}
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                                title="导出分集包 (.zip)"
                               >
-                                {ep.name}
+                                <Download className="size-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingId(ep.id)}
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                                title="重命名分集"
+                              >
+                                <Pencil className="size-3" />
                               </button>
                               <button
                                 type="button"
@@ -218,18 +304,79 @@ export function Sidebar({
                             </div>
                           );
                         })}
-                        <button
-                          type="button"
-                          className="flex items-center gap-1 px-2 py-1.5 text-xs text-muted-foreground hover:text-primary"
-                          onClick={() => setEpisodeDialogProject(project)}
-                        >
-                          <Plus className="size-3" /> 新建分集
-                        </button>
+                        <div className="flex items-center gap-2 px-2 py-1.5">
+                          <button
+                            type="button"
+                            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+                            onClick={() => setEpisodeDialogProject(project)}
+                          >
+                            <Plus className="size-3" /> 新建分集
+                          </button>
+                          <button
+                            type="button"
+                            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+                            onClick={() => triggerImportForProject(project.id)}
+                            title="从分集包 (.zip) 导入新分集"
+                          >
+                            <Upload className="size-3" /> 导入
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
                 );
               })}
+
+              {archivedProjects.length > 0 && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((v) => !v)}
+                    className="flex w-full items-center gap-1 px-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    {showArchived ? (
+                      <ChevronDown className="size-3.5" />
+                    ) : (
+                      <ChevronRight className="size-3.5" />
+                    )}
+                    已归档 · {archivedProjects.length}
+                  </button>
+                  {showArchived &&
+                    archivedProjects.map((project) => (
+                      <div
+                        key={project.id}
+                        className="group flex items-center gap-1 rounded-md px-1.5 py-2 text-[13px] text-muted-foreground hover:bg-muted/70"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectProject(project.id)}
+                          title={project.name}
+                          className="flex-1 truncate pl-5 text-left"
+                        >
+                          {project.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onArchiveProject(project.id, false)
+                          }
+                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground"
+                          title="取消归档"
+                        >
+                          <ArchiveRestore className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteProject(project.id)}
+                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive"
+                          title="删除项目"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
             <div className="mx-3 space-y-1 border-t py-3">
               <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
@@ -244,9 +391,7 @@ export function Sidebar({
                 </Button>
               </div>
               {characters.map((character) => {
-                const image =
-                  character.images.find((item) => item.isDefault) ??
-                  character.images[0];
+                const image = getCharacterAvatarImage(character);
                 return (
                   <button
                     type="button"
@@ -288,88 +433,14 @@ export function Sidebar({
           value="characters"
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <div className="border-b p-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-8 w-full justify-center gap-1.5 text-xs"
-              onClick={() => setCharacterDialogOpen(true)}
-            >
-              <UserPlus className="size-3.5" />
-              新建角色
-            </Button>
-          </div>
-
-          <div className="border-b bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-            点击角色查看形象和设定
-          </div>
-
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="space-y-1.5 p-2">
-              {characters.length === 0 && (
-                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                  暂无角色，先在上方创建一个角色
-                </p>
-              )}
-
-              {characters.map((char) => {
-                const defaultImg =
-                  char.images.find((i) => i.isDefault) ?? char.images[0];
-                const isSelected =
-                  selection?.kind === "character" && selection.id === char.id;
-
-                return (
-                  <div
-                    key={char.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(CHARACTER_DND_MIME, char.id);
-                      e.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onClick={() => onSelectCharacter(char.id)}
-                    className={`group flex cursor-grab items-center gap-2 rounded-lg border p-1.5 transition-colors active:cursor-grabbing ${
-                      isSelected
-                        ? "border-primary bg-primary/5"
-                        : "border-border/70 bg-background hover:bg-muted/60"
-                    }`}
-                  >
-                    <GripVertical className="size-3.5 shrink-0 text-muted-foreground/60" />
-                    <div className="size-9 shrink-0 overflow-hidden rounded-md bg-muted">
-                      {defaultImg?.assetUrl ? (
-                        <CharacterAvatar image={defaultImg} alt={char.name} />
-                      ) : (
-                        <div className="flex size-full items-center justify-center text-xs font-medium text-muted-foreground">
-                          {char.name.slice(0, 1)}
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium">
-                        {char.name}
-                      </div>
-                      <div className="truncate text-[11px] text-muted-foreground">
-                        {char.outfit ||
-                          char.description ||
-                          `${char.images.length} 张形象图`}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void onDeleteCharacter(char.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
-                      title="删除角色"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </ScrollArea>
+          <SidebarCharacterList
+            characters={characters}
+            selection={selection}
+            onCreate={() => setCharacterDialogOpen(true)}
+            onSelect={onSelectCharacter}
+            onDelete={onDeleteCharacter}
+            onReorder={onReorderCharacters}
+          />
         </TabsContent>
       </Tabs>
 
@@ -402,6 +473,26 @@ export function Sidebar({
         )}
         onOpenChange={setCharacterDialogOpen}
         onSubmit={onCreateCharacter}
+      />
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const targetProjectId = importingProjectId;
+          e.target.value = "";
+          setImportingProjectId(null);
+          if (!file || !targetProjectId) return;
+          void onImportEpisodeBundle(targetProjectId, file).then(() => {
+            setCollapsedProjects((prev) => ({
+              ...prev,
+              [targetProjectId]: false,
+            }));
+          });
+        }}
       />
     </aside>
   );

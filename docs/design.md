@@ -6,29 +6,34 @@
 
 ## 决策总表
 
-| #   | 主题       | 决策                                                                                                                                                                                                                         |
-| --- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | 名字       | **Storyloom**，npm scope `@storyloom/*`                                                                                                                                                                                      |
-| Q2  | 运行形态   | 本地优先：Web 前端 + 本机 Hono 服务，进程内调用 `@storyloom/colab`；单用户，只监听 127.0.0.1，无登录                                                                                                                         |
-| Q3  | 代码位置   | 新建独立 repo，explore-colab 继续当实验场                                                                                                                                                                                    |
-| Q4  | 画布       | React Flow（`@xyflow/react`），节点内部用 shadcn 组件                                                                                                                                                                        |
-| Q5  | 画布粒度   | 一集（Episode）一块画布；角色库是跨项目全局侧栏，拖入即生成**引用**节点                                                                                                                                                      |
-| Q6  | MVP 节点   | 角色、分镜（Shot）、图片、视频（保留历史版本）                                                                                                                                                                               |
-| Q7  | 生成能力   | MVP 只接 Colab H3 视频适配器；图片手动上传；适配器接口留扩展位                                                                                                                                                               |
-| Q8  | 并发       | 串行：同时 1 个 GPU 会话，排队镜头打包成批；并发数是配置项，默认 1                                                                                                                                                           |
-| Q9  | 连线语义   | 连线即数据：角色→分镜 = `ref_images`（ref2va）；图片→分镜 = `ref_image`（i2v）；mode 自动推断，可手改                                                                                                                        |
-| Q10 | Colab 执行 | `packages/colab`（TS）重写本机编排，`remote_worker.py` 原样放 `remote/`；进程内回调事件，带 dry-run                                                                                                                          |
-| Q11 | 持久化     | SQLite + Drizzle 分表；画布 JSON 在 episode 上；资产放 `storage/`（图片提交进 git，生成的 mp4 不进）                                                                                                                         |
-| Q12 | 工具链     | `~/Projects/storyloom`，**bun** workspaces，不用 turbo；mise 管 bun/python 版本                                                                                                                                              |
-| Q13 | 进度反馈   | SSE 推送；视频节点显示状态；底部全局队列面板（余额、当前会话）                                                                                                                                                               |
-| Q14 | 会话与队列 | 手动「创建 Session」（申卡 + 预热 ComfyUI 与 `fl2va` 权重，`ref2va` 权重按需补下并缓存）；Session 就绪时点「生成」立即串行开跑；支持「停止渲染」保留会话与「结束 Session」释放 GPU；空闲 30 分钟自动停机（底部倒计时可延长） |
-| Q15 | 安全网     | 单镜失败不中断整批；GPU 回退链默认 `L4 → A100`（底部可选单卡）；Session 级 CU 预算上限（默认 20 CU，可改或留空不限，超预算自动结束 Session）                                                                                 |
-| Q16 | 角色形象   | 一个角色多张带标签的形象图，其中一张为默认；连线时可选用哪张                                                                                                                                                                 |
-| Q17 | 布局       | 左：项目/分集树 + 角色库；中：画布；右：属性面板；底：队列面板                                                                                                                                                               |
-| Q18 | 导入导出   | 导入 01/02 项目并自动布局；可导出 job.json                                                                                                                                                                                   |
-| Q19 | 参数继承   | Project（风格前缀/后缀 + 默认参数）→ Episode 覆盖 → Shot 只写内容；右侧预览最终 prompt                                                                                                                                       |
-| Q20 | 崩溃恢复   | 启动时把 running 任务放回队列；调用 `colab sessions` 检测本机活跃会话，`storyloom-*` 自动接管显示，其他外部会话展示并支持一键结束                                                                                            |
-| Q21 | 里程碑     | M1 骨架 → M2 导入导出 → M3 队列 + 适配器 + SSE → M4 拼接/剧本/图片生成                                                                                                                                                       |
+| #   | 主题       | 决策                                                                                                                                                                                                                                                                                                         |
+| --- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Q1  | 名字       | **Storyloom**，npm scope `@storyloom/*`                                                                                                                                                                                                                                                                      |
+| Q2  | 运行形态   | 本地优先：Web 前端 + 本机 Hono 服务，进程内调用 `@storyloom/colab`；单用户，只监听 127.0.0.1，无登录                                                                                                                                                                                                         |
+| Q3  | 代码位置   | 新建独立 repo，explore-colab 继续当实验场                                                                                                                                                                                                                                                                    |
+| Q4  | 画布       | React Flow（`@xyflow/react`），节点内部用 shadcn 组件                                                                                                                                                                                                                                                        |
+| Q5  | 画布粒度   | 一集（Episode）一块画布；角色库是跨项目全局侧栏，拖入即生成**引用**节点                                                                                                                                                                                                                                      |
+| Q6  | MVP 节点   | 角色、分镜（Shot）、图片、视频（保留历史版本）                                                                                                                                                                                                                                                               |
+| Q7  | 生成能力   | MVP 只接 Colab H3 视频适配器；图片手动上传；适配器接口留扩展位                                                                                                                                                                                                                                               |
+| Q8  | 并发       | 串行：同时 1 个 GPU 会话，排队镜头打包成批；并发数是配置项，默认 1                                                                                                                                                                                                                                           |
+| Q9  | 连线语义   | 连线即数据：角色→分镜 = `ref_images`（ref2va）；图片→分镜 = `ref_image`（i2v）；mode 自动推断，可手改                                                                                                                                                                                                        |
+| Q10 | Colab 执行 | `packages/colab`（TS）重写本机编排，`remote_worker.py` 原样放 `remote/`；进程内回调事件，带 dry-run                                                                                                                                                                                                          |
+| Q11 | 持久化     | SQLite + Drizzle 分表；画布 JSON 在 episode 上；资产放 `storage/`（图片提交进 git，生成的 mp4 不进）                                                                                                                                                                                                         |
+| Q12 | 工具链     | `~/Projects/storyloom`，**bun** workspaces，不用 turbo；mise 管 bun/python 版本                                                                                                                                                                                                                              |
+| Q13 | 进度反馈   | SSE 推送；视频节点显示状态；底部全局队列面板（余额、当前会话）                                                                                                                                                                                                                                               |
+| Q14 | 会话与队列 | 手动「创建 Session」（申卡 + 预热 ComfyUI 与 `fl2va` 权重，`ref2va` 权重在每批渲染上传 `job.json` 后、若该批含 `ref2va` 镜头则后台并行预取，失败仅警告并回退为按需下载）；Session 就绪时点「生成」立即串行开跑；支持「停止渲染」保留会话与「结束 Session」释放 GPU；空闲 30 分钟自动停机（底部倒计时可延长） |
+| Q15 | 安全网     | 单镜失败不中断整批；GPU 回退链默认 `L4 → A100`（底部可选单卡）；Session 级 CU 预算上限（默认 20 CU，可改或留空不限，超预算自动结束 Session）                                                                                                                                                                 |
+| Q16 | 角色形象   | 一个角色多张带标签的形象图，其中一张为默认；连线时可选用哪张                                                                                                                                                                                                                                                 |
+| Q17 | 布局       | 左：项目/分集树 + 角色库；中：画布；右：属性面板；底：队列面板                                                                                                                                                                                                                                               |
+| Q18 | 导入导出   | 导入 01/02 项目并自动布局；可导出 job.json                                                                                                                                                                                                                                                                   |
+| Q19 | 参数继承   | Project（风格前缀/后缀 + 默认参数）→ Episode 覆盖 → Shot 只写内容；右侧预览最终 prompt                                                                                                                                                                                                                       |
+| Q20 | 崩溃恢复   | 启动时把 running 任务放回队列；调用 `colab sessions` 检测本机活跃会话，`storyloom-*` 自动接管显示，其他外部会话展示并支持一键结束                                                                                                                                                                            |
+| Q21 | 里程碑     | M1 骨架 → M2 导入导出 → M3 队列 + 适配器 + SSE → M4 拼接/剧本/图片生成 → M5 CLI + Agent SKILL + 不可逆确认                                                                                                                                                                                                   |
+| Q22 | CLI 架构   | `apps/cli`（TypeScript + Bun），复用 `@storyloom/shared`；`bun build --compile` 编译单文件二进制安装为 `~/.local/bin/storyloom`；默认连 `http://127.0.0.1:3001`（支持 `STORYLOOM_API_URL` / `--api-url`）；全量覆盖 API 资源子命令                                                                           |
+| Q23 | CLI I/O    | `stdout` 非 TTY 自动输出 JSON，TTY 默认人类可读摘要，支持 `--json` 强制 JSON；复杂数据（storyboard/canvas/长文本）支持 `--file` 与 stdin (`-`)                                                                                                                                                               |
+| Q24 | 不可逆确认 | CLI 删除/覆盖操作：TTY 交互提示 `y/N`，非 TTY 默认拒绝并列出受影响摘要，需 `--yes` 放行；Web 端封装统一 `ConfirmDialog` 覆盖所有删除及已有数据时的覆盖操作（重生成分镜/角色提示词、画布覆盖同步、结束 Session）                                                                                              |
+| Q25 | 画布同步   | 分镜草稿排布逻辑抽到 `packages/shared`，新增 `POST /api/episodes/:id/storyboard/sync`，Web 与 CLI (`storyloom episode sync-canvas`) 共用                                                                                                                                                                     |
+| Q26 | SKILL/刷新 | Agent SKILL 源码放 `skills/storyloom/SKILL.md`（强制要求调不可逆命令前先问用户确认再传 `--yes`），`mise run cli:install` 一键装二进制并软链到 `~/.agents/skills/storyloom`；复用 `/api/events` SSE 推送 `data_changed` 让 Web 秒刷新                                                                         |
 
 ## Repo 结构
 
@@ -36,8 +41,10 @@
 storyloom/
 ├── apps/web/            # Vite + React + shadcn (Base UI) + @xyflow/react
 ├── apps/api/            # Hono on bun + Drizzle (bun:sqlite) + 队列调度 + SSE
-├── packages/shared/     # zod schema / 类型（含 Job 契约、事件协议）
-└── packages/colab/      # TS：runJob（GPU 回退/事件/dry-run）+ remote/remote_worker.py（跑在 Colab 上）
+├── apps/cli/            # Bun + TS CLI（编译单文件二进制 storyloom，供人类与 AI Agent 使用）
+├── packages/shared/     # zod schema / 类型（含 Job 契约、事件协议、分镜画布排布）
+├── packages/colab/      # TS：runJob（GPU 回退/事件/dry-run）+ remote/remote_worker.py（跑在 Colab 上）
+└── skills/storyloom/    # 给 AI Agent 使用的 CLI SKILL（软链至 ~/.agents/skills/storyloom）
 ```
 
 ## 数据模型

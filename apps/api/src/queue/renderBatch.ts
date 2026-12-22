@@ -51,9 +51,16 @@ export async function executeRenderBatch(
         case "phase":
           if (e.state === "start") p.onPhase(e.name);
           break;
-        case "shot_start":
+        case "shot_start": {
           p.onShotStart(e.shot_id);
+          const idx = p.rows.findIndex((r) => r.generation.id === e.shot_id);
+          if (idx >= 0) {
+            p.log(
+              `[task] 当前任务 ${idx + 1}/${p.rows.length}：${p.rows[idx].params.shotName || e.shot_id}`
+            );
+          }
           break;
+        }
         case "shot_done": {
           const row = taskByGeneration.get(e.shot_id);
           if (row) await finishShotTask(p.db, row, e.path);

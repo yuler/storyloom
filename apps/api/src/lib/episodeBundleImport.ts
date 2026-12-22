@@ -1,0 +1,441 @@
+import path from "node:path";
+import {
+  EpisodeBundleManifestSchema,
+  type CanvasData,
+  type EpisodeStoryboard,
+  type ImportEpisodeBundleResult,
+  type ShotMode,
+} from "@storyloom/shared";
+import { eq } from "drizzle-orm";
+import { strFromU8, unzipSync } from "fflate";
+import { getAssetsDir } from "../config";
+import type { AppDb } from "../db";
+import {
+  assets,
+  characterImages,
+  characterOutfits,
+  characters,
+  episodes,
+  projects,
+  shots,
+} from "../db/schema";
+import { BUNDLE_MIME_TO_EXT, BundleError } from "./episodeBundle";
+import { newId, nowIso } from "./ids";
+
+function uniqueEpisodeName(baseName: string, existingNames: string[]): string {
+  const taken = new Set(existingNames.map((n) => n.trim()));
+  const trimmed = baseName.trim() || "导入的分集";
+  if (!taken.has(trimmed)) return trimmed;
+  const first = `${trimmed} (导入)`;
+  if (!taken.has(first)) return first;
+  let i = 2;
+  while (taken.has(`${trimmed} (导入 ${i})`)) i += 1;
+  return `${trimmed} (导入 ${i})`;
+}
+
+export async function importEpisodeBundle(
+  db: AppDb,
+  projectId: string,
+  zipBytes: Uint8Array
+): Promise<ImportEpisodeBundleResult> {
+  const project = await db.query.projects.findFirst({
+    where: eq(projects.id, projectId),
+  });
+  if (!project) throw new BundleError("Project not found", 404);
+
+  let unzipped: Record<string, Uint8Array>;
+  try {
+    unzipped = unzipSync(zipBytes);
+  } catch {
+    throw new BundleError("无效的 ZIP 压缩包文件", 400);
+  }
+
+  const manifestRaw = unzipped["manifest.json"];
+  if (!manifestRaw) {
+    throw new BundleError("压缩包中缺少 manifest.json", 400);
+  }
+
+  let manifestJson: unknown;
+  try {
+    manifestJson = JSON.parse(strFromU8(manifestRaw));
+  } catch {
+    throw new BundleError("manifest.json 不是有效的 JSON", 400);
+  }
+
+  const parsed = EpisodeBundleManifestSchema.safeParse(manifestJson);
+  if (!parsed.success) {
+    throw new BundleError(
+      `分集包格式校验失败：${parsed.error.issues[0]?.message ?? "未知错误"}`,
+      400
+    );
+  }
+  const manifest = parsed.data;
+  const bundleAssetById = new Map(manifest.assets.map((a) => [a.id, a]));
+  const assetIdMap = new Map<string, { id: string; url: string }>();
+  const assetsDir = getAssetsDir();
+  const now = nowIso();
+
+  async function importAsset(
+    oldAssetId: string
+  ): Promise<{ id: string; url: string } | null> {
+    const cached = assetIdMap.get(oldAssetId);
+    if (cached) return cached;
+
+    const entry = bundleAssetById.get(oldAssetId);
+    if (!entry) return null;
+
+    // Guard against path traversal in zipPath
+    const normalized = path.posix.normalize(entry.zipPath);
+    if (normalized.startsWith("..") || path.posix.isAbsolute(normalized)) {
+      return null;
+    }
+
+    const fileBytes = unzipped[entry.zipPath] ?? unzipped[normalized];
+    if (!fileBytes) return null;
+
+    const newAssetId = newId("ast");
+    const ext =
+      path.extname(entry.filename).toLowerCase() ||
+      path.extname(normalized).toLowerCase() ||
+      BUNDLE_MIME_TO_EXT[entry.mimeType] ||
+      "";
+    const relPath = `${newAssetId}${ext}`;
+    await Bun.write(path.join(assetsDir, relPath), fileBytes);
+
+    await db.insert(assets).values({
+      id: newAssetId,
+      filename: entry.filename,
+      mimeType: entry.mimeType,
+      size: fileBytes.byteLength,
+      relPath,
+      createdAt: now,
+    });
+
+    const mapped = { id: newAssetId, url: `/api/assets/${newAssetId}/file` };
+    assetIdMap.set(oldAssetId, mapped);
+    return mapped;
+  }
+
+  // 1. Resolve global characters (smart reuse by ID -> trimmed name; never mutate existing)
+  const existingChars = await db.select().from(characters);
+  const existingCharImgs = await db.select().from(characterImages);
+  const existingById = new Map(existingChars.map((c) => [c.id, c]));
+  const existingByName = new Map(
+    existingChars.map((c) => [c.name.trim(), c])
+  );
+  const existingImgsByCharId = new Map<
+    string,
+    Array<typeof characterImages.$inferSelect>
+  >();
+  for (const img of existingCharImgs) {
+    const list = existingImgsByCharId.get(img.characterId) ?? [];
+    list.push(img);
+    existingImgsByCharId.set(img.characterId, list);
+  }
+
+  const charIdMap = new Map<string, string>();
+  const charImgIdMap = new Map<string, string>();
+  const charactersCreated: string[] = [];
+  const charactersReused: string[] = [];
+  let nextCharSortOrder =
+    existingChars.reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1;
+
+  for (const bChar of manifest.characters) {
+    const matched =
+      existingById.get(bChar.id) ?? existingByName.get(bChar.name.trim());
+
+    if (matched) {
+      charIdMap.set(bChar.id, matched.id);
+      charactersReused.push(matched.name);
+      const localImgs = existingImgsByCharId.get(matched.id) ?? [];
+      for (const bImg of bChar.images) {
+        const mappedImg =
+          localImgs.find((li) => li.id === bImg.id) ??
+          localImgs.find(
+            (li) => li.kind === bImg.kind && li.label === bImg.label
+          ) ??
+          localImgs.find((li) => li.kind === bImg.kind && li.isDefault) ??
+          localImgs.find((li) => li.kind === bImg.kind);
+        if (mappedImg) {
+          charImgIdMap.set(bImg.id, mappedImg.id);
+        }
+      }
+      continue;
+    }
+
+    const newCharId = newId("chr");
+    const newCharRow = {
+      id: newCharId,
+      name: bChar.name,
+      summary: bChar.summary,
+      description: bChar.description,
+      sortOrder: nextCharSortOrder++,
+      geminiPromptsJson: bChar.geminiPrompts
+        ? JSON.stringify(bChar.geminiPrompts)
+        : null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(characters).values(newCharRow);
+    existingById.set(newCharId, newCharRow);
+    existingByName.set(bChar.name.trim(), newCharRow);
+    charIdMap.set(bChar.id, newCharId);
+    charactersCreated.push(bChar.name);
+
+    const outfitIdMap = new Map<string, string>();
+    for (const bOutfit of bChar.outfits) {
+      const newOutfitId = newId("out");
+      outfitIdMap.set(bOutfit.id, newOutfitId);
+      await db.insert(characterOutfits).values({
+        id: newOutfitId,
+        characterId: newCharId,
+        name: bOutfit.name,
+        description: bOutfit.description,
+        geminiPromptJson: bOutfit.geminiPrompt
+          ? JSON.stringify(bOutfit.geminiPrompt)
+          : null,
+        isDefault: bOutfit.isDefault,
+        sortOrder: bOutfit.sortOrder,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    for (const bImg of bChar.images) {
+      const importedAsset = await importAsset(bImg.assetId);
+      if (!importedAsset) continue;
+      const newImgId = newId("cimg");
+      charImgIdMap.set(bImg.id, newImgId);
+      await db.insert(characterImages).values({
+        id: newImgId,
+        characterId: newCharId,
+        outfitId: bImg.outfitId
+          ? (outfitIdMap.get(bImg.outfitId) ?? null)
+          : null,
+        kind: bImg.kind,
+        label: bImg.label,
+        assetId: importedAsset.id,
+        isDefault: bImg.isDefault,
+        createdAt: now,
+      });
+    }
+  }
+
+  // 2. Create new Episode under target project
+  const existingEps = await db
+    .select()
+    .from(episodes)
+    .where(eq(episodes.projectId, projectId));
+  const newEpisodeId = newId("ep");
+  const episodeName = uniqueEpisodeName(
+    manifest.episode.name,
+    existingEps.map((e) => e.name)
+  );
+  const sortOrder = existingEps.length;
+
+  await db.insert(episodes).values({
+    id: newEpisodeId,
+    projectId,
+    name: episodeName,
+    sortOrder,
+    defaultsJson: JSON.stringify(manifest.episode.defaults ?? {}),
+    canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+    storyboardJson: null,
+    lastExportJson: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // 3. Create Shots
+  const shotIdMap = new Map<string, string>();
+  const createdShots: Array<typeof shots.$inferSelect> = [];
+  for (const bShot of manifest.shots) {
+    const newShotId = newId("sht");
+    shotIdMap.set(bShot.id, newShotId);
+    const shotRow = {
+      id: newShotId,
+      episodeId: newEpisodeId,
+      name: bShot.name,
+      prompt: bShot.prompt,
+      subtitle: bShot.subtitle,
+      mode: bShot.mode,
+      modeManual: bShot.modeManual,
+      seed: bShot.seed,
+      length: bShot.length ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(shots).values(shotRow);
+    createdShots.push(shotRow);
+  }
+
+  // 4. Remap Storyboard
+  let remappedStoryboard: EpisodeStoryboard | null = null;
+  if (manifest.episode.storyboard) {
+    const sb = manifest.episode.storyboard;
+    const mappedCharIds = Array.from(
+      new Set(
+        sb.characterIds
+          .map((id) => charIdMap.get(id))
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const mappedCharImgMap: Record<string, string> = {};
+    for (const [oldCharId, oldImgId] of Object.entries(
+      sb.characterImageMap ?? {}
+    )) {
+      const newCid = charIdMap.get(oldCharId);
+      const newIid = charImgIdMap.get(oldImgId);
+      if (newCid && newIid) {
+        mappedCharImgMap[newCid] = newIid;
+      }
+    }
+
+    const mappedShots = [];
+    for (const s of sb.shots) {
+      const importedImg = s.imageAssetId
+        ? await importAsset(s.imageAssetId)
+        : null;
+      mappedShots.push({
+        ...s,
+        characterIds: Array.from(
+          new Set(
+            s.characterIds
+              .map((id) => charIdMap.get(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        ),
+        imageAssetId: importedImg?.id ?? null,
+        imageAssetUrl: importedImg?.url ?? null,
+        syncedShotId: s.syncedShotId
+          ? (shotIdMap.get(s.syncedShotId) ?? null)
+          : null,
+      });
+    }
+
+    remappedStoryboard = {
+      ...sb,
+      characterIds: mappedCharIds,
+      characterImageMap: mappedCharImgMap,
+      shots: mappedShots,
+      updatedAt: now,
+    };
+  }
+
+  // 5. Remap Canvas
+  const remappedNodes = [];
+  for (const node of manifest.episode.canvas.nodes) {
+    if (node.type === "character") {
+      const oldCid =
+        typeof node.data?.characterId === "string"
+          ? node.data.characterId
+          : "";
+      const newCid = charIdMap.get(oldCid) ?? oldCid;
+      const nextData: Record<string, unknown> = {
+        ...node.data,
+        characterId: newCid,
+      };
+      if (Array.isArray(node.data?.imageIds)) {
+        const mappedIds = node.data.imageIds
+          .map((id) =>
+            typeof id === "string" ? charImgIdMap.get(id) : undefined
+          )
+          .filter((id): id is string => Boolean(id));
+        if (mappedIds.length > 0) {
+          nextData.imageIds = mappedIds;
+        } else {
+          delete nextData.imageIds;
+        }
+      }
+      if (typeof node.data?.imageId === "string") {
+        const mappedId = charImgIdMap.get(node.data.imageId);
+        if (mappedId) {
+          nextData.imageId = mappedId;
+        } else {
+          delete nextData.imageId;
+        }
+      }
+      remappedNodes.push({ ...node, data: nextData });
+      continue;
+    }
+
+    if (node.type === "image") {
+      const oldAid =
+        typeof node.data?.assetId === "string" ? node.data.assetId : null;
+      const imported = oldAid ? await importAsset(oldAid) : null;
+      const nextData: Record<string, unknown> = { ...node.data };
+      if (imported) {
+        nextData.assetId = imported.id;
+        nextData.assetUrl = imported.url;
+      } else {
+        delete nextData.assetId;
+        delete nextData.assetUrl;
+      }
+      remappedNodes.push({ ...node, data: nextData });
+      continue;
+    }
+
+    if (node.type === "shot") {
+      const oldSid =
+        typeof node.data?.shotId === "string" ? node.data.shotId : "";
+      remappedNodes.push({
+        ...node,
+        data: {
+          ...node.data,
+          shotId: shotIdMap.get(oldSid) ?? oldSid,
+        },
+      });
+      continue;
+    }
+
+    if (node.type === "video") {
+      const { activeVersionId: _ignored, ...restData } = node.data ?? {};
+      remappedNodes.push({ ...node, data: restData });
+      continue;
+    }
+
+    remappedNodes.push(node);
+  }
+
+  const remappedCanvas: CanvasData = {
+    ...manifest.episode.canvas,
+    nodes: remappedNodes,
+  };
+
+  await db
+    .update(episodes)
+    .set({
+      canvasJson: JSON.stringify(remappedCanvas),
+      storyboardJson: remappedStoryboard
+        ? JSON.stringify(remappedStoryboard)
+        : null,
+      updatedAt: now,
+    })
+    .where(eq(episodes.id, newEpisodeId));
+
+  return {
+    episode: {
+      id: newEpisodeId,
+      projectId,
+      name: episodeName,
+      sortOrder,
+      defaults: manifest.episode.defaults ?? {},
+      canvas: remappedCanvas,
+      storyboard: remappedStoryboard,
+      lastExport: null,
+      shots: createdShots.map((s) => ({
+        ...s,
+        mode: s.mode as ShotMode,
+      })),
+      createdAt: now,
+      updatedAt: now,
+    },
+    summary: {
+      episodeName,
+      shotsCreated: createdShots.length,
+      assetsImported: assetIdMap.size,
+      charactersCreated,
+      charactersReused,
+    },
+  };
+}

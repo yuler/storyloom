@@ -39,7 +39,17 @@ export function ImageInspector({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">图片节点</h3>
+        <div>
+          <h3 className="text-sm font-semibold">图片节点</h3>
+          <p className="select-all font-mono text-[11px] text-muted-foreground">
+            {node.id}
+          </p>
+          {node.data.assetId && (
+            <p className="select-all font-mono text-[11px] text-muted-foreground">
+              {node.data.assetId}
+            </p>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="icon"

@@ -1,0 +1,397 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  AVATAR_STYLE_PRESETS,
+  getCharacterAvatarImage,
+  type Character,
+  type CharacterImage,
+  type CharacterPromptTarget,
+} from "@storyloom/shared";
+import {
+  Check,
+  ClipboardPaste,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { CharacterAvatar } from "@/components/CharacterAvatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  extractClipboardImages,
+  readClipboardImageFiles,
+} from "./CharacterImageDropzone";
+import { CharacterPromptBox } from "./CharacterPromptBox";
+
+interface CharacterProfileCardProps {
+  character: Character;
+  deepseekConfigured: boolean;
+  onSaveProfile: (
+    id: string,
+    patch: { name: string; summary: string; description: string }
+  ) => Promise<void>;
+  onUploadAvatar: (characterId: string, file: File) => Promise<void>;
+  onDeleteAvatar: (characterId: string, imageId: string) => void;
+  onGeneratePrompt: (
+    characterId: string,
+    target: CharacterPromptTarget,
+    hint: string
+  ) => Promise<void>;
+  onPreviewImage: (image: CharacterImage) => void;
+}
+
+export function CharacterProfileCard({
+  character,
+  deepseekConfigured,
+  onSaveProfile,
+  onUploadAvatar,
+  onDeleteAvatar,
+  onGeneratePrompt,
+  onPreviewImage,
+}: CharacterProfileCardProps) {
+  const [name, setName] = useState(character.name);
+  const [summary, setSummary] = useState(character.summary);
+  const [description, setDescription] = useState(character.description);
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarDragging, setAvatarDragging] = useState(false);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setName(character.name);
+    setSummary(character.summary);
+    setDescription(character.description);
+    setSaveError(null);
+    setJustSaved(false);
+    setAvatarError(null);
+  }, [
+    character.id,
+    character.name,
+    character.summary,
+    character.description,
+  ]);
+
+  const isDirty =
+    name !== character.name ||
+    summary !== character.summary ||
+    description !== character.description;
+
+  const handleSave = async () => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setSaveError("角色名不能为空");
+      return;
+    }
+    setSaveError(null);
+    setSaving(true);
+    try {
+      await onSaveProfile(character.id, {
+        name: trimmedName,
+        summary: summary.trim(),
+        description,
+      });
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 1800);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = () => {
+    setName(character.name);
+    setSummary(character.summary);
+    setDescription(character.description);
+    setSaveError(null);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (isDirty && !saving) void handleSave();
+    }
+  };
+
+  const uploadAvatarFile = async (files: FileList | File[] | null | undefined) => {
+    if (!files || files.length === 0 || avatarBusy) return;
+    const imgFile = Array.from(files).find((f) => f.type.startsWith("image/"));
+    if (!imgFile) {
+      setAvatarError("请选择或粘贴图片文件");
+      return;
+    }
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      await onUploadAvatar(character.id, imgFile);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : "头像上传失败");
+    } finally {
+      setAvatarBusy(false);
+      if (avatarFileRef.current) avatarFileRef.current.value = "";
+    }
+  };
+
+  const handlePasteAvatarButton = async () => {
+    setAvatarError(null);
+    try {
+      const files = await readClipboardImageFiles();
+      if (files.length === 0) {
+        setAvatarError("剪贴板里没有图片");
+        return;
+      }
+      await uploadAvatarFile(files);
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error
+          ? err.message
+          : "读取剪贴板失败，请点头像框后按 Ctrl+V"
+      );
+    }
+  };
+
+  const dedicatedAvatar = character.images.find((i) => i.kind === "avatar");
+  const displayAvatar = getCharacterAvatarImage(character);
+  const avatarPromptItem = character.geminiPrompts?.items.find(
+    (item) => item.key === "avatar"
+  );
+
+  return (
+    <div
+      className="space-y-4 rounded-xl border bg-card p-5"
+      onKeyDown={handleKeyDown}
+    >
+      <div className="flex flex-col gap-5 sm:flex-row">
+        <div className="flex w-40 shrink-0 flex-col gap-2">
+          <div
+            tabIndex={0}
+            onPaste={(e) => {
+              const files = extractClipboardImages(e.clipboardData);
+              if (files.length === 0) return;
+              e.preventDefault();
+              void uploadAvatarFile(files);
+            }}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setAvatarDragging(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!avatarDragging) setAvatarDragging(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setAvatarDragging(false);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setAvatarDragging(false);
+              void uploadAvatarFile(e.dataTransfer.files);
+            }}
+            className={`group relative aspect-square w-full overflow-hidden rounded-xl border bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
+              avatarDragging ? "border-primary ring-2 ring-primary/30" : ""
+            }`}
+          >
+            {displayAvatar?.assetUrl ? (
+              <button
+                type="button"
+                onClick={() => onPreviewImage(displayAvatar)}
+                className="block size-full text-left"
+                title={
+                  dedicatedAvatar
+                    ? "点击查看大图"
+                    : "当前回退展示定妆照，上传 Q 版头像后替换"
+                }
+              >
+                <div className="size-full transition-transform duration-200 group-hover:scale-105">
+                  <CharacterAvatar image={displayAvatar} alt={character.name} />
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => avatarFileRef.current?.click()}
+                className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground hover:text-foreground"
+              >
+                <span className="text-3xl font-semibold text-muted-foreground/50">
+                  {character.name.slice(0, 1)}
+                </span>
+                <span className="text-[11px]">上传 Q 版头像</span>
+              </button>
+            )}
+
+            <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
+              {dedicatedAvatar
+                ? "Q 版头像"
+                : displayAvatar
+                  ? "取自定妆照"
+                  : "暂无头像"}
+            </span>
+
+            {dedicatedAvatar && (
+              <button
+                type="button"
+                onClick={() => onDeleteAvatar(character.id, dedicatedAvatar.id)}
+                title="移除 Q 版头像"
+                className="absolute right-1.5 top-1.5 rounded bg-black/65 p-1 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
+              >
+                <Trash2 className="size-3" />
+              </button>
+            )}
+          </div>
+
+          <input
+            ref={avatarFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => void uploadAvatarFile(e.target.files)}
+          />
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={avatarBusy}
+              onClick={() => avatarFileRef.current?.click()}
+              className="h-7 gap-1 text-[11px]"
+            >
+              <Upload className="size-3" />
+              {avatarBusy ? "上传中" : dedicatedAvatar ? "替换" : "上传"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={avatarBusy}
+              onClick={() => void handlePasteAvatarButton()}
+              className="h-7 gap-1 text-[11px]"
+            >
+              <ClipboardPaste className="size-3" />
+              粘贴
+            </Button>
+          </div>
+
+          {avatarError && (
+            <p className="text-[11px] text-destructive">{avatarError}</p>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {character.id}
+            </span>
+            <div className="flex h-7 items-center gap-1.5">
+              {isDirty ? (
+                <>
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                    有未保存改动
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={saving}
+                    onClick={handleReset}
+                    className="h-7 gap-1 px-2 text-xs"
+                  >
+                    <RotateCcw className="size-3" />
+                    重置
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                    className="h-7 gap-1 px-2.5 text-xs"
+                  >
+                    <Save className="size-3" />
+                    {saving ? "保存中..." : "保存"}
+                  </Button>
+                </>
+              ) : justSaved ? (
+                <span className="flex items-center gap-1 text-[11px] text-emerald-600">
+                  <Check className="size-3" />
+                  已保存
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="char-name" className="text-xs text-muted-foreground">
+                角色名字
+              </Label>
+              <Input
+                id="char-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="输入角色名字"
+                className="h-8 text-xs font-medium"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="char-summary" className="text-xs text-muted-foreground">
+                简单简介
+              </Label>
+              <Input
+                id="char-summary"
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
+                placeholder="一句话概括人设（如：表面稳重实则劝酒狂魔）"
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="char-desc" className="text-xs text-muted-foreground">
+              角色设定
+            </Label>
+            <Textarea
+              id="char-desc"
+              rows={4}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="详细外貌特征、性格、说话习惯、年龄背景等..."
+              className="text-xs leading-relaxed"
+            />
+          </div>
+
+          {saveError && (
+            <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+              {saveError}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <CharacterPromptBox
+        title="Gemini Q 版头像 Prompt"
+        buttonLabel="生成头像 Prompt"
+        placeholder="描述想要的头像风格（如：圆脸萌系、暖色柔光、日系赛璐璐），可点击右下角 AI 优化或随机..."
+        helperText="在 gemini.app 附上真实照片并粘贴此 Prompt，生成 1:1 Q 版头像后可直接粘贴回左侧头像槽。"
+        prompt={avatarPromptItem?.prompt}
+        initialHint={character.geminiPrompts?.hint ?? ""}
+        deepseekConfigured={deepseekConfigured}
+        onGenerate={(hint) => onGeneratePrompt(character.id, "avatar", hint)}
+        onRefine={async (hint) =>
+          (await api.characters.refineHint(character.id, hint)).hint
+        }
+        randomOptions={AVATAR_STYLE_PRESETS}
+      />
+    </div>
+  );
+}

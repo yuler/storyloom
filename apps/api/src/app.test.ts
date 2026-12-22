@@ -28,6 +28,67 @@ afterAll(() => {
 });
 
 describe("Storyloom REST API", () => {
+  it("reorders characters", async () => {
+    const json = { "Content-Type": "application/json" };
+    const make = async (name: string) =>
+      ((await (
+        await app.request("/api/characters", {
+          method: "POST",
+          headers: json,
+          body: JSON.stringify({ name }),
+        })
+      ).json()) as { id: string }).id;
+    const [a, b, c] = [await make("A"), await make("B"), await make("C")];
+
+    const res = await app.request("/api/characters/order", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ ids: [c, a, b] }),
+    });
+    expect(res.status).toBe(200);
+
+    const list = (await (await app.request("/api/characters")).json()) as Array<{ id: string }>;
+    const order = list.map((x) => x.id).filter((id) => [a, b, c].includes(id));
+    expect(order).toEqual([c, a, b]);
+  });
+
+  it("archives and restores a project, and renames its first episode", async () => {
+    const json = { "Content-Type": "application/json" };
+    const created = (await (
+      await app.request("/api/projects", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ name: "Archive Me" }),
+      })
+    ).json()) as { id: string; archivedAt: string | null; episodes: Array<{ id: string }> };
+    expect(created.archivedAt).toBeNull();
+
+    const renamed = await app.request(`/api/episodes/${created.episodes[0].id}`, {
+      method: "PATCH",
+      headers: json,
+      body: JSON.stringify({ name: "全集" }),
+    });
+    expect(((await renamed.json()) as { name: string }).name).toBe("全集");
+
+    const archived = (await (
+      await app.request(`/api/projects/${created.id}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify({ archived: true }),
+      })
+    ).json()) as { archivedAt: string | null };
+    expect(archived.archivedAt).toBeTruthy();
+
+    const restored = (await (
+      await app.request(`/api/projects/${created.id}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify({ archived: false }),
+      })
+    ).json()) as { archivedAt: string | null };
+    expect(restored.archivedAt).toBeNull();
+  });
+
   it("creates projects, episodes, saves canvas, and syncs shots", async () => {
     const pRes = await app.request("/api/projects", {
       method: "POST",
@@ -106,18 +167,19 @@ describe("Storyloom REST API", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: "原野",
+        summary: "硬朗方脸、爱喝牛栏山",
         description: "爱喝牛栏山",
-        outfit: "亮橙卫衣",
       }),
     });
     expect(cRes.status).toBe(201);
     const char = (await cRes.json()) as { id: string };
 
     const form1 = new FormData();
-    form1.append("label", "真人头像");
+    form1.append("kind", "portrait");
+    form1.append("label", "定妆照 1");
     form1.append(
       "file",
-      new File([new Uint8Array([137, 80, 78, 71])], "avatar.png", {
+      new File([new Uint8Array([137, 80, 78, 71])], "portrait1.png", {
         type: "image/png",
       })
     );
@@ -137,6 +199,7 @@ describe("Storyloom REST API", () => {
     expect(fileRes.headers.get("content-type")).toBe("image/png");
 
     const form2 = new FormData();
+    form2.append("kind", "portrait");
     form2.append("label", "Q 版定妆");
     form2.append("isDefault", "true");
     form2.append(
@@ -157,7 +220,7 @@ describe("Storyloom REST API", () => {
     expect(after2.images.find((i) => i.label === "Q 版定妆")?.isDefault).toBe(
       true
     );
-    expect(after2.images.find((i) => i.label === "真人头像")?.isDefault).toBe(
+    expect(after2.images.find((i) => i.label === "定妆照 1")?.isDefault).toBe(
       false
     );
   });
@@ -170,9 +233,10 @@ describe("Storyloom REST API", () => {
     });
     const char = (await cRes.json()) as { id: string };
 
-    const upload = (kind?: string) => {
+    const upload = (kind?: string, outfitId?: string) => {
       const form = new FormData();
       if (kind) form.append("kind", kind);
+      if (outfitId) form.append("outfitId", outfitId);
       form.append(
         "file",
         new File([new Uint8Array([137, 80, 78, 71])], "x.png", {
@@ -186,41 +250,59 @@ describe("Storyloom REST API", () => {
     };
 
     expect((await upload()).status).toBe(201);
-    expect((await upload("reference")).status).toBe(201);
-    expect((await upload("reference")).status).toBe(201);
-    expect((await upload("reference")).status).toBe(400);
+    expect((await upload("real")).status).toBe(201);
+    expect((await upload("real")).status).toBe(201);
+    expect((await upload("real")).status).toBe(400);
     expect((await upload("bogus")).status).toBe(400);
 
+    // Avatar replaces previous avatar (max 1)
+    expect((await upload("avatar")).status).toBe(201);
+    const av2 = await upload("avatar");
+    expect(av2.status).toBe(201);
+
+    // Outfit image requires valid outfitId
+    expect((await upload("outfit")).status).toBe(400);
+    const outfitRes = await app.request(`/api/characters/${char.id}/outfits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "日常装", description: "白T恤+牛仔裤" }),
+    });
+    expect(outfitRes.status).toBe(201);
+    const withOutfit = (await outfitRes.json()) as {
+      outfits: Array<{ id: string; isDefault: boolean }>;
+    };
+    expect(withOutfit.outfits).toHaveLength(1);
+    expect(withOutfit.outfits[0].isDefault).toBe(true);
+
     expect((await upload("portrait")).status).toBe(201);
-    expect((await upload("portrait")).status).toBe(201);
-    const last = await upload("detail");
+    const last = await upload("outfit", withOutfit.outfits[0].id);
     expect(last.status).toBe(201);
     const withAll = (await last.json()) as {
-      images: Array<{ id: string; kind: string }>;
+      images: Array<{ id: string; kind: string; outfitId: string | null }>;
     };
     expect(withAll.images.map((i) => i.kind)).toEqual([
-      "reference",
-      "reference",
-      "reference",
+      "real",
+      "real",
+      "real",
+      "avatar",
       "portrait",
-      "portrait",
-      "detail",
+      "outfit",
     ]);
 
-    // Moving a detail image into "reference" is blocked while 3 already exist.
-    const detail = withAll.images[5];
+    // Moving a portrait image into "real" is blocked while 3 already exist.
+    const portrait = withAll.images[4];
     const patchRes = await app.request(
-      `/api/characters/${char.id}/images/${detail.id}`,
+      `/api/characters/${char.id}/images/${portrait.id}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "reference" }),
+        body: JSON.stringify({ kind: "real" }),
       }
     );
     expect(patchRes.status).toBe(400);
   });
 
-  it("generates and persists the Gemini prompt set via DeepSeek", async () => {
+  it("generates and persists Gemini prompts for avatar, portrait, and outfit via DeepSeek", async () => {
     const prevKey = process.env.DEEPSEEK_API_KEY;
     try {
       const cRes = await app.request("/api/characters", {
@@ -228,22 +310,34 @@ describe("Storyloom REST API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: "林深",
+          summary: "冷静的年轻男侦探",
           description: "冷静沉着，短黑发",
-          outfit: "深灰风衣、黑色高领毛衣",
         }),
       });
       expect(cRes.status).toBe(201);
       const char = (await cRes.json()) as { id: string };
 
+      const oRes = await app.request(`/api/characters/${char.id}/outfits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "风衣套装",
+          description: "深灰风衣、黑色高领毛衣",
+        }),
+      });
+      const charWithOutfit = (await oRes.json()) as {
+        outfits: Array<{ id: string }>;
+      };
+      const outfitId = charWithOutfit.outfits[0].id;
+
       // 1. Missing key returns 503
-      // Empty string (not delete) so a real key in .env is not loaded in.
       process.env.DEEPSEEK_API_KEY = "";
       const noKeyRes = await app.request(
         `/api/characters/${char.id}/generate-prompts`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ hint: "电影感写实" }),
+          body: JSON.stringify({ target: "portrait", hint: "电影感写实" }),
         }
       );
       expect(noKeyRes.status).toBe(503);
@@ -263,10 +357,8 @@ describe("Storyloom REST API", () => {
                 {
                   message: {
                     content: JSON.stringify({
-                      prompts: {
-                        character_sheet:
-                          "Q-style Live2D character design sheet of Lin Shen in charcoal trench coat with full-body turnaround views, expressions, outfit details, and black watch accessory callout.",
-                      },
+                      prompt:
+                        "Q-style Live2D character design sheet of Lin Shen in charcoal trench coat.",
                     }),
                   },
                 },
@@ -277,28 +369,53 @@ describe("Storyloom REST API", () => {
         }) as typeof fetch,
       });
 
-      const genRes = await mockedApp.request(
+      const genPortraitRes = await mockedApp.request(
         `/api/characters/${char.id}/generate-prompts`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ hint: "日系 Q 版" }),
+          body: JSON.stringify({ target: "portrait", hint: "日系 Q 版" }),
         }
       );
-      expect(genRes.status).toBe(200);
-      const updated = (await genRes.json()) as {
+      expect(genPortraitRes.status).toBe(200);
+
+      const genAvatarRes = await mockedApp.request(
+        `/api/characters/${char.id}/generate-prompts`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target: "avatar", hint: "软萌头像" }),
+        }
+      );
+      expect(genAvatarRes.status).toBe(200);
+      const updated = (await genAvatarRes.json()) as {
         geminiPrompts: {
           items: Array<{ key: string; kind: string; prompt: string }>;
           language: string;
           hint: string;
         } | null;
       };
-      expect(updated.geminiPrompts?.items).toHaveLength(1);
-      expect(updated.geminiPrompts?.items[0].key).toBe("character_sheet");
-      expect(updated.geminiPrompts?.items[0].kind).toBe("portrait");
-      expect(updated.geminiPrompts?.items[0].prompt).toContain("Lin Shen");
-      expect(updated.geminiPrompts?.language).toBe("zh");
-      expect(updated.geminiPrompts?.hint).toBe("日系 Q 版");
+      expect(updated.geminiPrompts?.items.map((i) => i.key)).toEqual([
+        "portrait",
+        "avatar",
+      ]);
+
+      const genOutfitRes = await mockedApp.request(
+        `/api/characters/${char.id}/outfits/${outfitId}/generate-prompt`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hint: "棚拍光" }),
+        }
+      );
+      expect(genOutfitRes.status).toBe(200);
+      const withOutfitPrompt = (await genOutfitRes.json()) as {
+        outfits: Array<{ geminiPrompt: { prompt: string; hint: string } | null }>;
+      };
+      expect(withOutfitPrompt.outfits[0].geminiPrompt?.prompt).toContain(
+        "Lin Shen"
+      );
+      expect(withOutfitPrompt.outfits[0].geminiPrompt?.hint).toBe("棚拍光");
 
       // Verify persistence on GET
       const getRes = await mockedApp.request(`/api/characters/${char.id}`);
@@ -457,6 +574,50 @@ describe("Storyloom REST API", () => {
       expect(ep.storyboard?.shots[0].imageAssetUrl).toBe(
         "/api/assets/ast_1/file"
       );
+
+      // 4. POST storyboard/sync creates shots, canvas nodes/edges, and records syncedShotId
+      const syncRes = await mockedApp.request(
+        `/api/episodes/${epId}/storyboard/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "replace" }),
+        }
+      );
+      expect(syncRes.status).toBe(200);
+      const synced = (await syncRes.json()) as {
+        mode: string;
+        createdShots: Array<{ id: string; mode: string }>;
+        episode: {
+          shots: Array<{ id: string }>;
+          canvas: { nodes: Array<{ type: string }>; edges: Array<unknown> };
+          storyboard: { shots: Array<{ syncedShotId?: string | null }> } | null;
+        };
+      };
+      expect(synced.mode).toBe("replace");
+      expect(synced.createdShots).toHaveLength(2);
+      expect(synced.createdShots[0].mode).toBe("i2v");
+      expect(synced.createdShots[1].mode).toBe("ref2va");
+      expect(synced.episode.shots).toHaveLength(2);
+      expect(
+        synced.episode.canvas.nodes.filter((n) => n.type === "shot")
+      ).toHaveLength(2);
+      expect(synced.episode.storyboard?.shots[0].syncedShotId).toBe(
+        synced.createdShots[0].id
+      );
+
+      // 5. Append mode keeps existing shots and adds new ones
+      const appendRes = await mockedApp.request(
+        `/api/episodes/${epId}/storyboard/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "append" }),
+        }
+      );
+      expect(appendRes.status).toBe(200);
+      const appended = (await appendRes.json()) as typeof synced;
+      expect(appended.episode.shots).toHaveLength(4);
     } finally {
       if (prevKey === undefined) {
         delete process.env.DEEPSEEK_API_KEY;

@@ -156,15 +156,60 @@ export function StoryboardCharacterBar({
                     onChange={(e) =>
                       onSelectImage(ref.character.id, e.target.value)
                     }
-                    className="h-5 max-w-[140px] rounded border bg-background px-1 text-[10px] text-muted-foreground"
+                    className="h-5 max-w-[150px] rounded border bg-background px-1 text-[10px] text-muted-foreground"
                   >
-                    {allImages.map((img, idx) => (
-                      <option key={img.id} value={img.id}>
-                        {img.label ||
-                          `${CHARACTER_IMAGE_KIND_LABELS[img.kind]} ${idx + 1}`}
-                        {img.isDefault ? "（默认）" : ""}
-                      </option>
-                    ))}
+                    {(() => {
+                      const portraits = allImages.filter(
+                        (i) => i.kind === "portrait"
+                      );
+                      const outfits = (fullChar?.outfits ?? [])
+                        .map((o) => ({
+                          id: o.id,
+                          name: o.name,
+                          images: allImages.filter(
+                            (i) => i.kind === "outfit" && i.outfitId === o.id
+                          ),
+                        }))
+                        .filter((g) => g.images.length > 0);
+                      const others = allImages.filter(
+                        (i) => i.kind === "real" || i.kind === "avatar"
+                      );
+                      return (
+                        <>
+                          {portraits.length > 0 && (
+                            <optgroup label="人物定妆照">
+                              {portraits.map((img, idx) => (
+                                <option key={img.id} value={img.id}>
+                                  {img.label || `定妆照 ${idx + 1}`}
+                                  {img.isDefault ? "（默认）" : ""}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {outfits.map((g) => (
+                            <optgroup key={g.id} label={`服装：${g.name}`}>
+                              {g.images.map((img, idx) => (
+                                <option key={img.id} value={img.id}>
+                                  {img.label || `${g.name} ${idx + 1}`}
+                                  {img.isDefault ? "（默认）" : ""}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                          {others.length > 0 && (
+                            <optgroup label="真实照 / 头像">
+                              {others.map((img, idx) => (
+                                <option key={img.id} value={img.id}>
+                                  {img.label ||
+                                    `${CHARACTER_IMAGE_KIND_LABELS[img.kind]} ${idx + 1}`}
+                                  {img.isDefault ? "（默认）" : ""}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </>
+                      );
+                    })()}
                   </select>
                 ) : (
                   <div className="text-[10px] text-muted-foreground">

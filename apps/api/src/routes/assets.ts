@@ -1,5 +1,5 @@
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -11,6 +11,113 @@ import { saveUploadedFile, toAssetDto } from "../lib/assets";
 const CopyFilesBodySchema = z.object({
   assetIds: z.array(z.string().min(1)).min(1),
 });
+
+const CLIPBOARD_IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+};
+const MAX_CLIPBOARD_FILES = 20;
+const MAX_CLIPBOARD_FILE_BYTES = 25 * 1024 * 1024;
+
+export interface ClipboardImagePayload {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+async function runWlPaste(args: string[]): Promise<Uint8Array | null> {
+  const wlPastePath = Bun.which("wl-paste");
+  if (!wlPastePath) return null;
+  try {
+    const proc = Bun.spawn([wlPastePath, ...args], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const [stdout, code] = await Promise.all([
+      new Response(proc.stdout).arrayBuffer(),
+      proc.exited,
+    ]);
+    if (code !== 0) return null;
+    return new Uint8Array(stdout);
+  } catch {
+    return null;
+  }
+}
+
+async function readImagesFromSystemClipboard(): Promise<
+  ClipboardImagePayload[]
+> {
+  const typesBuf = await runWlPaste(["--list-types"]);
+  if (!typesBuf) return [];
+  const types = new TextDecoder()
+    .decode(typesBuf)
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (types.includes("text/uri-list")) {
+    const uriBuf = await runWlPaste(["--no-newline", "--type", "text/uri-list"]);
+    if (uriBuf) {
+      const uris = new TextDecoder()
+        .decode(uriBuf)
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith("#"));
+      const results: ClipboardImagePayload[] = [];
+      for (const uri of uris) {
+        if (results.length >= MAX_CLIPBOARD_FILES) break;
+        if (!uri.startsWith("file://")) continue;
+        let filePath: string;
+        try {
+          filePath = fileURLToPath(uri);
+        } catch {
+          continue;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const mimeType = CLIPBOARD_IMAGE_MIME_BY_EXT[ext];
+        if (!mimeType) continue;
+        const file = Bun.file(filePath);
+        if (!(await file.exists())) continue;
+        if (file.size <= 0 || file.size > MAX_CLIPBOARD_FILE_BYTES) continue;
+        const bytes = Buffer.from(await file.arrayBuffer());
+        results.push({
+          name: path.basename(filePath),
+          mimeType,
+          dataBase64: bytes.toString("base64"),
+        });
+      }
+      if (results.length > 0) return results;
+    }
+  }
+
+  const imageType = types.find((t) =>
+    ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(t)
+  );
+  if (imageType) {
+    const imgBuf = await runWlPaste(["--type", imageType]);
+    if (
+      imgBuf &&
+      imgBuf.byteLength > 0 &&
+      imgBuf.byteLength <= MAX_CLIPBOARD_FILE_BYTES
+    ) {
+      const ext = imageType.split("/")[1] || "png";
+      return [
+        {
+          name: `paste.${ext}`,
+          mimeType: imageType,
+          dataBase64: Buffer.from(imgBuf).toString("base64"),
+        },
+      ];
+    }
+  }
+
+  return [];
+}
 
 async function copyFileUrisToSystemClipboard(
   absPaths: string[]
@@ -105,6 +212,11 @@ export function createAssetsRoutes(db: AppDb) {
     }
 
     return c.json({ ok: true, count: absPaths.length });
+  });
+
+  app.post("/clipboard-images", async (c) => {
+    const files = await readImagesFromSystemClipboard();
+    return c.json({ files });
   });
 
   app.get("/:id", async (c) => {

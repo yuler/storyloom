@@ -69,3 +69,10 @@
 - 剧本节点：写剧本，用 LLM 拆成分镜列表和 prompt。
 - 图片生成：Gemini 图片 API 生成首帧和角色形象图。
 - 更多视频适配器、完成后通知。
+
+## M5 CLI、Agent SKILL 与不可逆操作确认（2026-12-22 共识）
+
+- [x] **5.1 共享同步与实时刷新**：把分镜→画布排布逻辑抽到 `packages/shared`，API 新增 `POST /api/episodes/:id/storyboard/sync`；复用 `/api/events` SSE 增加 `data_changed` 事件，API 增删改后通知 Web 自动 invalidate TanStack Query。
+- [x] **5.2 Web 端不可逆确认**：基于现有 Base UI `Dialog` 封装统一 `ConfirmDialog`，覆盖项目/分集/角色/角色图/分镜节点删除，以及已有数据时的覆盖操作（AI 重新生成分镜草稿、重新生成角色提示词、画布覆盖同步、结束 Colab Session）。
+- [x] **5.3 `apps/cli`**：TypeScript + Bun CLI，全量覆盖现有 API 资源子命令（`health`/`project`/`episode`/`shot`/`character`/`asset`/`queue`/`session`/`generation`）；非 TTY 自动 JSON、TTY 人类可读、`--json` 强制 JSON；支持 `--file`/`-`；不可逆操作在 TTY 交互确认、非 TTY 默认拒绝需 `--yes`。附自动化测试。
+- [x] **5.4 SKILL 与一键安装**：新增 `skills/storyloom/SKILL.md`（含 AI Agent 操作规范与不可逆命令先征询用户确认硬规则）；`mise.toml` 新增 `cli:test`/`cli:typecheck`/`cli:build`/`cli:install`（编译至 `~/.local/bin/storyloom` 并软链 SKILL 至 `~/.agents/skills/storyloom`）。

@@ -7,7 +7,8 @@ import type { AppDb } from "../db";
 import { Scheduler } from "./scheduler";
 
 export { enqueueShots } from "./enqueue";
-export { Scheduler, SchedulerError } from "./scheduler";
+export { Scheduler } from "./scheduler";
+export { SchedulerError } from "./schedulerTypes";
 
 /**
  * Real Colab by default; `STORYLOOM_COLAB_DRY_RUN=1` swaps in the fake backend

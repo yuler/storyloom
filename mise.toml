@@ -32,6 +32,11 @@ description = "Start API dev server"
 dir = "apps/api"
 run = "bun run dev"
 
+[tasks."api:dev-stable"]
+description = "Start API without file watching (no restart while rendering on Colab)"
+dir = "apps/api"
+run = "bun run start"
+
 [tasks."api:test"]
 description = "Run API tests"
 dir = "apps/api"
@@ -99,3 +104,35 @@ run = "bun run test"
 description = "Typecheck Colab runner"
 dir = "packages/colab"
 run = "bun run typecheck"
+
+[tasks."cli:test"]
+description = "Run CLI tests"
+dir = "apps/cli"
+run = "bun run test"
+
+[tasks."cli:typecheck"]
+description = "Typecheck CLI"
+dir = "apps/cli"
+run = "bun run typecheck"
+
+[tasks."cli:build"]
+description = "Compile standalone storyloom CLI binary"
+dir = "apps/cli"
+run = "bun run build"
+
+[tasks."cli:clean"]
+description = "Clean CLI build artifacts"
+dir = "apps/cli"
+run = "bun run clean"
+
+[tasks."cli:install"]
+description = "Build storyloom binary to ~/.local/bin and symlink Agent SKILL"
+depends = ["cli:build"]
+run = """
+mkdir -p "$HOME/.local/bin" "$HOME/.agents/skills"
+cp apps/cli/dist/storyloom "$HOME/.local/bin/storyloom"
+chmod +x "$HOME/.local/bin/storyloom"
+ln -sfn "$PWD/skills/storyloom" "$HOME/.agents/skills/storyloom"
+echo "Installed binary: $HOME/.local/bin/storyloom"
+echo "Linked SKILL:     $HOME/.agents/skills/storyloom -> $PWD/skills/storyloom"
+"""

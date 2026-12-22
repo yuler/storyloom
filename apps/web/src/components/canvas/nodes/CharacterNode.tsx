@@ -1,3 +1,4 @@
+import { getCharacterSubtitle } from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -68,9 +69,9 @@ export function CharacterNode({
         <div className="truncate text-xs font-semibold">
           {character?.name ?? "未知角色"}
         </div>
-        {character?.outfit && (
+        {getCharacterSubtitle(character) && (
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-            {character.outfit}
+            {getCharacterSubtitle(character)}
           </div>
         )}
       </div>

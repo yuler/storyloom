@@ -9,16 +9,21 @@ import {
 
 const I2VA_ALIGNMENT =
   "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+const REF2VA_ALIGNMENT =
+  "The character's appearance and outfit strictly match <Picture 1>.";
+const CLEAN_FRAME_CUE = "Clean full-bleed picture from edge to edge.";
 const DEFAULT_SOUNDSCAPE =
   "Natural room tone and the physical sounds of the visible action continue throughout.";
 
 function officialPrompt(opts: {
   body: string;
   i2v?: boolean;
+  ref2va?: boolean;
   music?: string;
 }): string {
+  const inner = opts.ref2va ? `${REF2VA_ALIGNMENT} ${opts.body}` : opts.body;
   const fields = [
-    `integrated_multimodal_description: [Shot 1] ${opts.body}`,
+    `integrated_multimodal_description: [Shot 1] ${inner} ${CLEAN_FRAME_CUE}`,
     `overall_soundscape: ${DEFAULT_SOUNDSCAPE}`,
     `non_diegetic_music: ${opts.music ?? "N/A"}`,
   ].join("\n\n");
@@ -68,7 +73,7 @@ describe("resolveShot", () => {
       name: "Shot 01",
       mode: "ref2va",
       seed: 5101,
-      prompt: officialPrompt({ body: "2D 国漫，主角推开门。" }),
+      prompt: officialPrompt({ ref2va: true, body: "2D 国漫，主角推开门。" }),
       width: 1280,
       height: 544,
       length: 73,
@@ -226,11 +231,40 @@ describe("formatH3SpokenDialogue", () => {
     expect(formatH3SpokenDialogue("灯箱招牌写着「口福居」。")).toBe(
       "灯箱招牌写着「口福居」。"
     );
+    expect(formatH3SpokenDialogue('热搜榜刷新，红色"爆"字跳动。')).toBe(
+      '热搜榜刷新，红色"爆"字跳动。'
+    );
+    expect(formatH3SpokenDialogue("屏幕弹出“合并成功”提示。")).toBe(
+      "屏幕弹出“合并成功”提示。"
+    );
+    expect(formatH3SpokenDialogue("原野喊：“快跑”")).toBe(
+      "原野喊：<d>[Chinese] 快跑</d>"
+    );
     expect(
       formatH3SpokenDialogue(
         "原野大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>"
       )
     ).toBe("原野大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗？</d>");
+  });
+
+  it("binds multiple character references in ref2va prompts", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_multi_ref",
+        name: "Multi Ref",
+        prompt: "两人相视一笑。",
+        mode: "ref2va",
+        seed: 12,
+        length: 73,
+        refCount: 2,
+      }
+    );
+    expect(resolved.prompt).toContain(
+      "The characters' appearances and outfits strictly match <Picture 1>, <Picture 2>."
+    );
+    expect(resolved.prompt).toContain(CLEAN_FRAME_CUE);
   });
 
   it("rewrites long corner-quoted spoken lines but not sign names", () => {

@@ -14,6 +14,7 @@ import { newId } from "./ids";
 export interface StoryboardCharacterBrief {
   id: string;
   name: string;
+  summary?: string;
   description: string;
   outfit: string;
 }
@@ -70,7 +71,7 @@ export async function generateEpisodeStoryboard(
           ? `生成模式策略：所有有角色出场（1~${MAX_SHOT_REF_IMAGES} 人）的镜头统一设为 mode="ref2va"；仅无角色空镜或超过 ${MAX_SHOT_REF_IMAGES} 人同框时设为 mode="i2v"。`
           : "生成模式策略：当前未提供出场角色，请全部设为 mode=\"i2v\"。"
         : hasCharacters
-          ? `生成模式策略（自动混排）：请按镜头需要混排 mode="i2v" 与 mode="ref2va"：\n  - mode="i2v"（首帧图生视频）：适合开场/转场、场景建立、多人复杂构图、需要精确道具/手机屏幕/空间布局的镜头，以及无角色空镜；\n  - mode="ref2va"（角色参考直接生视频，无需首帧图）：适合单人或双人中近景/特写、对白反应、纯角色表情与动作表演镜头（本镜出场角色必须为 1~${MAX_SHOT_REF_IMAGES} 人，不可为空镜）。`
+          ? `生成模式策略（自动混排）：请按镜头需要混排 mode="i2v" 与 mode="ref2va"：\n  - mode="i2v"（首帧图生视频）：所有带中文对白的镜头默认优先设为 mode="i2v"（用干净的首帧图锚定画幅，显著降低 H3 自行烧录底部字幕的概率）；同时也适合开场/转场、场景建立、多人复杂构图、需要精确道具/手机屏幕/空间布局的镜头，以及无角色空镜；\n  - mode="ref2va"（角色参考直接生视频，无需首帧图）：适合无对白的单人或双人中近景/特写、纯表情反应与肢体动作表演镜头（本镜出场角色必须为 1~${MAX_SHOT_REF_IMAGES} 人，不可为空镜）。`
           : "生成模式策略：当前未提供出场角色，所有镜头均设为 mode=\"i2v\"。";
 
   const systemPrompt = [
@@ -90,6 +91,7 @@ export async function generateEpisodeStoryboard(
     "     * 有对白的镜头：必须明确写出说话人、语气/情绪，并给说话人稳定编号 (S1)/(S2)。原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
     "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配镜头时长（3~5 秒约 8~22 字），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
     "     * 无对白的镜头：必须明确写「无对白，」并写清具体现场环境音或动作音效（如「无对白，只有手机消息叮咚声、轻微叹气声和客厅环境底噪。」），防止模型乱编含糊人声。",
+    "     * 描写通知、声音或光影变化时用具象画面动作与纯听觉描述（如「手机在桌面连续震动并发出提示音，红光映在脸上」），避免在手机/屏幕描写旁堆砌「此起彼伏」「红光闪烁」等四字成语，防止模型把抽象词画成漂浮气泡文字。",
     "     * videoPrompt 只写看得见、听得见的内容。不要写字幕、caption、水印，也不要写「不要字幕」这类禁令。",
     "3. subtitle（用于成片外挂/烧录字幕）：",
     "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时写自然易读的字幕，必要时可带说话人如「原野：……」）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
@@ -102,8 +104,9 @@ export async function generateEpisodeStoryboard(
     input.characters.length > 0
       ? input.characters.map((c) => {
           const details = [
-            c.outfit.trim() ? `穿搭：${c.outfit.trim()}` : null,
+            c.summary?.trim() ? `简介：${c.summary.trim()}` : null,
             c.description.trim() ? `设定：${c.description.trim()}` : null,
+            c.outfit.trim() ? `穿搭：${c.outfit.trim()}` : null,
           ]
             .filter(Boolean)
             .join("；");

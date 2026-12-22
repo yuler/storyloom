@@ -3,17 +3,20 @@ import type {
   CanvasData,
   Character,
   CharacterImageKind,
+  CharacterPromptTarget,
   Episode,
   EpisodeExport,
   EpisodeStoryboard,
   GenerateSubtitlesResponse,
   GenerationView,
+  ImportEpisodeBundleResult,
   Project,
   QueueSnapshot,
   Shot,
   ShotMode,
   StitchEpisodeRequest,
   StoryboardModeStrategy,
+  SyncStoryboardMode,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -65,6 +68,7 @@ export const api = {
         stylePrefix?: string;
         styleSuffix?: string;
         defaults?: VideoDefaults;
+        archived?: boolean;
       }
     ) => request<Project>(`/api/projects/${id}`, jsonInit("PATCH", data)),
     delete: (id: string) =>
@@ -106,6 +110,12 @@ export const api = {
         `/api/episodes/${id}/storyboard/generate`,
         jsonInit("POST", data)
       ),
+    syncStoryboard: (id: string, mode: SyncStoryboardMode) =>
+      request<{
+        mode: SyncStoryboardMode;
+        createdShots: Shot[];
+        episode: EpisodeDetail;
+      }>(`/api/episodes/${id}/storyboard/sync`, jsonInit("POST", { mode })),
     generateSubtitles: (id: string) =>
       request<GenerateSubtitlesResponse>(
         `/api/episodes/${id}/subtitles/generate`,
@@ -116,6 +126,40 @@ export const api = {
         exportInfo: EpisodeExport;
         skipped: Array<{ shotId: string; shotName: string; reason: string }>;
       }>(`/api/episodes/${id}/stitch`, jsonInit("POST", data)),
+    exportBundle: async (id: string, fallbackName?: string) => {
+      const res = await fetch(`/api/episodes/${id}/bundle`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText);
+        throw new Error(`API ${res.status}: ${text}`);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("content-disposition") ?? "";
+      const utf8Match = cd.match(/filename\*=UTF-8''([^;]+)/i);
+      const asciiMatch = cd.match(/filename="([^"]+)"/i);
+      const filename = utf8Match
+        ? decodeURIComponent(utf8Match[1])
+        : (asciiMatch?.[1] ?? `${fallbackName || id}.zip`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return { filename };
+    },
+    importBundle: (projectId: string, file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<ImportEpisodeBundleResult>(
+        `/api/projects/${projectId}/episodes/import-bundle`,
+        {
+          method: "POST",
+          body: form,
+        }
+      );
+    },
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/episodes/${id}`, { method: "DELETE" }),
   },
@@ -147,31 +191,81 @@ export const api = {
   },
   characters: {
     list: () => request<Character[]>("/api/characters"),
-    create: (data: { name: string; description?: string; outfit?: string }) =>
+    create: (data: { name: string; summary?: string; description?: string }) =>
       request<Character>("/api/characters", jsonInit("POST", data)),
     update: (
       id: string,
-      data: { name?: string; description?: string; outfit?: string }
+      data: { name?: string; summary?: string; description?: string }
     ) => request<Character>(`/api/characters/${id}`, jsonInit("PATCH", data)),
+    reorder: (ids: string[]) =>
+      request<{ ok: boolean }>("/api/characters/order", jsonInit("PUT", { ids })),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/characters/${id}`, { method: "DELETE" }),
-    generatePrompts: (id: string, data: { hint?: string }) =>
+    generatePrompts: (
+      id: string,
+      data: { target: CharacterPromptTarget; hint?: string }
+    ) =>
       request<Character>(
         `/api/characters/${id}/generate-prompts`,
+        jsonInit("POST", data)
+      ),
+    refineHint: (id: string, hint: string) =>
+      request<{ hint: string }>(
+        `/api/characters/${id}/refine-hint`,
+        jsonInit("POST", { hint })
+      ),
+    createOutfit: (
+      characterId: string,
+      data: { name: string; description?: string; isDefault?: boolean }
+    ) =>
+      request<Character>(
+        `/api/characters/${characterId}/outfits`,
+        jsonInit("POST", data)
+      ),
+    updateOutfit: (
+      characterId: string,
+      outfitId: string,
+      data: {
+        name?: string;
+        description?: string;
+        isDefault?: boolean;
+        sortOrder?: number;
+      }
+    ) =>
+      request<Character>(
+        `/api/characters/${characterId}/outfits/${outfitId}`,
+        jsonInit("PATCH", data)
+      ),
+    deleteOutfit: (characterId: string, outfitId: string) =>
+      request<Character>(
+        `/api/characters/${characterId}/outfits/${outfitId}`,
+        { method: "DELETE" }
+      ),
+    generateOutfitPrompt: (
+      characterId: string,
+      outfitId: string,
+      data: { hint?: string }
+    ) =>
+      request<Character>(
+        `/api/characters/${characterId}/outfits/${outfitId}/generate-prompt`,
         jsonInit("POST", data)
       ),
     uploadImage: (
       characterId: string,
       file: File,
-      label: string,
-      kind: CharacterImageKind = "reference",
-      isDefault = false
+      options: {
+        kind: CharacterImageKind;
+        label?: string;
+        outfitId?: string;
+        isDefault?: boolean;
+      }
     ) => {
       const form = new FormData();
       form.append("file", file);
-      form.append("label", label);
-      form.append("kind", kind);
-      if (isDefault) form.append("isDefault", "true");
+      form.append("kind", options.kind);
+      if (options.label) form.append("label", options.label);
+      if (options.outfitId) form.append("outfitId", options.outfitId);
+      if (options.isDefault) form.append("isDefault", "true");
       return request<Character>(`/api/characters/${characterId}/images`, {
         method: "POST",
         body: form,
@@ -180,7 +274,12 @@ export const api = {
     updateImage: (
       characterId: string,
       imageId: string,
-      data: { label?: string; kind?: CharacterImageKind; isDefault?: boolean }
+      data: {
+        label?: string;
+        kind?: CharacterImageKind;
+        outfitId?: string | null;
+        isDefault?: boolean;
+      }
     ) =>
       request<Character>(
         `/api/characters/${characterId}/images/${imageId}`,
@@ -202,6 +301,10 @@ export const api = {
         "/api/assets/copy-files",
         jsonInit("POST", { assetIds })
       ),
+    readClipboardImages: () =>
+      request<{
+        files: Array<{ name: string; mimeType: string; dataBase64: string }>;
+      }>("/api/assets/clipboard-images", jsonInit("POST", {})),
   },
   queue: {
     get: () => request<QueueSnapshot>("/api/queue"),
