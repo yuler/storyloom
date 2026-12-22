@@ -106,7 +106,7 @@ export function StoryboardCharacterBar({
             disabled={imageCount === 0 || busyKey !== null}
             className="h-7 gap-1.5 px-2.5 text-[11px]"
             onClick={onCopyFiles}
-            title="通过本机 wl-copy 写入多文件剪贴板，在 Gemini 中 Ctrl+V 一次粘贴多张原图"
+            title="写入系统多文件剪贴板（Windows / Linux 支持多图；macOS 多图请使用「一键复制人物参考合图」）"
           >
             {busyKey === "__files__" ? (
               <Loader2 className="size-3 animate-spin" />

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   buildCharacterProfileText,
-  CHARACTER_IMAGE_KIND_LABELS,
   getCharacterAvatarImage,
   getCharacterSubtitle,
   MAX_REAL_IMAGES,
@@ -14,15 +13,10 @@ import { ArrowLeft, Users } from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { CharacterBackfillDialog } from "./CharacterBackfillDialog";
 import { CharacterBottomBar } from "./CharacterBottomBar";
+import { CharacterImagePreviewDialog } from "./CharacterImagePreviewDialog";
 import { CharacterPortraitTab } from "./CharacterPortraitTab";
 import { CharacterProfileCard } from "./CharacterProfileCard";
 import { CharacterRealPhotos } from "./CharacterRealPhotos";
@@ -219,34 +213,20 @@ export function CharacterWorkspace({
           onPreviewImage={setPreviewImage}
         />
 
-        <Dialog
-          open={previewImage !== null}
+        <CharacterImagePreviewDialog
+          image={previewImage}
+          gallery={
+            previewImage?.kind === "portrait"
+              ? portraitImages
+              : previewImage
+                ? [previewImage]
+                : []
+          }
           onOpenChange={(open) => {
             if (!open) setPreviewImage(null);
           }}
-        >
-          <DialogContent className="sm:max-w-3xl">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-sm">
-                <span>{previewImage?.label}</span>
-                {previewImage && (
-                  <Badge variant="secondary" className="text-[11px] font-normal">
-                    {CHARACTER_IMAGE_KIND_LABELS[previewImage.kind]}
-                  </Badge>
-                )}
-              </DialogTitle>
-            </DialogHeader>
-            {previewImage?.assetUrl && (
-              <div className="flex max-h-[75vh] items-center justify-center overflow-hidden rounded-lg bg-muted/40">
-                <img
-                  src={previewImage.assetUrl}
-                  alt={previewImage.label}
-                  className="max-h-[75vh] max-w-full object-contain"
-                />
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
+          onSelectImage={setPreviewImage}
+        />
       </div>
     );
   }

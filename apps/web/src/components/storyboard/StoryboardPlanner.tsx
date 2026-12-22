@@ -29,7 +29,8 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { api, type EpisodeDetail } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
+import { api, getApiErrorMessage, type EpisodeDetail } from "@/lib/api";
 import {
   copyCharacterSheetToClipboard,
   copySingleImageToClipboard,
@@ -259,7 +260,11 @@ export function StoryboardPlanner({
       await navigator.clipboard.writeText(text);
       markCopied(key);
     } catch {
-      setError("复制失败，请检查浏览器剪贴板权限");
+      toast.add({
+        type: "error",
+        title: "复制失败",
+        description: "请检查浏览器剪贴板权限",
+      });
     }
   };
 
@@ -281,7 +286,11 @@ export function StoryboardPlanner({
   ) => {
     const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的定妆照，请先在角色库上传");
+      toast.add({
+        type: "warning",
+        title: "暂无可复制的定妆照",
+        description: "当前出场角色还没有可用的定妆照，请先在角色库上传",
+      });
       return;
     }
     setError(null);
@@ -290,7 +299,11 @@ export function StoryboardPlanner({
       await copyCharacterSheetToClipboard(entries);
       markCopied(key);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "复制人物参考合图失败");
+      toast.add({
+        type: "error",
+        title: "复制人物参考合图失败",
+        description: getApiErrorMessage(err, "请重试或检查剪贴板权限"),
+      });
     } finally {
       setBusyCopyKey(null);
     }
@@ -302,22 +315,42 @@ export function StoryboardPlanner({
   ) => {
     const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的定妆照，请先在角色库上传");
+      toast.add({
+        type: "warning",
+        title: "暂无可复制的定妆照",
+        description: "当前出场角色还没有可用的定妆照，请先在角色库上传",
+      });
       return;
     }
     setError(null);
     setBusyCopyKey(key);
     try {
-      await api.assets.copyFilesToClipboard(
+      const res = await api.assets.copyFilesToClipboard(
         Array.from(new Set(entries.map((e) => e.assetId)))
       );
+      if (!res.ok) {
+        toast.add({
+          type: "warning",
+          title: "暂不支持一次复制多张图片",
+          description:
+            res.error ?? "请改用「一键复制人物参考合图」或单张复制",
+        });
+        return;
+      }
       markCopied(key);
+      toast.add({
+        type: "success",
+        title: `已复制 ${res.count} 张原图到剪贴板`,
+      });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "复制多张原图失败，请改用「一键复制人物参考合图」"
-      );
+      toast.add({
+        type: "error",
+        title: "复制多张原图失败",
+        description: getApiErrorMessage(
+          err,
+          "请改用「一键复制人物参考合图」"
+        ),
+      });
     } finally {
       setBusyCopyKey(null);
     }
@@ -330,7 +363,11 @@ export function StoryboardPlanner({
       await copySingleImageToClipboard(imageUrl);
       markCopied("__preview__");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "复制图片失败");
+      toast.add({
+        type: "error",
+        title: "复制图片失败",
+        description: getApiErrorMessage(err, "请检查浏览器剪贴板权限"),
+      });
     } finally {
       setBusyCopyKey(null);
     }

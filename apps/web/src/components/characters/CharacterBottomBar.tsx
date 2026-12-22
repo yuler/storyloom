@@ -14,7 +14,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
+import { api, getApiErrorMessage } from "@/lib/api";
 
 interface CharacterBottomBarProps {
   character: Character;
@@ -29,7 +30,6 @@ export function CharacterBottomBar({
   const [photosCopied, setPhotosCopied] = useState(false);
   const [infoCopied, setInfoCopied] = useState(false);
   const [promptsCopied, setPromptsCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const realAssetIds = character.images
     .filter((i) => i.kind === "real")
@@ -38,15 +38,31 @@ export function CharacterBottomBar({
   const profileText = buildCharacterProfileText(character);
 
   const handleCopyPhotosAndInfo = async () => {
-    setError(null);
     if (realAssetIds.length > 0) {
       setCopyingPhotos(true);
       try {
-        await api.assets.copyFilesToClipboard(realAssetIds);
+        const res = await api.assets.copyFilesToClipboard(realAssetIds);
+        if (!res.ok) {
+          toast.add({
+            type: "warning",
+            title: "暂不支持一次复制多张图片",
+            description:
+              res.error ?? "当前系统不支持一次复制多张原图，请逐张复制照片",
+          });
+          return;
+        }
         setPhotosCopied(true);
         setTimeout(() => setPhotosCopied(false), 1800);
+        toast.add({
+          type: "success",
+          title: `已复制 ${res.count} 张真实照片到剪贴板`,
+        });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "复制真实照片失败");
+        toast.add({
+          type: "error",
+          title: "复制真实照片失败",
+          description: getApiErrorMessage(err, "请重试或逐张复制照片"),
+        });
       } finally {
         setCopyingPhotos(false);
       }
@@ -58,30 +74,28 @@ export function CharacterBottomBar({
       setPhotosCopied(true);
       setTimeout(() => setPhotosCopied(false), 1800);
     } catch {
-      setError("复制基本信息失败");
+      toast.add({ type: "error", title: "复制基本信息失败" });
     }
   };
 
   const handleCopyInfoOnly = async () => {
-    setError(null);
     try {
       await navigator.clipboard.writeText(profileText);
       setInfoCopied(true);
       setTimeout(() => setInfoCopied(false), 1800);
     } catch {
-      setError("复制基本信息失败");
+      toast.add({ type: "error", title: "复制基本信息失败" });
     }
   };
 
   const handleCopyAllPrompts = async () => {
-    setError(null);
     try {
       const text = buildAllCharacterPromptsText(character);
       await navigator.clipboard.writeText(text);
       setPromptsCopied(true);
       setTimeout(() => setPromptsCopied(false), 1800);
     } catch {
-      setError("复制所有 Prompt 失败");
+      toast.add({ type: "error", title: "复制所有 Prompt 失败" });
     }
   };
 
@@ -153,9 +167,6 @@ export function CharacterBottomBar({
         </div>
 
         <div className="flex items-center gap-2">
-          {error && (
-            <span className="text-[11px] text-destructive">{error}</span>
-          )}
           <Button
             type="button"
             variant="secondary"

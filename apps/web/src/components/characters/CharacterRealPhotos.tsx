@@ -5,7 +5,8 @@ import {
 } from "@storyloom/shared";
 import { Check, Files, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
+import { api, getApiErrorMessage } from "@/lib/api";
 import { copySingleImageToClipboard } from "@/lib/characterSheet";
 import { CharacterImageDropzone } from "./CharacterImageDropzone";
 
@@ -42,11 +43,30 @@ export function CopyRealPhotosButton({
     if (disabled) return;
     setBusy(true);
     try {
-      await api.assets.copyFilesToClipboard(uniqueIds);
+      const res = await api.assets.copyFilesToClipboard(uniqueIds);
+      if (!res.ok) {
+        toast.add({
+          type: "warning",
+          title: "暂不支持一次复制多张图片",
+          description:
+            res.error ?? "当前系统不支持一次复制多张原图，请逐张复制照片",
+        });
+        return;
+      }
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
+      toast.add({
+        type: "success",
+        title: `已复制 ${res.count} 张真实照片到剪贴板`,
+      });
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : "复制多张原图失败");
+      const message = getApiErrorMessage(err, "复制多张原图失败");
+      toast.add({
+        type: "error",
+        title: "复制多张原图失败",
+        description: message,
+      });
+      onError?.(message);
     } finally {
       setBusy(false);
     }
@@ -133,15 +153,17 @@ export function CharacterRealPhotos({
   onDeleteImage,
   onPreviewImage,
 }: CharacterRealPhotosProps) {
-  const [error, setError] = useState<string | null>(null);
+  const showCopyError = (message: string) => {
+    toast.add({ type: "error", title: "复制失败", description: message });
+  };
 
   const copyOne = async (image: CharacterImage) => {
     if (!image.assetUrl) return;
-    setError(null);
     try {
       await copySingleImageToClipboard(image.assetUrl);
+      toast.add({ type: "success", title: "已复制图片到剪贴板" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "复制图片失败");
+      showCopyError(getApiErrorMessage(err, "复制图片失败"));
     }
   };
 
@@ -154,13 +176,12 @@ export function CharacterRealPhotos({
         maxCount={MAX_REAL_IMAGES}
         headerActions={
           <>
-            <CopyProfileButton text={profileText} onError={setError} />
+            <CopyProfileButton text={profileText} onError={showCopyError} />
             {images.length > 0 && (
               <CopyRealPhotosButton
                 assetIds={images.map((img) => img.assetId)}
                 label="复制全部照片"
                 size="sm"
-                onError={setError}
               />
             )}
           </>
@@ -171,11 +192,6 @@ export function CharacterRealPhotos({
         onDeleteImage={onDeleteImage}
         onPreviewImage={onPreviewImage}
       />
-      {error && (
-        <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
-          {error}
-        </p>
-      )}
     </section>
   );
 }

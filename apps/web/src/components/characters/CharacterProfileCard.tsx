@@ -17,6 +17,7 @@ import {
   Save,
   Trash2,
   Upload,
+  ZoomIn,
 } from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
@@ -70,9 +71,11 @@ export function CharacterProfileCard({
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [avatarDragging, setAvatarDragging] = useState(false);
+  const [avatarFocused, setAvatarFocused] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const avatarFileRef = useRef<HTMLInputElement>(null);
+  const avatarBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setName(character.name);
@@ -81,6 +84,7 @@ export function CharacterProfileCard({
     setSaveError(null);
     setJustSaved(false);
     setAvatarError(null);
+    setAvatarFocused(false);
     setPromptOpen(false);
   }, [
     character.id,
@@ -168,6 +172,40 @@ export function CharacterProfileCard({
     }
   };
 
+  const handleAvatarPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (avatarBusy) return;
+    const directFiles = extractClipboardImages(e.clipboardData);
+    if (directFiles.length > 0) {
+      e.preventDefault();
+      void uploadAvatarFile(directFiles);
+      return;
+    }
+
+    const types = Array.from(e.clipboardData.types);
+    const hasPlainText =
+      !types.includes("text/uri-list") &&
+      e.clipboardData.getData("text/plain").trim().length > 0;
+    if (hasPlainText) return;
+
+    e.preventDefault();
+    void (async () => {
+      try {
+        const files = await readClipboardImageFiles();
+        if (files.length === 0) {
+          setAvatarError("剪贴板里没有图片");
+          return;
+        }
+        await uploadAvatarFile(files);
+      } catch (err) {
+        setAvatarError(
+          err instanceof Error
+            ? err.message
+            : "读取剪贴板失败，请点头像框后按 Ctrl+V"
+        );
+      }
+    })();
+  };
+
   const dedicatedAvatar = character.images.find((i) => i.kind === "avatar");
   const displayAvatar = getCharacterAvatarImage(character);
   const avatarPromptItem = character.geminiPrompts?.items.find(
@@ -194,13 +232,18 @@ export function CharacterProfileCard({
       <div className="flex flex-col gap-5 sm:flex-row">
         <div className="flex w-40 shrink-0 flex-col gap-2">
           <div
+            ref={avatarBoxRef}
             tabIndex={0}
-            onPaste={(e) => {
-              const files = extractClipboardImages(e.clipboardData);
-              if (files.length === 0) return;
-              e.preventDefault();
-              void uploadAvatarFile(files);
+            aria-label="头像，聚焦后可粘贴图片上传"
+            title="点击聚焦后可粘贴图片上传头像"
+            onClick={() => avatarBoxRef.current?.focus()}
+            onFocus={() => setAvatarFocused(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setAvatarFocused(false);
+              }
             }}
+            onPaste={handleAvatarPaste}
             onDragEnter={(e) => {
               e.preventDefault();
               setAvatarDragging(true);
@@ -220,56 +263,66 @@ export function CharacterProfileCard({
               setAvatarDragging(false);
               void uploadAvatarFile(e.dataTransfer.files);
             }}
-            className={`group relative aspect-square w-full overflow-hidden rounded-xl border bg-muted transition-colors focus-visible:outline-none ${
-              avatarDragging ? "border-primary ring-2 ring-primary/30" : ""
+            className={`group relative aspect-square w-full cursor-pointer rounded-xl outline outline-2 outline-offset-2 transition-[outline-color,box-shadow] ${
+              avatarFocused || avatarDragging
+                ? "outline-primary ring-2 ring-primary/30"
+                : "outline-transparent"
             }`}
           >
-            {displayAvatar?.assetUrl ? (
-              <button
-                type="button"
-                onClick={() => onPreviewImage(displayAvatar)}
-                className="block size-full text-left"
-                title={
-                  dedicatedAvatar
-                    ? "点击查看大图"
-                    : "当前回退展示定妆照，上传 Q 版头像后替换"
-                }
-              >
+            <div
+              className={`relative size-full overflow-hidden rounded-xl border bg-muted ${
+                avatarDragging ? "border-primary" : ""
+              }`}
+            >
+              {displayAvatar?.assetUrl ? (
                 <div className="size-full transition-transform duration-200 group-hover:scale-105">
                   <CharacterAvatar image={displayAvatar} alt={character.name} />
                 </div>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => avatarFileRef.current?.click()}
-                className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground hover:text-foreground"
-              >
-                <span className="text-3xl font-semibold text-muted-foreground/50">
-                  {character.name.slice(0, 1)}
-                </span>
-                <span className="text-[11px]">上传 Q 版头像</span>
-              </button>
-            )}
+              ) : (
+                <div className="flex size-full flex-col items-center justify-center gap-1 text-muted-foreground">
+                  <span className="text-3xl font-semibold text-muted-foreground/50">
+                    {character.name.slice(0, 1)}
+                  </span>
+                  <span className="text-[11px]">点击后粘贴头像</span>
+                </div>
+              )}
 
-            <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
-              {dedicatedAvatar
-                ? "Q 版头像"
-                : displayAvatar
-                  ? "取自定妆照"
-                  : "暂无头像"}
-            </span>
+              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
+                {dedicatedAvatar
+                  ? "Q 版头像"
+                  : displayAvatar
+                    ? "取自定妆照"
+                    : "暂无头像"}
+              </span>
 
-            {dedicatedAvatar && (
-              <button
-                type="button"
-                onClick={() => onDeleteAvatar(character.id, dedicatedAvatar.id)}
-                title="移除 Q 版头像"
-                className="absolute right-1.5 top-1.5 rounded bg-black/65 p-1 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
-              >
-                <Trash2 className="size-3" />
-              </button>
-            )}
+              {displayAvatar?.assetUrl && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPreviewImage(displayAvatar);
+                  }}
+                  title="查看大图"
+                  className="absolute bottom-1.5 right-1.5 z-10 rounded bg-black/65 p-1 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover:opacity-100"
+                >
+                  <ZoomIn className="size-3" />
+                </button>
+              )}
+
+              {dedicatedAvatar && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteAvatar(character.id, dedicatedAvatar.id);
+                  }}
+                  title="移除 Q 版头像"
+                  className="absolute right-1.5 top-1.5 z-10 rounded bg-black/65 p-1 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              )}
+            </div>
           </div>
 
           <input

@@ -35,6 +35,25 @@ export interface EpisodeDetail extends Episode {
   shots: Shot[];
 }
 
+export function getApiErrorMessage(
+  err: unknown,
+  fallback = "操作失败"
+): string {
+  if (!(err instanceof Error)) return fallback;
+  const match = /^API \d+:\s*([\s\S]+)$/.exec(err.message);
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[1]!) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
+        return parsed.error;
+      }
+    } catch {
+      // Keep original message when body is not JSON.
+    }
+  }
+  return err.message || fallback;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
@@ -282,10 +301,12 @@ export const api = {
       return request<Asset>("/api/assets", { method: "POST", body: form });
     },
     copyFilesToClipboard: (assetIds: string[]) =>
-      request<{ ok: boolean; count: number }>(
-        "/api/assets/copy-files",
-        jsonInit("POST", { assetIds })
-      ),
+      request<{
+        ok: boolean;
+        count: number;
+        unsupported?: boolean;
+        error?: string;
+      }>("/api/assets/copy-files", jsonInit("POST", { assetIds })),
     readClipboardImages: () =>
       request<{
         files: Array<{ name: string; mimeType: string; dataBase64: string }>;
