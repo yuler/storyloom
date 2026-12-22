@@ -15,4 +15,5 @@ __pycache__/
 .venv/
 
 # Storyloom runtime
-storage/
+storage/*
+!storage/.gitkeep
