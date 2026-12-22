@@ -15,5 +15,4 @@ __pycache__/
 .venv/
 
 # Storyloom runtime
-storage/.tmp/
-# storage/assets/*.mp4
+storage/

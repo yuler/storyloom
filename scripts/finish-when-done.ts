@@ -1,9 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Watch the render queue; once every task is done, stop the Colab session,
- * then `git add -A`, commit and push.
+ * Watch the render queue; once every task is done, stop the Colab session.
  *
- *   bun scripts/finish-when-done.ts [--no-push]
+ *   bun scripts/finish-when-done.ts
  *
  * Env: API_URL (default http://127.0.0.1:3001), POLL_MS (default 10000).
  */
@@ -13,18 +12,12 @@ const API = process.env.API_URL ?? "http://127.0.0.1:3001";
 const POLL_MS = Number(process.env.POLL_MS ?? 10_000);
 const MAX_API_DOWN_MS = 5 * 60_000;
 const MAX_START_ATTEMPTS = 5;
-const push = !process.argv.includes("--no-push");
 
 const log = (m: string) => console.log(`[finish ${new Date().toISOString()}] ${m}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function api(path: string, init?: RequestInit) {
   return fetch(`${API}/api/queue${path}`, { ...init, signal: AbortSignal.timeout(30_000) });
-}
-
-async function git(...args: string[]) {
-  const p = Bun.spawn(["git", ...args], { stdout: "inherit", stderr: "inherit" });
-  if ((await p.exited) !== 0) throw new Error(`git ${args.join(" ")} failed`);
 }
 
 let finalizing = false;
@@ -39,9 +32,6 @@ async function finalize(reason: string) {
   } catch (err) {
     log(`stop colab session failed: ${(err as Error).message}`);
   }
-  await git("add", "-A");
-  await git("commit", "-m", "🎬 [storage] Add generated shot videos", "--allow-empty");
-  if (push) await git("push");
   log("done");
 }
 

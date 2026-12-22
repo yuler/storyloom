@@ -5,7 +5,7 @@ Local-first infinite-canvas AI storyboard and video production tool.
 ## Architecture
 
 - `apps/web` — Vite + React + TypeScript + Tailwind + shadcn (Base UI) + `@xyflow/react`
-- `apps/api` — Hono on Bun + Drizzle (`bun:sqlite`) + local asset storage (`storage/`, committed to git)
+- `apps/api` — Hono on Bun + Drizzle (`bun:sqlite`) + local asset storage (`storage/`, git-ignored)
 - `packages/shared` — Shared Zod schemas, TypeScript types, and `resolveShot` inheritance helpers
 - `packages/colab` — Colab runner: drives the `colab` CLI to run a job (GPU fallback, events, dry-run); `remote/remote_worker.py` runs on the VM
 
