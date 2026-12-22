@@ -240,7 +240,7 @@ export function CharacterImageDropzone({
         setIsDragging(false);
         void handleFiles(e.dataTransfer.files);
       }}
-      className={`-m-2 space-y-3 rounded-lg p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 ${
+      className={`-m-2 space-y-3 rounded-lg p-2 transition-colors focus-visible:outline-none ${
         isDragging ? "bg-primary/5 outline-2 outline-dashed outline-primary/60" : ""
       }`}
     >

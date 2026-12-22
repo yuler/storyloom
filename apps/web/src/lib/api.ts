@@ -209,6 +209,16 @@ export const api = {
         `/api/characters/${id}/generate-prompts`,
         jsonInit("POST", data)
       ),
+    savePrompt: (id: string, target: CharacterPromptTarget, prompt: string) =>
+      request<Character>(
+        `/api/characters/${id}/prompts/${target}`,
+        jsonInit("PUT", { prompt })
+      ),
+    saveOutfitPrompt: (characterId: string, outfitId: string, prompt: string) =>
+      request<Character>(
+        `/api/characters/${characterId}/outfits/${outfitId}/prompt`,
+        jsonInit("PUT", { prompt })
+      ),
     refineHint: (id: string, hint: string) =>
       request<{ hint: string }>(
         `/api/characters/${id}/refine-hint`,
@@ -305,6 +315,11 @@ export const api = {
       request<{
         files: Array<{ name: string; mimeType: string; dataBase64: string }>;
       }>("/api/assets/clipboard-images", jsonInit("POST", {})),
+    pasteFromClipboard: (kind: "image" | "video") =>
+      request<{ asset: Asset | null }>(
+        "/api/assets/paste-from-clipboard",
+        jsonInit("POST", { kind })
+      ),
   },
   queue: {
     get: () => request<QueueSnapshot>("/api/queue"),

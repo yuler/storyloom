@@ -29,6 +29,13 @@ export const PORTRAIT_PRESETS: readonly PortraitPreset[] = [
   { id: "custom", label: "自定义", text: "" },
 ];
 
+/** 直接复制到 Gemini 使用的 prompt 开头：配合一键复制的真实照片与人物简介。 */
+export const GEMINI_PROMPT_LEAD =
+  "参考我附上的真实照片和下方的人物简介，";
+
+/** 头像 prompt 框的默认内容，无需 AI 即可复制到 Gemini。 */
+export const DEFAULT_AVATAR_PROMPT = `${GEMINI_PROMPT_LEAD}生成该角色的 1:1 Q 版头像：保持五官与发型特征，圆脸萌系，大眼睛，暖色柔光，奶油色渐变背景。`;
+
 /** Q 版头像的风格补充预设，「随机」按钮从中抽取。 */
 export const AVATAR_STYLE_PRESETS: readonly string[] = [
   "圆脸萌系，大眼睛，暖色柔光，奶油色渐变背景",
@@ -40,6 +47,22 @@ export const AVATAR_STYLE_PRESETS: readonly string[] = [
   "像素复古风 Q 版头像，高饱和配色，简洁纯色背景",
   "治愈系软萌风格，腮红明显，微笑表情，暖橘色柔光背景",
 ];
+
+/** 服装图的风格补充预设，「随机」按钮从中抽取。 */
+export const OUTFIT_STYLE_PRESETS: readonly string[] = [
+  "Live2D 精致二次元换装设定图，正面与 3/4 背面全身视图，附衣领、袖口与配饰细节拆解，明亮浅灰背景",
+  "日系赛璐璐清晰线稿，平涂明快配色，全身正反面穿搭展示，附鞋履与小物件特写标注",
+  "3D 盲盒 Q 版手办质感，柔和棚拍柔光，突出布料材质与立体层次，干净浅色工作室背景",
+  "国漫搞笑 Q 版风格，粗细均匀线稿，活力动感站姿，附服装配色卡与标志性配饰拆解",
+  "暖调生活感插画风，柔和自然光影，展示完整穿搭层次与褶皱细节，米白色简洁背景",
+  "时尚穿搭手账风，干净线稿与轻水彩质感，全身主图配单品拆解与材质细节标注",
+];
+
+/** 头像「随机」按钮抽取的完整 prompt（带真实照片 / 简介引导语）。 */
+export const AVATAR_RANDOM_PROMPTS: readonly string[] =
+  AVATAR_STYLE_PRESETS.map(
+    (style) => `${GEMINI_PROMPT_LEAD}生成该角色的 1:1 Q 版头像：保持五官与发型特征，${style}。`
+  );
 
 /** 新增服装时的场景预设，选中后填入服装名称和穿搭描述。 */
 export interface OutfitPreset {

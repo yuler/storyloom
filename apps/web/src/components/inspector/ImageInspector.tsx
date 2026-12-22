@@ -1,9 +1,13 @@
 import { useRef, useState } from "react";
-import { Trash2, Upload } from "lucide-react";
+import { ClipboardPaste, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import {
+  isMediaFile,
+  uploadMediaFromClipboardButton,
+} from "@/lib/mediaClipboard";
 import type { ImageFlowNode } from "@/types/canvas";
 
 interface ImageInspectorProps {
@@ -19,25 +23,86 @@ export function ImageInspector({
 }: ImageInspectorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const applyAsset = (asset: {
+    id: string;
+    url: string;
+    filename: string;
+  }) => {
+    onUpdateNodeData(node.id, {
+      assetId: asset.id,
+      assetUrl: asset.url,
+      filename: asset.filename,
+      label: node.data.label || asset.filename,
+    });
+  };
 
   const handleUpload = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploading) return;
+    if (!isMediaFile(file, "image")) {
+      setError("请选择、拖入或粘贴图片文件");
+      return;
+    }
+    setError(null);
     setUploading(true);
     try {
       const asset = await api.assets.upload(file);
-      onUpdateNodeData(node.id, {
-        assetId: asset.id,
-        assetUrl: asset.url,
-        filename: asset.filename,
-        label: node.data.label || asset.filename,
-      });
+      applyAsset(asset);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "上传图片失败");
+    } finally {
+      setUploading(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const handlePasteButton = async () => {
+    if (uploading) return;
+    setError(null);
+    setUploading(true);
+    try {
+      const asset = await uploadMediaFromClipboardButton("image");
+      applyAsset(asset);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "粘贴图片失败");
     } finally {
       setUploading(false);
     }
   };
 
+  const canDropFiles = (dt: DataTransfer) =>
+    !uploading && Array.from(dt.types).includes("Files");
+
   return (
-    <div className="space-y-4">
+    <div
+      className={`-m-1.5 space-y-4 rounded-lg p-1.5 transition-colors ${
+        dragging ? "bg-primary/5 outline-2 outline-dashed outline-primary/60" : ""
+      }`}
+      onDragEnter={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        setDragging(false);
+        void handleUpload(e.dataTransfer.files?.[0]);
+      }}
+    >
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold">图片节点</h3>
@@ -79,7 +144,7 @@ export function ImageInspector({
         <button
           type="button"
           className="block w-full overflow-hidden rounded-lg border bg-muted"
-          title="点击更换图片"
+          title="点击更换图片，或直接拖入 / Ctrl+V 粘贴"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
         >
@@ -99,19 +164,38 @@ export function ImageInspector({
           className="flex h-24 w-full flex-col gap-1.5 border-dashed text-xs text-muted-foreground"
         >
           <Upload className="size-4" />
-          <span>{uploading ? "上传中..." : "点击上传图片"}</span>
+          <span>{uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴"}</span>
         </Button>
       )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="w-full"
-        disabled={uploading}
-        onClick={() => inputRef.current?.click()}
-      >
-        {uploading ? "上传中..." : node.data.assetUrl ? "更换图片" : "上传图片"}
-      </Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={uploading}
+          onClick={() => inputRef.current?.click()}
+          className="gap-1.5 text-xs"
+        >
+          <Upload className="size-3.5" />
+          {uploading ? "上传中..." : node.data.assetUrl ? "更换图片" : "上传图片"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={uploading}
+          onClick={() => void handlePasteButton()}
+          className="gap-1.5 text-xs"
+        >
+          <ClipboardPaste className="size-3.5" />
+          粘贴图片
+        </Button>
+      </div>
+      {error && (
+        <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

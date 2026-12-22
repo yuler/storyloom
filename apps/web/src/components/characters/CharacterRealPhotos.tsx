@@ -3,7 +3,7 @@ import {
   MAX_REAL_IMAGES,
   type CharacterImage,
 } from "@storyloom/shared";
-import { Check, Files, Loader2 } from "lucide-react";
+import { Check, Files, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { copySingleImageToClipboard } from "@/lib/characterSheet";
@@ -11,6 +11,8 @@ import { CharacterImageDropzone } from "./CharacterImageDropzone";
 
 interface CharacterRealPhotosProps {
   images: CharacterImage[];
+  /** 一键复制的人物简介文本（角色名 + 简介 + 描述）。 */
+  profileText: string;
   onUploadFiles: (files: File[]) => Promise<void>;
   onRenameImage: (imageId: string, label: string) => void;
   onDeleteImage: (imageId: string) => void;
@@ -82,9 +84,50 @@ export function CopyRealPhotosButton({
   );
 }
 
+/** 一键复制「角色名 + 简介 + 描述」文本，和真实照片一起贴到 Gemini。 */
+function CopyProfileButton({
+  text,
+  onError,
+}: {
+  text: string;
+  onError: (message: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleClick = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onError("复制人物简介失败，请手动选中复制");
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={!text}
+      onClick={() => void handleClick()}
+      title={text ? "复制角色名、简介和描述" : "请先填写角色简介或描述"}
+      className="h-7 gap-1.5 px-2.5 text-xs"
+    >
+      {copied ? (
+        <Check className="size-3.5 text-emerald-600" />
+      ) : (
+        <FileText className="size-3.5" />
+      )}
+      {copied ? "已复制简介" : "复制人物简介"}
+    </Button>
+  );
+}
+
 /** 真实照片：常驻在 tab 外，支持一次复制全部原图 / 单张复制，方便贴到 Gemini。 */
 export function CharacterRealPhotos({
   images,
+  profileText,
   onUploadFiles,
   onRenameImage,
   onDeleteImage,
@@ -103,21 +146,24 @@ export function CharacterRealPhotos({
   };
 
   return (
-    <section className="space-y-2 rounded-xl border bg-card p-5">
+    <section className="space-y-2 rounded-xl border bg-card p-5 transition-colors focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
       <CharacterImageDropzone
         title="真实照片"
         description="上传角色的真实参考照片（最多 3 张），用于带给 Gemini 生成 Q 版头像、定妆照与服装图。"
         images={images}
         maxCount={MAX_REAL_IMAGES}
         headerActions={
-          images.length > 0 ? (
-            <CopyRealPhotosButton
-              assetIds={images.map((img) => img.assetId)}
-              label="复制全部照片"
-              size="sm"
-              onError={setError}
-            />
-          ) : null
+          <>
+            <CopyProfileButton text={profileText} onError={setError} />
+            {images.length > 0 && (
+              <CopyRealPhotosButton
+                assetIds={images.map((img) => img.assetId)}
+                label="复制全部照片"
+                size="sm"
+                onError={setError}
+              />
+            )}
+          </>
         }
         onCopyImage={copyOne}
         onUploadFiles={onUploadFiles}

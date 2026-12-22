@@ -23,6 +23,10 @@ export interface VideoNodeData extends Record<string, unknown> {
   label?: string;
   /** Generation id shown in the player; defaults to the shot's latest generation. */
   activeVersionId?: string;
+  /** Manually uploaded / pasted video asset. */
+  assetId?: string;
+  assetUrl?: string;
+  filename?: string;
 }
 
 export type StoryNodeType = "character" | "image" | "shot" | "video";

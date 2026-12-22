@@ -417,13 +417,40 @@ describe("Storyloom REST API", () => {
       );
       expect(withOutfitPrompt.outfits[0].geminiPrompt?.hint).toBe("棚拍光");
 
+      // Manually edited prompts are saved without calling AI
+      const saveAvatarRes = await mockedApp.request(
+        `/api/characters/${char.id}/prompts/avatar`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "手改后的头像 prompt" }),
+        }
+      );
+      expect(saveAvatarRes.status).toBe(200);
+      const saveOutfitRes = await mockedApp.request(
+        `/api/characters/${char.id}/outfits/${outfitId}/prompt`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "手改后的服装 prompt" }),
+        }
+      );
+      expect(saveOutfitRes.status).toBe(200);
+
       // Verify persistence on GET
       const getRes = await mockedApp.request(`/api/characters/${char.id}`);
       expect(getRes.status).toBe(200);
-      const fetched = (await getRes.json()) as typeof updated;
-      expect(fetched.geminiPrompts?.items).toEqual(
-        updated.geminiPrompts?.items
-      );
+      const fetched = (await getRes.json()) as typeof updated & {
+        outfits: Array<{ geminiPrompt: { prompt: string; hint: string } | null }>;
+      };
+      expect(fetched.geminiPrompts?.items.map((i) => [i.key, i.prompt])).toEqual([
+        ["portrait", updated.geminiPrompts!.items[0].prompt],
+        ["avatar", "手改后的头像 prompt"],
+      ]);
+      expect(fetched.outfits[0].geminiPrompt).toMatchObject({
+        prompt: "手改后的服装 prompt",
+        hint: "棚拍光",
+      });
     } finally {
       if (prevKey === undefined) {
         delete process.env.DEEPSEEK_API_KEY;

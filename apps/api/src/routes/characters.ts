@@ -1,5 +1,6 @@
 import {
   CHARACTER_IMAGE_KIND_LABELS,
+  CHARACTER_PROMPT_SLOTS,
   CharacterGeminiPromptsSchema,
   CharacterImageKindSchema,
   CharacterOutfitPromptSchema,
@@ -326,6 +327,49 @@ export function createCharactersRoutes(
         err instanceof Error ? err.message : "生成 Gemini 提示词失败";
       return c.json({ error: message }, 502);
     }
+  });
+
+  // 手动编辑后保存 prompt 文本（不调用 AI）
+  app.put("/:id/prompts/:target", async (c) => {
+    const id = c.req.param("id");
+    const target = CharacterPromptTargetSchema.safeParse(c.req.param("target"));
+    if (!target.success) return c.json({ error: "Invalid prompt target" }, 400);
+    const full = await loadCharacterFull(db, id);
+    if (!full) return c.json({ error: "Character not found" }, 404);
+
+    const body = z
+      .object({ prompt: z.string() })
+      .safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+
+    const slot = CHARACTER_PROMPT_SLOTS.find((s) => s.key === target.data)!;
+    const prevItems = full.geminiPrompts?.items ?? [];
+    const now = nowIso();
+    const existing = prevItems.find((item) => item.key === slot.key);
+    const nextItem = {
+      key: slot.key,
+      label: existing?.label ?? slot.label,
+      kind: existing?.kind ?? slot.kind,
+      prompt: body.data.prompt,
+    };
+    const items = existing
+      ? prevItems.map((item) => (item.key === slot.key ? nextItem : item))
+      : [...prevItems, nextItem];
+
+    await db
+      .update(characters)
+      .set({
+        geminiPromptsJson: JSON.stringify({
+          items,
+          language: full.geminiPrompts?.language ?? "zh",
+          hint: full.geminiPrompts?.hint ?? "",
+          updatedAt: now,
+        }),
+        updatedAt: now,
+      })
+      .where(eq(characters.id, id));
+
+    return c.json(await loadCharacterFull(db, id));
   });
 
   app.post("/:id/refine-hint", async (c) => {

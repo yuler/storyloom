@@ -1,12 +1,25 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
 import { Film, Loader2, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { api } from "@/lib/api";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
+import {
+  isEditableEventTarget,
+  isMediaFile,
+  uploadMediaFromClipboardEvent,
+} from "@/lib/mediaClipboard";
 import type { VideoFlowNode } from "@/types/canvas";
 import { useCanvasContext } from "../CanvasContext";
 
 export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
   const { updateNodeData, generationsByShotId, queue } = useCanvasContext();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const labelRef = useRef(data.label);
+  labelRef.current = data.label;
+
   // The shot feeding this video node (shot -> video edge).
   const shotId = useStore((s) => {
     const edge = s.edges.find((e) => e.target === id);
@@ -17,12 +30,96 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
   const versions = labelGenerations(shotId ? generationsByShotId.get(shotId) : []);
   const active =
     versions.find((v) => v.id === data.activeVersionId) ?? versions.at(-1);
-  const inProgress = active?.status === "queued" || active?.status === "running";
+  const showUploaded =
+    Boolean(data.assetUrl) &&
+    (data.activeVersionId === "uploaded" || !active?.assetUrl);
+  const displayUrl = showUploaded ? data.assetUrl : active?.assetUrl;
+  const inProgress =
+    !showUploaded &&
+    (active?.status === "queued" || active?.status === "running");
+
+  const applyAsset = useCallback(
+    (asset: { id: string; url: string; filename: string }) => {
+      updateNodeData(id, {
+        assetId: asset.id,
+        assetUrl: asset.url,
+        filename: asset.filename,
+        activeVersionId: "uploaded",
+        label: labelRef.current || asset.filename,
+      });
+    },
+    [id, updateNodeData]
+  );
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file || uploading || !isMediaFile(file, "video")) return;
+    setUploading(true);
+    try {
+      const asset = await api.assets.upload(file);
+      applyAsset(asset);
+    } finally {
+      setUploading(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  useEffect(() => {
+    if (!selected) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (uploading) return;
+      if (isEditableEventTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      void (async () => {
+        setUploading(true);
+        try {
+          const asset = await uploadMediaFromClipboardEvent(
+            e.clipboardData,
+            "video"
+          );
+          if (asset) applyAsset(asset);
+        } finally {
+          setUploading(false);
+        }
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [selected, uploading, applyAsset]);
+
+  const canDropFiles = (dt: DataTransfer) =>
+    !uploading && Array.from(dt.types).includes("Files");
 
   return (
     <div
+      onDragEnter={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(false);
+        void handleUpload(e.dataTransfer.files?.[0]);
+      }}
       className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        selected ? "border-primary ring-2 ring-primary/25" : "border-border"
+        dragging
+          ? "border-primary ring-2 ring-primary/40"
+          : selected
+            ? "border-primary ring-2 ring-primary/25"
+            : "border-border"
       }`}
     >
       <Handle
@@ -31,48 +128,70 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
         className="!size-3 !border-2 !border-card !bg-emerald-500"
       />
 
-      <div className="flex items-center justify-between border-b bg-emerald-500/10 px-2.5 py-1.5">
-        <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-          <Film className="size-3" />
-          {data.label || "视频输出"}
+      <div className="flex items-center justify-between gap-1 border-b bg-emerald-500/10 px-2.5 py-1.5">
+        <span className="flex min-w-0 items-center gap-1 truncate text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+          <Film className="size-3 shrink-0" />
+          <span className="truncate">{data.label || "视频输出"}</span>
         </span>
-        {active && (
-          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-            {active.label} · {generationStatusLabel(active, queue).slice(0, 12)}
-          </Badge>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!showUploaded && active && (
+            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+              {active.label} · {generationStatusLabel(active, queue).slice(0, 12)}
+            </Badge>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              inputRef.current?.click();
+            }}
+            className="text-[10px] text-muted-foreground hover:text-foreground"
+          >
+            {uploading ? "上传中..." : data.assetUrl ? "更换" : "上传"}
+          </button>
+        </div>
       </div>
+
+      <input
+        ref={inputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={(e) => void handleUpload(e.target.files?.[0])}
+      />
 
       <div className="space-y-2 p-2.5">
         <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-zinc-950">
-          {active?.assetUrl ? (
+          {displayUrl ? (
             <video
-              key={active.id}
-              src={active.assetUrl}
+              key={displayUrl}
+              src={displayUrl}
               controls
               className="nodrag size-full object-contain"
             />
           ) : (
             <div className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center text-zinc-400">
               <div className="flex size-8 items-center justify-center rounded-full bg-white/10">
-                {inProgress ? (
+                {inProgress || uploading ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <Play className="size-3.5 fill-current" />
                 )}
               </div>
               <span className="line-clamp-3 text-[11px]">
-                {active
-                  ? generationStatusLabel(active, queue)
-                  : shotId
-                    ? "点分镜上的「生成」入队"
-                    : "连接分镜节点后可生成"}
+                {uploading
+                  ? "视频上传中..."
+                  : active
+                    ? generationStatusLabel(active, queue)
+                    : shotId
+                      ? "点分镜「生成」，或拖入 / Ctrl+V 粘贴视频"
+                      : "连接分镜生成，或拖入 / Ctrl+V 粘贴视频"}
               </span>
             </div>
           )}
         </div>
 
-        {versions.length > 0 && (
+        {(versions.length > 0 || data.assetUrl) && versions.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {versions.map((ver) => (
               <button
@@ -83,7 +202,7 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
                   updateNodeData(id, { activeVersionId: ver.id });
                 }}
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                  ver.id === active?.id
+                  !showUploaded && ver.id === active?.id
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground hover:text-foreground"
                 }`}
@@ -91,6 +210,22 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
                 {ver.label}
               </button>
             ))}
+            {data.assetUrl && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateNodeData(id, { activeVersionId: "uploaded" });
+                }}
+                className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                  showUploaded
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                上传
+              </button>
+            )}
           </div>
         )}
       </div>

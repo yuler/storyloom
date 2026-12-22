@@ -40,6 +40,16 @@ interface CharacterWorkspaceProps {
     characterId: string,
     data: { target: CharacterPromptTarget; hint?: string }
   ) => Promise<Character>;
+  onSavePrompt: (
+    characterId: string,
+    target: CharacterPromptTarget,
+    prompt: string
+  ) => Promise<void>;
+  onSaveOutfitPrompt: (
+    characterId: string,
+    outfitId: string,
+    prompt: string
+  ) => Promise<void>;
   onCreateOutfit: (
     characterId: string,
     data: { name: string; description?: string; isDefault?: boolean }
@@ -73,6 +83,8 @@ export function CharacterWorkspace({
   onBackToOverview,
   onUpdateCharacter,
   onGeneratePrompts,
+  onSavePrompt,
+  onSaveOutfitPrompt,
   onCreateOutfit,
   onUpdateOutfit,
   onDeleteOutfit,
@@ -141,11 +153,23 @@ export function CharacterWorkspace({
               onGeneratePrompt={async (charId, target, hint) => {
                 await onGeneratePrompts(charId, { target, hint });
               }}
+              onSavePrompt={(charId, target, text) =>
+                onSavePrompt(charId, target, text)
+              }
               onPreviewImage={setPreviewImage}
             />
 
             <CharacterRealPhotos
               images={realImages}
+              profileText={[
+                `角色：${selectedCharacter.name}`,
+                selectedCharacter.summary.trim() &&
+                  `简介：${selectedCharacter.summary.trim()}`,
+                selectedCharacter.description.trim() &&
+                  `描述：${selectedCharacter.description.trim()}`,
+              ]
+                .filter(Boolean)
+                .join("\n")}
               onUploadFiles={async (files) => {
                 for (const file of files) {
                   await onUploadImage(selectedCharacter.id, file, {
@@ -197,6 +221,9 @@ export function CharacterWorkspace({
                       hint: requirement,
                     });
                   }}
+                  onSavePrompt={(text) =>
+                    onSavePrompt(selectedCharacter.id, "portrait", text)
+                  }
                   onUploadFiles={async (files) => {
                     for (const file of files) {
                       await onUploadImage(selectedCharacter.id, file, {
@@ -227,6 +254,7 @@ export function CharacterWorkspace({
                   onGenerateOutfitPrompt={async (charId, outfitId, hint) => {
                     await onGenerateOutfitPrompt(charId, outfitId, { hint });
                   }}
+                  onSaveOutfitPrompt={onSaveOutfitPrompt}
                   onUploadOutfitImages={async (charId, outfitId, files) => {
                     for (const file of files) {
                       await onUploadImage(charId, file, {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AVATAR_STYLE_PRESETS,
+  AVATAR_RANDOM_PROMPTS,
+  DEFAULT_AVATAR_PROMPT,
   getCharacterAvatarImage,
   type Character,
   type CharacterImage,
@@ -14,7 +15,6 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { api } from "@/lib/api";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +40,11 @@ interface CharacterProfileCardProps {
     target: CharacterPromptTarget,
     hint: string
   ) => Promise<void>;
+  onSavePrompt: (
+    characterId: string,
+    target: CharacterPromptTarget,
+    prompt: string
+  ) => Promise<void>;
   onPreviewImage: (image: CharacterImage) => void;
 }
 
@@ -50,6 +55,7 @@ export function CharacterProfileCard({
   onUploadAvatar,
   onDeleteAvatar,
   onGeneratePrompt,
+  onSavePrompt,
   onPreviewImage,
 }: CharacterProfileCardProps) {
   const [name, setName] = useState(character.name);
@@ -164,7 +170,7 @@ export function CharacterProfileCard({
 
   return (
     <div
-      className="space-y-4 rounded-xl border bg-card p-5"
+      className="space-y-4 rounded-xl border bg-card p-5 transition-colors focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40"
       onKeyDown={handleKeyDown}
     >
       <div className="flex flex-col gap-5 sm:flex-row">
@@ -196,7 +202,7 @@ export function CharacterProfileCard({
               setAvatarDragging(false);
               void uploadAvatarFile(e.dataTransfer.files);
             }}
-            className={`group relative aspect-square w-full overflow-hidden rounded-xl border bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
+            className={`group relative aspect-square w-full overflow-hidden rounded-xl border bg-muted transition-colors focus-visible:outline-none ${
               avatarDragging ? "border-primary ring-2 ring-primary/30" : ""
             }`}
           >
@@ -380,17 +386,15 @@ export function CharacterProfileCard({
 
       <CharacterPromptBox
         title="Gemini Q 版头像 Prompt"
-        buttonLabel="生成头像 Prompt"
-        placeholder="描述想要的头像风格（如：圆脸萌系、暖色柔光、日系赛璐璐），可点击右下角 AI 优化或随机..."
+        resetKey={character.id}
+        placeholder="输入想要的头像风格（如：圆脸萌系、暖色柔光），可点击右下角随机选风格，或按魔术棒通过 AI 优化生成..."
         helperText="在 gemini.app 附上真实照片并粘贴此 Prompt，生成 1:1 Q 版头像后可直接粘贴回左侧头像槽。"
         prompt={avatarPromptItem?.prompt}
-        initialHint={character.geminiPrompts?.hint ?? ""}
+        defaultValue={DEFAULT_AVATAR_PROMPT}
         deepseekConfigured={deepseekConfigured}
-        onGenerate={(hint) => onGeneratePrompt(character.id, "avatar", hint)}
-        onRefine={async (hint) =>
-          (await api.characters.refineHint(character.id, hint)).hint
-        }
-        randomOptions={AVATAR_STYLE_PRESETS}
+        onGenerate={(text) => onGeneratePrompt(character.id, "avatar", text)}
+        onSave={(text) => onSavePrompt(character.id, "avatar", text)}
+        randomOptions={AVATAR_RANDOM_PROMPTS}
       />
     </div>
   );

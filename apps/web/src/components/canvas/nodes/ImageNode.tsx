@@ -1,8 +1,13 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Image as ImageIcon, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import {
+  isEditableEventTarget,
+  isMediaFile,
+  uploadMediaFromClipboardEvent,
+} from "@/lib/mediaClipboard";
 import type { ImageFlowNode } from "@/types/canvas";
 import { useCanvasContext } from "../CanvasContext";
 
@@ -11,31 +16,93 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
   const highlighted = highlightedNodeId === id;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const labelRef = useRef(data.label);
+  labelRef.current = data.label;
 
-  const handleUpload = async (file: File | undefined) => {
-    if (!file) return;
-    setUploading(true);
-    try {
-      const asset = await api.assets.upload(file);
+  const applyAsset = useCallback(
+    (asset: { id: string; url: string; filename: string }) => {
       updateNodeData(id, {
         assetId: asset.id,
         assetUrl: asset.url,
         filename: asset.filename,
-        label: data.label || asset.filename,
+        label: labelRef.current || asset.filename,
       });
+    },
+    [id, updateNodeData]
+  );
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file || uploading || !isMediaFile(file, "image")) return;
+    setUploading(true);
+    try {
+      const asset = await api.assets.upload(file);
+      applyAsset(asset);
     } finally {
       setUploading(false);
+      if (inputRef.current) inputRef.current.value = "";
     }
   };
 
+  useEffect(() => {
+    if (!selected) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (uploading) return;
+      if (isEditableEventTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      void (async () => {
+        setUploading(true);
+        try {
+          const asset = await uploadMediaFromClipboardEvent(
+            e.clipboardData,
+            "image"
+          );
+          if (asset) applyAsset(asset);
+        } finally {
+          setUploading(false);
+        }
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [selected, uploading, applyAsset]);
+
+  const canDropFiles = (dt: DataTransfer) =>
+    !uploading && Array.from(dt.types).includes("Files");
+
   return (
     <div
+      onDragEnter={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!canDropFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragging(false);
+        void handleUpload(e.dataTransfer.files?.[0]);
+      }}
       className={`w-48 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        highlighted
-          ? "border-amber-500 ring-4 ring-amber-400/50"
-          : selected
-            ? "border-primary ring-2 ring-primary/25"
-            : "border-border"
+        dragging
+          ? "border-primary ring-2 ring-primary/40"
+          : highlighted
+            ? "border-amber-500 ring-4 ring-amber-400/50"
+            : selected
+              ? "border-primary ring-2 ring-primary/25"
+              : "border-border"
       }`}
     >
       <div className="flex items-center justify-between border-b bg-sky-500/10 px-2.5 py-1.5">
@@ -66,7 +133,7 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
       <div className="p-2.5">
         {data.assetUrl ? (
           <div
-            title="点击后可在右侧更换图片"
+            title="选中后可 Ctrl+V 粘贴或拖入更换图片"
             className="aspect-video w-full overflow-hidden rounded-lg bg-muted"
           >
             <img
@@ -89,11 +156,11 @@ export function ImageNode({ id, data, selected }: NodeProps<ImageFlowNode>) {
             className="flex h-24 w-full flex-col gap-1.5 border-dashed text-xs text-muted-foreground"
           >
             <Upload className="size-4" />
-            <span>{uploading ? "上传中..." : "点击上传图片"}</span>
+            <span>{uploading ? "上传中..." : "上传 / 粘贴图片"}</span>
           </Button>
         )}
         <div className="mt-1.5 truncate text-[11px] text-muted-foreground">
-          {data.label || data.filename || "未上传图片"}
+          {data.label || data.filename || "选中后可 Ctrl+V 粘贴"}
         </div>
       </div>
 

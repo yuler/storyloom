@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  GEMINI_PROMPT_LEAD,
   OUTFIT_PRESETS,
+  OUTFIT_STYLE_PRESETS,
   type Character,
   type CharacterImage,
   type CharacterOutfit,
@@ -14,6 +16,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { CharacterImageDropzone } from "./CharacterImageDropzone";
 import { CharacterPromptBox } from "./CharacterPromptBox";
 import { CopyRealPhotosButton } from "./CharacterRealPhotos";
+
+const OUTFIT_PROMPT_STYLES = [
+  { id: "live2d", label: "Live2D 换装稿", style: OUTFIT_STYLE_PRESETS[0] },
+  { id: "cel", label: "日系赛璐璐", style: OUTFIT_STYLE_PRESETS[1] },
+  { id: "blindbox", label: "3D 盲盒 Q 版", style: OUTFIT_STYLE_PRESETS[2] },
+] as const;
 
 interface CharacterOutfitsTabProps {
   character: Character;
@@ -32,6 +40,11 @@ interface CharacterOutfitsTabProps {
     characterId: string,
     outfitId: string,
     hint: string
+  ) => Promise<void>;
+  onSaveOutfitPrompt: (
+    characterId: string,
+    outfitId: string,
+    prompt: string
   ) => Promise<void>;
   onUploadOutfitImages: (
     characterId: string,
@@ -53,6 +66,7 @@ interface OutfitCardProps {
   onUpdateOutfit: CharacterOutfitsTabProps["onUpdateOutfit"];
   onDeleteOutfit: CharacterOutfitsTabProps["onDeleteOutfit"];
   onGenerateOutfitPrompt: CharacterOutfitsTabProps["onGenerateOutfitPrompt"];
+  onSaveOutfitPrompt: CharacterOutfitsTabProps["onSaveOutfitPrompt"];
   onUploadOutfitImages: CharacterOutfitsTabProps["onUploadOutfitImages"];
   onRenameImage: CharacterOutfitsTabProps["onRenameImage"];
   onSetDefaultImage: CharacterOutfitsTabProps["onSetDefaultImage"];
@@ -69,6 +83,7 @@ function OutfitCard({
   onUpdateOutfit,
   onDeleteOutfit,
   onGenerateOutfitPrompt,
+  onSaveOutfitPrompt,
   onUploadOutfitImages,
   onRenameImage,
   onSetDefaultImage,
@@ -103,8 +118,28 @@ function OutfitCard({
     }
   };
 
+  // 3 个版本的服装图 prompt，自带引导语 + 穿搭描述，可直接复制到 Gemini
+  const outfitLook = outfit.description.trim()
+    ? `「${outfit.name}」：${outfit.description.trim()}`
+    : `「${outfit.name}」`;
+  const outfitPromptPresets = OUTFIT_PROMPT_STYLES.map(({ id, label, style }) => ({
+    id,
+    label,
+    text: `${GEMINI_PROMPT_LEAD}生成该角色穿着${outfitLook}的换装设定图。${style}`,
+  }));
+
+  const handleGenerate = async (hint: string) => {
+    if (isDirty && name.trim()) {
+      await onUpdateOutfit(characterId, outfit.id, {
+        name: name.trim(),
+        description,
+      });
+    }
+    await onGenerateOutfitPrompt(characterId, outfit.id, hint);
+  };
+
   return (
-    <section className="space-y-4 rounded-xl border bg-card p-5">
+    <section className="space-y-4 rounded-xl border bg-card p-5 transition-colors focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Shirt className="size-4 text-primary" />
@@ -181,6 +216,24 @@ function OutfitCard({
         </div>
       </div>
 
+      <div className="space-y-1.5">
+        <Label className="text-xs text-muted-foreground">快速选择穿搭</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {OUTFIT_PRESETS.filter((p) => p.description).map((preset) => (
+            <Button
+              key={preset.id}
+              type="button"
+              size="xs"
+              variant={description === preset.description ? "default" : "outline"}
+              onClick={() => setDescription(preset.description)}
+              className="h-7 px-2.5 text-xs"
+            >
+              {preset.name}
+            </Button>
+          ))}
+        </div>
+      </div>
+
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1">
           <Label className="text-xs text-muted-foreground">服装名称</Label>
@@ -205,16 +258,17 @@ function OutfitCard({
 
       <CharacterPromptBox
         title={`「${outfit.name}」Gemini 服装图 Prompt`}
-        buttonLabel="生成服装 Prompt"
-        placeholder="可选风格补充（如：冬日暖光、三视图细节拆解）..."
+        resetKey={outfit.id}
+        placeholder="输入风格或版式要求，可点击右下角随机选风格，或按魔术棒通过 AI 结合穿搭描述优化生成..."
         helperText="在 gemini.app 附上角色真实照或定妆照并粘贴此 Prompt，生成换装设定图后上传到下方。"
         prompt={outfit.geminiPrompt?.prompt}
-        initialHint={outfit.geminiPrompt?.hint ?? ""}
+        defaultValue={outfitPromptPresets[0].text}
+        presets={outfitPromptPresets}
         deepseekConfigured={deepseekConfigured}
         headerActions={<CopyRealPhotosButton assetIds={realAssetIds} />}
-        onGenerate={(hint) =>
-          onGenerateOutfitPrompt(characterId, outfit.id, hint)
-        }
+        randomOptions={outfitPromptPresets.map((p) => p.text)}
+        onGenerate={handleGenerate}
+        onSave={(text) => onSaveOutfitPrompt(characterId, outfit.id, text)}
       />
 
       <CharacterImageDropzone
@@ -243,6 +297,7 @@ export function CharacterOutfitsTab({
   onUpdateOutfit,
   onDeleteOutfit,
   onGenerateOutfitPrompt,
+  onSaveOutfitPrompt,
   onUploadOutfitImages,
   onRenameImage,
   onSetDefaultImage,
@@ -299,7 +354,7 @@ export function CharacterOutfitsTab({
       {adding && (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="space-y-3 rounded-xl border border-primary/40 bg-card p-4"
+          className="space-y-3 rounded-xl border border-primary/40 bg-card p-4 transition-colors focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/40"
         >
           <div className="text-xs font-semibold">新增一套服装</div>
           <div className="flex flex-wrap gap-1.5">
@@ -392,6 +447,7 @@ export function CharacterOutfitsTab({
             onUpdateOutfit={onUpdateOutfit}
             onDeleteOutfit={onDeleteOutfit}
             onGenerateOutfitPrompt={onGenerateOutfitPrompt}
+            onSaveOutfitPrompt={onSaveOutfitPrompt}
             onUploadOutfitImages={onUploadOutfitImages}
             onRenameImage={onRenameImage}
             onSetDefaultImage={onSetDefaultImage}

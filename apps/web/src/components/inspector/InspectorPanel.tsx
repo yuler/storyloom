@@ -7,12 +7,10 @@ import type {
   VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { SlidersHorizontal, Trash2 } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
 import { Button } from "@/components/ui/button";
 import { countShotRefImages } from "@/lib/characterRefs";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { SelectionTarget, StoryFlowNode } from "@/types/canvas";
 import { CharacterInspector } from "./CharacterInspector";
@@ -22,6 +20,7 @@ import {
 } from "./ProjectEpisodeInspector";
 import { ImageInspector } from "./ImageInspector";
 import { ShotInspector } from "./ShotInspector";
+import { VideoInspector } from "./VideoInspector";
 
 interface InspectorPanelProps {
   activeTab: "projects" | "characters";
@@ -225,38 +224,11 @@ export function InspectorPanel({
 
       if (node.type === "video") {
         return (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold">视频节点</h3>
-                <p className="select-all font-mono text-[11px] text-muted-foreground">
-                  {node.id}
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 text-muted-foreground hover:text-destructive"
-                onClick={() => onDeleteNode(node.id)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">标题</Label>
-              <Input
-                value={node.data.label ?? ""}
-                onChange={(e) =>
-                  onUpdateNodeData(node.id, { label: e.target.value })
-                }
-                placeholder="视频输出"
-                className="h-8 text-xs"
-              />
-            </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              连接分镜节点后，点分镜上的「生成」入队，在底部队列面板点「开始跑」。每次生成都会在这里的节点上保留一个版本（v1、v2…）。
-            </p>
-          </div>
+          <VideoInspector
+            node={node}
+            onUpdateNodeData={onUpdateNodeData}
+            onDeleteNode={() => onDeleteNode(node.id)}
+          />
         );
       }
     }

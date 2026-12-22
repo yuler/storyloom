@@ -12,6 +12,10 @@ const CopyFilesBodySchema = z.object({
   assetIds: z.array(z.string().min(1)).min(1),
 });
 
+const PasteFromClipboardBodySchema = z.object({
+  kind: z.enum(["image", "video"]),
+});
+
 const CLIPBOARD_IMAGE_MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -21,8 +25,16 @@ const CLIPBOARD_IMAGE_MIME_BY_EXT: Record<string, string> = {
   ".avif": "image/avif",
   ".bmp": "image/bmp",
 };
+const CLIPBOARD_VIDEO_MIME_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".mkv": "video/x-matroska",
+  ".m4v": "video/x-m4v",
+};
 const MAX_CLIPBOARD_FILES = 20;
 const MAX_CLIPBOARD_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_CLIPBOARD_VIDEO_BYTES = 500 * 1024 * 1024;
 
 export interface ClipboardImagePayload {
   name: string;
@@ -117,6 +129,68 @@ async function readImagesFromSystemClipboard(): Promise<
   }
 
   return [];
+}
+
+async function readFirstMediaFileFromSystemClipboard(
+  kind: "image" | "video"
+): Promise<File | null> {
+  const typesBuf = await runWlPaste(["--list-types"]);
+  if (!typesBuf) return null;
+  const types = new TextDecoder()
+    .decode(typesBuf)
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const mimeMap =
+    kind === "image" ? CLIPBOARD_IMAGE_MIME_BY_EXT : CLIPBOARD_VIDEO_MIME_BY_EXT;
+  const maxBytes =
+    kind === "image" ? MAX_CLIPBOARD_FILE_BYTES : MAX_CLIPBOARD_VIDEO_BYTES;
+
+  if (types.includes("text/uri-list")) {
+    const uriBuf = await runWlPaste(["--no-newline", "--type", "text/uri-list"]);
+    if (uriBuf) {
+      const uris = new TextDecoder()
+        .decode(uriBuf)
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith("#"));
+      for (const uri of uris) {
+        if (!uri.startsWith("file://")) continue;
+        let filePath: string;
+        try {
+          filePath = fileURLToPath(uri);
+        } catch {
+          continue;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const mimeType = mimeMap[ext];
+        if (!mimeType) continue;
+        const file = Bun.file(filePath);
+        if (!(await file.exists())) continue;
+        if (file.size <= 0 || file.size > maxBytes) continue;
+        const bytes = await file.arrayBuffer();
+        return new File([bytes], path.basename(filePath), { type: mimeType });
+      }
+    }
+  }
+
+  if (kind === "image") {
+    const imageType = types.find((t) =>
+      ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(t)
+    );
+    if (imageType) {
+      const imgBuf = await runWlPaste(["--type", imageType]);
+      if (imgBuf && imgBuf.byteLength > 0 && imgBuf.byteLength <= maxBytes) {
+        const ext = imageType.split("/")[1] || "png";
+        const copy = new Uint8Array(imgBuf.byteLength);
+        copy.set(imgBuf);
+        return new File([copy], `paste.${ext}`, { type: imageType });
+      }
+    }
+  }
+
+  return null;
 }
 
 async function copyFileUrisToSystemClipboard(
@@ -217,6 +291,21 @@ export function createAssetsRoutes(db: AppDb) {
   app.post("/clipboard-images", async (c) => {
     const files = await readImagesFromSystemClipboard();
     return c.json({ files });
+  });
+
+  app.post("/paste-from-clipboard", async (c) => {
+    const parsed = PasteFromClipboardBodySchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    if (!parsed.success) {
+      return c.json({ error: "kind must be 'image' or 'video'" }, 400);
+    }
+    const file = await readFirstMediaFileFromSystemClipboard(parsed.data.kind);
+    if (!file) {
+      return c.json({ asset: null });
+    }
+    const asset = await saveUploadedFile(db, file);
+    return c.json({ asset }, 201);
   });
 
   app.get("/:id", async (c) => {

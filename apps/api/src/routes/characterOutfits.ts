@@ -163,6 +163,49 @@ export function registerCharacterOutfitRoutes(
     return c.json(updated);
   });
 
+  // 手动编辑后保存服装 prompt 文本（不调用 AI）
+  app.put("/:id/outfits/:outfitId/prompt", async (c) => {
+    const characterId = c.req.param("id");
+    const outfitId = c.req.param("outfitId");
+    const outfit = await db.query.characterOutfits.findFirst({
+      where: and(
+        eq(characterOutfits.id, outfitId),
+        eq(characterOutfits.characterId, characterId)
+      ),
+    });
+    if (!outfit) return c.json({ error: "Character outfit not found" }, 404);
+
+    const body = z
+      .object({ prompt: z.string() })
+      .safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+
+    let hint = "";
+    try {
+      hint = JSON.parse(outfit.geminiPromptJson ?? "{}").hint ?? "";
+    } catch {
+      // ignore malformed legacy value
+    }
+    const now = nowIso();
+    await db
+      .update(characterOutfits)
+      .set({
+        geminiPromptJson: JSON.stringify({
+          prompt: body.data.prompt,
+          hint,
+          updatedAt: now,
+        }),
+        updatedAt: now,
+      })
+      .where(eq(characterOutfits.id, outfitId));
+    await db
+      .update(characters)
+      .set({ updatedAt: now })
+      .where(eq(characters.id, characterId));
+
+    return c.json(await helpers.loadCharacterFull(db, characterId));
+  });
+
   app.post("/:id/outfits/:outfitId/generate-prompt", async (c) => {
     const characterId = c.req.param("id");
     const outfitId = c.req.param("outfitId");

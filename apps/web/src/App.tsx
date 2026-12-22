@@ -545,6 +545,28 @@ function WorkspaceView() {
     return updated;
   };
 
+  const handleSaveCharacterPrompt = async (
+    characterId: string,
+    target: CharacterPromptTarget,
+    prompt: string
+  ) => {
+    const updated = await api.characters.savePrompt(characterId, target, prompt);
+    upsertCharacterCache(updated);
+  };
+
+  const handleSaveOutfitPrompt = async (
+    characterId: string,
+    outfitId: string,
+    prompt: string
+  ) => {
+    const updated = await api.characters.saveOutfitPrompt(
+      characterId,
+      outfitId,
+      prompt
+    );
+    upsertCharacterCache(updated);
+  };
+
   const handleCreateCharacterOutfit = async (
     characterId: string,
     data: { name: string; description?: string; isDefault?: boolean }
@@ -756,6 +778,8 @@ function WorkspaceView() {
               }}
               onUpdateCharacter={handleUpdateCharacter}
               onGeneratePrompts={handleGenerateCharacterPrompts}
+              onSavePrompt={handleSaveCharacterPrompt}
+              onSaveOutfitPrompt={handleSaveOutfitPrompt}
               onCreateOutfit={handleCreateCharacterOutfit}
               onUpdateOutfit={handleUpdateCharacterOutfit}
               onDeleteOutfit={handleDeleteCharacterOutfit}
