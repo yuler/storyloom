@@ -34,7 +34,7 @@ Irreversible commands requiring user confirmation:
 - `storyloom episode canvas set <episodeId>`
 - `storyloom episode storyboard set <episodeId>` (when existing draft has shots)
 - `storyloom episode storyboard generate <episodeId>` (when existing draft has shots)
-- `storyloom episode sync-canvas <episodeId> --mode replace` (when episode already has shots)
+- `storyloom episode sync-canvas <episodeId> --mode replace` (when it would delete shots that have no video and are not in the storyboard draft; shots with a video or still in the draft are kept, missing draft shots are re-inserted; the confirmation lists them)
 - `storyloom shot delete <id>`
 - `storyloom character delete <id>`
 - `storyloom character generate-prompts <id>` (when prompts already exist)
@@ -124,7 +124,7 @@ storyloom episode import-bundle <projectId> episode.zip
 | `character`   | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                    |
 | `character *` | `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                    |
 | `asset`       | `upload`, `get`, `download`                                                                   |
-| `queue`       | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`                        |
+| `queue`       | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`     |
 | `session`     | `start`, `extend`, `stop`, `stop-external`                                                    |
 | `generation`  | `list`                                                                                        |
 

@@ -209,6 +209,7 @@ export async function generateEpisodeStoryboard(
       durationSec: Math.round(shot.durationSec * 10) / 10,
       mode: resolvedMode,
       characterIds,
+      characterOutfitOverrides: {},
       imagePrompt: resolvedMode === "ref2va" ? "" : shot.imagePrompt.trim(),
       videoPrompt: formatH3SpokenDialogue(shot.videoPrompt),
       subtitle: shot.subtitle.trim(),

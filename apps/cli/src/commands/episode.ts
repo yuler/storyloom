@@ -1,6 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { basename } from "node:path";
-import type { ImportEpisodeBundleResult } from "@storyloom/shared";
+import {
+  findShotIdsWithManualVideo,
+  type CanvasEdge,
+  type CanvasNode,
+  type ImportEpisodeBundleResult,
+} from "@storyloom/shared";
 import type { Command } from "commander";
 import type { ApiClient, CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
@@ -17,9 +22,9 @@ interface EpisodeInfo {
   id: string;
   projectId: string;
   name: string;
-  shots?: Array<{ id: string }>;
-  canvas?: { nodes?: unknown[]; edges?: unknown[] };
-  storyboard?: { shots?: unknown[] } | null;
+  shots?: Array<{ id: string; name?: string }>;
+  canvas?: { nodes?: CanvasNode[]; edges?: CanvasEdge[] };
+  storyboard?: { shots?: Array<{ syncedShotId?: string | null }> } | null;
 }
 
 export function registerEpisodeCommands(
@@ -231,25 +236,59 @@ export function registerEpisodeCommands(
   episode
     .command("sync-canvas <episodeId>")
     .description("Sync episode storyboard draft to canvas nodes, edges, and shots")
-    .option("--mode <mode>", "replace | append", "replace")
+    .option(
+      "--mode <mode>",
+      "replace (keeps shots that already have a video) | append",
+      "replace"
+    )
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
       const mode = opts.mode === "append" ? "append" : "replace";
       if (mode === "replace") {
-        let existingShots = 0;
-        let epName = episodeId;
+        let existing: EpisodeInfo | null = null;
+        let doneShotIds = new Set<string>();
         try {
-          const existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
-          epName = existing.name;
-          existingShots = existing.shots?.length ?? 0;
+          existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+          const gens = await api.get<Array<{ shotId: string; status: string }>>(
+            `/api/generations?episodeId=${encodeURIComponent(episodeId)}`
+          );
+          doneShotIds = new Set(
+            gens.filter((g) => g.status === "done").map((g) => g.shotId)
+          );
         } catch {
           // Ignore lookup error
         }
-        if (existingShots > 0) {
+        const shotRows = existing?.shots ?? [];
+        // Mirrors the server: shots with a generated or uploaded video are kept.
+        const withVideo = findShotIdsWithManualVideo(
+          existing?.canvas?.nodes ?? [],
+          existing?.canvas?.edges ?? []
+        );
+        for (const id of doneShotIds) withVideo.add(id);
+        const label = (sh: { id: string; name?: string }) => sh.name ?? sh.id;
+        // Shots still referenced by the storyboard draft are kept (and refreshed).
+        const inDraft = new Set(
+          (existing?.storyboard?.shots ?? []).map((p) => p.syncedShotId)
+        );
+        const kept = shotRows.filter((sh) => withVideo.has(sh.id));
+        const refreshed = shotRows.filter(
+          (sh) => !withVideo.has(sh.id) && inDraft.has(sh.id)
+        );
+        const removed = shotRows.filter(
+          (sh) => !withVideo.has(sh.id) && !inDraft.has(sh.id)
+        );
+        if (removed.length > 0) {
+          const notes =
+            (kept.length > 0
+              ? ` Kept (already have a video): ${kept.map(label).join(", ")}.`
+              : "") +
+            (refreshed.length > 0
+              ? ` Kept and refreshed from the draft: ${refreshed.map(label).join(", ")}.`
+              : "");
           await requireConfirmation(rt, {
             action: "episode sync-canvas --mode replace",
             target: episodeId,
-            summary: `Replace mode will delete ${existingShots} existing shot(s) and rebuild the canvas of "${epName}".`,
+            summary: `Replace mode will delete ${removed.length} shot(s) that have no video and are not in the storyboard draft (${removed.map(label).join(", ")}) on "${existing?.name ?? episodeId}". Missing draft shots are re-inserted.${notes}`,
           });
         }
       }

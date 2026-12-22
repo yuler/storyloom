@@ -10,6 +10,8 @@ export interface GenerateCharacterPromptInput {
   summary: string;
   description: string;
   target: CharacterPromptTarget;
+  itemKey?: string;
+  label?: string;
   outfitSummary?: string;
   hint?: string;
 }
@@ -92,6 +94,7 @@ export async function generateCharacterGeminiPrompt(
   fetchImpl: typeof fetch = fetch
 ): Promise<CharacterPromptItem> {
   const isAvatar = input.target === "avatar";
+  const isOutfit = input.target === "outfit";
 
   const systemPrompt = isAvatar
     ? [
@@ -104,15 +107,24 @@ export async function generateCharacterGeminiPrompt(
         "- Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
         'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
       ].join("\n")
-    : [
-        "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
-        "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized illustrated character art style (exact style given in the user requirement below).",
-        "IMPORTANT: Do NOT make it photorealistic or like a real-life photograph; keep it an illustrated, Q-styled character design.",
-        "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (人物定妆照 / 角色设定图，方便直接作为参考图传给视频生成模型), laid out cleanly on a bright neutral studio background with soft even lighting and no text/watermark. All parts must be 100% consistent in character identity, colors, and proportions.",
-        "The user message contains a line starting with 「版式/画风要求」. Treat it as the PRIMARY and authoritative specification of the art style and the sheet's composition (which views, expressions and callouts to include) and follow it faithfully, expanding it into concrete, vivid instructions. If it is absent, default to a Live2D-style sheet: full-body Q-style turnaround (front, side, back), 2-3 close-up expression portraits, and key accessory callouts.",
-        "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
-        'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
-      ].join("\n");
+    : isOutfit
+      ? [
+          "You are an expert visual director crafting an outfit costume-change character sheet prompt for Google Gemini (gemini.app).",
+          "The user will attach 1-3 reference photos of the character in Gemini. The prompt must instruct Gemini to preserve the character's recognizable identity, facial features, hairstyle, and proportions while dressing them in the outfit style described in the user requirement below.",
+          "IMPORTANT: Keep it an illustrated, Q-styled / Live2D / anime character design (NOT photorealistic).",
+          "LAYOUT: Compose into ONE single, clean full-body outfit sheet (换装设定图) with front view + 3/4 back view and key clothing/accessory callouts on a bright neutral studio background, no text/watermark.",
+          "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+          'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+        ].join("\n")
+      : [
+          "You are an expert visual director crafting an image-generation prompt for Google Gemini (gemini.app).",
+          "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to preserve the character's recognizable identity, facial features, hairstyle, personality, and key traits from the attached reference images, while transforming them into a cute, Q-stylized illustrated character art style (exact style given in the user requirement below).",
+          "IMPORTANT: Do NOT make it photorealistic or like a real-life photograph; keep it an illustrated, Q-styled character design.",
+          "IMPORTANT LAYOUT REQUIREMENT: Everything must be composed into ONE single, high-detail character design sheet (人物定妆照 / 角色设定图，方便直接作为参考图传给视频生成模型), laid out cleanly on a bright neutral studio background with soft even lighting and no text/watermark. All parts must be 100% consistent in character identity, colors, and proportions.",
+          "The user message contains a line starting with 「版式/画风要求」. Treat it as the PRIMARY and authoritative specification of the art style and the sheet's composition (which views, expressions and callouts to include) and follow it faithfully, expanding it into concrete, vivid instructions. If it is absent, default to a Live2D-style sheet: full-body Q-style turnaround (front, side, back), 2-3 close-up expression portraits, and key accessory callouts.",
+          "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+          'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+        ].join("\n");
 
   const userLines = [
     `角色名：${input.name}`,
@@ -122,7 +134,7 @@ export async function generateCharacterGeminiPrompt(
       ? `参考穿搭：${input.outfitSummary.trim()}`
       : null,
     input.hint?.trim()
-      ? `${isAvatar ? "补充风格/要求" : "版式/画风要求"}：${input.hint.trim()}`
+      ? `${isAvatar ? "补充风格/要求" : isOutfit ? "穿搭与画风要求" : "版式/画风要求"}：${input.hint.trim()}`
       : null,
   ].filter(Boolean);
 
@@ -137,8 +149,10 @@ export async function generateCharacterGeminiPrompt(
   }
 
   return {
-    key: input.target,
-    label: isAvatar ? "Q 版头像" : "人物定妆照",
+    key: input.itemKey?.trim() || input.target,
+    label:
+      input.label?.trim() ||
+      (isAvatar ? "Q 版头像" : isOutfit ? "服装照片" : "人物定妆照"),
     kind: input.target,
     prompt: validated.data.prompt,
   };

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `dismissed` integer DEFAULT false NOT NULL;

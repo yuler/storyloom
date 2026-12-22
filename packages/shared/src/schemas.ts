@@ -69,12 +69,17 @@ export const MAX_REFERENCE_IMAGES = MAX_REAL_IMAGES;
 /** 每个分镜（ref2va）最多接收的角色参考图数量 */
 export const MAX_SHOT_REF_IMAGES = 4;
 
-export const CharacterPromptTargetSchema = z.enum(["avatar", "portrait"]);
+export const CharacterPromptTargetSchema = z.enum([
+  "avatar",
+  "portrait",
+  "outfit",
+]);
 export type CharacterPromptTarget = z.infer<typeof CharacterPromptTargetSchema>;
 
 export const CHARACTER_PROMPT_SLOTS = [
   { key: "avatar", label: "Q 版头像", kind: "avatar" },
   { key: "portrait", label: "人物定妆照", kind: "portrait" },
+  { key: "outfit", label: "服装照片", kind: "outfit" },
 ] as const satisfies ReadonlyArray<{
   key: CharacterPromptTarget;
   label: string;
@@ -146,12 +151,26 @@ export const CharacterSchema = z.object({
 });
 export type Character = z.infer<typeof CharacterSchema>;
 
+export const CharacterStylingSchema = z.object({
+  portraitImageId: z.string().nullable().optional(),
+  outfitImageId: z.string().nullable().optional(),
+});
+export type CharacterStyling = z.infer<typeof CharacterStylingSchema>;
+
+export const ProjectCastMemberSchema = z.object({
+  characterId: z.string(),
+  portraitImageId: z.string().nullable().optional(),
+  outfitImageId: z.string().nullable().optional(),
+});
+export type ProjectCastMember = z.infer<typeof ProjectCastMemberSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
   stylePrefix: z.string(),
   styleSuffix: z.string(),
   defaults: VideoDefaultsSchema,
+  cast: z.array(ProjectCastMemberSchema).optional(),
   archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -204,6 +223,7 @@ export const StoryboardShotPlanSchema = z.object({
   durationSec: z.number().positive(),
   mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),
+  characterOutfitOverrides: z.record(z.string()).optional(),
   imagePrompt: z.string().default(""),
   videoPrompt: z.string(),
   subtitle: z.string().optional().default(""),
@@ -220,6 +240,7 @@ export const EpisodeStoryboardSchema = z.object({
   modeStrategy: StoryboardModeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
+  characterStylingMap: z.record(CharacterStylingSchema).optional(),
   styleHint: z.string().default(""),
   shots: z.array(StoryboardShotPlanSchema).default([]),
   updatedAt: z.string(),

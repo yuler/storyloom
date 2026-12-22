@@ -1,4 +1,7 @@
-import { VideoDefaultsSchema } from "@storyloom/shared";
+import {
+  ProjectCastMemberSchema,
+  VideoDefaultsSchema,
+} from "@storyloom/shared";
 import { asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -12,6 +15,7 @@ const createProjectSchema = z.object({
   stylePrefix: z.string().optional().default(""),
   styleSuffix: z.string().optional().default(""),
   defaults: VideoDefaultsSchema.optional().default({}),
+  cast: z.array(ProjectCastMemberSchema).optional().default([]),
 });
 
 const updateProjectSchema = z.object({
@@ -19,6 +23,7 @@ const updateProjectSchema = z.object({
   stylePrefix: z.string().optional(),
   styleSuffix: z.string().optional(),
   defaults: VideoDefaultsSchema.optional(),
+  cast: z.array(ProjectCastMemberSchema).optional(),
   archived: z.boolean().optional(),
 });
 
@@ -32,6 +37,7 @@ function toProjectDto(
     stylePrefix: row.stylePrefix,
     styleSuffix: row.styleSuffix,
     defaults: parseJson(row.defaultsJson, {}),
+    cast: parseJson(row.castJson, []),
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -88,6 +94,7 @@ export function createProjectsRoutes(db: AppDb) {
       stylePrefix: parsed.data.stylePrefix,
       styleSuffix: parsed.data.styleSuffix,
       defaultsJson: JSON.stringify(parsed.data.defaults),
+      castJson: JSON.stringify(parsed.data.cast),
       archivedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -144,6 +151,10 @@ export function createProjectsRoutes(db: AppDb) {
         parsed.data.defaults !== undefined
           ? JSON.stringify(parsed.data.defaults)
           : existing.defaultsJson,
+      castJson:
+        parsed.data.cast !== undefined
+          ? JSON.stringify(parsed.data.cast)
+          : existing.castJson,
       archivedAt:
         parsed.data.archived === undefined
           ? existing.archivedAt

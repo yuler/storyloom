@@ -1,11 +1,14 @@
 import { z } from "zod";
+import { resolveCharacterStyling } from "./character";
 import type {
   CanvasEdge,
   CanvasNode,
   EpisodeStoryboard,
+  ProjectCastMember,
   Shot,
   StoryboardShotPlan,
 } from "./schemas";
+import type { StoryboardCharacterLike } from "./storyboard";
 
 export const SyncStoryboardModeSchema = z.enum(["replace", "append"]);
 export type SyncStoryboardMode = z.infer<typeof SyncStoryboardModeSchema>;
@@ -52,6 +55,14 @@ export interface BuildStoryboardCanvasSyncArgs<
   pairs: SyncedShotPair[];
   existingNodes: TNode[];
   existingEdges: TEdge[];
+  /**
+   * Put each new row at the slot of its storyboard order (`order` 1 = first row)
+   * when that slot is free, so inserted shots land back in sequence. Otherwise
+   * (or when the slot is taken) the row goes below the existing nodes.
+   */
+  placeByOrder?: boolean;
+  charactersById?: ReadonlyMap<string, StoryboardCharacterLike>;
+  projectCast?: readonly ProjectCastMember[];
 }
 
 export interface StoryboardCanvasSyncResult<
@@ -81,6 +92,9 @@ export function buildStoryboardCanvasSync<
   pairs,
   existingNodes,
   existingEdges,
+  placeByOrder = false,
+  charactersById,
+  projectCast,
 }: BuildStoryboardCanvasSyncArgs<TNode, TEdge>): StoryboardCanvasSyncResult<
   TNode,
   TEdge
@@ -97,24 +111,53 @@ export function buildStoryboardCanvasSync<
       ? Math.round(maxExistingY + ROW_HEIGHT)
       : START_Y;
 
-  // Reuse existing character nodes on canvas in append mode.
-  const charNodeIdByCharId = new Map<string, string>();
+  const castByCharId = new Map(
+    (projectCast ?? []).map((m) => [m.characterId, m])
+  );
+
+  const resolveRefImageId = (
+    charId: string,
+    shotOutfitImageId?: string | null
+  ): string | null => {
+    const character = charactersById?.get(charId);
+    if (character) {
+      const resolved = resolveCharacterStyling(character, {
+        projectCast: castByCharId.get(charId),
+        episodeStyling: storyboard.characterStylingMap?.[charId],
+        legacyImageId: storyboard.characterImageMap?.[charId],
+        shotOutfitImageId,
+      });
+      return resolved.ref2vaImage?.id ?? null;
+    }
+    return (
+      shotOutfitImageId ??
+      storyboard.characterStylingMap?.[charId]?.outfitImageId ??
+      castByCharId.get(charId)?.outfitImageId ??
+      storyboard.characterStylingMap?.[charId]?.portraitImageId ??
+      castByCharId.get(charId)?.portraitImageId ??
+      storyboard.characterImageMap?.[charId] ??
+      null
+    );
+  };
+
+  // Reuse existing character nodes on canvas in append mode when both characterId and image match.
+  const charNodeIdByKey = new Map<string, string>();
   for (const n of baseNodes) {
-    const cid =
-      n.type === "character" && typeof n.data.characterId === "string"
-        ? n.data.characterId
-        : null;
-    if (cid && !charNodeIdByCharId.has(cid)) {
-      charNodeIdByCharId.set(cid, n.id);
+    if (n.type !== "character" || typeof n.data.characterId !== "string") {
+      continue;
+    }
+    const cid = n.data.characterId;
+    const existingImgId =
+      Array.isArray(n.data.imageIds) && typeof n.data.imageIds[0] === "string"
+        ? n.data.imageIds[0]
+        : typeof n.data.imageId === "string"
+          ? n.data.imageId
+          : "";
+    const key = `${cid}::${existingImgId}`;
+    if (!charNodeIdByKey.has(key)) {
+      charNodeIdByKey.set(key, n.id);
     }
   }
-
-  const allCharIds = Array.from(
-    new Set([
-      ...storyboard.characterIds,
-      ...pairs.flatMap((p) => p.plan.characterIds),
-    ])
-  );
 
   let nextCharY =
     mode === "append"
@@ -123,24 +166,51 @@ export function buildStoryboardCanvasSync<
           .reduce((max, n) => Math.max(max, n.position.y + 240), START_Y)
       : START_Y;
 
-  for (const charId of allCharIds) {
-    if (charNodeIdByCharId.has(charId)) continue;
+  const ensureCharNode = (charId: string, imageId: string | null): string => {
+    const key = `${charId}::${imageId ?? ""}`;
+    const existing = charNodeIdByKey.get(key);
+    if (existing) return existing;
+
     const nodeId = makeId("n_chr");
-    const selectedImageId = storyboard.characterImageMap?.[charId];
     baseNodes.push({
       id: nodeId,
       type: "character",
       position: { x: CHAR_X, y: nextCharY },
-      data: selectedImageId
-        ? { characterId: charId, imageIds: [selectedImageId] }
+      data: imageId
+        ? { characterId: charId, imageIds: [imageId] }
         : { characterId: charId },
     });
-    charNodeIdByCharId.set(charId, nodeId);
+    charNodeIdByKey.set(key, nodeId);
     nextCharY += 240;
+    return nodeId;
+  };
+
+  const shotReferencedCharIds = new Set(
+    pairs.flatMap((p) => p.plan.characterIds)
+  );
+  for (const charId of storyboard.characterIds) {
+    if (!shotReferencedCharIds.has(charId)) {
+      ensureCharNode(charId, resolveRefImageId(charId, null));
+    }
   }
 
-  pairs.forEach(({ plan, shot }, idx) => {
-    const y = startRowY + idx * ROW_HEIGHT;
+  const rowTaken = (y: number) =>
+    baseNodes.some(
+      (n) =>
+        (n.type === "shot" || n.type === "video") &&
+        Math.abs(n.position.y - y) < ROW_HEIGHT / 2
+    );
+  let fallbackY = startRowY;
+
+  pairs.forEach(({ plan, shot }) => {
+    const slotY = START_Y + (plan.order - 1) * ROW_HEIGHT;
+    let y: number;
+    if (placeByOrder && !rowTaken(slotY)) {
+      y = slotY;
+    } else {
+      y = fallbackY;
+      fallbackY += ROW_HEIGHT;
+    }
     const shotNodeId = makeId("n_shot");
     const videoNodeId = makeId("n_vid");
 
@@ -175,8 +245,9 @@ export function buildStoryboardCanvasSync<
     }
 
     for (const charId of plan.characterIds) {
-      const charNodeId = charNodeIdByCharId.get(charId);
-      if (!charNodeId) continue;
+      const overrideId = plan.characterOutfitOverrides?.[charId] ?? null;
+      const imageId = resolveRefImageId(charId, overrideId);
+      const charNodeId = ensureCharNode(charId, imageId);
       baseEdges.push({
         id: makeId("e"),
         source: charNodeId,
@@ -202,6 +273,75 @@ export function buildStoryboardCanvasSync<
   return {
     nodes: baseNodes as TNode[],
     edges: baseEdges as TEdge[],
+  };
+}
+
+/** Shot ids whose canvas video node holds a manually uploaded video asset. */
+export function findShotIdsWithManualVideo(
+  nodes: ReadonlyArray<CanvasNode>,
+  edges: ReadonlyArray<CanvasEdge>
+): Set<string> {
+  const shotIdByNodeId = new Map<string, string>();
+  for (const n of nodes) {
+    if (n.type === "shot" && typeof n.data.shotId === "string") {
+      shotIdByNodeId.set(n.id, n.data.shotId);
+    }
+  }
+  const videoWithAsset = new Set(
+    nodes
+      .filter((n) => n.type === "video" && typeof n.data.assetId === "string")
+      .map((n) => n.id)
+  );
+  const out = new Set<string>();
+  for (const e of edges) {
+    const shotId = shotIdByNodeId.get(e.source);
+    if (shotId && videoWithAsset.has(e.target)) out.add(shotId);
+  }
+  return out;
+}
+
+/**
+ * Drop the given shots from the canvas along with their video nodes and
+ * keyframe images that feed nothing else. Character nodes are kept.
+ */
+export function removeShotsFromCanvas<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  nodes: TNode[];
+  edges: TEdge[];
+  shotIds: ReadonlySet<string>;
+}): { nodes: TNode[]; edges: TEdge[] } {
+  const { nodes, edges, shotIds } = args;
+  const removedShotNodes = new Set(
+    nodes
+      .filter(
+        (n) =>
+          n.type === "shot" &&
+          typeof n.data.shotId === "string" &&
+          shotIds.has(n.data.shotId)
+      )
+      .map((n) => n.id)
+  );
+  const dropped = new Set(removedShotNodes);
+  const typeById = new Map(nodes.map((n) => [n.id, n.type]));
+
+  for (const e of edges) {
+    if (removedShotNodes.has(e.source) && typeById.get(e.target) === "video") {
+      dropped.add(e.target);
+    }
+  }
+  for (const n of nodes) {
+    if (n.type !== "image") continue;
+    const targets = edges.filter((e) => e.source === n.id).map((e) => e.target);
+    if (targets.length > 0 && targets.every((t) => removedShotNodes.has(t))) {
+      dropped.add(n.id);
+    }
+  }
+
+  return {
+    nodes: nodes.filter((n) => !dropped.has(n.id)),
+    edges: edges.filter((e) => !dropped.has(e.source) && !dropped.has(e.target)),
   };
 }
 

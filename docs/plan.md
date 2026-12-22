@@ -76,3 +76,5 @@
 - [x] **5.2 Web 端不可逆确认**：基于现有 Base UI `Dialog` 封装统一 `ConfirmDialog`，覆盖项目/分集/角色/角色图/分镜节点删除，以及已有数据时的覆盖操作（AI 重新生成分镜草稿、重新生成角色提示词、画布覆盖同步、结束 Colab Session）。
 - [x] **5.3 `apps/cli`**：TypeScript + Bun CLI，全量覆盖现有 API 资源子命令（`health`/`project`/`episode`/`shot`/`character`/`asset`/`queue`/`session`/`generation`）；非 TTY 自动 JSON、TTY 人类可读、`--json` 强制 JSON；支持 `--file`/`-`；不可逆操作在 TTY 交互确认、非 TTY 默认拒绝需 `--yes`。附自动化测试。
 - [x] **5.4 SKILL 与一键安装**：新增 `skills/storyloom/SKILL.md`（含 AI Agent 操作规范与不可逆命令先征询用户确认硬规则）；`mise.toml` 新增 `cli:test`/`cli:typecheck`/`cli:build`/`cli:install`（编译至 `~/.local/bin/storyloom` 并软链 SKILL 至 `~/.agents/skills/storyloom`）。
+- [x] **5.5 同步不丢视频、漏的补插入**（2026-12-22）：`storyboard/sync` 的 replace 按 ID 合并——草稿 `syncedShotId` 仍存在的分镜原地保留（有视频的不动，没视频的只用草稿刷新字段，排队任务不丢）；草稿里有而库里没有的新建并按镜号补回画布空位；草稿里没有且没视频的才删除，画布上指向已删分镜的节点一并清理。CLI 确认提示列出删除/保留项。
+- [x] **5.6 队列可删等待中、可清除已完成**（2026-12-22）：`DELETE /api/queue/tasks/:id` 支持已被批次认领但未开始的任务，渲染循环跳过已删镜头；`POST /api/queue/tasks/clear-finished` 把 done/failed 任务标记 `dismissed` 从面板隐藏（保留历史）；CLI 新增 `queue clear-finished`。

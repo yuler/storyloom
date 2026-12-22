@@ -9,7 +9,10 @@ import {
 } from "@storyloom/shared";
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
+  Copy,
   RotateCcw,
   Save,
   Trash2,
@@ -67,6 +70,8 @@ export function CharacterProfileCard({
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [avatarDragging, setAvatarDragging] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const avatarFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -76,6 +81,7 @@ export function CharacterProfileCard({
     setSaveError(null);
     setJustSaved(false);
     setAvatarError(null);
+    setPromptOpen(false);
   }, [
     character.id,
     character.name,
@@ -167,6 +173,18 @@ export function CharacterProfileCard({
   const avatarPromptItem = character.geminiPrompts?.items.find(
     (item) => item.key === "avatar"
   );
+  const effectiveAvatarPrompt =
+    avatarPromptItem?.prompt?.trim() || DEFAULT_AVATAR_PROMPT;
+
+  const handleQuickCopyAvatarPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(effectiveAvatarPrompt);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 1500);
+    } catch {
+      setSaveError("复制头像 Prompt 失败");
+    }
+  };
 
   return (
     <div
@@ -381,21 +399,69 @@ export function CharacterProfileCard({
               {saveError}
             </p>
           )}
+
+          <div className="rounded-lg border bg-muted/20">
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setPromptOpen((v) => !v)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-foreground/90 hover:text-foreground"
+              >
+                {promptOpen ? (
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                )}
+                <span>头像 Prompt</span>
+                {!promptOpen && (
+                  <span className="truncate text-[11px] font-normal text-muted-foreground">
+                    点击展开编辑
+                  </span>
+                )}
+              </button>
+              {!promptOpen && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void handleQuickCopyAvatarPrompt()}
+                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                >
+                  {copiedPrompt ? (
+                    <>
+                      <Check className="size-3 text-emerald-600" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3" />
+                      复制 Prompt
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+            {promptOpen && (
+              <div className="border-t p-2">
+                <CharacterPromptBox
+                  title="头像 Prompt"
+                  resetKey={character.id}
+                  placeholder="输入想要的头像风格（如：圆脸萌系、暖色柔光），可点击右下角随机选风格，或按魔术棒通过 AI 优化生成..."
+                  helperText="在 gemini.app 附上真实照片并粘贴此 Prompt，生成 1:1 Q 版头像后可直接粘贴回左侧头像槽。"
+                  prompt={avatarPromptItem?.prompt}
+                  defaultValue={DEFAULT_AVATAR_PROMPT}
+                  deepseekConfigured={deepseekConfigured}
+                  onGenerate={(text) =>
+                    onGeneratePrompt(character.id, "avatar", text)
+                  }
+                  onSave={(text) => onSavePrompt(character.id, "avatar", text)}
+                  randomOptions={AVATAR_RANDOM_PROMPTS}
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      <CharacterPromptBox
-        title="Gemini Q 版头像 Prompt"
-        resetKey={character.id}
-        placeholder="输入想要的头像风格（如：圆脸萌系、暖色柔光），可点击右下角随机选风格，或按魔术棒通过 AI 优化生成..."
-        helperText="在 gemini.app 附上真实照片并粘贴此 Prompt，生成 1:1 Q 版头像后可直接粘贴回左侧头像槽。"
-        prompt={avatarPromptItem?.prompt}
-        defaultValue={DEFAULT_AVATAR_PROMPT}
-        deepseekConfigured={deepseekConfigured}
-        onGenerate={(text) => onGeneratePrompt(character.id, "avatar", text)}
-        onSave={(text) => onSavePrompt(character.id, "avatar", text)}
-        randomOptions={AVATAR_RANDOM_PROMPTS}
-      />
     </div>
   );
 }

@@ -62,6 +62,7 @@ export const projects = sqliteTable("projects", {
   stylePrefix: text("style_prefix").notNull().default(""),
   styleSuffix: text("style_suffix").notNull().default(""),
   defaultsJson: text("defaults_json").notNull().default("{}"),
+  castJson: text("cast_json").notNull().default("[]"),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -132,6 +133,8 @@ export const tasks = sqliteTable("tasks", {
   status: text("status").notNull().default("queued"),
   attempts: integer("attempts").notNull().default(0),
   error: text("error"),
+  /** Hidden from the queue panel by "clear finished"; the history row is kept. */
+  dismissed: integer("dismissed", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

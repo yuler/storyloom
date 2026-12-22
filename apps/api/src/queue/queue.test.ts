@@ -399,4 +399,36 @@ describe("persistent session & queue", () => {
     const afterThird = await listSeeds();
     expect(afterThird).toContain(67890);
   });
+
+  // Keep last: clearing finished tasks hides earlier tests' done tasks from the snapshot.
+  it("removes waiting tasks and hides finished ones without deleting generations", async () => {
+    const { shotIds } = await seedEpisode(3);
+    const enq = await post<{ queued: Array<{ taskId: string; generationId: string }> }>(
+      "/api/queue/enqueue",
+      { shotIds }
+    );
+    const [waiting, finished, queued] = enq.data.queued;
+    ctx.sqlite.query("update tasks set status='running' where id=?").run(waiting.taskId);
+    ctx.sqlite.query("update tasks set status='done' where id=?").run(finished.taskId);
+    ctx.sqlite.query("update generations set status='done' where id=?").run(finished.generationId);
+
+    // A claimed-but-not-current task can be removed (its generation goes with it).
+    expect((await app.request(`/api/queue/tasks/${waiting.taskId}`, json("DELETE"))).status).toBe(200);
+    // A finished one cannot be removed this way.
+    expect((await app.request(`/api/queue/tasks/${finished.taskId}`, json("DELETE"))).status).toBe(409);
+
+    const clear = await post<{ cleared: number }>("/api/queue/tasks/clear-finished");
+    expect(clear.data.cleared).toBeGreaterThanOrEqual(1);
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    const ids = snap.tasks.map((t) => t.id);
+    expect(ids).toContain(queued.taskId);
+    expect(ids).not.toContain(waiting.taskId);
+    expect(ids).not.toContain(finished.taskId);
+    // The finished generation (and its history row) is still there.
+    const gen = ctx.sqlite
+      .query("select count(*) as n from generations where id=?")
+      .get(finished.generationId) as { n: number };
+    expect(gen.n).toBe(1);
+    await app.request(`/api/queue/tasks/${queued.taskId}`, json("DELETE"));
+  });
 });

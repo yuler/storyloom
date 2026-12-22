@@ -5,7 +5,7 @@ import { renderShotsOnSession, type ColabBackend, type RunSummary } from "@story
 import { eq } from "drizzle-orm";
 import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
-import { runs } from "../db/schema";
+import { runs, tasks } from "../db/schema";
 import { gpuChain, writeRunFiles } from "./jobFiles";
 import {
   failShotTask,
@@ -101,6 +101,9 @@ export async function executeRenderBatch(
       sessionCuBefore: p.cuBefore,
       budgetCu: p.budget ?? undefined,
       signal: p.signal,
+      // A waiting task removed from the queue has no row left: skip its shot.
+      shouldSkip: async (id) =>
+        !(await p.db.query.tasks.findFirst({ where: eq(tasks.generationId, id) })),
       onEvent,
       log: p.log,
     });

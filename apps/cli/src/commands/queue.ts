@@ -85,11 +85,24 @@ export function registerQueueCommands(
 
   queue
     .command("remove-task <taskId>")
-    .description("Remove a queued task from the queue")
+    .description(
+      "Remove a queued or waiting task (not the shot currently rendering)"
+    )
     .action(async (taskId: string) => {
       const { rt, api } = getCtx();
       const data = await api.delete(`/api/queue/tasks/${taskId}`);
-      emitResult(rt, data, () => `Removed queued task ${taskId}`);
+      emitResult(rt, data, () => `Removed task ${taskId}`);
+    });
+
+  queue
+    .command("clear-finished")
+    .description("Hide finished (done/failed) tasks from the queue list")
+    .action(async () => {
+      const { rt, api } = getCtx();
+      const data = await api.post<{ cleared: number }>(
+        "/api/queue/tasks/clear-finished"
+      );
+      emitResult(rt, data, () => `Cleared ${data.cleared} finished task(s)`);
     });
 
   // --- session ---

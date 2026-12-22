@@ -4,6 +4,7 @@ import type {
   Character,
   CharacterImageKind,
   CharacterPromptTarget,
+  CharacterStyling,
   Episode,
   EpisodeExport,
   EpisodeStoryboard,
@@ -11,6 +12,7 @@ import type {
   GenerationView,
   ImportEpisodeBundleResult,
   Project,
+  ProjectCastMember,
   QueueSnapshot,
   Shot,
   ShotMode,
@@ -60,6 +62,7 @@ export const api = {
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
+      cast?: ProjectCastMember[];
     }) => request<ProjectWithEpisodes>("/api/projects", jsonInit("POST", data)),
     update: (
       id: string,
@@ -68,6 +71,7 @@ export const api = {
         stylePrefix?: string;
         styleSuffix?: string;
         defaults?: VideoDefaults;
+        cast?: ProjectCastMember[];
         archived?: boolean;
       }
     ) => request<Project>(`/api/projects/${id}`, jsonInit("PATCH", data)),
@@ -103,6 +107,7 @@ export const api = {
         shotCount?: number | null;
         modeStrategy?: StoryboardModeStrategy;
         characterIds?: string[];
+        characterStylingMap?: Record<string, CharacterStyling>;
         styleHint?: string;
       }
     ) =>
@@ -203,7 +208,12 @@ export const api = {
       request<{ ok: boolean }>(`/api/characters/${id}`, { method: "DELETE" }),
     generatePrompts: (
       id: string,
-      data: { target: CharacterPromptTarget; hint?: string }
+      data: {
+        target: CharacterPromptTarget;
+        itemKey?: string;
+        label?: string;
+        hint?: string;
+      }
     ) =>
       request<Character>(
         `/api/characters/${id}/generate-prompts`,
@@ -213,6 +223,15 @@ export const api = {
       request<Character>(
         `/api/characters/${id}/prompts/${target}`,
         jsonInit("PUT", { prompt })
+      ),
+    savePromptGroup: (
+      id: string,
+      kind: CharacterPromptTarget,
+      items: Array<{ key: string; label: string; prompt: string }>
+    ) =>
+      request<Character>(
+        `/api/characters/${id}/prompts`,
+        jsonInit("PUT", { kind, items })
       ),
     saveOutfitPrompt: (characterId: string, outfitId: string, prompt: string) =>
       request<Character>(
@@ -357,6 +376,11 @@ export const api = {
       ),
     cancelTask: (id: string) =>
       request<{ ok: boolean }>(`/api/queue/tasks/${id}`, { method: "DELETE" }),
+    clearFinished: () =>
+      request<{ ok: boolean; cleared: number }>(
+        "/api/queue/tasks/clear-finished",
+        jsonInit("POST", {})
+      ),
   },
   generations: {
     list: (episodeId: string) =>

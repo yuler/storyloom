@@ -188,6 +188,10 @@ export async function renderShotsOnSession(
     await phase("render", async () => {
       for (const shot of job.shots) {
         if (signal?.aborted) throw new AbortedError();
+        if (await opts.shouldSkip?.(shot.id)) {
+          log(`[skip] ${shot.id} 已从队列移除，跳过`);
+          continue;
+        }
         const fileName = `${shot.id}.mp4`;
         const localClip = path.join(outDir, fileName);
         const tShot = Date.now();

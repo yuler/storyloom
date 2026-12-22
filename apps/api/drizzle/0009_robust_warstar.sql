@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `cast_json` text DEFAULT '[]' NOT NULL;

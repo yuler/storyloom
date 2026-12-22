@@ -450,6 +450,7 @@ export function Sidebar({
           "未命名项目",
           projects.map((p) => p.name)
         )}
+        characters={characters}
         onOpenChange={setProjectDialogOpen}
         onSubmit={onCreateProject}
       />

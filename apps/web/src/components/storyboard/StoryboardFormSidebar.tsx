@@ -2,7 +2,9 @@ import { CharacterAvatar } from "@/components/CharacterAvatar";
 import {
   getCharacterAvatarImage,
   getCharacterSubtitle,
+  resolveCharacterStyling,
   type Character,
+  type CharacterStyling,
   type Project,
   type StoryboardModeStrategy,
 } from "@storyloom/shared";
@@ -30,6 +32,7 @@ interface StoryboardFormSidebarProps {
   modeStrategy: StoryboardModeStrategy;
   styleHint: string;
   selectedCharIds: string[];
+  characterStylingMap: Record<string, CharacterStyling>;
   hasShots: boolean;
   generating: boolean;
   error: string | null;
@@ -39,16 +42,22 @@ interface StoryboardFormSidebarProps {
   onModeStrategyChange: (v: StoryboardModeStrategy) => void;
   onStyleHintChange: (v: string) => void;
   onToggleCharacter: (id: string) => void;
+  onChangeCharacterStyling: (
+    characterId: string,
+    patch: Partial<CharacterStyling>
+  ) => void;
   onClearCharacters: () => void;
   onGenerate: () => void;
 }
 
-function getCharacterThumb(character: Character) {
-  return (
-    character.images.find((i) => i.isDefault) ??
-    character.images.find((i) => i.kind === "portrait") ??
-    character.images[0]
-  );
+function outfitImageName(character: Character, imageId: string, idx: number): string {
+  const img = character.images.find((i) => i.id === imageId);
+  if (!img) return `服装 ${idx + 1}`;
+  if (img.outfitId) {
+    const matched = character.outfits.find((o) => o.id === img.outfitId);
+    if (matched?.name?.trim()) return matched.name.trim();
+  }
+  return img.label?.trim() || `服装 ${idx + 1}`;
 }
 
 export function StoryboardFormSidebar({
@@ -61,6 +70,7 @@ export function StoryboardFormSidebar({
   modeStrategy,
   styleHint,
   selectedCharIds,
+  characterStylingMap,
   hasShots,
   generating,
   error,
@@ -70,9 +80,13 @@ export function StoryboardFormSidebar({
   onModeStrategyChange,
   onStyleHintChange,
   onToggleCharacter,
+  onChangeCharacterStyling,
   onClearCharacters,
   onGenerate,
 }: StoryboardFormSidebarProps) {
+  const projectCastByCharId = new Map(
+    (project.cast ?? []).map((m) => [m.characterId, m])
+  );
   return (
     <aside className="flex w-[340px] shrink-0 flex-col border-r bg-card">
       <ScrollArea className="min-h-0 flex-1">
@@ -220,6 +234,113 @@ export function StoryboardFormSidebar({
                         )}
                       </div>
                     </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedCharIds.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  本集角色定妆与服装（DeepSeek 生成分镜前生效）
+                </div>
+                {selectedCharIds.map((charId) => {
+                  const ch = characters.find((c) => c.id === charId);
+                  if (!ch) return null;
+                  const portraits = ch.images.filter(
+                    (i) => i.kind === "portrait"
+                  );
+                  const outfits = ch.images.filter((i) => i.kind === "outfit");
+                  if (portraits.length === 0 && outfits.length === 0) {
+                    return null;
+                  }
+                  const projectCast = projectCastByCharId.get(charId);
+                  const epStyling = characterStylingMap[charId];
+                  const inherited = resolveCharacterStyling(ch, {
+                    projectCast,
+                  });
+                  const current = resolveCharacterStyling(ch, {
+                    projectCast,
+                    episodeStyling: epStyling,
+                  });
+                  const inheritLabel = projectCast ? "继承项目" : "角色默认";
+
+                  return (
+                    <div
+                      key={charId}
+                      className="rounded-lg border bg-muted/20 p-2 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] font-medium">
+                          {ch.name}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {current.portraitImage?.assetUrl && (
+                            <img
+                              src={current.portraitImage.assetUrl}
+                              alt="定妆照"
+                              title={`定妆照：${current.portraitImage.label}`}
+                              className="size-5 rounded border object-cover"
+                            />
+                          )}
+                          {current.outfitImage?.assetUrl && (
+                            <img
+                              src={current.outfitImage.assetUrl}
+                              alt="服装照"
+                              title={`服装：${current.outfitImage.label}`}
+                              className="size-5 rounded border object-cover"
+                            />
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={epStyling?.portraitImageId ?? ""}
+                          disabled={portraits.length === 0}
+                          onChange={(e) =>
+                            onChangeCharacterStyling(charId, {
+                              portraitImageId: e.target.value || null,
+                            })
+                          }
+                          title="本集定妆照"
+                          className="h-6 w-full rounded border bg-background px-1 text-[10px] disabled:opacity-50"
+                        >
+                          <option value="">
+                            {portraits.length === 0
+                              ? "无定妆照"
+                              : `定妆：${inheritLabel}${inherited.portraitImage?.label ? `（${inherited.portraitImage.label}）` : ""}`}
+                          </option>
+                          {portraits.map((img, idx) => (
+                            <option key={img.id} value={img.id}>
+                              定妆：{img.label || `定妆照 ${idx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          value={epStyling?.outfitImageId ?? ""}
+                          disabled={outfits.length === 0}
+                          onChange={(e) =>
+                            onChangeCharacterStyling(charId, {
+                              outfitImageId: e.target.value || null,
+                            })
+                          }
+                          title="本集服装"
+                          className="h-6 w-full rounded border bg-background px-1 text-[10px] disabled:opacity-50"
+                        >
+                          <option value="">
+                            {outfits.length === 0
+                              ? "无服装照"
+                              : `服装：${inheritLabel}${inherited.outfitImage ? `（${outfitImageName(ch, inherited.outfitImage.id, 0)}）` : ""}`}
+                          </option>
+                          {outfits.map((img, idx) => (
+                            <option key={img.id} value={img.id}>
+                              服装：{outfitImageName(ch, img.id, idx)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

@@ -12,8 +12,9 @@ import { newId, nowIso } from "../lib/ids";
 import { executeRenderBatch } from "./renderBatch";
 import {
   buildQueueSnapshot,
-  cancelQueuedTask,
+  cancelPendingTask,
   claimQueuedBatch,
+  dismissFinishedTasks,
   findOrCreateAdoptedRun,
   newRunningRunRow,
   recoverStaleTasks,
@@ -196,10 +197,21 @@ export class Scheduler {
     return (await this.syncColab()).balance;
   }
 
+  /** Remove a queued task, or a waiting one in the running batch (not the current shot). */
   async cancelQueued(taskId: string): Promise<boolean> {
-    const cancelled = await cancelQueuedTask(this.db, taskId);
+    const cancelled = await cancelPendingTask(
+      this.db,
+      taskId,
+      this.session?.generationId ?? null
+    );
     if (cancelled) this.notify();
     return cancelled;
+  }
+
+  async clearFinished(): Promise<number> {
+    const n = await dismissFinishedTasks(this.db);
+    if (n > 0) this.notify();
+    return n;
   }
 
   async createSession(

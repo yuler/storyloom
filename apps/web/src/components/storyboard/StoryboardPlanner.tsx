@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
-  collectStoryboardCharacterIds,
   resolveDefaults,
+  resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
   sortNamedItemsNaturally,
   type Character,
+  type CharacterStyling,
   type EpisodeStoryboard,
   type Project,
-  type StoryboardCharacterRef,
+  type StoryboardCharacterImageSlot,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -32,7 +33,7 @@ import { api, type EpisodeDetail } from "@/lib/api";
 import {
   copyCharacterSheetToClipboard,
   copySingleImageToClipboard,
-  refsToSheetEntries,
+  slotsToSheetEntries,
 } from "@/lib/characterSheet";
 import { StoryboardCharacterBar } from "./StoryboardCharacterBar";
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
@@ -54,6 +55,7 @@ interface StoryboardPlannerProps {
     shotCount?: number | null;
     modeStrategy: StoryboardModeStrategy;
     characterIds: string[];
+    characterStylingMap?: Record<string, CharacterStyling>;
     styleHint: string;
   }) => Promise<EpisodeStoryboard>;
   onSaveStoryboard: (storyboard: EpisodeStoryboard) => Promise<EpisodeStoryboard>;
@@ -94,9 +96,20 @@ export function StoryboardPlanner({
     storyboard?.modeStrategy ?? "auto"
   );
   const [styleHint, setStyleHint] = useState(storyboard?.styleHint ?? "");
+  const defaultCharIds = useMemo(() => {
+    if (storyboard) return storyboard.characterIds;
+    const castIds = (project.cast ?? [])
+      .map((m) => m.characterId)
+      .filter((id) => charactersById.has(id));
+    return castIds.length > 0 ? castIds : canvasCharacterIds;
+  }, [storyboard, project.cast, charactersById, canvasCharacterIds]);
+
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(
-    storyboard?.characterIds ?? canvasCharacterIds
+    defaultCharIds
   );
+  const [characterStylingMap, setCharacterStylingMap] = useState<
+    Record<string, CharacterStyling>
+  >(storyboard?.characterStylingMap ?? {});
 
   const [generating, setGenerating] = useState(false);
   const [batchUploading, setBatchUploading] = useState(false);
@@ -116,9 +129,8 @@ export function StoryboardPlanner({
     );
     setModeStrategy(storyboard?.modeStrategy ?? "auto");
     setStyleHint(storyboard?.styleHint ?? "");
-    setSelectedCharIds(
-      storyboard ? storyboard.characterIds : canvasCharacterIds
-    );
+    setSelectedCharIds(defaultCharIds);
+    setCharacterStylingMap(storyboard?.characterStylingMap ?? {});
     setError(null);
   }, [episode.id, storyboard?.updatedAt]);
 
@@ -137,16 +149,31 @@ export function StoryboardPlanner({
   const plannedTotalSec =
     Math.round(shots.reduce((sum, s) => sum + s.durationSec, 0) * 10) / 10;
 
-  const episodeCharRefs = useMemo(() => {
-    const ids = storyboard
-      ? collectStoryboardCharacterIds(storyboard)
-      : selectedCharIds;
-    return resolveStoryboardCharacterRefs(
-      ids,
+  const episodeGemini = useMemo(() => {
+    if (storyboard) {
+      return resolveEpisodeGeminiRefs(storyboard, charactersById, project.cast);
+    }
+    const refs = resolveStoryboardCharacterRefs(
+      selectedCharIds,
       charactersById,
-      storyboard?.characterImageMap
+      undefined,
+      {
+        projectCast: project.cast,
+        characterStylingMap,
+      }
     );
-  }, [storyboard, selectedCharIds, charactersById]);
+    return {
+      refs,
+      allSlots: refs.flatMap((r) => r.slots),
+      overrideSlotByKey: new Map(),
+    };
+  }, [
+    storyboard,
+    selectedCharIds,
+    characterStylingMap,
+    charactersById,
+    project.cast,
+  ]);
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
@@ -201,6 +228,7 @@ export function StoryboardPlanner({
         shotCount: parsedCount,
         modeStrategy,
         characterIds: selectedCharIds,
+        characterStylingMap,
         styleHint: styleHint.trim(),
       });
     } catch (err) {
@@ -225,19 +253,20 @@ export function StoryboardPlanner({
     const text = buildGeminiStoryboardCopyAll(
       storyboard,
       charactersById,
-      styleContext
+      styleContext,
+      project.cast
     );
     if (!text) return;
     void copyText("__all__", text);
   };
 
   const handleCopyCharacterSheet = async (
-    refs: readonly StoryboardCharacterRef[],
+    slots: readonly StoryboardCharacterImageSlot[],
     key: string
   ) => {
-    const entries = refsToSheetEntries(refs);
+    const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的设定图，请先在角色库上传");
+      setError("当前出场角色还没有可用的定妆照或服装照，请先在角色库上传");
       return;
     }
     setError(null);
@@ -253,12 +282,12 @@ export function StoryboardPlanner({
   };
 
   const handleCopyCharacterFiles = async (
-    refs: readonly StoryboardCharacterRef[] = episodeCharRefs,
+    slots: readonly StoryboardCharacterImageSlot[] = episodeGemini.allSlots,
     key = "__files__"
   ) => {
-    const entries = refsToSheetEntries(refs);
+    const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的设定图，请先在角色库上传");
+      setError("当前出场角色还没有可用的定妆照或服装照，请先在角色库上传");
       return;
     }
     setError(null);
@@ -280,15 +309,14 @@ export function StoryboardPlanner({
   };
 
   const handleCopySingleCharacter = async (
-    characterId: string,
+    copyKey: string,
     imageUrl: string
   ) => {
-    const key = `char_${characterId}`;
     setError(null);
-    setBusyCopyKey(key);
+    setBusyCopyKey(copyKey);
     try {
       await copySingleImageToClipboard(imageUrl);
-      markCopied(key);
+      markCopied(copyKey);
     } catch (err) {
       setError(err instanceof Error ? err.message : "复制角色图片失败");
     } finally {
@@ -296,18 +324,27 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleSelectCharacterImage = (characterId: string, imageId: string) => {
+  const handleChangeCharacterStyling = (
+    characterId: string,
+    patch: Partial<CharacterStyling>
+  ) => {
+    const nextMap: Record<string, CharacterStyling> = {
+      ...characterStylingMap,
+      [characterId]: {
+        ...(characterStylingMap[characterId] ?? {}),
+        ...patch,
+      },
+    };
+    setCharacterStylingMap(nextMap);
+
     if (!storyboard) return;
     const next: EpisodeStoryboard = {
       ...storyboard,
-      characterImageMap: {
-        ...(storyboard.characterImageMap ?? {}),
-        [characterId]: imageId,
-      },
+      characterStylingMap: nextMap,
       updatedAt: new Date().toISOString(),
     };
     void onSaveStoryboard(next).catch((err) => {
-      setError(err instanceof Error ? err.message : "保存角色选图失败");
+      setError(err instanceof Error ? err.message : "保存角色造型失败");
     });
   };
 
@@ -442,6 +479,7 @@ export function StoryboardPlanner({
           modeStrategy={modeStrategy}
           styleHint={styleHint}
           selectedCharIds={selectedCharIds}
+          characterStylingMap={characterStylingMap}
           hasShots={shots.length > 0}
           generating={generating}
           error={error}
@@ -451,6 +489,7 @@ export function StoryboardPlanner({
           onModeStrategyChange={setModeStrategy}
           onStyleHintChange={setStyleHint}
           onToggleCharacter={toggleCharacter}
+          onChangeCharacterStyling={handleChangeCharacterStyling}
           onClearCharacters={() => setSelectedCharIds([])}
           onGenerate={() => void handleGenerate()}
         />
@@ -545,18 +584,24 @@ export function StoryboardPlanner({
               </div>
 
               <StoryboardCharacterBar
-                refs={episodeCharRefs}
+                refs={episodeGemini.refs}
+                allSlots={episodeGemini.allSlots}
                 charactersById={charactersById}
+                projectCast={project.cast}
+                characterStylingMap={characterStylingMap}
                 copiedKey={copiedKey}
                 busyKey={busyCopyKey}
                 onCopySheet={() =>
-                  void handleCopyCharacterSheet(episodeCharRefs, "__sheet__")
+                  void handleCopyCharacterSheet(
+                    episodeGemini.allSlots,
+                    "__sheet__"
+                  )
                 }
                 onCopyFiles={() => void handleCopyCharacterFiles()}
-                onCopySingle={(charId, url) =>
-                  void handleCopySingleCharacter(charId, url)
+                onCopySingle={(copyKey, url) =>
+                  void handleCopySingleCharacter(copyKey, url)
                 }
-                onSelectImage={handleSelectCharacterImage}
+                onSelectStyling={handleChangeCharacterStyling}
               />
             </>
           )}
@@ -591,12 +636,16 @@ export function StoryboardPlanner({
                     const shotRefs = resolveStoryboardCharacterRefs(
                       shot.characterIds,
                       charactersById,
-                      storyboard?.characterImageMap
+                      storyboard?.characterImageMap,
+                      {
+                        projectCast: project.cast,
+                        characterStylingMap,
+                        shotOutfitOverrides: shot.characterOutfitOverrides,
+                      }
                     );
+                    const shotSlots = shotRefs.flatMap((r) => r.slots);
                     const shotImgKey = `shot_img_${shot.id}`;
-                    const hasCharImages = shotRefs.some(
-                      (r) => r.imageIndex !== null
-                    );
+                    const hasCharImages = shotSlots.length > 0;
 
                     return (
                       <StoryboardShotCard
@@ -605,6 +654,8 @@ export function StoryboardPlanner({
                         fps={resolved.fps}
                         allCharacters={characters}
                         charactersById={charactersById}
+                        projectCast={project.cast}
+                        episodeStylingMap={characterStylingMap}
                         uploading={uploadingShotId === shot.id}
                         copiedPrompt={copiedKey === shot.id}
                         copiedImages={copiedKey === shotImgKey}
@@ -621,12 +672,16 @@ export function StoryboardPlanner({
                               charactersById,
                               styleContext,
                               storyboard?.story,
-                              storyboard?.characterImageMap
+                              storyboard?.characterImageMap,
+                              {
+                                projectCast: project.cast,
+                                characterStylingMap,
+                              }
                             )
                           )
                         }
                         onCopyImages={() =>
-                          void handleCopyCharacterFiles(shotRefs, shotImgKey)
+                          void handleCopyCharacterFiles(shotSlots, shotImgKey)
                         }
                         onUploadImage={(file) =>
                           handleSingleUpload(shot.id, file)

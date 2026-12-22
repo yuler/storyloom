@@ -84,6 +84,9 @@ export function QueuePanel({
   const tasks = queue?.tasks ?? [];
   const logs = queue?.logs ?? [];
   const queuedCount = tasks.filter((t) => t.status === "queued").length;
+  const finishedCount = tasks.filter(
+    (t) => t.status === "done" || t.status === "failed" || t.status === "skipped"
+  ).length;
   const session = queue?.session ?? null;
   const externalSessions = queue?.externalSessions ?? [];
   const running = queue?.running ?? false;
@@ -551,6 +554,21 @@ export function QueuePanel({
             </div>
           )}
 
+          {finishedCount > 0 && (
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span>已完成 / 失败 {finishedCount} 个</span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                disabled={busy}
+                onClick={() => void act(() => api.queue.clearFinished())}
+              >
+                清除已完成
+              </Button>
+            </div>
+          )}
+
           {tasks.length === 0 ? (
             <p className="text-muted-foreground">
               队列为空。先点击「创建 Session」申请并预热 GPU，就绪后在分镜节点上点「生成」即可立即出片调试。
@@ -595,7 +613,7 @@ export function QueuePanel({
                       >
                         {statusText}
                       </Badge>
-                      {t.status === "queued" && (
+                      {(t.status === "queued" || (t.status === "running" && !isCurrent)) && (
                         <button
                           type="button"
                           title="移出队列"

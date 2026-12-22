@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  buildCharacterProfileText,
   CHARACTER_IMAGE_KIND_LABELS,
   getCharacterAvatarImage,
   getCharacterSubtitle,
@@ -9,7 +10,13 @@ import {
   type CharacterImageKind,
   type CharacterPromptTarget,
 } from "@storyloom/shared";
-import { ArrowLeft, Image as ImageIcon, Shirt, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Image as ImageIcon,
+  LayoutGrid,
+  Shirt,
+  Users,
+} from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,9 +28,11 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CharacterBackfillDialog } from "./CharacterBackfillDialog";
+import { CharacterBottomBar } from "./CharacterBottomBar";
 import { CharacterOutfitsTab } from "./CharacterOutfitsTab";
-import { CharacterProfileCard } from "./CharacterProfileCard";
 import { CharacterPortraitTab } from "./CharacterPortraitTab";
+import { CharacterProfileCard } from "./CharacterProfileCard";
 import { CharacterRealPhotos } from "./CharacterRealPhotos";
 
 interface CharacterWorkspaceProps {
@@ -38,33 +47,23 @@ interface CharacterWorkspaceProps {
   ) => Promise<void>;
   onGeneratePrompts: (
     characterId: string,
-    data: { target: CharacterPromptTarget; hint?: string }
+    data: {
+      target: CharacterPromptTarget;
+      itemKey?: string;
+      label?: string;
+      hint?: string;
+    }
   ) => Promise<Character>;
   onSavePrompt: (
     characterId: string,
     target: CharacterPromptTarget,
     prompt: string
   ) => Promise<void>;
-  onSaveOutfitPrompt: (
+  onSavePromptGroup: (
     characterId: string,
-    outfitId: string,
-    prompt: string
+    kind: CharacterPromptTarget,
+    items: Array<{ key: string; label: string; prompt: string }>
   ) => Promise<void>;
-  onCreateOutfit: (
-    characterId: string,
-    data: { name: string; description?: string; isDefault?: boolean }
-  ) => Promise<void>;
-  onUpdateOutfit: (
-    characterId: string,
-    outfitId: string,
-    patch: { name?: string; description?: string; isDefault?: boolean }
-  ) => Promise<void>;
-  onDeleteOutfit: (characterId: string, outfitId: string) => Promise<void>;
-  onGenerateOutfitPrompt: (
-    characterId: string,
-    outfitId: string,
-    data: { hint?: string }
-  ) => Promise<Character>;
   onUploadImage: (
     characterId: string,
     file: File,
@@ -84,18 +83,17 @@ export function CharacterWorkspace({
   onUpdateCharacter,
   onGeneratePrompts,
   onSavePrompt,
-  onSaveOutfitPrompt,
-  onCreateOutfit,
-  onUpdateOutfit,
-  onDeleteOutfit,
-  onGenerateOutfitPrompt,
+  onSavePromptGroup,
   onUploadImage,
   onRenameImage,
   onSetDefaultImage,
   onDeleteImage,
 }: CharacterWorkspaceProps) {
   const [previewImage, setPreviewImage] = useState<CharacterImage | null>(null);
-  const [detailTab, setDetailTab] = useState<"portrait" | "outfits">("portrait");
+  const [detailTab, setDetailTab] = useState<"all" | "portrait" | "outfits">(
+    "all"
+  );
+  const [backfillOpen, setBackfillOpen] = useState(false);
 
   if (selectedCharacter) {
     const realImages = selectedCharacter.images.filter(
@@ -104,9 +102,81 @@ export function CharacterWorkspace({
     const portraitImages = selectedCharacter.images.filter(
       (i) => i.kind === "portrait"
     );
-    const outfitImagesCount = selectedCharacter.images.filter(
+    const outfitImages = selectedCharacter.images.filter(
       (i) => i.kind === "outfit"
-    ).length;
+    );
+
+    const portraitSection = (
+      <CharacterPortraitTab
+        character={selectedCharacter}
+        images={portraitImages}
+        deepseekConfigured={deepseekConfigured}
+        onGenerateItem={async (item) => {
+          await onGeneratePrompts(selectedCharacter.id, {
+            target: "portrait",
+            itemKey: item.key,
+            label: item.label,
+            hint: item.prompt,
+          });
+        }}
+        onSaveItems={(items) =>
+          onSavePromptGroup(selectedCharacter.id, "portrait", items)
+        }
+        onUploadFiles={async (files) => {
+          for (const file of files) {
+            await onUploadImage(selectedCharacter.id, file, {
+              kind: "portrait",
+            });
+          }
+        }}
+        onRenameImage={(imageId, label) =>
+          onRenameImage(selectedCharacter.id, imageId, label)
+        }
+        onSetDefaultImage={(imageId) =>
+          onSetDefaultImage(selectedCharacter.id, imageId)
+        }
+        onDeleteImage={(imageId) =>
+          onDeleteImage(selectedCharacter.id, imageId)
+        }
+        onPreviewImage={setPreviewImage}
+      />
+    );
+
+    const outfitsSection = (
+      <CharacterOutfitsTab
+        character={selectedCharacter}
+        images={outfitImages}
+        deepseekConfigured={deepseekConfigured}
+        onGenerateItem={async (item) => {
+          await onGeneratePrompts(selectedCharacter.id, {
+            target: "outfit",
+            itemKey: item.key,
+            label: item.label,
+            hint: item.prompt,
+          });
+        }}
+        onSaveItems={(items) =>
+          onSavePromptGroup(selectedCharacter.id, "outfit", items)
+        }
+        onUploadFiles={async (files) => {
+          for (const file of files) {
+            await onUploadImage(selectedCharacter.id, file, {
+              kind: "outfit",
+            });
+          }
+        }}
+        onRenameImage={(imageId, label) =>
+          onRenameImage(selectedCharacter.id, imageId, label)
+        }
+        onSetDefaultImage={(imageId) =>
+          onSetDefaultImage(selectedCharacter.id, imageId)
+        }
+        onDeleteImage={(imageId) =>
+          onDeleteImage(selectedCharacter.id, imageId)
+        }
+        onPreviewImage={setPreviewImage}
+      />
+    );
 
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
@@ -135,13 +205,13 @@ export function CharacterWorkspace({
               定妆照 {portraitImages.length}
             </Badge>
             <Badge variant="secondary" className="text-[11px] font-normal">
-              服装 {selectedCharacter.outfits.length} 套 · {outfitImagesCount} 图
+              服装照 {outfitImages.length}
             </Badge>
           </div>
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto max-w-5xl space-y-5 p-6">
+          <div className="mx-auto max-w-5xl space-y-5 p-6 pb-8">
             <CharacterProfileCard
               character={selectedCharacter}
               deepseekConfigured={deepseekConfigured}
@@ -161,15 +231,7 @@ export function CharacterWorkspace({
 
             <CharacterRealPhotos
               images={realImages}
-              profileText={[
-                `角色：${selectedCharacter.name}`,
-                selectedCharacter.summary.trim() &&
-                  `简介：${selectedCharacter.summary.trim()}`,
-                selectedCharacter.description.trim() &&
-                  `描述：${selectedCharacter.description.trim()}`,
-              ]
-                .filter(Boolean)
-                .join("\n")}
+              profileText={buildCharacterProfileText(selectedCharacter)}
               onUploadFiles={async (files) => {
                 for (const file of files) {
                   await onUploadImage(selectedCharacter.id, file, {
@@ -189,89 +251,76 @@ export function CharacterWorkspace({
             <Tabs
               value={detailTab}
               onValueChange={(v) => {
-                if (v === "portrait" || v === "outfits") setDetailTab(v);
+                if (v === "all" || v === "portrait" || v === "outfits") {
+                  setDetailTab(v);
+                }
               }}
               className="space-y-4"
             >
               <TabsList>
+                <TabsTrigger value="all" className="gap-1.5 text-xs">
+                  <LayoutGrid className="size-3.5" />
+                  全部
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-4 px-1 text-[10px]"
+                  >
+                    {portraitImages.length + outfitImages.length}
+                  </Badge>
+                </TabsTrigger>
                 <TabsTrigger value="portrait" className="gap-1.5 text-xs">
                   <ImageIcon className="size-3.5" />
                   人物定妆照
-                  <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-4 px-1 text-[10px]"
+                  >
                     {portraitImages.length}
                   </Badge>
                 </TabsTrigger>
                 <TabsTrigger value="outfits" className="gap-1.5 text-xs">
                   <Shirt className="size-3.5" />
                   服装衣橱
-                  <Badge variant="secondary" className="ml-0.5 h-4 px-1 text-[10px]">
-                    {selectedCharacter.outfits.length}
+                  <Badge
+                    variant="secondary"
+                    className="ml-0.5 h-4 px-1 text-[10px]"
+                  >
+                    {outfitImages.length}
                   </Badge>
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="portrait">
-                <CharacterPortraitTab
-                  character={selectedCharacter}
-                  images={portraitImages}
-                  deepseekConfigured={deepseekConfigured}
-                  onGenerate={async (requirement) => {
-                    await onGeneratePrompts(selectedCharacter.id, {
-                      target: "portrait",
-                      hint: requirement,
-                    });
-                  }}
-                  onSavePrompt={(text) =>
-                    onSavePrompt(selectedCharacter.id, "portrait", text)
-                  }
-                  onUploadFiles={async (files) => {
-                    for (const file of files) {
-                      await onUploadImage(selectedCharacter.id, file, {
-                        kind: "portrait",
-                      });
-                    }
-                  }}
-                  onRenameImage={(imageId, label) =>
-                    onRenameImage(selectedCharacter.id, imageId, label)
-                  }
-                  onSetDefaultImage={(imageId) =>
-                    onSetDefaultImage(selectedCharacter.id, imageId)
-                  }
-                  onDeleteImage={(imageId) =>
-                    onDeleteImage(selectedCharacter.id, imageId)
-                  }
-                  onPreviewImage={setPreviewImage}
-                />
+              <TabsContent value="all" className="space-y-5">
+                {portraitSection}
+                {outfitsSection}
               </TabsContent>
 
-              <TabsContent value="outfits">
-                <CharacterOutfitsTab
-                  character={selectedCharacter}
-                  deepseekConfigured={deepseekConfigured}
-                  onCreateOutfit={onCreateOutfit}
-                  onUpdateOutfit={onUpdateOutfit}
-                  onDeleteOutfit={onDeleteOutfit}
-                  onGenerateOutfitPrompt={async (charId, outfitId, hint) => {
-                    await onGenerateOutfitPrompt(charId, outfitId, { hint });
-                  }}
-                  onSaveOutfitPrompt={onSaveOutfitPrompt}
-                  onUploadOutfitImages={async (charId, outfitId, files) => {
-                    for (const file of files) {
-                      await onUploadImage(charId, file, {
-                        kind: "outfit",
-                        outfitId,
-                      });
-                    }
-                  }}
-                  onRenameImage={onRenameImage}
-                  onSetDefaultImage={onSetDefaultImage}
-                  onDeleteImage={onDeleteImage}
-                  onPreviewImage={setPreviewImage}
-                />
-              </TabsContent>
+              <TabsContent value="portrait">{portraitSection}</TabsContent>
+
+              <TabsContent value="outfits">{outfitsSection}</TabsContent>
             </Tabs>
           </div>
         </ScrollArea>
+
+        <CharacterBottomBar
+          character={selectedCharacter}
+          onOpenBackfill={() => setBackfillOpen(true)}
+        />
+
+        <CharacterBackfillDialog
+          open={backfillOpen}
+          onOpenChange={setBackfillOpen}
+          character={selectedCharacter}
+          onUploadFiles={async (kind, files) => {
+            for (const file of files) {
+              await onUploadImage(selectedCharacter.id, file, { kind });
+            }
+          }}
+          onDeleteImage={(imageId) =>
+            onDeleteImage(selectedCharacter.id, imageId)
+          }
+          onPreviewImage={setPreviewImage}
+        />
 
         <Dialog
           open={previewImage !== null}
@@ -336,6 +385,9 @@ export function CharacterWorkspace({
               const portraitCount = char.images.filter(
                 (i) => i.kind === "portrait"
               ).length;
+              const outfitCount = char.images.filter(
+                (i) => i.kind === "outfit"
+              ).length;
               const subtitle = getCharacterSubtitle(char);
 
               return (
@@ -378,7 +430,7 @@ export function CharacterWorkspace({
                         variant="secondary"
                         className="h-5 px-1.5 text-[10px] font-normal"
                       >
-                        服装 {char.outfits.length} 套
+                        服装 {outfitCount}
                       </Badge>
                     </div>
                   </div>

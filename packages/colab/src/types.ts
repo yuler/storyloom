@@ -112,6 +112,8 @@ export interface RenderOnSessionOptions {
   keepSession?: boolean;
   /** Stop rendering new shots once cumulative session CU reaches this limit. */
   budgetCu?: number;
+  /** Checked before each shot; return true to skip it (e.g. removed from the queue). */
+  shouldSkip?: (shotId: string) => boolean | Promise<boolean>;
   signal?: AbortSignal;
   onEvent?: (event: RunnerEvent) => void;
   log?: (line: string) => void;

@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import {
   MAX_SHOT_REF_IMAGES,
   durationSecToFrames,
+  resolveCharacterStyling,
   type Character,
+  type CharacterStyling,
+  type ProjectCastMember,
   type StoryboardShotMode,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -13,6 +16,7 @@ import {
   ImagePlus,
   Loader2,
   Plus,
+  Shirt,
   Sparkles,
   Upload,
   Users,
@@ -37,6 +41,8 @@ interface StoryboardShotCardProps {
   fps: number;
   allCharacters: Character[];
   charactersById: ReadonlyMap<string, Character>;
+  projectCast?: readonly ProjectCastMember[];
+  episodeStylingMap?: Readonly<Record<string, CharacterStyling>>;
   uploading: boolean;
   copiedPrompt: boolean;
   copiedImages: boolean;
@@ -48,11 +54,23 @@ interface StoryboardShotCardProps {
   onUploadImage: (file: File) => Promise<void>;
 }
 
+function getOutfitLabel(character: Character, imageId: string, idx: number): string {
+  const img = character.images.find((i) => i.id === imageId);
+  if (!img) return `服装 ${idx + 1}`;
+  if (img.outfitId) {
+    const matched = character.outfits.find((o) => o.id === img.outfitId);
+    if (matched?.name?.trim()) return matched.name.trim();
+  }
+  return img.label?.trim() || `服装 ${idx + 1}`;
+}
+
 export function StoryboardShotCard({
   shot,
   fps,
   allCharacters,
   charactersById,
+  projectCast,
+  episodeStylingMap,
   uploading,
   copiedPrompt,
   copiedImages,
@@ -135,8 +153,33 @@ export function StoryboardShotCard({
     const nextIds = exists
       ? shot.characterIds.filter((id) => id !== characterId)
       : [...shot.characterIds, characterId];
-    onUpdate({ characterIds: nextIds });
+    if (exists && shot.characterOutfitOverrides?.[characterId]) {
+      const nextOverrides = { ...shot.characterOutfitOverrides };
+      delete nextOverrides[characterId];
+      onUpdate({ characterIds: nextIds, characterOutfitOverrides: nextOverrides });
+    } else {
+      onUpdate({ characterIds: nextIds });
+    }
   };
+
+  const setCharacterOutfitOverride = (characterId: string, outfitImageId: string) => {
+    const nextOverrides = { ...(shot.characterOutfitOverrides ?? {}) };
+    if (outfitImageId) {
+      nextOverrides[characterId] = outfitImageId;
+    } else {
+      delete nextOverrides[characterId];
+    }
+    onUpdate({ characterOutfitOverrides: nextOverrides });
+  };
+
+  const castByCharId = new Map(
+    (projectCast ?? []).map((m) => [m.characterId, m])
+  );
+  const charsWithOutfits = shot.characterIds
+    .map((id) => charactersById.get(id))
+    .filter((ch): ch is Character =>
+      Boolean(ch && ch.images.filter((i) => i.kind === "outfit").length > 1)
+    );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -298,6 +341,49 @@ export function StoryboardShotCard({
           )}
         </div>
       </div>
+
+      {charsWithOutfits.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-2.5 py-1.5 text-[11px]">
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <Shirt className="size-3" />
+            单镜换装
+          </span>
+          {charsWithOutfits.map((ch) => {
+            const outfits = ch.images.filter((i) => i.kind === "outfit");
+            const inherited = resolveCharacterStyling(ch, {
+              projectCast: castByCharId.get(ch.id),
+              episodeStyling: episodeStylingMap?.[ch.id],
+            });
+            const overrideId = shot.characterOutfitOverrides?.[ch.id] ?? "";
+            const inheritedName = inherited.outfitImage
+              ? getOutfitLabel(ch, inherited.outfitImage.id, 0)
+              : "默认";
+            return (
+              <div key={ch.id} className="flex items-center gap-1">
+                <span className="font-medium">{ch.name}：</span>
+                <select
+                  value={overrideId}
+                  onChange={(e) =>
+                    setCharacterOutfitOverride(ch.id, e.target.value)
+                  }
+                  className={`h-5 max-w-[140px] rounded border px-1 text-[10px] ${
+                    overrideId
+                      ? "border-primary/60 bg-primary/10 font-medium text-primary"
+                      : "bg-background text-muted-foreground"
+                  }`}
+                >
+                  <option value="">跟随本集（{inheritedName}）</option>
+                  {outfits.map((img, idx) => (
+                    <option key={img.id} value={img.id}>
+                      {getOutfitLabel(ch, img.id, idx)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {editingChars && allCharacters.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 px-2.5 py-2">

@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 import {
   DEFAULT_VIDEO_PARAMS,
   resolveDefaults,
+  type Character,
   type Episode,
   type Project,
+  type ProjectCastMember,
   type VideoDefaults,
 } from "@storyloom/shared";
 import { Download, Sparkles } from "lucide-react";
+import { CharacterCastEditor } from "@/components/CharacterCastEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -155,6 +158,7 @@ function DefaultsEditor({
 
 interface ProjectInspectorProps {
   project: Project;
+  characters: Character[];
   onUpdateProject: (
     id: string,
     patch: {
@@ -162,12 +166,14 @@ interface ProjectInspectorProps {
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
+      cast?: ProjectCastMember[];
     }
   ) => void;
 }
 
 export function ProjectInspector({
   project,
+  characters,
   onUpdateProject,
 }: ProjectInspectorProps) {
   const [name, setName] = useState(project.name);
@@ -232,6 +238,22 @@ export function ProjectInspector({
           }}
           placeholder="如：无背景音乐。"
           className="text-xs"
+        />
+      </div>
+
+      <Separator />
+
+      <div className="space-y-2">
+        <div>
+          <div className="text-xs font-medium">项目常驻角色与默认造型</div>
+          <p className="text-[11px] text-muted-foreground">
+            为本剧指定默认定妆照与服装，新建分集策划时自动继承并可按集覆盖。
+          </p>
+        </div>
+        <CharacterCastEditor
+          characters={characters}
+          cast={project.cast ?? []}
+          onChange={(cast) => onUpdateProject(project.id, { cast })}
         />
       </div>
 

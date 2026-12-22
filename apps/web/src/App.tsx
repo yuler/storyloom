@@ -4,6 +4,7 @@ import type {
   CharacterImageKind,
   CharacterPromptTarget,
   GenerationView,
+  Project,
   Shot,
   ShotMode,
   VideoDefaults,
@@ -327,6 +328,7 @@ function WorkspaceView() {
     name: string;
     stylePrefix?: string;
     styleSuffix?: string;
+    cast?: Project["cast"];
   }) => {
     const created = await api.projects.create(data);
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
@@ -347,6 +349,7 @@ function WorkspaceView() {
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
+      cast?: Project["cast"];
       archived?: boolean;
     }
   ) => {
@@ -538,7 +541,12 @@ function WorkspaceView() {
 
   const handleGenerateCharacterPrompts = async (
     characterId: string,
-    data: { target: CharacterPromptTarget; hint?: string }
+    data: {
+      target: CharacterPromptTarget;
+      itemKey?: string;
+      label?: string;
+      hint?: string;
+    }
   ) => {
     const updated = await api.characters.generatePrompts(characterId, data);
     upsertCharacterCache(updated);
@@ -554,68 +562,17 @@ function WorkspaceView() {
     upsertCharacterCache(updated);
   };
 
-  const handleSaveOutfitPrompt = async (
+  const handleSaveCharacterPromptGroup = async (
     characterId: string,
-    outfitId: string,
-    prompt: string
+    kind: CharacterPromptTarget,
+    items: Array<{ key: string; label: string; prompt: string }>
   ) => {
-    const updated = await api.characters.saveOutfitPrompt(
+    const updated = await api.characters.savePromptGroup(
       characterId,
-      outfitId,
-      prompt
+      kind,
+      items
     );
     upsertCharacterCache(updated);
-  };
-
-  const handleCreateCharacterOutfit = async (
-    characterId: string,
-    data: { name: string; description?: string; isDefault?: boolean }
-  ) => {
-    const updated = await api.characters.createOutfit(characterId, data);
-    upsertCharacterCache(updated);
-  };
-
-  const handleUpdateCharacterOutfit = async (
-    characterId: string,
-    outfitId: string,
-    patch: { name?: string; description?: string; isDefault?: boolean }
-  ) => {
-    const updated = await api.characters.updateOutfit(
-      characterId,
-      outfitId,
-      patch
-    );
-    upsertCharacterCache(updated);
-  };
-
-  const handleDeleteCharacterOutfit = async (
-    characterId: string,
-    outfitId: string
-  ) => {
-    const char = charactersById.get(characterId);
-    const outfit = char?.outfits.find((o) => o.id === outfitId);
-    const ok = await confirm({
-      title: "删除服装",
-      description: `确定要删除服装「${outfit?.name ?? outfitId}」及其关联的服装照片吗？此操作不可撤销。`,
-      confirmLabel: "确认删除",
-    });
-    if (!ok) return;
-    const updated = await api.characters.deleteOutfit(characterId, outfitId);
-    upsertCharacterCache(updated);
-  };
-
-  const handleGenerateOutfitPrompt = async (
-    characterId: string,
-    outfitId: string,
-    data: { hint?: string }
-  ) => {
-    const updated = await api.characters.generateOutfitPrompt(
-      characterId,
-      outfitId,
-      data
-    );
-    upsertCharacterCache(updated);
-    return updated;
   };
 
   const handleUploadCharacterImage = async (
@@ -779,11 +736,7 @@ function WorkspaceView() {
               onUpdateCharacter={handleUpdateCharacter}
               onGeneratePrompts={handleGenerateCharacterPrompts}
               onSavePrompt={handleSaveCharacterPrompt}
-              onSaveOutfitPrompt={handleSaveOutfitPrompt}
-              onCreateOutfit={handleCreateCharacterOutfit}
-              onUpdateOutfit={handleUpdateCharacterOutfit}
-              onDeleteOutfit={handleDeleteCharacterOutfit}
-              onGenerateOutfitPrompt={handleGenerateOutfitPrompt}
+              onSavePromptGroup={handleSaveCharacterPromptGroup}
               onUploadImage={handleUploadCharacterImage}
               onRenameImage={handleRenameCharacterImage}
               onSetDefaultImage={handleSetDefaultCharacterImage}

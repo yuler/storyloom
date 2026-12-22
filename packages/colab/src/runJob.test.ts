@@ -209,6 +209,23 @@ describe("persistent session primitives", () => {
     expect(state.sessions.has("storyloom-s1")).toBe(true);
   });
 
+  test("renderShotsOnSession skips shots that shouldSkip flags", async () => {
+    const state = createDryRunState({ balance: 50 });
+    const backend = createDryRunBackend({ stepMs: 0, ffmpeg: false, state });
+    const summary = await renderShotsOnSession({
+      session: "storyloom-skip",
+      job: makeJob(["g1", "g2", "g3"]),
+      baseDir: dir,
+      outDir: path.join(dir, "out-skip"),
+      backend,
+      shouldSkip: async (id) => id === "g2",
+    });
+    expect(summary.status).toBe("done");
+    expect(summary.shots.g1.status).toBe("done");
+    expect(summary.shots.g2.status).toBe("skipped");
+    expect(summary.shots.g3.status).toBe("done");
+  });
+
   test("renderShotsOnSession prefetches ref2va weights only when the batch has ref2va shots", async () => {
     const state = createDryRunState({ balance: 50 });
     const backend = createDryRunBackend({ stepMs: 0, ffmpeg: false, state });

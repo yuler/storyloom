@@ -1,4 +1,7 @@
-import type { StoryboardCharacterRef } from "@storyloom/shared";
+import type {
+  StoryboardCharacterImageSlot,
+  StoryboardCharacterRef,
+} from "@storyloom/shared";
 
 export interface CharacterSheetEntry {
   index: number;
@@ -8,21 +11,27 @@ export interface CharacterSheetEntry {
   imageLabel?: string;
 }
 
-export function refsToSheetEntries(
-  refs: readonly StoryboardCharacterRef[]
+export function slotsToSheetEntries(
+  slots: readonly StoryboardCharacterImageSlot[]
 ): CharacterSheetEntry[] {
   const entries: CharacterSheetEntry[] = [];
-  for (const ref of refs) {
-    if (ref.imageIndex === null || !ref.image?.assetUrl) continue;
+  for (const slot of slots) {
+    if (!slot.image.assetUrl) continue;
     entries.push({
-      index: ref.imageIndex,
-      name: ref.character.name,
-      imageUrl: ref.image.assetUrl,
-      assetId: ref.image.assetId,
-      imageLabel: ref.image.label,
+      index: slot.imageIndex,
+      name: `${slot.characterName} · ${slot.roleLabel}`,
+      imageUrl: slot.image.assetUrl,
+      assetId: slot.image.assetId,
+      imageLabel: slot.roleLabel,
     });
   }
   return entries;
+}
+
+export function refsToSheetEntries(
+  refs: readonly StoryboardCharacterRef[]
+): CharacterSheetEntry[] {
+  return slotsToSheetEntries(refs.flatMap((r) => r.slots));
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {

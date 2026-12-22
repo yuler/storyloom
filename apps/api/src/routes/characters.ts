@@ -47,7 +47,20 @@ const updateImageSchema = z.object({
 
 const generatePromptsSchema = z.object({
   target: CharacterPromptTargetSchema.optional().default("portrait"),
+  itemKey: z.string().trim().min(1).optional(),
+  label: z.string().trim().min(1).optional(),
   hint: z.string().optional().default(""),
+});
+
+const savePromptGroupSchema = z.object({
+  kind: CharacterPromptTargetSchema,
+  items: z.array(
+    z.object({
+      key: z.string().trim().min(1),
+      label: z.string().trim().min(1),
+      prompt: z.string(),
+    })
+  ),
 });
 
 const REAL_LIMIT_ERROR = `每个角色最多 ${MAX_REAL_IMAGES} 张真实照片`;
@@ -289,6 +302,8 @@ export function createCharactersRoutes(
           summary: full.summary,
           description: full.description,
           target: parsed.data.target,
+          itemKey: parsed.data.itemKey,
+          label: parsed.data.label,
           outfitSummary: resolveCharacterOutfitText({ outfits: full.outfits }),
           hint: parsed.data.hint,
         },
@@ -296,10 +311,13 @@ export function createCharactersRoutes(
       );
 
       const prevItems = full.geminiPrompts?.items ?? [];
-      const mergedItems = [
-        ...prevItems.filter((item) => item.key !== generatedItem.key),
-        generatedItem,
-      ];
+      const existsIdx = prevItems.findIndex(
+        (item) => item.key === generatedItem.key
+      );
+      const mergedItems =
+        existsIdx >= 0
+          ? prevItems.map((item, i) => (i === existsIdx ? generatedItem : item))
+          : [...prevItems, generatedItem];
 
       const now = nowIso();
       const record = {
@@ -361,6 +379,51 @@ export function createCharactersRoutes(
       .set({
         geminiPromptsJson: JSON.stringify({
           items,
+          language: full.geminiPrompts?.language ?? "zh",
+          hint: full.geminiPrompts?.hint ?? "",
+          updatedAt: now,
+        }),
+        updatedAt: now,
+      })
+      .where(eq(characters.id, id));
+
+    return c.json(await loadCharacterFull(db, id));
+  });
+
+  // 批量保存某一类（portrait / outfit / avatar）的多条 prompt
+  app.put("/:id/prompts", async (c) => {
+    const id = c.req.param("id");
+    const full = await loadCharacterFull(db, id);
+    if (!full) return c.json({ error: "Character not found" }, 404);
+
+    const parsed = savePromptGroupSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const { kind, items: nextGroup } = parsed.data;
+    const prevItems = full.geminiPrompts?.items ?? [];
+    const kept = prevItems.filter((item) => {
+      if (item.kind === kind) return false;
+      if (kind === "portrait" && item.key === "character_sheet") return false;
+      return true;
+    });
+    const merged = [
+      ...kept,
+      ...nextGroup.map((item) => ({
+        key: item.key,
+        label: item.label,
+        kind,
+        prompt: item.prompt,
+      })),
+    ];
+
+    const now = nowIso();
+    await db
+      .update(characters)
+      .set({
+        geminiPromptsJson: JSON.stringify({
+          items: merged,
           language: full.geminiPrompts?.language ?? "zh",
           hint: full.geminiPrompts?.hint ?? "",
           updatedAt: now,
@@ -439,20 +502,49 @@ export function createCharactersRoutes(
     if (kind === "outfit") {
       const rawOutfitId =
         typeof body.outfitId === "string" ? body.outfitId.trim() : "";
-      if (!rawOutfitId) {
-        return c.json({ error: "服装照片必须关联 outfitId" }, 400);
+      if (rawOutfitId) {
+        const outfit = await db.query.characterOutfits.findFirst({
+          where: and(
+            eq(characterOutfits.id, rawOutfitId),
+            eq(characterOutfits.characterId, characterId)
+          ),
+        });
+        if (!outfit) {
+          return c.json({ error: "关联的服装不存在" }, 400);
+        }
+        outfitId = outfit.id;
+        outfitName = outfit.name;
+      } else {
+        // 未显式指定 outfitId 时自动挂到默认服装（若无则自动创建）
+        const outfits = await db
+          .select()
+          .from(characterOutfits)
+          .where(eq(characterOutfits.characterId, characterId))
+          .orderBy(
+            asc(characterOutfits.sortOrder),
+            asc(characterOutfits.createdAt)
+          );
+        const fallback = outfits.find((o) => o.isDefault) ?? outfits[0];
+        if (fallback) {
+          outfitId = fallback.id;
+          outfitName = fallback.name;
+        } else {
+          const newOutfitId = newId("out");
+          const now = nowIso();
+          await db.insert(characterOutfits).values({
+            id: newOutfitId,
+            characterId,
+            name: "默认服装",
+            description: "",
+            isDefault: true,
+            sortOrder: 0,
+            createdAt: now,
+            updatedAt: now,
+          });
+          outfitId = newOutfitId;
+          outfitName = "服装照片";
+        }
       }
-      const outfit = await db.query.characterOutfits.findFirst({
-        where: and(
-          eq(characterOutfits.id, rawOutfitId),
-          eq(characterOutfits.characterId, characterId)
-        ),
-      });
-      if (!outfit) {
-        return c.json({ error: "关联的服装不存在" }, 400);
-      }
-      outfitId = outfit.id;
-      outfitName = outfit.name;
     }
 
     if (kind === "avatar") {

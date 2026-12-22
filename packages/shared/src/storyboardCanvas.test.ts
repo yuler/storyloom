@@ -1,0 +1,94 @@
+import { describe, expect, it } from "bun:test";
+import type { CanvasEdge, CanvasNode } from "./schemas";
+import type { EpisodeStoryboard } from "./schemas";
+import {
+  buildStoryboardCanvasSync,
+  findShotIdsWithManualVideo,
+  removeShotsFromCanvas,
+} from "./storyboardCanvas";
+
+const pos = { x: 0, y: 0 };
+const nodes: CanvasNode[] = [
+  { id: "c1", type: "character", position: pos, data: { characterId: "chr_1" } },
+  { id: "i1", type: "image", position: pos, data: { assetId: "a" } },
+  { id: "s1", type: "shot", position: pos, data: { shotId: "sht_1" } },
+  { id: "v1", type: "video", position: pos, data: { label: "1" } },
+  { id: "s2", type: "shot", position: pos, data: { shotId: "sht_2" } },
+  { id: "v2", type: "video", position: pos, data: { assetId: "vid" } },
+];
+const edges: CanvasEdge[] = [
+  { id: "e1", source: "c1", target: "s1" },
+  { id: "e2", source: "i1", target: "s1" },
+  { id: "e3", source: "s1", target: "v1" },
+  { id: "e4", source: "c1", target: "s2" },
+  { id: "e5", source: "s2", target: "v2" },
+];
+
+describe("storyboardCanvas replace helpers", () => {
+  it("finds shots whose video node has an uploaded asset", () => {
+    expect([...findShotIdsWithManualVideo(nodes, edges)]).toEqual(["sht_2"]);
+  });
+
+  it("removes shot, video and orphaned image nodes but keeps characters", () => {
+    const res = removeShotsFromCanvas({
+      nodes,
+      edges,
+      shotIds: new Set(["sht_1"]),
+    });
+    expect(res.nodes.map((n) => n.id)).toEqual(["c1", "s2", "v2"]);
+    expect(res.edges.map((e) => e.id)).toEqual(["e4", "e5"]);
+  });
+});
+
+describe("buildStoryboardCanvasSync placeByOrder", () => {
+  const storyboard = {
+    story: "",
+    durationSec: 10,
+    modeStrategy: "auto",
+    characterIds: [],
+    characterImageMap: {},
+    styleHint: "",
+    updatedAt: "",
+    shots: [],
+  } as unknown as EpisodeStoryboard;
+  const plan = (order: number) =>
+    ({
+      id: `sb_${order}`,
+      order,
+      title: `t${order}`,
+      durationSec: 4,
+      mode: "ref2va",
+      characterIds: [],
+    }) as never;
+  // Rows 1 and 3 exist (y = 80 and 620); row 2 (y = 350) is missing.
+  const existing: CanvasNode[] = [1, 3].flatMap((o) => [
+    { id: `s${o}`, type: "shot", position: { x: 700, y: 80 + (o - 1) * 270 }, data: { shotId: `sht_${o}` } },
+    { id: `v${o}`, type: "video", position: { x: 1040, y: 80 + (o - 1) * 270 }, data: {} },
+  ]) as CanvasNode[];
+
+  it("puts an inserted shot back into its free slot", () => {
+    const res = buildStoryboardCanvasSync({
+      mode: "append",
+      storyboard,
+      pairs: [{ plan: plan(2), shot: { id: "sht_2" } }],
+      existingNodes: existing,
+      existingEdges: [],
+      placeByOrder: true,
+    });
+    const added = res.nodes.find((n) => n.type === "shot" && n.data.shotId === "sht_2");
+    expect(added?.position.y).toBe(350);
+  });
+
+  it("falls back below existing nodes when the slot is taken", () => {
+    const res = buildStoryboardCanvasSync({
+      mode: "append",
+      storyboard,
+      pairs: [{ plan: plan(3), shot: { id: "sht_9" } }],
+      existingNodes: existing,
+      existingEdges: [],
+      placeByOrder: true,
+    });
+    const added = res.nodes.find((n) => n.type === "shot" && n.data.shotId === "sht_9");
+    expect(added?.position.y).toBe(890);
+  });
+});

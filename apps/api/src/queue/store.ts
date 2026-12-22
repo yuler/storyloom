@@ -76,9 +76,12 @@ export async function buildQueueSnapshot(
     .innerJoin(generations, eq(tasks.generationId, generations.id))
     .innerJoin(shots, eq(generations.shotId, shots.id))
     .where(
-      lastRun
-        ? or(eq(tasks.status, "queued"), eq(tasks.runId, lastRun.id))
-        : eq(tasks.status, "queued")
+      and(
+        eq(tasks.dismissed, false),
+        lastRun
+          ? or(eq(tasks.status, "queued"), eq(tasks.runId, lastRun.id))
+          : eq(tasks.status, "queued")
+      )
     )
     .orderBy(asc(tasks.createdAt));
 
@@ -246,12 +249,38 @@ export function newRunningRunRow(p: {
   };
 }
 
-/** Delete a still-queued task (via its generation). Returns false if it is not queued. */
-export async function cancelQueuedTask(db: AppDb, taskId: string): Promise<boolean> {
+/**
+ * Delete a task that has not started rendering (via its generation): either still
+ * queued, or claimed by the running batch but not the one currently rendering.
+ * The batch loop skips shots whose task no longer exists.
+ */
+export async function cancelPendingTask(
+  db: AppDb,
+  taskId: string,
+  currentGenerationId: string | null
+): Promise<boolean> {
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId) });
-  if (!task || task.status !== "queued") return false;
+  if (!task) return false;
+  const waiting =
+    task.status === "running" && task.generationId !== currentGenerationId;
+  if (task.status !== "queued" && !waiting) return false;
   await db.delete(generations).where(eq(generations.id, task.generationId));
   return true;
+}
+
+/** Hide finished (done / failed / skipped) tasks from the queue panel. */
+export async function dismissFinishedTasks(db: AppDb): Promise<number> {
+  const rows = await db
+    .update(tasks)
+    .set({ dismissed: true })
+    .where(
+      and(
+        eq(tasks.dismissed, false),
+        inArray(tasks.status, ["done", "failed", "skipped"])
+      )
+    )
+    .returning({ id: tasks.id });
+  return rows.length;
 }
 
 /** Mark every queued task as running for this run and return them with parsed params. */

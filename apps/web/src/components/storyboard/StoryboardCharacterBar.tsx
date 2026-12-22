@@ -1,36 +1,70 @@
 import {
-  CHARACTER_IMAGE_KIND_LABELS,
+  resolveCharacterStyling,
   type Character,
+  type CharacterStyling,
+  type ProjectCastMember,
+  type StoryboardCharacterImageSlot,
   type StoryboardCharacterRef,
 } from "@storyloom/shared";
-import { Check, Copy, Files, Image as ImageIcon, Loader2, Users } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Files,
+  Image as ImageIcon,
+  Loader2,
+  Shirt,
+  Users,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 interface StoryboardCharacterBarProps {
   refs: StoryboardCharacterRef[];
+  allSlots: StoryboardCharacterImageSlot[];
   charactersById: ReadonlyMap<string, Character>;
+  projectCast?: readonly ProjectCastMember[];
+  characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
   copiedKey: string | null;
   busyKey: string | null;
   onCopySheet: () => void;
   onCopyFiles: () => void;
-  onCopySingle: (characterId: string, imageUrl: string) => void;
-  onSelectImage: (characterId: string, imageId: string) => void;
+  onCopySingle: (copyKey: string, imageUrl: string) => void;
+  onSelectStyling: (
+    characterId: string,
+    patch: Partial<CharacterStyling>
+  ) => void;
+}
+
+function outfitLabel(character: Character, imageId: string, idx: number): string {
+  const img = character.images.find((i) => i.id === imageId);
+  if (!img) return `服装 ${idx + 1}`;
+  if (img.outfitId) {
+    const matched = character.outfits.find((o) => o.id === img.outfitId);
+    if (matched?.name?.trim()) return matched.name.trim();
+  }
+  return img.label?.trim() || `服装 ${idx + 1}`;
 }
 
 export function StoryboardCharacterBar({
   refs,
+  allSlots,
   charactersById,
+  projectCast,
+  characterStylingMap,
   copiedKey,
   busyKey,
   onCopySheet,
   onCopyFiles,
   onCopySingle,
-  onSelectImage,
+  onSelectStyling,
 }: StoryboardCharacterBarProps) {
   if (refs.length === 0) return null;
 
-  const imageCount = refs.filter((r) => r.imageIndex !== null).length;
+  const imageCount = allSlots.length;
+  const overrideSlots = allSlots.filter((s) => s.isShotOverride);
+  const castByCharId = new Map(
+    (projectCast ?? []).map((m) => [m.characterId, m])
+  );
 
   return (
     <div className="border-b bg-muted/25 px-4 py-2.5 space-y-2">
@@ -38,13 +72,13 @@ export function StoryboardCharacterBar({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="flex items-center gap-1 font-medium">
             <Users className="size-3.5 text-muted-foreground" />
-            出场人物参考图
+            出场人物参考图（定妆照 + 服装照）
           </span>
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-            {imageCount}/{refs.length} 有图
+            共 {imageCount} 张图
           </Badge>
           <span className="text-[11px] text-muted-foreground">
-            ① 先复制人物图贴给 Gemini → ② 再复制完整 Prompt 发送，编号自动对应
+            ① 先复制人物图贴给 Gemini → ② 再复制完整 Prompt 发送，定妆与服装编号自动对应
           </span>
         </div>
 
@@ -93,136 +127,214 @@ export function StoryboardCharacterBar({
       <div className="flex flex-wrap gap-2">
         {refs.map((ref) => {
           const fullChar = charactersById.get(ref.character.id);
-          const allImages = fullChar?.images ?? [];
-          const singleKey = `char_${ref.character.id}`;
-          const imageUrl = ref.image?.assetUrl;
+          const portraits = (fullChar?.images ?? []).filter(
+            (i) => i.kind === "portrait"
+          );
+          const outfits = (fullChar?.images ?? []).filter(
+            (i) => i.kind === "outfit"
+          );
+          const epStyling = characterStylingMap?.[ref.character.id];
+          const projectMember = castByCharId.get(ref.character.id);
+          const inherited = fullChar
+            ? resolveCharacterStyling(fullChar, { projectCast: projectMember })
+            : null;
+          const inheritLabel = projectMember ? "项目默认" : "角色默认";
 
           return (
             <div
               key={ref.character.id}
-              className="flex items-center gap-2 rounded-lg border bg-background px-2 py-1.5 text-xs"
+              className="flex items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5 text-xs"
             >
-              <div className="relative size-10 shrink-0 overflow-hidden rounded bg-muted">
-                {imageUrl ? (
-                  <img
-                    src={imageUrl}
-                    alt={ref.character.name}
-                    className="size-full object-cover"
-                  />
+              <div className="flex items-center gap-1 shrink-0">
+                {ref.portraitImage?.assetUrl ? (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      onCopySingle(
+                        `char_p_${ref.character.id}`,
+                        ref.portraitImage!.assetUrl!
+                      )
+                    }
+                    title="点击复制定妆照"
+                    className="group relative size-10 overflow-hidden rounded border bg-muted"
+                  >
+                    <img
+                      src={ref.portraitImage.assetUrl}
+                      alt={`${ref.character.name} 定妆照`}
+                      className="size-full object-cover"
+                    />
+                    {ref.portraitImageIndex !== null && (
+                      <span className="absolute left-0.5 top-0.5 rounded bg-black/75 px-1 text-[9px] font-semibold leading-tight text-white">
+                        图{ref.portraitImageIndex}
+                      </span>
+                    )}
+                    <span className="absolute inset-x-0 bottom-0 bg-black/60 text-center text-[8px] leading-tight text-white">
+                      {copiedKey === `char_p_${ref.character.id}`
+                        ? "已复制"
+                        : "定妆"}
+                    </span>
+                  </button>
                 ) : (
-                  <div className="flex size-full items-center justify-center text-[10px] text-muted-foreground">
-                    无图
+                  <div className="flex size-10 items-center justify-center rounded border border-dashed bg-muted/50 text-[9px] text-muted-foreground">
+                    无定妆
                   </div>
                 )}
-                {ref.imageIndex !== null && (
-                  <span className="absolute left-0.5 top-0.5 rounded bg-black/75 px-1 text-[9px] font-semibold leading-tight text-white">
-                    图{ref.imageIndex}
-                  </span>
-                )}
+
+                {ref.outfitImage?.assetUrl ? (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      onCopySingle(
+                        `char_o_${ref.character.id}`,
+                        ref.outfitImage!.assetUrl!
+                      )
+                    }
+                    title="点击复制服装照"
+                    className="group relative size-10 overflow-hidden rounded border bg-muted"
+                  >
+                    <img
+                      src={ref.outfitImage.assetUrl}
+                      alt={`${ref.character.name} 服装照`}
+                      className="size-full object-cover"
+                    />
+                    {ref.outfitImageIndex !== null && (
+                      <span className="absolute left-0.5 top-0.5 rounded bg-primary/90 px-1 text-[9px] font-semibold leading-tight text-primary-foreground">
+                        图{ref.outfitImageIndex}
+                      </span>
+                    )}
+                    <span className="absolute inset-x-0 bottom-0 bg-black/60 text-center text-[8px] leading-tight text-white">
+                      {copiedKey === `char_o_${ref.character.id}`
+                        ? "已复制"
+                        : "服装"}
+                    </span>
+                  </button>
+                ) : outfits.length > 0 ? (
+                  <div className="flex size-10 items-center justify-center rounded border border-dashed bg-muted/50 text-[9px] text-muted-foreground">
+                    无服装
+                  </div>
+                ) : null}
               </div>
 
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="max-w-[96px] truncate font-medium">
+                  <span className="max-w-[100px] truncate font-medium">
                     {ref.character.name}
                   </span>
-                  {imageUrl && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      disabled={busyKey !== null}
-                      className="h-5 gap-0.5 px-1 text-[10px]"
-                      onClick={() => onCopySingle(ref.character.id, imageUrl)}
-                    >
-                      {copiedKey === singleKey ? (
-                        <>
-                          <Check className="size-2.5 text-emerald-600" />
-                          已复制
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="size-2.5" />
-                          复制图
-                        </>
-                      )}
-                    </Button>
-                  )}
                 </div>
 
-                {allImages.length > 1 && ref.image ? (
-                  <select
-                    value={ref.image.id}
-                    onChange={(e) =>
-                      onSelectImage(ref.character.id, e.target.value)
-                    }
-                    className="h-5 max-w-[150px] rounded border bg-background px-1 text-[10px] text-muted-foreground"
-                  >
-                    {(() => {
-                      const portraits = allImages.filter(
-                        (i) => i.kind === "portrait"
-                      );
-                      const outfits = (fullChar?.outfits ?? [])
-                        .map((o) => ({
-                          id: o.id,
-                          name: o.name,
-                          images: allImages.filter(
-                            (i) => i.kind === "outfit" && i.outfitId === o.id
-                          ),
-                        }))
-                        .filter((g) => g.images.length > 0);
-                      const others = allImages.filter(
-                        (i) => i.kind === "real" || i.kind === "avatar"
-                      );
-                      return (
-                        <>
-                          {portraits.length > 0 && (
-                            <optgroup label="人物定妆照">
-                              {portraits.map((img, idx) => (
-                                <option key={img.id} value={img.id}>
-                                  {img.label || `定妆照 ${idx + 1}`}
-                                  {img.isDefault ? "（默认）" : ""}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {outfits.map((g) => (
-                            <optgroup key={g.id} label={`服装：${g.name}`}>
-                              {g.images.map((img, idx) => (
-                                <option key={img.id} value={img.id}>
-                                  {img.label || `${g.name} ${idx + 1}`}
-                                  {img.isDefault ? "（默认）" : ""}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                          {others.length > 0 && (
-                            <optgroup label="真实照 / 头像">
-                              {others.map((img, idx) => (
-                                <option key={img.id} value={img.id}>
-                                  {img.label ||
-                                    `${CHARACTER_IMAGE_KIND_LABELS[img.kind]} ${idx + 1}`}
-                                  {img.isDefault ? "（默认）" : ""}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </select>
-                ) : (
-                  <div className="text-[10px] text-muted-foreground">
-                    {ref.image
-                      ? ref.image.label ||
-                        CHARACTER_IMAGE_KIND_LABELS[ref.image.kind]
-                      : "暂无设定图（按文字）"}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1">
+                  {portraits.length > 0 && (
+                    <select
+                      value={epStyling?.portraitImageId ?? ""}
+                      onChange={(e) =>
+                        onSelectStyling(ref.character.id, {
+                          portraitImageId: e.target.value || null,
+                        })
+                      }
+                      className="h-5 max-w-[120px] rounded border bg-background px-1 text-[10px] text-muted-foreground"
+                      title="切换本集定妆照"
+                    >
+                      <option value="">
+                        定妆：{inheritLabel}
+                        {inherited?.portraitImage?.label
+                          ? `（${inherited.portraitImage.label}）`
+                          : ""}
+                      </option>
+                      {portraits.map((img, idx) => (
+                        <option key={img.id} value={img.id}>
+                          定妆：{img.label || `定妆照 ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {outfits.length > 0 && fullChar && (
+                    <select
+                      value={epStyling?.outfitImageId ?? ""}
+                      onChange={(e) =>
+                        onSelectStyling(ref.character.id, {
+                          outfitImageId: e.target.value || null,
+                        })
+                      }
+                      className="h-5 max-w-[120px] rounded border bg-background px-1 text-[10px] text-muted-foreground"
+                      title="切换本集服装"
+                    >
+                      <option value="">
+                        服装：{inheritLabel}
+                        {inherited?.outfitImage
+                          ? `（${outfitLabel(fullChar, inherited.outfitImage.id, 0)}）`
+                          : ""}
+                      </option>
+                      {outfits.map((img, idx) => (
+                        <option key={img.id} value={img.id}>
+                          服装：{outfitLabel(fullChar, img.id, idx)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {portraits.length === 0 && outfits.length === 0 && (
+                    <div className="text-[10px] text-muted-foreground">
+                      暂无定妆/服装照（按文字）
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           );
         })}
+
+        {overrideSlots.map((slot) => (
+          <div
+            key={`${slot.characterId}::${slot.image.id}`}
+            className="flex items-center gap-2 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2 py-1.5 text-xs"
+          >
+            <div className="relative size-10 shrink-0 overflow-hidden rounded border bg-muted">
+              {slot.image.assetUrl && (
+                <img
+                  src={slot.image.assetUrl}
+                  alt={slot.roleLabel}
+                  className="size-full object-cover"
+                />
+              )}
+              <span className="absolute left-0.5 top-0.5 rounded bg-primary/90 px-1 text-[9px] font-semibold leading-tight text-primary-foreground">
+                图{slot.imageIndex}
+              </span>
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1 text-[11px] font-medium">
+                <Shirt className="size-3 text-primary" />
+                <span className="truncate">{slot.characterName}</span>
+                {slot.image.assetUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={busyKey !== null}
+                    className="h-4 px-1 text-[9px]"
+                    onClick={() =>
+                      onCopySingle(
+                        `ovr_${slot.image.id}`,
+                        slot.image.assetUrl!
+                      )
+                    }
+                  >
+                    {copiedKey === `ovr_${slot.image.id}` ? (
+                      <Check className="size-2.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="size-2.5" />
+                    )}
+                  </Button>
+                )}
+              </div>
+              <div className="text-[10px] text-muted-foreground">
+                单镜换装 · {slot.roleLabel}
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

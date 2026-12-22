@@ -1,28 +1,44 @@
 import {
   buildStoryboardCanvasSync,
   CanvasDataSchema,
-  durationSecToFrames,
+  CharacterStylingSchema,
+  collectStoryboardCharacterIds,
   EpisodeStoryboardSchema,
+  findShotIdsWithManualVideo,
+  removeShotsFromCanvas,
+  resolveCharacterStyling,
   resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
   SyncStoryboardRequestSchema,
   VideoDefaultsSchema,
   type CanvasData,
+  type CharacterImage,
+  type CharacterOutfit,
   type EpisodeExport,
   type EpisodeStoryboard,
-  type ShotMode,
+  type ProjectCastMember,
+  type StoryboardCharacterLike,
 } from "@storyloom/shared";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characterOutfits, characters, episodes, projects, shots } from "../db/schema";
+import {
+  characterImages,
+  characterOutfits,
+  characters,
+  episodes,
+  generations,
+  projects,
+  shots,
+} from "../db/schema";
 import { DeepSeekConfigError } from "../lib/deepseek";
 import { generateEpisodeStoryboard } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
 import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { shotFieldsFromPlan } from "../lib/storyboardSync";
 import { orderEpisodeShots, stitchEpisode } from "../lib/stitch";
 
 const updateEpisodeSchema = z.object({
@@ -37,6 +53,7 @@ const generateStoryboardSchema = z.object({
   shotCount: z.coerce.number().int().positive().max(30).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).optional().default([]),
+  characterStylingMap: z.record(CharacterStylingSchema).optional(),
   styleHint: z.string().optional().default(""),
 });
 
@@ -182,12 +199,60 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             .where(inArray(characterOutfits.characterId, uniqueCharIds))
             .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt))
         : [];
-    const outfitsByChar = new Map<string, typeof outfitRows>();
+    const imageRows =
+      uniqueCharIds.length > 0
+        ? await db
+            .select()
+            .from(characterImages)
+            .where(inArray(characterImages.characterId, uniqueCharIds))
+            .orderBy(asc(characterImages.createdAt))
+        : [];
+    const outfitsByChar = new Map<string, CharacterOutfit[]>();
     for (const o of outfitRows) {
       const list = outfitsByChar.get(o.characterId) ?? [];
-      list.push(o);
+      list.push({
+        id: o.id,
+        characterId: o.characterId,
+        name: o.name,
+        description: o.description,
+        isDefault: o.isDefault,
+        sortOrder: o.sortOrder,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+      });
       outfitsByChar.set(o.characterId, list);
     }
+    const imagesByChar = new Map<string, CharacterImage[]>();
+    for (const img of imageRows) {
+      const list = imagesByChar.get(img.characterId) ?? [];
+      list.push({
+        id: img.id,
+        characterId: img.characterId,
+        outfitId: img.outfitId,
+        kind: img.kind as CharacterImage["kind"],
+        label: img.label,
+        assetId: img.assetId,
+        assetUrl: `/api/assets/${img.assetId}/file`,
+        isDefault: img.isDefault,
+        createdAt: img.createdAt,
+      });
+      imagesByChar.set(img.characterId, list);
+    }
+
+    const prevStoryboard = existing.storyboardJson
+      ? EpisodeStoryboardSchema.safeParse(JSON.parse(existing.storyboardJson))
+      : null;
+    const projectCast = project
+      ? parseJson<ProjectCastMember[]>(project.castJson, [])
+      : [];
+    const castByCharId = new Map(projectCast.map((m) => [m.characterId, m]));
+    const effectiveStylingMap =
+      parsed.data.characterStylingMap ??
+      (prevStoryboard?.success ? prevStoryboard.data.characterStylingMap : undefined) ??
+      {};
+    const prevImageMap = prevStoryboard?.success
+      ? prevStoryboard.data.characterImageMap
+      : {};
 
     try {
       const generatedShots = await generateEpisodeStoryboard(
@@ -200,30 +265,31 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
           characters: charRows.map((ch) => {
-            const list = outfitsByChar.get(ch.id) ?? [];
-            const defOutfit = list.find((o) => o.isDefault) ?? list[0];
-            const outfitText = defOutfit
-              ? defOutfit.description.trim()
-                ? defOutfit.name !== "默认服装"
-                  ? `${defOutfit.name}（${defOutfit.description.trim()}）`
-                  : defOutfit.description.trim()
-                : defOutfit.name
-              : "";
+            const resolvedStyling = resolveCharacterStyling(
+              {
+                summary: ch.summary,
+                description: ch.description,
+                outfits: outfitsByChar.get(ch.id) ?? [],
+                images: imagesByChar.get(ch.id) ?? [],
+              },
+              {
+                projectCast: castByCharId.get(ch.id),
+                episodeStyling: effectiveStylingMap[ch.id],
+                legacyImageId: prevImageMap[ch.id],
+              }
+            );
             return {
               id: ch.id,
               name: ch.name,
               summary: ch.summary,
               description: ch.description,
-              outfit: outfitText,
+              outfit: resolvedStyling.outfitText,
             };
           }),
         },
         fetchImpl
       );
 
-      const prevStoryboard = existing.storyboardJson
-        ? EpisodeStoryboardSchema.safeParse(JSON.parse(existing.storyboardJson))
-        : null;
       const updatedAt = nowIso();
       const storyboard: EpisodeStoryboard = {
         story: parsed.data.story,
@@ -231,9 +297,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: parsed.data.modeStrategy,
         characterIds: charRows.map((ch) => ch.id),
-        characterImageMap: prevStoryboard?.success
-          ? prevStoryboard.data.characterImageMap
-          : {},
+        characterImageMap: prevImageMap,
+        characterStylingMap: effectiveStylingMap,
         styleHint: parsed.data.styleHint,
         shots: generatedShots,
         updatedAt,
@@ -287,55 +352,195 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       { defaults: episodeDefaults }
     );
 
-    if (mode === "replace") {
-      await db.delete(shots).where(eq(shots.episodeId, id));
-    }
-
-    const now = nowIso();
-    const createdShots: Array<typeof shots.$inferSelect> = [];
-    const pairs = [];
-
-    for (const plan of storyboard.shots) {
-      const isRef2va = (plan.mode ?? "i2v") === "ref2va";
-      const inferredMode: ShotMode = isRef2va
-        ? plan.characterIds.length > 0
-          ? "ref2va"
-          : "t2v"
-        : plan.imageAssetId
-          ? "i2v"
-          : plan.characterIds.length > 0
-            ? "ref2va"
-            : "t2v";
-
-      const row: typeof shots.$inferInsert = {
-        id: newId("sht"),
-        episodeId: id,
-        name: `镜 ${plan.order}：${plan.title}`,
-        prompt: plan.videoPrompt,
-        subtitle: plan.subtitle ?? "",
-        mode: inferredMode,
-        modeManual: false,
-        seed: Math.floor(Math.random() * 2_000_000_000) + 1,
-        length: durationSecToFrames(plan.durationSec, resolved.fps),
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.insert(shots).values(row);
-      const inserted = row as typeof shots.$inferSelect;
-      createdShots.push(inserted);
-      pairs.push({ plan, shot: inserted });
-    }
-
     const existingCanvas = parseJson<CanvasData>(existing.canvasJson, {
       nodes: [],
       edges: [],
     });
+    const oldShots = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, id));
+
+    // Replace is ID-aware: a plan whose syncedShotId still exists keeps that shot
+    // (and its videos / queued tasks); only unmatched plans create new shots.
+    const matched = new Map<string, typeof shots.$inferSelect>();
+    const keptShotIds = new Set<string>(); // have a video, never touched
+    const updatedShotIds = new Set<string>(); // matched, no video yet: refreshed from plan
+    const removedShotIds = new Set<string>();
+    const now = nowIso();
+    if (mode === "replace") {
+      const oldById = new Map(oldShots.map((s) => [s.id, s]));
+      for (const plan of storyboard.shots) {
+        const row = plan.syncedShotId ? oldById.get(plan.syncedShotId) : undefined;
+        if (row) matched.set(plan.id, row);
+      }
+      const withVideo = new Set(
+        findShotIdsWithManualVideo(existingCanvas.nodes, existingCanvas.edges)
+      );
+      if (oldShots.length > 0) {
+        const doneRows = await db
+          .select({ shotId: generations.shotId })
+          .from(generations)
+          .where(
+            and(
+              inArray(
+                generations.shotId,
+                oldShots.map((s) => s.id)
+              ),
+              eq(generations.status, "done")
+            )
+          );
+        for (const r of doneRows) withVideo.add(r.shotId);
+      }
+      const matchedIds = new Set([...matched.values()].map((r) => r.id));
+      for (const s of oldShots) {
+        if (withVideo.has(s.id)) keptShotIds.add(s.id);
+        else if (matchedIds.has(s.id)) updatedShotIds.add(s.id);
+        else removedShotIds.add(s.id);
+      }
+      if (removedShotIds.size > 0) {
+        await db.delete(shots).where(inArray(shots.id, [...removedShotIds]));
+      }
+      for (const [planId, row] of matched) {
+        if (!updatedShotIds.has(row.id)) continue;
+        const plan = storyboard.shots.find((p) => p.id === planId)!;
+        const f = shotFieldsFromPlan(plan, resolved.fps);
+        await db
+          .update(shots)
+          .set({
+            name: f.name,
+            prompt: f.prompt,
+            subtitle: f.subtitle,
+            length: f.length,
+            ...(row.modeManual ? {} : { mode: f.mode }),
+            updatedAt: now,
+          })
+          .where(eq(shots.id, row.id));
+      }
+    }
+
+    // With surviving shots, edit the canvas in place instead of rebuilding it.
+    const incremental =
+      mode === "replace" && keptShotIds.size + updatedShotIds.size > 0;
+    // Canvas shot nodes whose shot row no longer exists are dropped too.
+    const liveShotIds = new Set(oldShots.map((s) => s.id));
+    const pruneShotIds = new Set(removedShotIds);
+    for (const n of existingCanvas.nodes) {
+      const sid = n.type === "shot" ? (n.data.shotId as string) : null;
+      if (sid && !liveShotIds.has(sid)) pruneShotIds.add(sid);
+    }
+    const base = incremental
+      ? removeShotsFromCanvas({
+          nodes: existingCanvas.nodes,
+          edges: existingCanvas.edges,
+          shotIds: pruneShotIds,
+        })
+      : { nodes: existingCanvas.nodes, edges: existingCanvas.edges };
+    const shotIdsOnCanvas = new Set(
+      base.nodes
+        .filter((n) => n.type === "shot")
+        .map((n) => n.data.shotId as string)
+    );
+
+    const createdShots: Array<typeof shots.$inferSelect> = [];
+    const pairs: Array<{
+      plan: EpisodeStoryboard["shots"][number];
+      shot: typeof shots.$inferSelect;
+    }> = [];
+
+    for (const plan of [...storyboard.shots].sort((a, b) => a.order - b.order)) {
+      const row = matched.get(plan.id);
+      if (row) {
+        // Existing shot whose nodes went missing from the canvas: put them back.
+        if (!shotIdsOnCanvas.has(row.id)) pairs.push({ plan, shot: row });
+        continue;
+      }
+      const f = shotFieldsFromPlan(plan, resolved.fps);
+      const inserted: typeof shots.$inferSelect = {
+        id: newId("sht"),
+        episodeId: id,
+        ...f,
+        modeManual: false,
+        seed: Math.floor(Math.random() * 2_000_000_000) + 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.insert(shots).values(inserted);
+      createdShots.push(inserted);
+      pairs.push({ plan, shot: inserted });
+    }
+
+    const syncCharIds = collectStoryboardCharacterIds(storyboard);
+    const syncCharRows =
+      syncCharIds.length > 0
+        ? await db
+            .select()
+            .from(characters)
+            .where(inArray(characters.id, syncCharIds))
+        : [];
+    const syncImageRows =
+      syncCharIds.length > 0
+        ? await db
+            .select()
+            .from(characterImages)
+            .where(inArray(characterImages.characterId, syncCharIds))
+            .orderBy(asc(characterImages.createdAt))
+        : [];
+    const syncOutfitRows =
+      syncCharIds.length > 0
+        ? await db
+            .select()
+            .from(characterOutfits)
+            .where(inArray(characterOutfits.characterId, syncCharIds))
+            .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt))
+        : [];
+    const syncCharsById = new Map<string, StoryboardCharacterLike>();
+    for (const ch of syncCharRows) {
+      syncCharsById.set(ch.id, {
+        id: ch.id,
+        name: ch.name,
+        summary: ch.summary,
+        description: ch.description,
+        outfits: syncOutfitRows
+          .filter((o) => o.characterId === ch.id)
+          .map((o) => ({
+            id: o.id,
+            characterId: o.characterId,
+            name: o.name,
+            description: o.description,
+            isDefault: o.isDefault,
+            sortOrder: o.sortOrder,
+            createdAt: o.createdAt,
+            updatedAt: o.updatedAt,
+          })),
+        images: syncImageRows
+          .filter((img) => img.characterId === ch.id)
+          .map((img) => ({
+            id: img.id,
+            characterId: img.characterId,
+            outfitId: img.outfitId,
+            kind: img.kind as CharacterImage["kind"],
+            label: img.label,
+            assetId: img.assetId,
+            assetUrl: `/api/assets/${img.assetId}/file`,
+            isDefault: img.isDefault,
+            createdAt: img.createdAt,
+          })),
+      });
+    }
+    const projectCast = project
+      ? parseJson<ProjectCastMember[]>(project.castJson, [])
+      : [];
+
     const { nodes, edges } = buildStoryboardCanvasSync({
-      mode,
+      mode: incremental ? "append" : mode,
       storyboard,
       pairs,
-      existingNodes: existingCanvas.nodes,
-      existingEdges: existingCanvas.edges,
+      existingNodes: base.nodes,
+      existingEdges: base.edges,
+      placeByOrder: incremental,
+      charactersById: syncCharsById,
+      projectCast,
     });
     const nextCanvas: CanvasData = {
       nodes,
@@ -343,7 +548,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       ...(existingCanvas.viewport ? { viewport: existingCanvas.viewport } : {}),
     };
 
-    const shotIdByPlanId = new Map(pairs.map((p) => [p.plan.id, p.shot.id]));
+    const shotIdByPlanId = new Map([
+      ...[...matched].map(([planId, row]) => [planId, row.id] as const),
+      ...pairs.map((p) => [p.plan.id, p.shot.id] as const),
+    ]);
     const nextStoryboard: EpisodeStoryboard = {
       ...storyboard,
       shots: storyboard.shots.map((s) => ({
@@ -371,6 +579,9 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     return c.json({
       mode,
       createdShots,
+      keptShotIds: [...keptShotIds],
+      updatedShotIds: [...updatedShotIds],
+      removedShotIds: [...removedShotIds],
       episode: toEpisodeDto(
         {
           ...existing,

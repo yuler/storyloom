@@ -260,8 +260,8 @@ describe("Storyloom REST API", () => {
     const av2 = await upload("avatar");
     expect(av2.status).toBe(201);
 
-    // Outfit image requires valid outfitId
-    expect((await upload("outfit")).status).toBe(400);
+    // Outfit image rejects invalid outfitId, and auto-attaches to default outfit when omitted
+    expect((await upload("outfit", "out_nonexistent")).status).toBe(400);
     const outfitRes = await app.request(`/api/characters/${char.id}/outfits`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -275,7 +275,7 @@ describe("Storyloom REST API", () => {
     expect(withOutfit.outfits[0].isDefault).toBe(true);
 
     expect((await upload("portrait")).status).toBe(201);
-    const last = await upload("outfit", withOutfit.outfits[0].id);
+    const last = await upload("outfit");
     expect(last.status).toBe(201);
     const withAll = (await last.json()) as {
       images: Array<{ id: string; kind: string; outfitId: string | null }>;
@@ -288,6 +288,31 @@ describe("Storyloom REST API", () => {
       "portrait",
       "outfit",
     ]);
+    expect(withAll.images[5].outfitId).toBe(withOutfit.outfits[0].id);
+
+    // Multi-prompt batch save for portrait & outfit
+    const savePromptsRes = await app.request(
+      `/api/characters/${char.id}/prompts`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "outfit",
+          items: [
+            { key: "outfit_1", label: "服装 1", prompt: "日常休闲风" },
+            { key: "outfit_2", label: "服装 2", prompt: "正装西装风" },
+            { key: "outfit_3", label: "服装 3", prompt: "运动活力风" },
+          ],
+        }),
+      }
+    );
+    expect(savePromptsRes.status).toBe(200);
+    const withPrompts = (await savePromptsRes.json()) as {
+      geminiPrompts: { items: Array<{ key: string; kind: string; prompt: string }> };
+    };
+    expect(
+      withPrompts.geminiPrompts.items.filter((i) => i.kind === "outfit")
+    ).toHaveLength(3);
 
     // Moving a portrait image into "real" is blocked while 3 already exist.
     const portrait = withAll.images[4];
@@ -645,6 +670,62 @@ describe("Storyloom REST API", () => {
       expect(appendRes.status).toBe(200);
       const appended = (await appendRes.json()) as typeof synced;
       expect(appended.episode.shots).toHaveLength(4);
+
+      // 6. Replace keeps shots that already have a generated video
+      const keptId = appended.createdShots[0].id;
+      dbCtx.sqlite
+        .query(
+          "insert into generations (id, shot_id, status, params_snapshot_json, created_at) values (?, ?, 'done', '{}', ?)"
+        )
+        .run("gen_keep_1", keptId, new Date().toISOString());
+      const replaceRes = await mockedApp.request(
+        `/api/episodes/${epId}/storyboard/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "replace" }),
+        }
+      );
+      expect(replaceRes.status).toBe(200);
+      const replaced = (await replaceRes.json()) as typeof synced & {
+        keptShotIds: string[];
+        updatedShotIds: string[];
+      };
+      expect(replaced.keptShotIds).toEqual([keptId]);
+      const replacedIds = replaced.episode.shots.map((s) => s.id);
+      expect(replacedIds).toContain(keptId);
+      expect(replacedIds).toHaveLength(2);
+      expect(
+        replaced.episode.canvas.nodes.filter((n) => n.type === "shot")
+      ).toHaveLength(2);
+      expect(
+        replaced.episode.canvas.nodes.filter((n) => n.type === "video")
+      ).toHaveLength(2);
+      expect(replaced.updatedShotIds).toHaveLength(1);
+
+      // 7. A shot that went missing is inserted again; the one with a video stays
+      const missingId = replaced.updatedShotIds[0];
+      const delRes = await mockedApp.request(`/api/shots/${missingId}`, {
+        method: "DELETE",
+      });
+      expect(delRes.status).toBe(200);
+      const reinsertRes = await mockedApp.request(
+        `/api/episodes/${epId}/storyboard/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "replace" }),
+        }
+      );
+      const reinserted = (await reinsertRes.json()) as typeof replaced;
+      expect(reinserted.keptShotIds).toEqual([keptId]);
+      expect(reinserted.createdShots).toHaveLength(1);
+      expect(reinserted.episode.shots.map((s) => s.id)).toContain(keptId);
+      expect(reinserted.episode.shots).toHaveLength(2);
+      const ys = reinserted.episode.canvas.nodes
+        .filter((n) => n.type === "shot")
+        .map((n) => (n as unknown as { position: { y: number } }).position.y);
+      expect(new Set(ys).size).toBe(2);
     } finally {
       if (prevKey === undefined) {
         delete process.env.DEEPSEEK_API_KEY;

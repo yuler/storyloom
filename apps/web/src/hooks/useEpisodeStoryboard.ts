@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type {
+  CharacterStyling,
   EpisodeStoryboard,
   Project,
   Shot,
@@ -50,6 +51,7 @@ export function useEpisodeStoryboard({
       shotCount?: number | null;
       modeStrategy: StoryboardModeStrategy;
       characterIds: string[];
+      characterStylingMap?: Record<string, CharacterStyling>;
       styleHint: string;
     }) => {
       if (!episode) throw new Error("未选择分集");

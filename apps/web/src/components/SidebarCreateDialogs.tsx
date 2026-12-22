@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { Character, ProjectCastMember } from "@storyloom/shared";
+import { CharacterCastEditor } from "@/components/CharacterCastEditor";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +19,7 @@ export interface CreateProjectInput {
   name: string;
   stylePrefix?: string;
   styleSuffix?: string;
+  cast?: ProjectCastMember[];
 }
 
 export interface CreateCharacterInput {
@@ -28,6 +31,7 @@ export interface CreateCharacterInput {
 interface CreateProjectDialogProps {
   open: boolean;
   defaultName: string;
+  characters: Character[];
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: CreateProjectInput) => Promise<void>;
 }
@@ -35,12 +39,15 @@ interface CreateProjectDialogProps {
 export function CreateProjectDialog({
   open,
   defaultName,
+  characters,
   onOpenChange,
   onSubmit,
 }: CreateProjectDialogProps) {
   const [name, setName] = useState("");
   const [stylePrefix, setStylePrefix] = useState("");
   const [styleSuffix, setStyleSuffix] = useState("");
+  const [cast, setCast] = useState<ProjectCastMember[]>([]);
+  const [showCast, setShowCast] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,6 +56,8 @@ export function CreateProjectDialog({
       setName("");
       setStylePrefix("");
       setStyleSuffix("");
+      setCast([]);
+      setShowCast(false);
       setError(null);
       setSubmitting(false);
     }
@@ -63,6 +72,7 @@ export function CreateProjectDialog({
         name: name.trim() || defaultName,
         stylePrefix: stylePrefix.trim() || undefined,
         styleSuffix: styleSuffix.trim() || undefined,
+        cast: cast.length > 0 ? cast : undefined,
       });
       onOpenChange(false);
     } catch (err) {
@@ -131,6 +141,33 @@ export function CreateProjectDialog({
                 className="text-xs"
               />
             </div>
+
+            {characters.length > 0 && (
+              <div className="space-y-2 rounded-lg border p-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowCast((v) => !v)}
+                  className="flex w-full items-center justify-between text-left text-xs font-medium"
+                >
+                  <span>
+                    项目常驻角色与默认造型（可选
+                    {cast.length > 0 ? `，已选 ${cast.length} 人` : ""}）
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {showCast ? "收起" : "展开"}
+                  </span>
+                </button>
+                {showCast && (
+                  <div className="max-h-56 overflow-y-auto pt-1">
+                    <CharacterCastEditor
+                      characters={characters}
+                      cast={cast}
+                      onChange={setCast}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <DialogFooter>

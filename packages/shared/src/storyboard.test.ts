@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
+import { resolveCharacterStyling } from "./character";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
   durationSecToFrames,
   pickStoryboardCharacterImage,
+  resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
   sortNamedItemsNaturally,
 } from "./storyboard";
+import { buildStoryboardCanvasSync } from "./storyboardCanvas";
 import type { CharacterImage, EpisodeStoryboard } from "./schemas";
 
 function makeImg(
@@ -226,5 +229,102 @@ describe("storyboard helpers", () => {
     expect(single).toContain("- 图 1：林深");
     expect(single).toContain("- 图 2：苏晚");
     expect(single).not.toContain("路人甲");
+  });
+
+  it("resolves portrait + outfit inheritance, dual-slot Gemini refs, and shot-level outfit overrides", () => {
+    const avatar = { ...makeImg("img_av", "chr_1", "avatar"), label: "Q版头像" };
+    const p1 = { ...makeImg("img_p1", "chr_1", "portrait", true), label: "Live2D设定稿" };
+    const p2 = { ...makeImg("img_p2", "chr_1", "portrait", false), label: "水彩插画风" };
+    const o1 = { ...makeImg("img_o1", "chr_1", "outfit", true), label: "日常休闲" };
+    const o2 = { ...makeImg("img_o2", "chr_1", "outfit", false), label: "居家睡衣" };
+    const o3 = { ...makeImg("img_o3", "chr_1", "outfit", false), label: "正装西装" };
+
+    const char = {
+      id: "chr_1",
+      name: "原野",
+      summary: "爱吐槽的程序员",
+      description: "黑框眼镜，微卷短发",
+      outfits: [],
+      images: [avatar, p1, p2, o1, o2, o3],
+    };
+
+    // Inheritance: Project overrides portrait to p2 & outfit to o2; Shot overrides outfit to o3.
+    const resolved = resolveCharacterStyling(char, {
+      projectCast: { portraitImageId: "img_p2", outfitImageId: "img_o2" },
+      shotOutfitImageId: "img_o3",
+    });
+    expect(resolved.portraitImage?.id).toBe("img_p2");
+    expect(resolved.outfitImage?.id).toBe("img_o3");
+    expect(resolved.ref2vaImage?.id).toBe("img_o3");
+    expect(resolved.outfitText).toBe("正装西装");
+
+    const chars = new Map([["chr_1", char]]);
+    const storyboard: EpisodeStoryboard = {
+      story: "早上在家穿睡衣，出门换休闲装。",
+      durationSec: 10,
+      shotCount: 2,
+      modeStrategy: "i2v",
+      characterIds: ["chr_1"],
+      characterImageMap: {},
+      characterStylingMap: {
+        chr_1: { portraitImageId: "img_p2", outfitImageId: "img_o2" },
+      },
+      styleHint: "",
+      updatedAt: "2026-12-22T00:00:00.000Z",
+      shots: [
+        {
+          id: "sb_1",
+          order: 1,
+          title: "在家起床",
+          durationSec: 5,
+          mode: "i2v",
+          characterIds: ["chr_1"],
+          imagePrompt: "原野穿着睡衣在客厅打哈欠",
+          videoPrompt: "原野伸懒腰",
+          subtitle: "",
+        },
+        {
+          id: "sb_2",
+          order: 2,
+          title: "出门上班",
+          durationSec: 5,
+          mode: "i2v",
+          characterIds: ["chr_1"],
+          characterOutfitOverrides: { chr_1: "img_o1" },
+          imagePrompt: "原野换好日常休闲装走出家门",
+          videoPrompt: "原野推门而出",
+          subtitle: "",
+        },
+      ],
+    };
+
+    const gemini = resolveEpisodeGeminiRefs(storyboard, chars);
+    expect(gemini.allSlots.map((s) => [s.imageIndex, s.role, s.image.id, Boolean(s.isShotOverride)])).toEqual([
+      [1, "portrait", "img_p2", false],
+      [2, "outfit", "img_o2", false],
+      [3, "outfit", "img_o1", true],
+    ]);
+
+    const allPrompt = buildGeminiStoryboardCopyAll(storyboard, chars);
+    expect(allPrompt).toContain("图 1（定妆照，锚定脸部/发型/表情与画风）+ 图 2（服装：居家睡衣，严格按此图穿搭）");
+    expect(allPrompt).toContain("图 3：原野 单镜换装（服装：日常休闲");
+    expect(allPrompt).toContain("出场：原野（定妆 图 1 + 服装 图 2）");
+    expect(allPrompt).toContain("出场：原野（定妆 图 1 + 换装 图 3：服装：日常休闲）");
+
+    // Canvas sync splits into 2 CharacterNodes (one per outfit) using ref2vaImage (outfit first).
+    const syncRes = buildStoryboardCanvasSync({
+      mode: "replace",
+      storyboard,
+      pairs: [
+        { plan: storyboard.shots[0], shot: { id: "sht_1" } },
+        { plan: storyboard.shots[1], shot: { id: "sht_2" } },
+      ],
+      existingNodes: [],
+      existingEdges: [],
+      charactersById: chars,
+    });
+    const charNodes = syncRes.nodes.filter((n) => n.type === "character");
+    expect(charNodes.length).toBe(2);
+    expect(charNodes.map((n) => n.data.imageIds)).toEqual([["img_o2"], ["img_o1"]]);
   });
 });

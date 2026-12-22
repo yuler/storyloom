@@ -2,6 +2,7 @@ import type {
   Character,
   Episode,
   Project,
+  ProjectCastMember,
   Shot,
   ShotMode,
   VideoDefaults,
@@ -40,6 +41,7 @@ interface InspectorPanelProps {
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
+      cast?: ProjectCastMember[];
     }
   ) => void;
   onUpdateEpisode: (
@@ -121,7 +123,11 @@ export function InspectorPanel({
       const proj = projects.find((p) => p.id === selection.id);
       if (!proj) return null;
       return (
-        <ProjectInspector project={proj} onUpdateProject={onUpdateProject} />
+        <ProjectInspector
+          project={proj}
+          characters={Array.from(charactersById.values())}
+          onUpdateProject={onUpdateProject}
+        />
       );
     }
 

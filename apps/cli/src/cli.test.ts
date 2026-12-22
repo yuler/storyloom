@@ -143,7 +143,20 @@ describe("Storyloom CLI", () => {
     };
     expect(sync1Json.createdShots).toHaveLength(1);
 
-    // Second sync-canvas in replace mode with existing shots -> refused without --yes
+    // Second replace: the shot is still in the draft, nothing is deleted -> no confirmation
+    const syncAgain = await execCli([
+      "episode",
+      "sync-canvas",
+      epId,
+      "--mode",
+      "replace",
+    ]);
+    expect(syncAgain.code).toBe(0);
+    expect(JSON.parse(syncAgain.out).episode.shots).toHaveLength(1);
+
+    // A shot outside the draft with no video would be deleted -> refused without --yes
+    const extra = await execCli(["shot", "create", epId, "--name", "extra"]);
+    expect(extra.code).toBe(0);
     const syncDenied = await execCli([
       "episode",
       "sync-canvas",
@@ -153,6 +166,7 @@ describe("Storyloom CLI", () => {
     ]);
     expect(syncDenied.code).toBe(3);
     expect(syncDenied.err).toContain("CONFIRMATION_REQUIRED");
+    expect(syncDenied.err).toContain("extra");
 
     // Append mode does not require confirmation
     const syncAppend = await execCli([
@@ -163,7 +177,7 @@ describe("Storyloom CLI", () => {
       "append",
     ]);
     expect(syncAppend.code).toBe(0);
-    expect(JSON.parse(syncAppend.out).episode.shots).toHaveLength(2);
+    expect(JSON.parse(syncAppend.out).episode.shots).toHaveLength(3);
 
     // Export episode bundle to .zip and re-import as a new episode
     const zipPath = join(tempDir, "ep-bundle.zip");
@@ -189,7 +203,7 @@ describe("Storyloom CLI", () => {
       summary: { episodeName: string; shotsCreated: number };
     };
     expect(importedData.episode.id).not.toBe(epId);
-    expect(importedData.summary.shotsCreated).toBe(2);
+    expect(importedData.summary.shotsCreated).toBe(3);
   });
 
   it("enforces confirmation for delete in both non-TTY and interactive TTY", async () => {

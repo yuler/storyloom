@@ -57,6 +57,20 @@
       "when": 1797905140437,
       "tag": "0007_overconfident_wong",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797928951846,
+      "tag": "0008_third_sauron",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797929150801,
+      "tag": "0009_robust_warstar",
+      "breakpoints": true
     }
   ]
 }

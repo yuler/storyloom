@@ -138,8 +138,14 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
 
   app.delete("/tasks/:id", async (c) => {
     const ok = await scheduler.cancelQueued(c.req.param("id"));
-    return ok ? c.json({ ok: true }) : c.json({ error: "只能取消排队中的任务" }, 409);
+    return ok
+      ? c.json({ ok: true })
+      : c.json({ error: "只能移除排队中或等待中的任务（正在渲染的不行）" }, 409);
   });
+
+  app.post("/tasks/clear-finished", async (c) =>
+    c.json({ ok: true, cleared: await scheduler.clearFinished() })
+  );
 
   return app;
 }
