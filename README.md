@@ -6,6 +6,7 @@ Local-first infinite-canvas AI storyboard and video production tool.
 
 - `apps/web` — Vite + React + TypeScript + Tailwind + shadcn (Base UI) + `@xyflow/react`
 - `apps/api` — Hono on Bun + Drizzle (`bun:sqlite`) + local asset storage (`storage/`, git-ignored)
+- `apps/extension` — Chromium MV3 browser extension for batch-downloading model-generated images from Gemini chats as a numbered ZIP archive
 - `packages/shared` — Shared Zod schemas, TypeScript types, and `resolveShot` inheritance helpers
 - `packages/colab` — Colab runner: drives the `colab` CLI to run a job (GPU fallback, events, dry-run); `remote/remote_worker.py` runs on the VM
 
@@ -65,12 +66,35 @@ Rules that keep a take usable:
 - `resolveShot` rewrites leftover quoted dialogue into `<d>` tags, adds a speaker ID when missing, and wraps the shot in H3's official `integrated_multimodal_description` / `overall_soundscape` / `non_diegetic_music` fields. i2v shots also get the first-frame alignment line.
 - After changing a dialogue prompt, regenerate that shot. Older mp4s keep any burned-in text.
 
+## Browser Extension (Gemini Image Downloader)
+
+`apps/extension` is a lightweight Chromium MV3 extension (`TypeScript` + `bun build` + `fflate`) that downloads all model-generated images from a `gemini.google.com` chat in DOM order, numbered `01.<ext>`, `02.<ext>`, … inside `yyyymmdd-<chat-title>-images.zip`.
+
+- Automatically upgrades `googleusercontent.com` image URLs to full resolution (`=s0`), falling back to the original `src` if needed.
+- Excludes user-uploaded reference images, avatars, and UI icons; skips failed downloads while preserving original sequence numbers.
+
+```bash
+mise run extension:install  # build apps/extension/dist and copy its path to clipboard
+mise run extension:launch   # launch an isolated Chrome profile with the extension pre-loaded
+mise run extension:dev      # watch src/ and public/ and rebuild dist/ automatically
+mise run extension:test     # run extension unit tests
+```
+
+To load in your main Chromium browser (Chrome / Arc / Brave / Edge):
+
+1. Run `mise run extension:install` (copies `apps/extension/dist` to clipboard).
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, press `Cmd+Shift+G`, paste the path, and select the folder.
+3. Open a Gemini chat page (scroll up first for long chats so history is loaded) and click the extension icon to download the ZIP.
+
 ## Tasks
 
 ```bash
-mise run dev        # run api:dev + web:dev (*:dev)
-mise run test       # run api:test + web:test + shared:test + colab:test (*:test)
-mise run build      # run api:build + web:build (*:build)
-mise run clean      # run api:clean + web:clean (*:clean)
-mise run typecheck  # run api:typecheck + web:typecheck + shared:typecheck + colab:typecheck (*:typecheck)
+mise run dev                # run api:dev + web:dev
+mise run test               # run all workspace tests (*:test)
+mise run build              # build all apps (*:build)
+mise run clean              # clean all build artifacts (*:clean)
+mise run typecheck          # typecheck all workspaces (*:typecheck)
+mise run extension:dev      # watch & rebuild browser extension
+mise run extension:install  # build extension & copy dist path for Load unpacked
+mise run extension:launch   # launch isolated Chrome profile with extension loaded
 ```

@@ -8,8 +8,8 @@ description = "Install dependencies"
 run = "bash scripts/setup.sh"
 
 [tasks.dev]
-description = "Run all dev servers in parallel"
-depends = ["*:dev"]
+description = "Run core dev servers in parallel (api + web)"
+depends = ["api:dev", "web:dev"]
 
 [tasks.test]
 description = "Run all tests"
@@ -135,4 +135,71 @@ chmod +x "$HOME/.local/bin/storyloom"
 ln -sfn "$PWD/skills/storyloom" "$HOME/.agents/skills/storyloom"
 echo "Installed binary: $HOME/.local/bin/storyloom"
 echo "Linked SKILL:     $HOME/.agents/skills/storyloom -> $PWD/skills/storyloom"
+"""
+
+[tasks."extension:dev"]
+description = "Watch and rebuild browser extension into apps/extension/dist"
+dir = "apps/extension"
+run = "bun run dev"
+
+[tasks."extension:build"]
+description = "Typecheck and build browser extension"
+dir = "apps/extension"
+run = "bun run build"
+
+[tasks."extension:test"]
+description = "Run browser extension tests"
+dir = "apps/extension"
+run = "bun run test"
+
+[tasks."extension:typecheck"]
+description = "Typecheck browser extension"
+dir = "apps/extension"
+run = "bun run typecheck"
+
+[tasks."extension:clean"]
+description = "Clean browser extension build artifacts"
+dir = "apps/extension"
+run = "bun run clean"
+
+[tasks."extension:install"]
+description = "Build extension, copy dist path to clipboard, and show Chrome load-unpacked steps"
+depends = ["extension:build"]
+run = """
+DIST_DIR="$PWD/apps/extension/dist"
+if command -v pbcopy >/dev/null 2>&1; then
+  printf "%s" "$DIST_DIR" | pbcopy
+  echo "Copied unpacked extension path to clipboard:"
+else
+  echo "Unpacked extension path:"
+fi
+echo "  $DIST_DIR"
+echo ""
+echo "Load in Chrome / Arc / Brave / Edge:"
+echo "  1. Open chrome://extensions (enable Developer mode)"
+echo "  2. Click 'Load unpacked' -> press Cmd+Shift+G -> Paste path -> Select"
+"""
+
+[tasks."extension:launch"]
+description = "Launch isolated Chrome test profile with extension pre-loaded"
+depends = ["extension:build"]
+run = """
+DIST_DIR="$PWD/apps/extension/dist"
+PROFILE_DIR="$PWD/storage/chrome-extension-profile"
+mkdir -p "$PROFILE_DIR"
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+if [ ! -x "$CHROME_BIN" ]; then
+  CHROME_BIN="$(command -v google-chrome || command -v chromium || true)"
+fi
+if [ -z "$CHROME_BIN" ]; then
+  echo "Error: Google Chrome / Chromium not found." >&2
+  exit 1
+fi
+echo "Launching Chrome with extension: $DIST_DIR"
+echo "Isolated profile: $PROFILE_DIR"
+"$CHROME_BIN" \
+  --user-data-dir="$PROFILE_DIR" \
+  --load-extension="$DIST_DIR" \
+  --no-first-run \
+  "https://gemini.google.com/app" >/dev/null 2>&1 &
 """
