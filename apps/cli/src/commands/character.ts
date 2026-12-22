@@ -9,9 +9,7 @@ interface CharacterInfo {
   name: string;
   description?: string;
   summary?: string;
-  outfit?: string;
   images?: Array<{ id: string; label: string; kind: string }>;
-  outfits?: Array<{ id: string; name: string }>;
   geminiPrompts?: { items?: unknown[] } | null;
 }
 
@@ -21,7 +19,7 @@ export function registerCharacterCommands(
 ): void {
   const character = program
     .command("character")
-    .description("Manage global characters, images, outfits, and prompts");
+    .description("Manage global characters, images, and prompts");
 
   character
     .command("list")
@@ -58,13 +56,11 @@ export function registerCharacterCommands(
     .requiredOption("--name <name>", "Character name")
     .option("--description <text>", "Character description")
     .option("--summary <text>", "Short summary")
-    .option("--outfit <text>", "Outfit description")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
-      if (opts.outfit !== undefined) body.outfit = opts.outfit;
       const data = await api.post<CharacterInfo>("/api/characters", body);
       emitResult(rt, data, () => `Created character ${data.id} (${data.name})`);
     });
@@ -75,14 +71,12 @@ export function registerCharacterCommands(
     .option("--name <name>", "Character name")
     .option("--description <text>", "Character description")
     .option("--summary <text>", "Short summary")
-    .option("--outfit <text>", "Outfit description")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.name !== undefined) body.name = opts.name;
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
-      if (opts.outfit !== undefined) body.outfit = opts.outfit;
       const data = await api.patch<CharacterInfo>(`/api/characters/${id}`, body);
       emitResult(rt, data, () => `Updated character ${data.id} (${data.name})`);
     });
@@ -149,8 +143,7 @@ export function registerCharacterCommands(
     .command("add <characterId> <filePath>")
     .description("Upload an image for a character")
     .option("--label <label>", "Image label")
-    .option("--kind <kind>", "Image kind (e.g. reference, portrait, detail, real, avatar, outfit)", "portrait")
-    .option("--outfit-id <id>", "Optional outfit ID")
+    .option("--kind <kind>", "Image kind (real, avatar, portrait)", "portrait")
     .option("--default", "Set as default image")
     .action(async (characterId: string, filePath: string, opts) => {
       const { rt, api } = getCtx();
@@ -159,7 +152,6 @@ export function registerCharacterCommands(
       form.append("file", file, basename(filePath));
       form.append("label", opts.label ?? basename(filePath));
       form.append("kind", opts.kind);
-      if (opts.outfitId) form.append("outfitId", opts.outfitId);
       if (opts.default) form.append("isDefault", "true");
       const data = await api.postForm(`/api/characters/${characterId}/images`, form);
       emitResult(rt, data);
@@ -196,74 +188,6 @@ export function registerCharacterCommands(
       });
       const data = await api.delete(
         `/api/characters/${characterId}/images/${imageId}`
-      );
-      emitResult(rt, data);
-    });
-
-  // --- character outfit ---
-  const outfit = character.command("outfit").description("Manage character outfits");
-
-  outfit
-    .command("add <characterId>")
-    .description("Add an outfit to a character")
-    .requiredOption("--name <name>", "Outfit name")
-    .option("--description <text>", "Outfit description", "")
-    .option("--default", "Set as default outfit")
-    .action(async (characterId: string, opts) => {
-      const { rt, api } = getCtx();
-      const body: Record<string, unknown> = {
-        name: opts.name,
-        description: opts.description ?? "",
-      };
-      if (opts.default) body.isDefault = true;
-      const data = await api.post(`/api/characters/${characterId}/outfits`, body);
-      emitResult(rt, data);
-    });
-
-  outfit
-    .command("update <characterId> <outfitId>")
-    .description("Update a character outfit")
-    .option("--name <name>", "Outfit name")
-    .option("--description <text>", "Outfit description")
-    .option("--default", "Set as default outfit")
-    .action(async (characterId: string, outfitId: string, opts) => {
-      const { rt, api } = getCtx();
-      const body: Record<string, unknown> = {};
-      if (opts.name !== undefined) body.name = opts.name;
-      if (opts.description !== undefined) body.description = opts.description;
-      if (opts.default) body.isDefault = true;
-      const data = await api.patch(
-        `/api/characters/${characterId}/outfits/${outfitId}`,
-        body
-      );
-      emitResult(rt, data);
-    });
-
-  outfit
-    .command("delete <characterId> <outfitId>")
-    .description("Delete a character outfit")
-    .action(async (characterId: string, outfitId: string) => {
-      const { rt, api } = getCtx();
-      await requireConfirmation(rt, {
-        action: "character outfit delete",
-        target: `${characterId}/${outfitId}`,
-        summary: `Permanently delete outfit ${outfitId} from character ${characterId}.`,
-      });
-      const data = await api.delete(
-        `/api/characters/${characterId}/outfits/${outfitId}`
-      );
-      emitResult(rt, data);
-    });
-
-  outfit
-    .command("generate-prompt <characterId> <outfitId>")
-    .description("Generate Gemini prompt for a character outfit")
-    .option("--hint <text>", "Optional style hint", "")
-    .action(async (characterId: string, outfitId: string, opts) => {
-      const { rt, api } = getCtx();
-      const data = await api.post(
-        `/api/characters/${characterId}/outfits/${outfitId}/generate-prompt`,
-        { hint: opts.hint ?? "" }
       );
       emitResult(rt, data);
     });

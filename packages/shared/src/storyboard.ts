@@ -1,12 +1,10 @@
 import {
   getCharacterDefaultRefImage,
-  resolveCharacterOutfitText,
   resolveCharacterStyling,
 } from "./character";
 import type {
   Character,
   CharacterImage,
-  CharacterOutfit,
   CharacterStyling,
   EpisodeStoryboard,
   ProjectCastMember,
@@ -16,20 +14,19 @@ import type {
 export type StoryboardCharacterLike = Pick<Character, "id" | "name"> & {
   summary?: string;
   description?: string;
-  outfits?: CharacterOutfit[];
   images?: CharacterImage[];
 };
 
 export interface StoryboardCharacterImageSlot {
-  role: "portrait" | "outfit";
+  role: "portrait";
   characterId: string;
   characterName: string;
   image: CharacterImage;
   /** 1-based index matching the copied reference sheet tile / file order. */
   imageIndex: number;
-  /** Short human-readable tag, e.g. "定妆照" or "服装：日常休闲". */
+  /** Short human-readable tag, e.g. "定妆照" or "定妆照（日常休闲）". */
   roleLabel: string;
-  /** True when this slot was added because a shot overrode the episode outfit. */
+  /** True when this slot was added because a shot overrode the episode portrait. */
   isShotOverride?: boolean;
 }
 
@@ -37,10 +34,7 @@ export interface StoryboardCharacterRef {
   character: StoryboardCharacterLike;
   portraitImage: CharacterImage | null;
   portraitImageIndex: number | null;
-  outfitImage: CharacterImage | null;
-  outfitImageIndex: number | null;
-  outfitText: string;
-  /** Ordered image slots (portrait first, then outfit) for Gemini sheet/file copy. */
+  /** Ordered image slots (portrait) for Gemini sheet/file copy. */
   slots: StoryboardCharacterImageSlot[];
   /** Primary image (first slot if any) for backwards compatibility. */
   image: CharacterImage | null;
@@ -51,14 +45,14 @@ export interface StoryboardCharacterRef {
 export interface ResolveStoryboardRefsOptions {
   projectCast?: readonly ProjectCastMember[];
   characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
-  shotOutfitOverrides?: Readonly<Record<string, string>>;
+  shotPortraitOverrides?: Readonly<Record<string, string>>;
 }
 
 export interface EpisodeGeminiRefs {
   refs: StoryboardCharacterRef[];
-  /** All unique image slots across episode refs + shot-level outfit overrides, in 1-based order. */
+  /** All unique image slots across episode refs + shot-level portrait overrides, in 1-based order. */
   allSlots: StoryboardCharacterImageSlot[];
-  /** Map `${characterId}::${outfitImageId}` -> slot for shot-level outfit overrides. */
+  /** Map `${characterId}::${portraitImageId}` -> slot for shot-level portrait overrides. */
   overrideSlotByKey: ReadonlyMap<string, StoryboardCharacterImageSlot>;
 }
 
@@ -87,7 +81,7 @@ export function sortNamedItemsNaturally<T extends { name: string }>(
 
 /**
  * Pick the reference image for a character in storyboard mode:
- * explicit selection -> default portrait/outfit -> first portrait -> first outfit -> first image.
+ * explicit selection -> default portrait -> first portrait -> first image.
  */
 export function pickStoryboardCharacterImage(
   character: Pick<Character, "images"> | { images?: CharacterImage[] },
@@ -116,22 +110,21 @@ export function collectStoryboardCharacterIds(
   );
 }
 
-function isUsableImage(image: CharacterImage | null): image is CharacterImage {
-  return Boolean(image && (image.assetUrl || image.assetId));
+/** Read shot-level portrait overrides, falling back to legacy `characterOutfitOverrides`. */
+export function getShotPortraitOverrides(
+  shot: Pick<
+    StoryboardShotPlan,
+    "characterPortraitOverrides" | "characterOutfitOverrides"
+  >
+): Readonly<Record<string, string>> {
+  return {
+    ...(shot.characterOutfitOverrides ?? {}),
+    ...(shot.characterPortraitOverrides ?? {}),
+  };
 }
 
-function outfitSlotLabel(
-  character: StoryboardCharacterLike,
-  outfitImage: CharacterImage
-): string {
-  const matchedOutfit = outfitImage.outfitId
-    ? (character.outfits ?? []).find((o) => o.id === outfitImage.outfitId)
-    : null;
-  const name = matchedOutfit?.name?.trim() || outfitImage.label?.trim();
-  if (name && name !== "默认形象" && name !== "服装照片" && name !== "outfit") {
-    return `服装：${name}`;
-  }
-  return "服装照";
+function isUsableImage(image: CharacterImage | null): image is CharacterImage {
+  return Boolean(image && (image.assetUrl || image.assetId));
 }
 
 function portraitSlotLabel(portraitImage: CharacterImage): string {
@@ -149,7 +142,7 @@ function portraitSlotLabel(portraitImage: CharacterImage): string {
 
 /**
  * Resolve ordered character references with 1-based image numbering matching copied images.
- * For Gemini keyframes, each character contributes portrait + outfit (when available).
+ * Each character contributes 1 portrait reference image (when available).
  */
 export function resolveStoryboardCharacterRefs(
   characterIds: readonly string[],
@@ -174,19 +167,15 @@ export function resolveStoryboardCharacterRefs(
       projectCast: castByCharId.get(id),
       episodeStyling: options?.characterStylingMap?.[id],
       legacyImageId: characterImageMap?.[id],
-      shotOutfitImageId: options?.shotOutfitOverrides?.[id],
+      shotPortraitImageId: options?.shotPortraitOverrides?.[id],
     });
 
     const portraitImage = isUsableImage(resolved.portraitImage)
       ? resolved.portraitImage
       : null;
-    const outfitImage = isUsableImage(resolved.outfitImage)
-      ? resolved.outfitImage
-      : null;
 
     const slots: StoryboardCharacterImageSlot[] = [];
     let portraitImageIndex: number | null = null;
-    let outfitImageIndex: number | null = null;
 
     if (portraitImage) {
       portraitImageIndex = nextImageIndex++;
@@ -200,28 +189,13 @@ export function resolveStoryboardCharacterRefs(
       });
     }
 
-    if (outfitImage && outfitImage.id !== portraitImage?.id) {
-      outfitImageIndex = nextImageIndex++;
-      slots.push({
-        role: "outfit",
-        characterId: character.id,
-        characterName: character.name,
-        image: outfitImage,
-        imageIndex: outfitImageIndex,
-        roleLabel: outfitSlotLabel(character, outfitImage),
-      });
-    }
-
     refs.push({
       character,
       portraitImage,
       portraitImageIndex,
-      outfitImage,
-      outfitImageIndex,
-      outfitText: resolved.outfitText,
       slots,
-      image: slots[0]?.image ?? null,
-      imageIndex: slots[0]?.imageIndex ?? null,
+      image: portraitImage,
+      imageIndex: portraitImageIndex,
     });
   }
 
@@ -230,7 +204,7 @@ export function resolveStoryboardCharacterRefs(
 
 /**
  * Resolve all Gemini reference slots for an entire episode storyboard,
- * including base portrait + outfit slots and any extra shot-level outfit overrides.
+ * including base portrait slots and any extra shot-level portrait overrides.
  */
 export function resolveEpisodeGeminiRefs(
   storyboard: Pick<
@@ -258,29 +232,29 @@ export function resolveEpisodeGeminiRefs(
 
   for (const shot of storyboard.shots) {
     if ((shot.mode ?? "i2v") === "ref2va") continue;
-    const overrides = shot.characterOutfitOverrides ?? {};
+    const overrides = getShotPortraitOverrides(shot);
     for (const charId of shot.characterIds) {
       const overrideImgId = overrides[charId];
       if (!overrideImgId) continue;
       const baseRef = refByCharId.get(charId);
       if (!baseRef) continue;
-      if (baseRef.outfitImage?.id === overrideImgId) continue;
+      if (baseRef.portraitImage?.id === overrideImgId) continue;
 
       const key = `${charId}::${overrideImgId}`;
       if (overrideSlotByKey.has(key)) continue;
 
       const img = (baseRef.character.images ?? []).find(
-        (i) => i.id === overrideImgId && i.kind === "outfit"
+        (i) => i.id === overrideImgId && i.kind === "portrait"
       );
       if (!isUsableImage(img ?? null)) continue;
 
       const slot: StoryboardCharacterImageSlot = {
-        role: "outfit",
+        role: "portrait",
         characterId: baseRef.character.id,
         characterName: baseRef.character.name,
         image: img!,
         imageIndex: nextImageIndex++,
-        roleLabel: outfitSlotLabel(baseRef.character, img!),
+        roleLabel: portraitSlotLabel(img!),
         isShotOverride: true,
       };
       allSlots.push(slot);
@@ -292,15 +266,9 @@ export function resolveEpisodeGeminiRefs(
 }
 
 function formatCharacterDetail(ref: StoryboardCharacterRef): string {
-  const {
-    character,
-    portraitImageIndex,
-    outfitImageIndex,
-    outfitImage,
-    outfitText,
-  } = ref;
+  const { character, portraitImageIndex } = ref;
   const details: string[] = [];
-  if (portraitImageIndex === null && outfitImageIndex === null) {
+  if (portraitImageIndex === null) {
     details.push("暂无参考图，请按文字设定绘制");
   }
   if (character.summary?.trim()) {
@@ -309,24 +277,10 @@ function formatCharacterDetail(ref: StoryboardCharacterRef): string {
   if (character.description?.trim()) {
     details.push(`设定：${character.description.trim()}`);
   }
-  const resolvedOutfitText =
-    outfitText || resolveCharacterOutfitText(character, outfitImage);
-  if (resolvedOutfitText) {
-    details.push(`穿搭：${resolvedOutfitText}`);
-  }
   const suffix = details.length > 0 ? `（${details.join("；")}）` : "";
 
-  if (portraitImageIndex !== null && outfitImageIndex !== null) {
-    const outfitLabel = outfitImage
-      ? outfitSlotLabel(character, outfitImage)
-      : "服装照";
-    return `- ${character.name}：图 ${portraitImageIndex}（定妆照，锚定脸部/发型/表情与画风）+ 图 ${outfitImageIndex}（${outfitLabel}，严格按此图穿搭）${suffix}`;
-  }
   if (portraitImageIndex !== null) {
     return `- 图 ${portraitImageIndex}：${character.name}${suffix}`;
-  }
-  if (outfitImageIndex !== null) {
-    return `- 图 ${outfitImageIndex}：${character.name}${suffix}`;
   }
   return `- ${character.name}${suffix}`;
 }
@@ -338,19 +292,14 @@ function formatCharacterSection(
 ): string | null {
   if (refs.length === 0) return null;
   const hasAnyImage = refs.some((r) => r.slots.length > 0);
-  const hasDualSlots = refs.some(
-    (r) => r.portraitImageIndex !== null && r.outfitImageIndex !== null
-  );
   const header = hasAnyImage
-    ? hasDualSlots
-      ? `${scopeLabel}（若附上的是一张角色参考合图，按图上标注的「图 N」编号对应；若附上的是多张独立原图，按附件顺序依次对应；请严格保持每个角色的五官、发型、体型与画风以「定妆照」为准，服装穿搭严格按指定的「服装照」为准；参考图仅用于角色外观与穿搭，切勿复现参考图中的多视图拼图、版式、文字标注或色卡）：`
-      : `${scopeLabel}（若附上的是一张角色参考合图，按图上标注的「图 N」编号对应；若附上的是多张独立原图，按附件顺序依次对应；请严格保持每个角色的五官、发型、体型与服装一致；参考图仅用于角色外观与穿搭，切勿复现参考图中的多视图拼图、版式、文字标注或色卡）：`
+    ? `${scopeLabel}（若附上的是一张角色参考合图，按图上标注的「图 N」编号对应；若附上的是多张独立原图，按附件顺序依次对应；请严格保持每个角色的五官、发型、体型与服装一致；参考图仅用于角色外观与穿搭，切勿复现参考图中的多视图拼图、版式、文字标注或色卡）：`
     : `${scopeLabel}（暂无参考图，请按以下文字设定保持角色形象一致）：`;
   const lines = refs.map(formatCharacterDetail);
   if (extraOverrideSlots && extraOverrideSlots.length > 0) {
     for (const slot of extraOverrideSlots) {
       lines.push(
-        `- 图 ${slot.imageIndex}：${slot.characterName} 单镜换装（${slot.roleLabel}，仅用于下文注明该图的分镜）`
+        `- 图 ${slot.imageIndex}：${slot.characterName} 单镜定妆（${slot.roleLabel}，仅用于下文注明该图的分镜）`
       );
     }
   }
@@ -358,38 +307,32 @@ function formatCharacterSection(
 }
 
 function formatShotCharacterInline(
-  shot: Pick<StoryboardShotPlan, "characterIds" | "characterOutfitOverrides">,
+  shot: Pick<
+    StoryboardShotPlan,
+    "characterIds" | "characterPortraitOverrides" | "characterOutfitOverrides"
+  >,
   refByCharId: ReadonlyMap<string, StoryboardCharacterRef>,
   overrideSlotByKey?: ReadonlyMap<string, StoryboardCharacterImageSlot>
 ): string[] {
+  const overrides = getShotPortraitOverrides(shot);
   const labels: string[] = [];
   for (const id of shot.characterIds) {
     const ref = refByCharId.get(id);
     if (!ref) continue;
 
-    const overrideId = shot.characterOutfitOverrides?.[id];
+    const overrideId = overrides[id];
     const overrideSlot = overrideId
       ? overrideSlotByKey?.get(`${id}::${overrideId}`)
       : undefined;
 
     if (overrideSlot) {
-      if (ref.portraitImageIndex !== null) {
-        labels.push(
-          `${ref.character.name}（定妆 图 ${ref.portraitImageIndex} + 换装 图 ${overrideSlot.imageIndex}：${overrideSlot.roleLabel}）`
-        );
-      } else {
-        labels.push(
-          `${ref.character.name}（换装 图 ${overrideSlot.imageIndex}：${overrideSlot.roleLabel}）`
-        );
-      }
+      labels.push(
+        `${ref.character.name}（图 ${overrideSlot.imageIndex}：${overrideSlot.roleLabel}）`
+      );
       continue;
     }
 
-    if (ref.portraitImageIndex !== null && ref.outfitImageIndex !== null) {
-      labels.push(
-        `${ref.character.name}（定妆 图 ${ref.portraitImageIndex} + 服装 图 ${ref.outfitImageIndex}）`
-      );
-    } else if (ref.imageIndex !== null) {
+    if (ref.imageIndex !== null) {
       labels.push(`${ref.character.name}（图 ${ref.imageIndex}）`);
     } else {
       labels.push(ref.character.name);
@@ -407,7 +350,7 @@ export function buildGeminiShotCopy(
   styleContext?: string,
   storyContext?: string,
   characterImageMap?: Readonly<Record<string, string>>,
-  options?: Omit<ResolveStoryboardRefsOptions, "shotOutfitOverrides">
+  options?: Omit<ResolveStoryboardRefsOptions, "shotPortraitOverrides">
 ): string {
   const parts: string[] = [];
   const refs = resolveStoryboardCharacterRefs(
@@ -416,7 +359,7 @@ export function buildGeminiShotCopy(
     characterImageMap,
     {
       ...options,
-      shotOutfitOverrides: shot.characterOutfitOverrides,
+      shotPortraitOverrides: getShotPortraitOverrides(shot),
     }
   );
 

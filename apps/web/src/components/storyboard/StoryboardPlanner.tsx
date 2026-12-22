@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
+  getShotPortraitOverrides,
   resolveDefaults,
   resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
@@ -35,8 +36,12 @@ import {
   slotsToSheetEntries,
 } from "@/lib/characterSheet";
 import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
-import { StoryboardCharacterBar } from "./StoryboardCharacterBar";
+import {
+  StoryboardCharacterBar,
+  type StoryboardPreviewImage,
+} from "./StoryboardCharacterBar";
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
+import { StoryboardImagePreviewDialog } from "./StoryboardImagePreviewDialog";
 import { StoryboardShotCard } from "./StoryboardShotCard";
 import { StoryboardSyncDialog } from "./StoryboardSyncDialog";
 
@@ -109,6 +114,11 @@ export function StoryboardPlanner({
   const [characterStylingMap, setCharacterStylingMap] = useState<
     Record<string, CharacterStyling>
   >(storyboard?.characterStylingMap ?? {});
+  const [formExpanded, setFormExpanded] = useState(
+    (storyboard?.shots.length ?? 0) === 0
+  );
+  const [previewImage, setPreviewImage] =
+    useState<StoryboardPreviewImage | null>(null);
 
   const [generating, setGenerating] = useState(false);
   const [batchUploading, setBatchUploading] = useState(false);
@@ -133,6 +143,10 @@ export function StoryboardPlanner({
     setCharacterStylingMap(storyboard?.characterStylingMap ?? {});
     setError(null);
   }, [episode.id, storyboard?.updatedAt]);
+
+  useEffect(() => {
+    setFormExpanded((storyboard?.shots.length ?? 0) === 0);
+  }, [episode.id]);
 
   const styleContext = useMemo(
     () =>
@@ -231,6 +245,7 @@ export function StoryboardPlanner({
         characterStylingMap,
         styleHint: styleHint.trim(),
       });
+      setFormExpanded(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "DeepSeek 分镜生成失败");
     } finally {
@@ -266,7 +281,7 @@ export function StoryboardPlanner({
   ) => {
     const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的定妆照或服装照，请先在角色库上传");
+      setError("当前出场角色还没有可用的定妆照，请先在角色库上传");
       return;
     }
     setError(null);
@@ -287,7 +302,7 @@ export function StoryboardPlanner({
   ) => {
     const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
-      setError("当前出场角色还没有可用的定妆照或服装照，请先在角色库上传");
+      setError("当前出场角色还没有可用的定妆照，请先在角色库上传");
       return;
     }
     setError(null);
@@ -308,17 +323,14 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleCopySingleCharacter = async (
-    copyKey: string,
-    imageUrl: string
-  ) => {
+  const handleCopyPreviewImage = async (imageUrl: string) => {
     setError(null);
-    setBusyCopyKey(copyKey);
+    setBusyCopyKey("__preview__");
     try {
       await copySingleImageToClipboard(imageUrl);
-      markCopied(copyKey);
+      markCopied("__preview__");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "复制角色图片失败");
+      setError(err instanceof Error ? err.message : "复制图片失败");
     } finally {
       setBusyCopyKey(null);
     }
@@ -464,33 +476,8 @@ export function StoryboardPlanner({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <StoryboardFormSidebar
-          project={project}
-          characters={characters}
-          deepseekConfigured={deepseekConfigured}
-          story={story}
-          durationStr={durationStr}
-          shotCountStr={shotCountStr}
-          modeStrategy={modeStrategy}
-          styleHint={styleHint}
-          selectedCharIds={selectedCharIds}
-          characterStylingMap={characterStylingMap}
-          hasShots={shots.length > 0}
-          generating={generating}
-          error={error}
-          onStoryChange={setStory}
-          onDurationChange={setDurationStr}
-          onShotCountChange={setShotCountStr}
-          onModeStrategyChange={setModeStrategy}
-          onStyleHintChange={setStyleHint}
-          onToggleCharacter={toggleCharacter}
-          onChangeCharacterStyling={handleChangeCharacterStyling}
-          onClearCharacters={() => setSelectedCharIds([])}
-          onGenerate={() => void handleGenerate()}
-        />
-
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {shots.length > 0 && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background/80 px-4 py-2.5">
@@ -588,15 +575,13 @@ export function StoryboardPlanner({
                   )
                 }
                 onCopyFiles={() => void handleCopyCharacterFiles()}
-                onCopySingle={(copyKey, url) =>
-                  void handleCopySingleCharacter(copyKey, url)
-                }
+                onPreviewImage={setPreviewImage}
                 onSelectStyling={handleChangeCharacterStyling}
               />
             </>
           )}
 
-          {error && shots.length > 0 && (
+          {error && shots.length > 0 && !formExpanded && (
             <div className="border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
               {error}
             </div>
@@ -605,7 +590,7 @@ export function StoryboardPlanner({
           <ScrollArea className="min-h-0 flex-1">
             <div className="p-4">
               {shots.length === 0 ? (
-                <div className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center">
+                <div className="mx-auto flex max-w-md flex-col items-center justify-center py-12 text-center">
                   <div className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                     <Sparkles className="size-6" />
                   </div>
@@ -613,7 +598,7 @@ export function StoryboardPlanner({
                     输入故事与时长，一键生成全套分镜
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    1. 左侧填写故事概要、总时长与出场角色，点击「DeepSeek 生成分镜方案」。
+                    1. 在下方填写故事概要、总时长与出场角色，点击「DeepSeek 生成分镜方案」。
                     <br />
                     2. 点「一键复制人物参考合图」贴进 Gemini，再点「一键复制完整 Prompt」发送，让 Gemini 逐镜出图。
                     <br />
@@ -630,7 +615,7 @@ export function StoryboardPlanner({
                       {
                         projectCast: project.cast,
                         characterStylingMap,
-                        shotOutfitOverrides: shot.characterOutfitOverrides,
+                        shotPortraitOverrides: getShotPortraitOverrides(shot),
                       }
                     );
                     const shotSlots = shotRefs.flatMap((r) => r.slots);
@@ -676,6 +661,7 @@ export function StoryboardPlanner({
                         onUploadImage={(file) =>
                           handleSingleUpload(shot.id, file)
                         }
+                        onPreviewImage={setPreviewImage}
                       />
                     );
                   })}
@@ -684,6 +670,34 @@ export function StoryboardPlanner({
             </div>
           </ScrollArea>
         </section>
+
+        <StoryboardFormSidebar
+          project={project}
+          characters={characters}
+          deepseekConfigured={deepseekConfigured}
+          story={story}
+          durationStr={durationStr}
+          shotCountStr={shotCountStr}
+          modeStrategy={modeStrategy}
+          styleHint={styleHint}
+          selectedCharIds={selectedCharIds}
+          characterStylingMap={characterStylingMap}
+          hasShots={shots.length > 0}
+          expanded={formExpanded}
+          generating={generating}
+          error={error}
+          onToggleExpanded={() => setFormExpanded((v) => !v)}
+          onStoryChange={setStory}
+          onDurationChange={setDurationStr}
+          onShotCountChange={setShotCountStr}
+          onModeStrategyChange={setModeStrategy}
+          onStyleHintChange={setStyleHint}
+          onToggleCharacter={toggleCharacter}
+          onChangeCharacterStyling={handleChangeCharacterStyling}
+          onClearCharacters={() => setSelectedCharIds([])}
+          onPreviewImage={setPreviewImage}
+          onGenerate={() => void handleGenerate()}
+        />
       </div>
 
       <StoryboardBackfillDialog
@@ -707,6 +721,15 @@ export function StoryboardPlanner({
         onOpenChange={setSyncDialogOpen}
         onConfirm={(mode) => void executeSync(mode)}
       />
+
+      <StoryboardImagePreviewDialog
+        image={previewImage}
+        copying={busyCopyKey === "__preview__"}
+        copied={copiedKey === "__preview__"}
+        onClose={() => setPreviewImage(null)}
+        onCopy={(url) => void handleCopyPreviewImage(url)}
+      />
+
       {confirmDialog}
     </div>
   );

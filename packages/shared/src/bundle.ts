@@ -32,10 +32,14 @@ export const BundleCharacterOutfitSchema = z.object({
 });
 export type BundleCharacterOutfit = z.infer<typeof BundleCharacterOutfitSchema>;
 
+const BundleCharacterImageKindSchema = z
+  .enum(["real", "avatar", "portrait", "outfit"])
+  .transform((kind) => (kind === "outfit" ? ("portrait" as const) : kind));
+
 export const BundleCharacterImageSchema = z.object({
   id: z.string(),
   outfitId: z.string().nullable().optional(),
-  kind: CharacterImageKindSchema,
+  kind: BundleCharacterImageKindSchema,
   label: z.string(),
   assetId: z.string(),
   isDefault: z.boolean().default(false),

@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   buildAllCharacterPromptsText,
   buildCharacterProfileText,
-  resolveCharacterOutfitPrompts,
   resolveCharacterPortraitPrompts,
   type Character,
 } from "@storyloom/shared";
@@ -36,7 +35,6 @@ export function CharacterBottomBar({
     .filter((i) => i.kind === "real")
     .map((i) => i.assetId);
   const portraitCount = resolveCharacterPortraitPrompts(character).length;
-  const outfitCount = resolveCharacterOutfitPrompts(character).length;
   const profileText = buildCharacterProfileText(character);
 
   const handleCopyPhotosAndInfo = async () => {
@@ -140,7 +138,7 @@ export function CharacterBottomBar({
             variant="default"
             size="sm"
             onClick={() => void handleCopyAllPrompts()}
-            title="复制角色基本信息 + 1 头像 Prompt + 全部定妆照 Prompt + 全部服装 Prompt"
+            title="复制角色基本信息 + 1 头像 Prompt + 全部定妆照 Prompt"
             className="h-8 gap-1.5 px-3 text-xs"
           >
             {promptsCopied ? (
@@ -150,7 +148,7 @@ export function CharacterBottomBar({
             )}
             {promptsCopied
               ? "已复制所有 Prompt"
-              : `2. 一键复制所有 Prompt（头像1 · 定妆${portraitCount} · 服装${outfitCount}）`}
+              : `2. 一键复制所有 Prompt（头像1 · 定妆${portraitCount}）`}
           </Button>
         </div>
 

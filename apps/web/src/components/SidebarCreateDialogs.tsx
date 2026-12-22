@@ -335,7 +335,7 @@ export function CreateCharacterDialog({
           <DialogHeader>
             <DialogTitle>新建角色</DialogTitle>
             <DialogDescription>
-              创建全局角色后，可在角色详情中上传头像、定妆照与多套服装，并拖入任意分集画布引用。
+              创建全局角色后，可在角色详情中上传头像与多张人物定妆照，并拖入任意分集画布引用。
             </DialogDescription>
           </DialogHeader>
 

@@ -10,7 +10,7 @@ import {
   sortNamedItemsNaturally,
 } from "./storyboard";
 import { buildStoryboardCanvasSync } from "./storyboardCanvas";
-import type { CharacterImage, EpisodeStoryboard } from "./schemas";
+import type { CanvasEdge, CanvasNode, CharacterImage, EpisodeStoryboard } from "./schemas";
 
 function makeImg(
   id: string,
@@ -50,24 +50,24 @@ describe("storyboard helpers", () => {
     ]);
   });
 
-  it("picks storyboard character image with explicit -> default portrait/outfit -> portrait -> outfit -> first priority", () => {
+  it("picks storyboard character image with explicit -> default portrait -> first portrait -> first priority", () => {
     const realImg = makeImg("img_real", "chr_1", "real", false);
-    const portraitImg = makeImg("img_port", "chr_1", "portrait", false);
-    const outfitImg = makeImg("img_out", "chr_1", "outfit", true);
+    const portrait1 = makeImg("img_p1", "chr_1", "portrait", false);
+    const portrait2 = makeImg("img_p2", "chr_1", "portrait", true);
 
     expect(
       pickStoryboardCharacterImage(
-        { images: [realImg, portraitImg, outfitImg] },
+        { images: [realImg, portrait1, portrait2] },
         "img_real"
       )?.id
     ).toBe("img_real");
     expect(
-      pickStoryboardCharacterImage({ images: [realImg, portraitImg, outfitImg] })
+      pickStoryboardCharacterImage({ images: [realImg, portrait1, portrait2] })
         ?.id
-    ).toBe("img_out");
+    ).toBe("img_p2");
     expect(
-      pickStoryboardCharacterImage({ images: [realImg, portraitImg] })?.id
-    ).toBe("img_port");
+      pickStoryboardCharacterImage({ images: [realImg, portrait1] })?.id
+    ).toBe("img_p1");
     expect(pickStoryboardCharacterImage({ images: [realImg] })?.id).toBe(
       "img_real"
     );
@@ -83,18 +83,6 @@ describe("storyboard helpers", () => {
           name: "林深",
           summary: "",
           description: "冷静瘦削的年轻男侦探",
-          outfits: [
-            {
-              id: "coft_1",
-              characterId: "chr_1",
-              name: "默认服装",
-              description: "深灰风衣",
-              isDefault: true,
-              sortOrder: 0,
-              createdAt: "2026-12-21T00:00:00.000Z",
-              updatedAt: "2026-12-21T00:00:00.000Z",
-            },
-          ],
           images: [makeImg("img_1", "chr_1", "portrait", true)],
         },
       ],
@@ -105,18 +93,6 @@ describe("storyboard helpers", () => {
           name: "路人甲",
           summary: "",
           description: "书店老板",
-          outfits: [
-            {
-              id: "coft_2",
-              characterId: "chr_2",
-              name: "默认服装",
-              description: "棕色围裙",
-              isDefault: true,
-              sortOrder: 0,
-              createdAt: "2026-12-21T00:00:00.000Z",
-              updatedAt: "2026-12-21T00:00:00.000Z",
-            },
-          ],
           images: [],
         },
       ],
@@ -127,18 +103,6 @@ describe("storyboard helpers", () => {
           name: "苏晚",
           summary: "",
           description: "温柔短发女生",
-          outfits: [
-            {
-              id: "coft_3",
-              characterId: "chr_3",
-              name: "默认服装",
-              description: "米白毛衣",
-              isDefault: true,
-              sortOrder: 0,
-              createdAt: "2026-12-21T00:00:00.000Z",
-              updatedAt: "2026-12-21T00:00:00.000Z",
-            },
-          ],
           images: [makeImg("img_3", "chr_3", "portrait", true)],
         },
       ],
@@ -184,7 +148,7 @@ describe("storyboard helpers", () => {
           mode: "ref2va",
           characterIds: ["chr_3"],
           imagePrompt: "",
-          videoPrompt: "咖啡馆暖光特写，苏晚笑着说：“好久不见。”",
+          videoPrompt: "咖啡馆暖光特写，苏晚笑着说：<d>[Chinese] 好久不见。</d>",
           subtitle: "苏晚：好久不见。",
         },
       ],
@@ -207,13 +171,9 @@ describe("storyboard helpers", () => {
     expect(all).not.toContain("【镜 3：苏晚特写】");
     expect(all).toContain("故事背景 / 剧情概要：\n雨夜重逢");
     expect(all).toContain("日系动画");
-    expect(all).toContain(
-      "- 图 1：林深（设定：冷静瘦削的年轻男侦探；穿搭：深灰风衣）"
-    );
-    expect(all).toContain("- 路人甲（暂无参考图，请按文字设定绘制；设定：书店老板；穿搭：棕色围裙）");
-    expect(all).toContain(
-      "- 图 2：苏晚（设定：温柔短发女生；穿搭：米白毛衣）"
-    );
+    expect(all).toContain("- 图 1：林深（设定：冷静瘦削的年轻男侦探）");
+    expect(all).toContain("- 路人甲（暂无参考图，请按文字设定绘制；设定：书店老板）");
+    expect(all).toContain("- 图 2：苏晚（设定：温柔短发女生）");
     expect(all).toContain("【镜 1：雨夜巷口】 · 建议时长 5s · 出场：林深（图 1）、路人甲");
     expect(all).toContain("【镜 2：咖啡馆门前】 · 建议时长 5s · 出场：林深（图 1）、苏晚（图 2）");
 
@@ -231,32 +191,27 @@ describe("storyboard helpers", () => {
     expect(single).not.toContain("路人甲");
   });
 
-  it("resolves portrait + outfit inheritance, dual-slot Gemini refs, and shot-level outfit overrides", () => {
+  it("resolves portrait inheritance, single-slot Gemini refs, and shot-level portrait overrides", () => {
     const avatar = { ...makeImg("img_av", "chr_1", "avatar"), label: "Q版头像" };
-    const p1 = { ...makeImg("img_p1", "chr_1", "portrait", true), label: "Live2D设定稿" };
-    const p2 = { ...makeImg("img_p2", "chr_1", "portrait", false), label: "水彩插画风" };
-    const o1 = { ...makeImg("img_o1", "chr_1", "outfit", true), label: "日常休闲" };
-    const o2 = { ...makeImg("img_o2", "chr_1", "outfit", false), label: "居家睡衣" };
-    const o3 = { ...makeImg("img_o3", "chr_1", "outfit", false), label: "正装西装" };
+    const p1 = { ...makeImg("img_p1", "chr_1", "portrait", true), label: "日常休闲" };
+    const p2 = { ...makeImg("img_p2", "chr_1", "portrait", false), label: "居家睡衣" };
+    const p3 = { ...makeImg("img_p3", "chr_1", "portrait", false), label: "正装西装" };
 
     const char = {
       id: "chr_1",
       name: "原野",
       summary: "爱吐槽的程序员",
       description: "黑框眼镜，微卷短发",
-      outfits: [],
-      images: [avatar, p1, p2, o1, o2, o3],
+      images: [avatar, p1, p2, p3],
     };
 
-    // Inheritance: Project overrides portrait to p2 & outfit to o2; Shot overrides outfit to o3.
+    // Inheritance: Project overrides portrait to p2; Shot overrides portrait to p3.
     const resolved = resolveCharacterStyling(char, {
-      projectCast: { portraitImageId: "img_p2", outfitImageId: "img_o2" },
-      shotOutfitImageId: "img_o3",
+      projectCast: { portraitImageId: "img_p2" },
+      shotPortraitImageId: "img_p3",
     });
-    expect(resolved.portraitImage?.id).toBe("img_p2");
-    expect(resolved.outfitImage?.id).toBe("img_o3");
-    expect(resolved.ref2vaImage?.id).toBe("img_o3");
-    expect(resolved.outfitText).toBe("正装西装");
+    expect(resolved.portraitImage?.id).toBe("img_p3");
+    expect(resolved.ref2vaImage?.id).toBe("img_p3");
 
     const chars = new Map([["chr_1", char]]);
     const storyboard: EpisodeStoryboard = {
@@ -267,7 +222,7 @@ describe("storyboard helpers", () => {
       characterIds: ["chr_1"],
       characterImageMap: {},
       characterStylingMap: {
-        chr_1: { portraitImageId: "img_p2", outfitImageId: "img_o2" },
+        chr_1: { portraitImageId: "img_p2" },
       },
       styleHint: "",
       updatedAt: "2026-12-22T00:00:00.000Z",
@@ -290,7 +245,7 @@ describe("storyboard helpers", () => {
           durationSec: 5,
           mode: "i2v",
           characterIds: ["chr_1"],
-          characterOutfitOverrides: { chr_1: "img_o1" },
+          characterPortraitOverrides: { chr_1: "img_p1" },
           imagePrompt: "原野换好日常休闲装走出家门",
           videoPrompt: "原野推门而出",
           subtitle: "",
@@ -299,20 +254,26 @@ describe("storyboard helpers", () => {
     };
 
     const gemini = resolveEpisodeGeminiRefs(storyboard, chars);
-    expect(gemini.allSlots.map((s) => [s.imageIndex, s.role, s.image.id, Boolean(s.isShotOverride)])).toEqual([
+    expect(
+      gemini.allSlots.map((s) => [
+        s.imageIndex,
+        s.role,
+        s.image.id,
+        Boolean(s.isShotOverride),
+      ])
+    ).toEqual([
       [1, "portrait", "img_p2", false],
-      [2, "outfit", "img_o2", false],
-      [3, "outfit", "img_o1", true],
+      [2, "portrait", "img_p1", true],
     ]);
 
     const allPrompt = buildGeminiStoryboardCopyAll(storyboard, chars);
-    expect(allPrompt).toContain("图 1（定妆照，锚定脸部/发型/表情与画风）+ 图 2（服装：居家睡衣，严格按此图穿搭）");
-    expect(allPrompt).toContain("图 3：原野 单镜换装（服装：日常休闲");
-    expect(allPrompt).toContain("出场：原野（定妆 图 1 + 服装 图 2）");
-    expect(allPrompt).toContain("出场：原野（定妆 图 1 + 换装 图 3：服装：日常休闲）");
+    expect(allPrompt).toContain("- 图 1：原野（简介：爱吐槽的程序员；设定：黑框眼镜，微卷短发）");
+    expect(allPrompt).toContain("图 2：原野 单镜定妆（定妆照（日常休闲）");
+    expect(allPrompt).toContain("出场：原野（图 1）");
+    expect(allPrompt).toContain("出场：原野（图 2：定妆照（日常休闲））");
 
-    // Canvas sync splits into 2 CharacterNodes (one per outfit) using ref2vaImage (outfit first).
-    const syncRes = buildStoryboardCanvasSync({
+    // Canvas sync splits into 2 CharacterNodes (one per portrait) using ref2vaImage.
+    const syncRes = buildStoryboardCanvasSync<CanvasNode, CanvasEdge>({
       mode: "replace",
       storyboard,
       pairs: [
@@ -325,6 +286,6 @@ describe("storyboard helpers", () => {
     });
     const charNodes = syncRes.nodes.filter((n) => n.type === "character");
     expect(charNodes.length).toBe(2);
-    expect(charNodes.map((n) => n.data.imageIds)).toEqual([["img_o2"], ["img_o1"]]);
+    expect(charNodes.map((n) => n.data.imageIds)).toEqual([["img_p2"], ["img_p1"]]);
   });
 });

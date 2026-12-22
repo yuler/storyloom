@@ -54,63 +54,12 @@ export const AVATAR_STYLE_PRESETS: readonly string[] = [
   "治愈系软萌风格，腮红明显，微笑表情，暖橘色柔光背景",
 ];
 
-/** 服装图的风格补充预设，「随机」按钮从中抽取。 */
-export const OUTFIT_STYLE_PRESETS: readonly string[] = [
-  "Live2D 精致二次元换装设定图，正面与 3/4 背面全身视图，清晰呈现衣领、袖口与配饰细节，明亮浅灰背景",
-  "日系赛璐璐清晰线稿，平涂明快配色，全身正反面穿搭展示，清晰呈现鞋履与随身小物件造型",
-  "水彩插画风，柔和笔触与晕染质感，突出布料层次与色彩搭配，干净浅色背景",
-  "国漫搞笑 Q 版风格，粗细均匀线稿，活力动感站姿，清晰展现服装色彩搭配与标志性配饰",
-  "暖调生活感插画风，柔和自然光影，展示完整穿搭层次与褶皱细节，米白色简洁背景",
-  "日系轻时尚插画风，干净线稿与轻水彩质感，全身正面穿搭展示，清晰呈现衣物质感与材质细节",
-];
-
 /** 头像「随机」按钮抽取的完整 prompt（带真实照片 / 简介引导语）。 */
 export const AVATAR_RANDOM_PROMPTS: readonly string[] =
   AVATAR_STYLE_PRESETS.map(
     (style) =>
       `${GEMINI_PROMPT_LEAD}生成该角色的 1:1 Q 版头像：保持五官与发型特征，${style}。${NO_TEXT_PROMPT_RULE}`
   );
-
-/** 新增服装时的场景预设，选中后填入服装名称和穿搭描述。 */
-export interface OutfitPreset {
-  id: string;
-  name: string;
-  description: string;
-}
-
-export const OUTFIT_PRESETS: readonly OutfitPreset[] = [
-  {
-    id: "casual",
-    name: "日常休闲",
-    description: "宽松纯色卫衣或 T 恤，直筒牛仔裤，白色运动鞋，简约双肩包",
-  },
-  {
-    id: "formal",
-    name: "正装 / 西装",
-    description: "深色修身西装外套，白衬衫，领带，西裤，黑色皮鞋",
-  },
-  {
-    id: "sport",
-    name: "运动",
-    description: "速干运动 T 恤，运动长裤或短裤，慢跑鞋，运动手环",
-  },
-  {
-    id: "winter",
-    name: "冬装",
-    description: "厚实羽绒服，针织围巾和毛线帽，保暖手套，加绒长裤，短靴",
-  },
-  {
-    id: "home",
-    name: "居家睡衣",
-    description: "宽松棉质睡衣套装，毛绒拖鞋，居家舒适感",
-  },
-  {
-    id: "summer",
-    name: "夏装",
-    description: "短袖衬衫或印花 T 恤，短裤，帆布鞋，棒球帽或墨镜",
-  },
-  { id: "custom", name: "", description: "" },
-];
 
 /** 定妆照完整 Prompt 预设（带引导语，可直接复制到 Gemini）。 */
 export const PORTRAIT_PROMPT_PRESETS: readonly PortraitPreset[] =
@@ -119,17 +68,7 @@ export const PORTRAIT_PROMPT_PRESETS: readonly PortraitPreset[] =
     text: `${GEMINI_PROMPT_LEAD}生成该角色的定妆照。${p.text}${NO_TEXT_PROMPT_RULE}`,
   }));
 
-/** 服装照完整 Prompt 预设（融合穿搭场景 + 画风，可直接复制到 Gemini）。 */
-export const OUTFIT_PROMPT_PRESETS: readonly PortraitPreset[] = OUTFIT_PRESETS.filter(
-  (p) => p.description
-).map((preset, idx) => ({
-  id: preset.id,
-  label: preset.name,
-  text: `${GEMINI_PROMPT_LEAD}生成该角色穿着「${preset.name}」的全身换装设定图：${preset.description}。${OUTFIT_STYLE_PRESETS[idx % OUTFIT_STYLE_PRESETS.length]}。${NO_TEXT_PROMPT_RULE}`,
-}));
-
 export const DEFAULT_PORTRAIT_PROMPT_COUNT = 2;
-export const DEFAULT_OUTFIT_PROMPT_COUNT = 3;
 
 /** 默认 2 个定妆照 Prompt。 */
 export const DEFAULT_PORTRAIT_PROMPTS: readonly CharacterPromptItem[] =
@@ -138,17 +77,6 @@ export const DEFAULT_PORTRAIT_PROMPTS: readonly CharacterPromptItem[] =
       key: `portrait_${idx + 1}`,
       label: `定妆照 ${idx + 1} · ${preset.label}`,
       kind: "portrait",
-      prompt: preset.text,
-    })
-  );
-
-/** 默认 3 个服装照 Prompt（3 种不同穿搭风格）。 */
-export const DEFAULT_OUTFIT_PROMPTS: readonly CharacterPromptItem[] =
-  OUTFIT_PROMPT_PRESETS.slice(0, DEFAULT_OUTFIT_PROMPT_COUNT).map(
-    (preset, idx) => ({
-      key: `outfit_${idx + 1}`,
-      label: `服装 ${idx + 1} · ${preset.label}`,
-      kind: "outfit",
       prompt: preset.text,
     })
   );
@@ -187,17 +115,6 @@ export function resolveCharacterPortraitPrompts(
   return DEFAULT_PORTRAIT_PROMPTS.map((item) => ({ ...item }));
 }
 
-/** 解析角色的服装 Prompt 列表（无保存值时回退默认 3 个风格）。 */
-export function resolveCharacterOutfitPrompts(
-  character: Character
-): CharacterPromptItem[] {
-  const saved = (character.geminiPrompts?.items ?? []).filter(
-    (item) => item.kind === "outfit"
-  );
-  if (saved.length > 0) return saved;
-  return DEFAULT_OUTFIT_PROMPTS.map((item) => ({ ...item }));
-}
-
 /** 构造角色基本信息文本。 */
 export function buildCharacterProfileText(
   character: Pick<Character, "name" | "summary" | "description">
@@ -211,12 +128,11 @@ export function buildCharacterProfileText(
     .join("\n");
 }
 
-/** 一键打包角色基本信息 + 所有 Prompt（1 头像 + N 定妆照 + M 服装照），方便直接粘贴到 Gemini。 */
+/** 一键打包角色基本信息 + 所有 Prompt（1 头像 + N 定妆照），方便直接粘贴到 Gemini。 */
 export function buildAllCharacterPromptsText(character: Character): string {
   const profile = buildCharacterProfileText(character);
   const avatarPrompt = resolveCharacterAvatarPrompt(character);
   const portraitPrompts = resolveCharacterPortraitPrompts(character);
-  const outfitPrompts = resolveCharacterOutfitPrompts(character);
 
   const sections: string[] = [];
   let index = 1;
@@ -227,12 +143,6 @@ export function buildAllCharacterPromptsText(character: Character): string {
     const text = item.prompt.trim();
     if (!text) return;
     sections.push(`${index++}. 【人物定妆照 ${idx + 1}】\n${text}`);
-  });
-
-  outfitPrompts.forEach((item, idx) => {
-    const text = item.prompt.trim();
-    if (!text) return;
-    sections.push(`${index++}. 【服装照片 ${idx + 1}】\n${text}`);
   });
 
   return [

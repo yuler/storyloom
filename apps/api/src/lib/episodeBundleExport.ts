@@ -7,7 +7,6 @@ import {
   type CanvasData,
   type CharacterGeminiPrompts,
   type CharacterImageKind,
-  type CharacterOutfitPrompt,
   type EpisodeBundleManifest,
   type EpisodeStoryboard,
   type ShotMode,
@@ -19,7 +18,6 @@ import type { AppDb } from "../db";
 import {
   assets,
   characterImages,
-  characterOutfits,
   characters,
   episodes,
   projects,
@@ -100,17 +98,6 @@ export async function exportEpisodeBundle(
           .from(characters)
           .where(inArray(characters.id, charIds))
           .orderBy(asc(characters.sortOrder), asc(characters.createdAt))
-      : [];
-  const outfitRows =
-    charIds.length > 0
-      ? await db
-          .select()
-          .from(characterOutfits)
-          .where(inArray(characterOutfits.characterId, charIds))
-          .orderBy(
-            asc(characterOutfits.sortOrder),
-            asc(characterOutfits.createdAt)
-          )
       : [];
   const imgRows =
     charIds.length > 0
@@ -213,26 +200,16 @@ export async function exportEpisodeBundle(
     geminiPrompts: c.geminiPromptsJson
       ? parseJson<CharacterGeminiPrompts | null>(c.geminiPromptsJson, null)
       : null,
-    outfits: outfitRows
-      .filter((o) => o.characterId === c.id)
-      .map((o) => ({
-        id: o.id,
-        name: o.name,
-        description: o.description,
-        geminiPrompt: o.geminiPromptJson
-          ? parseJson<CharacterOutfitPrompt | null>(o.geminiPromptJson, null)
-          : null,
-        isDefault: o.isDefault,
-        sortOrder: o.sortOrder,
-      })),
+    outfits: [],
     images: exportableCharImgs
       .filter(
         (img) => img.characterId === c.id && exportedAssetIds.has(img.assetId)
       )
       .map((img) => ({
         id: img.id,
-        outfitId: img.outfitId,
-        kind: img.kind as CharacterImageKind,
+        kind: (img.kind === "outfit"
+          ? "portrait"
+          : img.kind) as CharacterImageKind,
         label: img.label,
         assetId: img.assetId,
         isDefault: img.isDefault,

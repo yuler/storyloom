@@ -13,7 +13,6 @@ import type { AppDb } from "../db";
 import {
   assets,
   characterImages,
-  characterOutfits,
   characters,
   episodes,
   projects,
@@ -182,40 +181,38 @@ export async function importEpisodeBundle(
     charIdMap.set(bChar.id, newCharId);
     charactersCreated.push(bChar.name);
 
-    const outfitIdMap = new Map<string, string>();
-    for (const bOutfit of bChar.outfits) {
-      const newOutfitId = newId("out");
-      outfitIdMap.set(bOutfit.id, newOutfitId);
-      await db.insert(characterOutfits).values({
-        id: newOutfitId,
-        characterId: newCharId,
-        name: bOutfit.name,
-        description: bOutfit.description,
-        geminiPromptJson: bOutfit.geminiPrompt
-          ? JSON.stringify(bOutfit.geminiPrompt)
-          : null,
-        isDefault: bOutfit.isDefault,
-        sortOrder: bOutfit.sortOrder,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
+    const outfitNameById = new Map(
+      bChar.outfits.map((o) => [o.id, o.name.trim()])
+    );
+    let assignedDefaultPortrait = false;
     for (const bImg of bChar.images) {
       const importedAsset = await importAsset(bImg.assetId);
       if (!importedAsset) continue;
       const newImgId = newId("cimg");
       charImgIdMap.set(bImg.id, newImgId);
+      const outfitName = bImg.outfitId ? outfitNameById.get(bImg.outfitId) : "";
+      const isPlaceholderLabel = ["", "默认形象", "服装照片", "outfit"].includes(
+        bImg.label.trim()
+      );
+      const label =
+        isPlaceholderLabel && outfitName && outfitName !== "默认服装"
+          ? outfitName
+          : bImg.label;
+      const isDefault =
+        bImg.kind === "portrait"
+          ? bImg.isDefault && !assignedDefaultPortrait
+          : bImg.isDefault;
+      if (bImg.kind === "portrait" && isDefault) {
+        assignedDefaultPortrait = true;
+      }
       await db.insert(characterImages).values({
         id: newImgId,
         characterId: newCharId,
-        outfitId: bImg.outfitId
-          ? (outfitIdMap.get(bImg.outfitId) ?? null)
-          : null,
+        outfitId: null,
         kind: bImg.kind,
-        label: bImg.label,
+        label,
         assetId: importedAsset.id,
-        isDefault: bImg.isDefault,
+        isDefault,
         createdAt: now,
       });
     }

@@ -247,7 +247,7 @@ export function ProjectInspector({
         <div>
           <div className="text-xs font-medium">项目常驻角色与默认造型</div>
           <p className="text-[11px] text-muted-foreground">
-            为本剧指定默认定妆照与服装，新建分集策划时自动继承并可按集覆盖。
+            为本剧指定默认人物定妆照，新建分集策划时自动继承并可按集覆盖。
           </p>
         </div>
         <CharacterCastEditor

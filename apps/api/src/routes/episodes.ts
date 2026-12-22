@@ -6,7 +6,6 @@ import {
   EpisodeStoryboardSchema,
   findShotIdsWithManualVideo,
   removeShotsFromCanvas,
-  resolveCharacterStyling,
   resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
@@ -14,7 +13,6 @@ import {
   VideoDefaultsSchema,
   type CanvasData,
   type CharacterImage,
-  type CharacterOutfit,
   type EpisodeExport,
   type EpisodeStoryboard,
   type ProjectCastMember,
@@ -26,7 +24,6 @@ import { z } from "zod";
 import type { AppDb } from "../db";
 import {
   characterImages,
-  characterOutfits,
   characters,
   episodes,
   generations,
@@ -191,61 +188,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             .from(characters)
             .where(inArray(characters.id, uniqueCharIds))
         : [];
-    const outfitRows =
-      uniqueCharIds.length > 0
-        ? await db
-            .select()
-            .from(characterOutfits)
-            .where(inArray(characterOutfits.characterId, uniqueCharIds))
-            .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt))
-        : [];
-    const imageRows =
-      uniqueCharIds.length > 0
-        ? await db
-            .select()
-            .from(characterImages)
-            .where(inArray(characterImages.characterId, uniqueCharIds))
-            .orderBy(asc(characterImages.createdAt))
-        : [];
-    const outfitsByChar = new Map<string, CharacterOutfit[]>();
-    for (const o of outfitRows) {
-      const list = outfitsByChar.get(o.characterId) ?? [];
-      list.push({
-        id: o.id,
-        characterId: o.characterId,
-        name: o.name,
-        description: o.description,
-        isDefault: o.isDefault,
-        sortOrder: o.sortOrder,
-        createdAt: o.createdAt,
-        updatedAt: o.updatedAt,
-      });
-      outfitsByChar.set(o.characterId, list);
-    }
-    const imagesByChar = new Map<string, CharacterImage[]>();
-    for (const img of imageRows) {
-      const list = imagesByChar.get(img.characterId) ?? [];
-      list.push({
-        id: img.id,
-        characterId: img.characterId,
-        outfitId: img.outfitId,
-        kind: img.kind as CharacterImage["kind"],
-        label: img.label,
-        assetId: img.assetId,
-        assetUrl: `/api/assets/${img.assetId}/file`,
-        isDefault: img.isDefault,
-        createdAt: img.createdAt,
-      });
-      imagesByChar.set(img.characterId, list);
-    }
 
     const prevStoryboard = existing.storyboardJson
       ? EpisodeStoryboardSchema.safeParse(JSON.parse(existing.storyboardJson))
       : null;
-    const projectCast = project
-      ? parseJson<ProjectCastMember[]>(project.castJson, [])
-      : [];
-    const castByCharId = new Map(projectCast.map((m) => [m.characterId, m]));
     const effectiveStylingMap =
       parsed.data.characterStylingMap ??
       (prevStoryboard?.success ? prevStoryboard.data.characterStylingMap : undefined) ??
@@ -264,28 +210,12 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
-          characters: charRows.map((ch) => {
-            const resolvedStyling = resolveCharacterStyling(
-              {
-                summary: ch.summary,
-                description: ch.description,
-                outfits: outfitsByChar.get(ch.id) ?? [],
-                images: imagesByChar.get(ch.id) ?? [],
-              },
-              {
-                projectCast: castByCharId.get(ch.id),
-                episodeStyling: effectiveStylingMap[ch.id],
-                legacyImageId: prevImageMap[ch.id],
-              }
-            );
-            return {
-              id: ch.id,
-              name: ch.name,
-              summary: ch.summary,
-              description: ch.description,
-              outfit: resolvedStyling.outfitText,
-            };
-          }),
+          characters: charRows.map((ch) => ({
+            id: ch.id,
+            name: ch.name,
+            summary: ch.summary,
+            description: ch.description,
+          })),
         },
         fetchImpl
       );
@@ -486,14 +416,6 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             .where(inArray(characterImages.characterId, syncCharIds))
             .orderBy(asc(characterImages.createdAt))
         : [];
-    const syncOutfitRows =
-      syncCharIds.length > 0
-        ? await db
-            .select()
-            .from(characterOutfits)
-            .where(inArray(characterOutfits.characterId, syncCharIds))
-            .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt))
-        : [];
     const syncCharsById = new Map<string, StoryboardCharacterLike>();
     for (const ch of syncCharRows) {
       syncCharsById.set(ch.id, {
@@ -501,25 +423,14 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         name: ch.name,
         summary: ch.summary,
         description: ch.description,
-        outfits: syncOutfitRows
-          .filter((o) => o.characterId === ch.id)
-          .map((o) => ({
-            id: o.id,
-            characterId: o.characterId,
-            name: o.name,
-            description: o.description,
-            isDefault: o.isDefault,
-            sortOrder: o.sortOrder,
-            createdAt: o.createdAt,
-            updatedAt: o.updatedAt,
-          })),
         images: syncImageRows
           .filter((img) => img.characterId === ch.id)
           .map((img) => ({
             id: img.id,
             characterId: img.characterId,
-            outfitId: img.outfitId,
-            kind: img.kind as CharacterImage["kind"],
+            kind: (img.kind === "outfit"
+              ? "portrait"
+              : img.kind) as CharacterImage["kind"],
             label: img.label,
             assetId: img.assetId,
             assetUrl: `/api/assets/${img.assetId}/file`,

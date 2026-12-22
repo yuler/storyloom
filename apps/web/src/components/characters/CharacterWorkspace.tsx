@@ -10,13 +10,7 @@ import {
   type CharacterImageKind,
   type CharacterPromptTarget,
 } from "@storyloom/shared";
-import {
-  ArrowLeft,
-  Image as ImageIcon,
-  LayoutGrid,
-  Shirt,
-  Users,
-} from "lucide-react";
+import { ArrowLeft, Users } from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,10 +21,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CharacterBackfillDialog } from "./CharacterBackfillDialog";
 import { CharacterBottomBar } from "./CharacterBottomBar";
-import { CharacterOutfitsTab } from "./CharacterOutfitsTab";
 import { CharacterPortraitTab } from "./CharacterPortraitTab";
 import { CharacterProfileCard } from "./CharacterProfileCard";
 import { CharacterRealPhotos } from "./CharacterRealPhotos";
@@ -67,7 +59,7 @@ interface CharacterWorkspaceProps {
   onUploadImage: (
     characterId: string,
     file: File,
-    options: { kind: CharacterImageKind; label?: string; outfitId?: string }
+    options: { kind: CharacterImageKind; label?: string }
   ) => Promise<void>;
   onRenameImage: (characterId: string, imageId: string, label: string) => void;
   onSetDefaultImage: (characterId: string, imageId: string) => void;
@@ -90,9 +82,6 @@ export function CharacterWorkspace({
   onDeleteImage,
 }: CharacterWorkspaceProps) {
   const [previewImage, setPreviewImage] = useState<CharacterImage | null>(null);
-  const [detailTab, setDetailTab] = useState<"all" | "portrait" | "outfits">(
-    "all"
-  );
   const [backfillOpen, setBackfillOpen] = useState(false);
 
   if (selectedCharacter) {
@@ -101,9 +90,6 @@ export function CharacterWorkspace({
     );
     const portraitImages = selectedCharacter.images.filter(
       (i) => i.kind === "portrait"
-    );
-    const outfitImages = selectedCharacter.images.filter(
-      (i) => i.kind === "outfit"
     );
 
     const portraitSection = (
@@ -126,42 +112,6 @@ export function CharacterWorkspace({
           for (const file of files) {
             await onUploadImage(selectedCharacter.id, file, {
               kind: "portrait",
-            });
-          }
-        }}
-        onRenameImage={(imageId, label) =>
-          onRenameImage(selectedCharacter.id, imageId, label)
-        }
-        onSetDefaultImage={(imageId) =>
-          onSetDefaultImage(selectedCharacter.id, imageId)
-        }
-        onDeleteImage={(imageId) =>
-          onDeleteImage(selectedCharacter.id, imageId)
-        }
-        onPreviewImage={setPreviewImage}
-      />
-    );
-
-    const outfitsSection = (
-      <CharacterOutfitsTab
-        character={selectedCharacter}
-        images={outfitImages}
-        deepseekConfigured={deepseekConfigured}
-        onGenerateItem={async (item) => {
-          await onGeneratePrompts(selectedCharacter.id, {
-            target: "outfit",
-            itemKey: item.key,
-            label: item.label,
-            hint: item.prompt,
-          });
-        }}
-        onSaveItems={(items) =>
-          onSavePromptGroup(selectedCharacter.id, "outfit", items)
-        }
-        onUploadFiles={async (files) => {
-          for (const file of files) {
-            await onUploadImage(selectedCharacter.id, file, {
-              kind: "outfit",
             });
           }
         }}
@@ -204,9 +154,6 @@ export function CharacterWorkspace({
             <Badge variant="secondary" className="text-[11px] font-normal">
               定妆照 {portraitImages.length}
             </Badge>
-            <Badge variant="secondary" className="text-[11px] font-normal">
-              服装照 {outfitImages.length}
-            </Badge>
           </div>
         </div>
 
@@ -248,57 +195,7 @@ export function CharacterWorkspace({
               onPreviewImage={setPreviewImage}
             />
 
-            <Tabs
-              value={detailTab}
-              onValueChange={(v) => {
-                if (v === "all" || v === "portrait" || v === "outfits") {
-                  setDetailTab(v);
-                }
-              }}
-              className="space-y-4"
-            >
-              <TabsList>
-                <TabsTrigger value="all" className="gap-1.5 text-xs">
-                  <LayoutGrid className="size-3.5" />
-                  全部
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 h-4 px-1 text-[10px]"
-                  >
-                    {portraitImages.length + outfitImages.length}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="portrait" className="gap-1.5 text-xs">
-                  <ImageIcon className="size-3.5" />
-                  人物定妆照
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 h-4 px-1 text-[10px]"
-                  >
-                    {portraitImages.length}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="outfits" className="gap-1.5 text-xs">
-                  <Shirt className="size-3.5" />
-                  服装衣橱
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 h-4 px-1 text-[10px]"
-                  >
-                    {outfitImages.length}
-                  </Badge>
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="all" className="space-y-5">
-                {portraitSection}
-                {outfitsSection}
-              </TabsContent>
-
-              <TabsContent value="portrait">{portraitSection}</TabsContent>
-
-              <TabsContent value="outfits">{outfitsSection}</TabsContent>
-            </Tabs>
+            {portraitSection}
           </div>
         </ScrollArea>
 
@@ -385,9 +282,6 @@ export function CharacterWorkspace({
               const portraitCount = char.images.filter(
                 (i) => i.kind === "portrait"
               ).length;
-              const outfitCount = char.images.filter(
-                (i) => i.kind === "outfit"
-              ).length;
               const subtitle = getCharacterSubtitle(char);
 
               return (
@@ -425,12 +319,6 @@ export function CharacterWorkspace({
                         className="h-5 px-1.5 text-[10px] font-normal"
                       >
                         定妆 {portraitCount}
-                      </Badge>
-                      <Badge
-                        variant="secondary"
-                        className="h-5 px-1.5 text-[10px] font-normal"
-                      >
-                        服装 {outfitCount}
                       </Badge>
                     </div>
                   </div>

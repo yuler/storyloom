@@ -58,7 +58,7 @@ describe("Episode bundle export & import", () => {
     const ws1 = makeWorkspace();
     const json = { "Content-Type": "application/json" };
 
-    // 1. Create a character with outfit, portrait, and a private real photo
+    // 1. Create a character with two portrait images and a private real photo
     const char = (await (
       await ws1.app.request("/api/characters", {
         method: "POST",
@@ -71,21 +71,10 @@ describe("Episode bundle export & import", () => {
       })
     ).json()) as { id: string };
 
-    const afterOutfit = (await (
-      await ws1.app.request(`/api/characters/${char.id}/outfits`, {
-        method: "POST",
-        headers: json,
-        body: JSON.stringify({ name: "日常装", description: "红色卫衣" }),
-      })
-    ).json()) as { outfits: Array<{ id: string; name: string }> };
-    const outfit = afterOutfit.outfits.find((o) => o.name === "日常装")!;
-    expect(outfit).toBeDefined();
-
     const addCharImg = async (
-      kind: "real" | "portrait" | "outfit",
+      kind: "real" | "portrait",
       label: string,
-      payload: string,
-      outfitId?: string
+      payload: string
     ) => {
       const form = new FormData();
       form.append(
@@ -96,7 +85,6 @@ describe("Episode bundle export & import", () => {
       );
       form.append("kind", kind);
       form.append("label", label);
-      if (outfitId) form.append("outfitId", outfitId);
       const res = await ws1.app.request(`/api/characters/${char.id}/images`, {
         method: "POST",
         body: form,
@@ -110,7 +98,7 @@ describe("Episode bundle export & import", () => {
 
     await addCharImg("real", "真人自拍", "SECRET-REAL-PHOTO");
     const portraitImg = await addCharImg("portrait", "定妆照", "PORTRAIT-DATA");
-    await addCharImg("outfit", "卫衣照", "OUTFIT-DATA", outfit.id);
+    await addCharImg("portrait", "卫衣定妆照", "PORTRAIT-2-DATA");
 
     // 2. Create project + episode + shot + storyboard + canvas
     const project = (await (
@@ -237,9 +225,9 @@ describe("Episode bundle export & import", () => {
       JSON.parse(strFromU8(files["manifest.json"]))
     );
     expect(manifest.characters).toHaveLength(1);
-    // Real photo must be excluded; portrait + outfit included
-    expect(manifest.characters[0].images.map((i) => i.kind).sort()).toEqual([
-      "outfit",
+    // Real photo must be excluded; both portraits included
+    expect(manifest.characters[0].images.map((i) => i.kind)).toEqual([
+      "portrait",
       "portrait",
     ]);
     // Video node activeVersionId must be stripped
@@ -312,14 +300,12 @@ describe("Episode bundle export & import", () => {
     ).json()) as Array<{
       id: string;
       name: string;
-      outfits: Array<{ name: string }>;
-      images: Array<{ kind: string }>;
+      images: Array<{ kind: string; label: string }>;
     }>;
     expect(charsInWs2).toHaveLength(1);
     expect(charsInWs2[0].name).toBe("小红");
-    expect(charsInWs2[0].outfits.map((o) => o.name)).toEqual(["日常装"]);
-    expect(charsInWs2[0].images.map((i) => i.kind).sort()).toEqual([
-      "outfit",
+    expect(charsInWs2[0].images.map((i) => i.kind)).toEqual([
+      "portrait",
       "portrait",
     ]);
 

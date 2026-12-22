@@ -233,51 +233,10 @@ export const api = {
         `/api/characters/${id}/prompts`,
         jsonInit("PUT", { kind, items })
       ),
-    saveOutfitPrompt: (characterId: string, outfitId: string, prompt: string) =>
-      request<Character>(
-        `/api/characters/${characterId}/outfits/${outfitId}/prompt`,
-        jsonInit("PUT", { prompt })
-      ),
     refineHint: (id: string, hint: string) =>
       request<{ hint: string }>(
         `/api/characters/${id}/refine-hint`,
         jsonInit("POST", { hint })
-      ),
-    createOutfit: (
-      characterId: string,
-      data: { name: string; description?: string; isDefault?: boolean }
-    ) =>
-      request<Character>(
-        `/api/characters/${characterId}/outfits`,
-        jsonInit("POST", data)
-      ),
-    updateOutfit: (
-      characterId: string,
-      outfitId: string,
-      data: {
-        name?: string;
-        description?: string;
-        isDefault?: boolean;
-        sortOrder?: number;
-      }
-    ) =>
-      request<Character>(
-        `/api/characters/${characterId}/outfits/${outfitId}`,
-        jsonInit("PATCH", data)
-      ),
-    deleteOutfit: (characterId: string, outfitId: string) =>
-      request<Character>(
-        `/api/characters/${characterId}/outfits/${outfitId}`,
-        { method: "DELETE" }
-      ),
-    generateOutfitPrompt: (
-      characterId: string,
-      outfitId: string,
-      data: { hint?: string }
-    ) =>
-      request<Character>(
-        `/api/characters/${characterId}/outfits/${outfitId}/generate-prompt`,
-        jsonInit("POST", data)
       ),
     uploadImage: (
       characterId: string,
@@ -285,7 +244,6 @@ export const api = {
       options: {
         kind: CharacterImageKind;
         label?: string;
-        outfitId?: string;
         isDefault?: boolean;
       }
     ) => {
@@ -293,7 +251,6 @@ export const api = {
       form.append("file", file);
       form.append("kind", options.kind);
       if (options.label) form.append("label", options.label);
-      if (options.outfitId) form.append("outfitId", options.outfitId);
       if (options.isDefault) form.append("isDefault", "true");
       return request<Character>(`/api/characters/${characterId}/images`, {
         method: "POST",
@@ -306,7 +263,6 @@ export const api = {
       data: {
         label?: string;
         kind?: CharacterImageKind;
-        outfitId?: string | null;
         isDefault?: boolean;
       }
     ) =>

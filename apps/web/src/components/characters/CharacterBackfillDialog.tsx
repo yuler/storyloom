@@ -4,7 +4,6 @@ import {
   ClipboardPaste,
   Image as ImageIcon,
   Loader2,
-  Shirt,
   Trash2,
   Upload,
   UserCircle2,
@@ -234,7 +233,6 @@ export function CharacterBackfillDialog({
 }: CharacterBackfillDialogProps) {
   const avatarImages = character.images.filter((i) => i.kind === "avatar");
   const portraitImages = character.images.filter((i) => i.kind === "portrait");
-  const outfitImages = character.images.filter((i) => i.kind === "outfit");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -262,22 +260,11 @@ export function CharacterBackfillDialog({
 
           <BackfillSlot
             title="人物定妆照"
-            hint="建议 2 张，支持多张同时粘贴或拖入"
+            hint="支持多张同时粘贴或拖入"
             icon={<ImageIcon className="size-4 text-primary" />}
             images={portraitImages}
             multiple
             onUploadFiles={(files) => onUploadFiles("portrait", files)}
-            onDeleteImage={onDeleteImage}
-            onPreviewImage={onPreviewImage}
-          />
-
-          <BackfillSlot
-            title="服装照片"
-            hint="建议 3 张，支持多张同时粘贴或拖入"
-            icon={<Shirt className="size-4 text-primary" />}
-            images={outfitImages}
-            multiple
-            onUploadFiles={(files) => onUploadFiles("outfit", files)}
             onDeleteImage={onDeleteImage}
             onPreviewImage={onPreviewImage}
           />

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   MAX_SHOT_REF_IMAGES,
   durationSecToFrames,
+  getShotPortraitOverrides,
   resolveCharacterStyling,
   type Character,
   type CharacterStyling,
@@ -16,11 +17,11 @@ import {
   ImagePlus,
   Loader2,
   Plus,
-  Shirt,
   Sparkles,
   Upload,
   Users,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
+import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardShotCardProps {
   shot: StoryboardShotPlan;
@@ -52,16 +54,16 @@ interface StoryboardShotCardProps {
   onCopyPrompt: () => void;
   onCopyImages: () => void;
   onUploadImage: (file: File) => Promise<void>;
+  onPreviewImage: (image: StoryboardPreviewImage) => void;
 }
 
-function getOutfitLabel(character: Character, imageId: string, idx: number): string {
+function getPortraitLabel(
+  character: Character,
+  imageId: string,
+  idx: number
+): string {
   const img = character.images.find((i) => i.id === imageId);
-  if (!img) return `服装 ${idx + 1}`;
-  if (img.outfitId) {
-    const matched = character.outfits.find((o) => o.id === img.outfitId);
-    if (matched?.name?.trim()) return matched.name.trim();
-  }
-  return img.label?.trim() || `服装 ${idx + 1}`;
+  return img?.label?.trim() || `定妆照 ${idx + 1}`;
 }
 
 export function StoryboardShotCard({
@@ -80,6 +82,7 @@ export function StoryboardShotCard({
   onCopyPrompt,
   onCopyImages,
   onUploadImage,
+  onPreviewImage,
 }: StoryboardShotCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(shot.title);
@@ -92,6 +95,7 @@ export function StoryboardShotCard({
 
   const shotMode: StoryboardShotMode = shot.mode ?? "i2v";
   const isRef2va = shotMode === "ref2va";
+  const shotOverrides = getShotPortraitOverrides(shot);
 
   useEffect(() => {
     setTitle(shot.title);
@@ -153,32 +157,42 @@ export function StoryboardShotCard({
     const nextIds = exists
       ? shot.characterIds.filter((id) => id !== characterId)
       : [...shot.characterIds, characterId];
-    if (exists && shot.characterOutfitOverrides?.[characterId]) {
-      const nextOverrides = { ...shot.characterOutfitOverrides };
+    if (exists && shotOverrides[characterId]) {
+      const nextOverrides = { ...shotOverrides };
       delete nextOverrides[characterId];
-      onUpdate({ characterIds: nextIds, characterOutfitOverrides: nextOverrides });
+      onUpdate({
+        characterIds: nextIds,
+        characterPortraitOverrides: nextOverrides,
+        characterOutfitOverrides: undefined,
+      });
     } else {
       onUpdate({ characterIds: nextIds });
     }
   };
 
-  const setCharacterOutfitOverride = (characterId: string, outfitImageId: string) => {
-    const nextOverrides = { ...(shot.characterOutfitOverrides ?? {}) };
-    if (outfitImageId) {
-      nextOverrides[characterId] = outfitImageId;
+  const setCharacterPortraitOverride = (
+    characterId: string,
+    portraitImageId: string
+  ) => {
+    const nextOverrides = { ...shotOverrides };
+    if (portraitImageId) {
+      nextOverrides[characterId] = portraitImageId;
     } else {
       delete nextOverrides[characterId];
     }
-    onUpdate({ characterOutfitOverrides: nextOverrides });
+    onUpdate({
+      characterPortraitOverrides: nextOverrides,
+      characterOutfitOverrides: undefined,
+    });
   };
 
   const castByCharId = new Map(
     (projectCast ?? []).map((m) => [m.characterId, m])
   );
-  const charsWithOutfits = shot.characterIds
+  const charsWithMultiplePortraits = shot.characterIds
     .map((id) => charactersById.get(id))
     .filter((ch): ch is Character =>
-      Boolean(ch && ch.images.filter((i) => i.kind === "outfit").length > 1)
+      Boolean(ch && ch.images.filter((i) => i.kind === "portrait").length > 1)
     );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -342,21 +356,21 @@ export function StoryboardShotCard({
         </div>
       </div>
 
-      {charsWithOutfits.length > 0 && (
+      {charsWithMultiplePortraits.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-2.5 py-1.5 text-[11px]">
           <span className="flex items-center gap-1 text-muted-foreground">
-            <Shirt className="size-3" />
-            单镜换装
+            <ImageIcon className="size-3" />
+            单镜定妆
           </span>
-          {charsWithOutfits.map((ch) => {
-            const outfits = ch.images.filter((i) => i.kind === "outfit");
+          {charsWithMultiplePortraits.map((ch) => {
+            const portraits = ch.images.filter((i) => i.kind === "portrait");
             const inherited = resolveCharacterStyling(ch, {
               projectCast: castByCharId.get(ch.id),
               episodeStyling: episodeStylingMap?.[ch.id],
             });
-            const overrideId = shot.characterOutfitOverrides?.[ch.id] ?? "";
-            const inheritedName = inherited.outfitImage
-              ? getOutfitLabel(ch, inherited.outfitImage.id, 0)
+            const overrideId = shotOverrides[ch.id] ?? "";
+            const inheritedName = inherited.portraitImage
+              ? getPortraitLabel(ch, inherited.portraitImage.id, 0)
               : "默认";
             return (
               <div key={ch.id} className="flex items-center gap-1">
@@ -364,7 +378,7 @@ export function StoryboardShotCard({
                 <select
                   value={overrideId}
                   onChange={(e) =>
-                    setCharacterOutfitOverride(ch.id, e.target.value)
+                    setCharacterPortraitOverride(ch.id, e.target.value)
                   }
                   className={`h-5 max-w-[140px] rounded border px-1 text-[10px] ${
                     overrideId
@@ -373,9 +387,9 @@ export function StoryboardShotCard({
                   }`}
                 >
                   <option value="">跟随本集（{inheritedName}）</option>
-                  {outfits.map((img, idx) => (
+                  {portraits.map((img, idx) => (
                     <option key={img.id} value={img.id}>
-                      {getOutfitLabel(ch, img.id, idx)}
+                      {getPortraitLabel(ch, img.id, idx)}
                     </option>
                   ))}
                 </select>
@@ -456,7 +470,7 @@ export function StoryboardShotCard({
           </div>
         </div>
       ) : (
-        <div className="grid gap-3 md:grid-cols-[200px_1fr]">
+        <div className="grid gap-3 md:grid-cols-[240px_1fr]">
           {/* Keyframe image slot */}
           <div className="space-y-1.5">
             <input
@@ -470,12 +484,29 @@ export function StoryboardShotCard({
               role="button"
               tabIndex={uploading ? -1 : 0}
               onClick={() => {
-                if (!uploading) fileInputRef.current?.click();
+                if (uploading) return;
+                if (shot.imageAssetUrl) {
+                  onPreviewImage({
+                    url: shot.imageAssetUrl,
+                    title: `镜 ${shot.order}：${shot.title}`,
+                    subtitle: "首帧图",
+                  });
+                } else {
+                  fileInputRef.current?.click();
+                }
               }}
               onKeyDown={(e) => {
                 if ((e.key === "Enter" || e.key === " ") && !uploading) {
                   e.preventDefault();
-                  fileInputRef.current?.click();
+                  if (shot.imageAssetUrl) {
+                    onPreviewImage({
+                      url: shot.imageAssetUrl,
+                      title: `镜 ${shot.order}：${shot.title}`,
+                      subtitle: "首帧图",
+                    });
+                  } else {
+                    fileInputRef.current?.click();
+                  }
                 }
               }}
               onPaste={handleSlotPaste}
@@ -509,8 +540,8 @@ export function StoryboardShotCard({
                   />
                   <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
                     <span className="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-[11px] font-medium text-foreground">
-                      <Upload className="size-3" />
-                      点击/粘贴替换首帧图
+                      <ZoomIn className="size-3" />
+                      点击放大查看
                     </span>
                   </div>
                 </>
@@ -521,11 +552,25 @@ export function StoryboardShotCard({
                 </div>
               )}
             </div>
-            <p className="text-[10px] text-muted-foreground">
-              {shot.imageAssetUrl
-                ? "已绑定首帧图（同步画布后自动 i2v）"
-                : "支持单张上传、选中 Ctrl+V 粘贴，或点上方批量上传"}
-            </p>
+
+            {shot.imageAssetUrl ? (
+              <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                <span>支持拖拽或选中 Ctrl+V 替换</span>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground hover:text-primary"
+                >
+                  <Upload className="size-2.5" />
+                  替换首帧图
+                </button>
+              </div>
+            ) : (
+              <p className="text-[10px] text-muted-foreground">
+                支持单张上传、选中 Ctrl+V 粘贴，或点上方批量上传
+              </p>
+            )}
           </div>
 
           {/* Prompts + Subtitle */}

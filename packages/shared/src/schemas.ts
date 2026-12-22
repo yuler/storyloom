@@ -46,12 +46,11 @@ export const AssetSchema = z.object({
 });
 export type Asset = z.infer<typeof AssetSchema>;
 
-/** real = 真实参考照；avatar = Q 版头像；portrait = 人物定妆照；outfit = 服装照片 */
+/** real = 真实参考照；avatar = Q 版头像；portrait = 人物定妆照 */
 export const CharacterImageKindSchema = z.enum([
   "real",
   "avatar",
   "portrait",
-  "outfit",
 ]);
 export type CharacterImageKind = z.infer<typeof CharacterImageKindSchema>;
 
@@ -59,7 +58,6 @@ export const CHARACTER_IMAGE_KIND_LABELS: Record<CharacterImageKind, string> = {
   real: "真实照片",
   avatar: "Q 版头像",
   portrait: "人物定妆照",
-  outfit: "服装照片",
 };
 
 /** 每个角色最多 3 张真实照片 */
@@ -69,17 +67,12 @@ export const MAX_REFERENCE_IMAGES = MAX_REAL_IMAGES;
 /** 每个分镜（ref2va）最多接收的角色参考图数量 */
 export const MAX_SHOT_REF_IMAGES = 4;
 
-export const CharacterPromptTargetSchema = z.enum([
-  "avatar",
-  "portrait",
-  "outfit",
-]);
+export const CharacterPromptTargetSchema = z.enum(["avatar", "portrait"]);
 export type CharacterPromptTarget = z.infer<typeof CharacterPromptTargetSchema>;
 
 export const CHARACTER_PROMPT_SLOTS = [
   { key: "avatar", label: "Q 版头像", kind: "avatar" },
   { key: "portrait", label: "人物定妆照", kind: "portrait" },
-  { key: "outfit", label: "服装照片", kind: "outfit" },
 ] as const satisfies ReadonlyArray<{
   key: CharacterPromptTarget;
   label: string;
@@ -223,6 +216,8 @@ export const StoryboardShotPlanSchema = z.object({
   durationSec: z.number().positive(),
   mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),
+  characterPortraitOverrides: z.record(z.string()).optional(),
+  /** @deprecated legacy field kept for backwards-compatible reading */
   characterOutfitOverrides: z.record(z.string()).optional(),
   imagePrompt: z.string().default(""),
   videoPrompt: z.string(),

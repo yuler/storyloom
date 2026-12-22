@@ -37,15 +37,6 @@ export function NodeImagePicker({
   };
 
   const portraits = character.images.filter((i) => i.kind === "portrait");
-  const outfitGroups = character.outfits
-    .map((o) => ({
-      id: o.id,
-      title: `服装：${o.name}`,
-      images: character.images.filter(
-        (i) => i.kind === "outfit" && i.outfitId === o.id
-      ),
-    }))
-    .filter((g) => g.images.length > 0);
   const otherImages = character.images.filter(
     (i) => i.kind === "real" || i.kind === "avatar"
   );
@@ -116,15 +107,6 @@ export function NodeImagePicker({
           {renderGrid(portraits)}
         </div>
       )}
-
-      {outfitGroups.map((group) => (
-        <div key={group.id} className="space-y-1">
-          <div className="text-[10px] font-medium text-muted-foreground">
-            {group.title}
-          </div>
-          {renderGrid(group.images)}
-        </div>
-      ))}
 
       {otherImages.length > 0 && (
         <div className="space-y-1 pt-0.5">

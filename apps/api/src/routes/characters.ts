@@ -3,16 +3,14 @@ import {
   CHARACTER_PROMPT_SLOTS,
   CharacterGeminiPromptsSchema,
   CharacterImageKindSchema,
-  CharacterOutfitPromptSchema,
   CharacterPromptTargetSchema,
   MAX_REAL_IMAGES,
-  resolveCharacterOutfitText,
 } from "@storyloom/shared";
 import { and, asc, eq, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characterImages, characterOutfits, characters } from "../db/schema";
+import { characterImages, characters } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
   DeepSeekConfigError,
@@ -20,7 +18,6 @@ import {
   refineAvatarHint,
 } from "../lib/deepseek";
 import { newId, nowIso, parseJson } from "../lib/ids";
-import { registerCharacterOutfitRoutes } from "./characterOutfits";
 
 const createCharacterSchema = z.object({
   name: z.string().trim().min(1),
@@ -40,7 +37,6 @@ const reorderCharactersSchema = z.object({
 
 const updateImageSchema = z.object({
   kind: CharacterImageKindSchema.optional(),
-  outfitId: z.string().nullable().optional(),
   label: z.string().trim().min(1).optional(),
   isDefault: z.boolean().optional(),
 });
@@ -80,33 +76,26 @@ async function countRealImages(db: AppDb, characterId: string) {
 
 function parseGeminiPrompts(raw: string | null | undefined) {
   if (!raw) return null;
-  const parsed = CharacterGeminiPromptsSchema.safeParse(parseJson(raw, null));
+  const obj = parseJson<Record<string, unknown> | null>(raw, null);
+  if (!obj || typeof obj !== "object") return null;
+  // Drop legacy "outfit" prompt items so existing rows stay valid.
+  const filtered = Array.isArray(obj.items)
+    ? {
+        ...obj,
+        items: obj.items.filter(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            (item as { kind?: unknown }).kind !== "outfit"
+        ),
+      }
+    : obj;
+  const parsed = CharacterGeminiPromptsSchema.safeParse(filtered);
   return parsed.success ? parsed.data : null;
-}
-
-function parseOutfitPrompt(raw: string | null | undefined) {
-  if (!raw) return null;
-  const parsed = CharacterOutfitPromptSchema.safeParse(parseJson(raw, null));
-  return parsed.success ? parsed.data : null;
-}
-
-function toOutfitDto(row: typeof characterOutfits.$inferSelect) {
-  return {
-    id: row.id,
-    characterId: row.characterId,
-    name: row.name,
-    description: row.description,
-    geminiPrompt: parseOutfitPrompt(row.geminiPromptJson),
-    isDefault: row.isDefault,
-    sortOrder: row.sortOrder,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
 }
 
 function toCharacterDto(
   row: typeof characters.$inferSelect,
-  outfits: Array<typeof characterOutfits.$inferSelect>,
   imgs: Array<typeof characterImages.$inferSelect>
 ) {
   return {
@@ -116,9 +105,10 @@ function toCharacterDto(
     description: row.description,
     sortOrder: row.sortOrder,
     geminiPrompts: parseGeminiPrompts(row.geminiPromptsJson),
-    outfits: outfits.map(toOutfitDto),
+    outfits: [],
     images: imgs.map((img) => ({
       ...img,
+      kind: img.kind === "outfit" ? "portrait" : img.kind,
       assetUrl: `/api/assets/${img.assetId}/file`,
     })),
     createdAt: row.createdAt,
@@ -131,20 +121,13 @@ async function loadCharacterFull(db: AppDb, id: string) {
     where: eq(characters.id, id),
   });
   if (!row) return null;
-  const [outfits, imgs] = await Promise.all([
-    db
-      .select()
-      .from(characterOutfits)
-      .where(eq(characterOutfits.characterId, id))
-      .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt)),
-    db
-      .select()
-      .from(characterImages)
-      .where(eq(characterImages.characterId, id))
-      .orderBy(asc(characterImages.createdAt)),
-  ]);
+  const imgs = await db
+    .select()
+    .from(characterImages)
+    .where(eq(characterImages.characterId, id))
+    .orderBy(asc(characterImages.createdAt));
 
-  return toCharacterDto(row, outfits, imgs);
+  return toCharacterDto(row, imgs);
 }
 
 async function ensureDefaultRefImage(db: AppDb, characterId: string) {
@@ -154,9 +137,7 @@ async function ensureDefaultRefImage(db: AppDb, characterId: string) {
     .where(eq(characterImages.characterId, characterId))
     .orderBy(asc(characterImages.createdAt));
   if (remaining.some((img) => img.isDefault)) return;
-  const next =
-    remaining.find((i) => i.kind === "portrait") ??
-    remaining.find((i) => i.kind === "outfit");
+  const next = remaining.find((i) => i.kind === "portrait");
   if (next) {
     await db
       .update(characterImages)
@@ -172,27 +153,16 @@ export function createCharactersRoutes(
   const app = new Hono();
 
   app.get("/", async (c) => {
-    const [rows, allOutfits, allImages] = await Promise.all([
+    const [rows, allImages] = await Promise.all([
       db
         .select()
         .from(characters)
         .orderBy(asc(characters.sortOrder), asc(characters.createdAt)),
       db
         .select()
-        .from(characterOutfits)
-        .orderBy(asc(characterOutfits.sortOrder), asc(characterOutfits.createdAt)),
-      db
-        .select()
         .from(characterImages)
         .orderBy(asc(characterImages.createdAt)),
     ]);
-
-    const outfitsByChar = new Map<string, typeof allOutfits>();
-    for (const o of allOutfits) {
-      const list = outfitsByChar.get(o.characterId) ?? [];
-      list.push(o);
-      outfitsByChar.set(o.characterId, list);
-    }
 
     const imagesByChar = new Map<string, typeof allImages>();
     for (const img of allImages) {
@@ -202,13 +172,7 @@ export function createCharactersRoutes(
     }
 
     return c.json(
-      rows.map((row) =>
-        toCharacterDto(
-          row,
-          outfitsByChar.get(row.id) ?? [],
-          imagesByChar.get(row.id) ?? []
-        )
-      )
+      rows.map((row) => toCharacterDto(row, imagesByChar.get(row.id) ?? []))
     );
   });
 
@@ -304,7 +268,6 @@ export function createCharactersRoutes(
           target: parsed.data.target,
           itemKey: parsed.data.itemKey,
           label: parsed.data.label,
-          outfitSummary: resolveCharacterOutfitText({ outfits: full.outfits }),
           hint: parsed.data.hint,
         },
         fetchImpl
@@ -390,7 +353,7 @@ export function createCharactersRoutes(
     return c.json(await loadCharacterFull(db, id));
   });
 
-  // 批量保存某一类（portrait / outfit / avatar）的多条 prompt
+  // 批量保存某一类（portrait / avatar）的多条 prompt
   app.put("/:id/prompts", async (c) => {
     const id = c.req.param("id");
     const full = await loadCharacterFull(db, id);
@@ -466,11 +429,6 @@ export function createCharactersRoutes(
     }
   });
 
-  registerCharacterOutfitRoutes(app, db, fetchImpl, {
-    loadCharacterFull,
-    ensureDefaultRefImage,
-  });
-
   app.post("/:id/images", async (c) => {
     const characterId = c.req.param("id");
     const existing = await db.query.characters.findFirst({
@@ -497,56 +455,6 @@ export function createCharactersRoutes(
       return c.json({ error: REAL_LIMIT_ERROR }, 400);
     }
 
-    let outfitId: string | null = null;
-    let outfitName: string | null = null;
-    if (kind === "outfit") {
-      const rawOutfitId =
-        typeof body.outfitId === "string" ? body.outfitId.trim() : "";
-      if (rawOutfitId) {
-        const outfit = await db.query.characterOutfits.findFirst({
-          where: and(
-            eq(characterOutfits.id, rawOutfitId),
-            eq(characterOutfits.characterId, characterId)
-          ),
-        });
-        if (!outfit) {
-          return c.json({ error: "关联的服装不存在" }, 400);
-        }
-        outfitId = outfit.id;
-        outfitName = outfit.name;
-      } else {
-        // 未显式指定 outfitId 时自动挂到默认服装（若无则自动创建）
-        const outfits = await db
-          .select()
-          .from(characterOutfits)
-          .where(eq(characterOutfits.characterId, characterId))
-          .orderBy(
-            asc(characterOutfits.sortOrder),
-            asc(characterOutfits.createdAt)
-          );
-        const fallback = outfits.find((o) => o.isDefault) ?? outfits[0];
-        if (fallback) {
-          outfitId = fallback.id;
-          outfitName = fallback.name;
-        } else {
-          const newOutfitId = newId("out");
-          const now = nowIso();
-          await db.insert(characterOutfits).values({
-            id: newOutfitId,
-            characterId,
-            name: "默认服装",
-            description: "",
-            isDefault: true,
-            sortOrder: 0,
-            createdAt: now,
-            updatedAt: now,
-          });
-          outfitId = newOutfitId;
-          outfitName = "服装照片";
-        }
-      }
-    }
-
     if (kind === "avatar") {
       await db
         .delete(characterImages)
@@ -558,7 +466,7 @@ export function createCharactersRoutes(
         );
     }
 
-    const defaultLabel = outfitName ?? CHARACTER_IMAGE_KIND_LABELS[kind];
+    const defaultLabel = CHARACTER_IMAGE_KIND_LABELS[kind];
     const label =
       typeof body.label === "string" && body.label.trim()
         ? body.label.trim()
@@ -570,11 +478,10 @@ export function createCharactersRoutes(
       .from(characterImages)
       .where(eq(characterImages.characterId, characterId));
 
-    const isRefKind = kind === "portrait" || kind === "outfit";
-    const hasDefaultRef = currentImages.some(
-      (i) => i.isDefault && (i.kind === "portrait" || i.kind === "outfit")
+    const hasDefaultPortrait = currentImages.some(
+      (i) => i.isDefault && i.kind === "portrait"
     );
-    const isDefault = wantDefault || (isRefKind && !hasDefaultRef);
+    const isDefault = wantDefault || (kind === "portrait" && !hasDefaultPortrait);
 
     if (isDefault) {
       await db
@@ -589,7 +496,7 @@ export function createCharactersRoutes(
     await db.insert(characterImages).values({
       id,
       characterId,
-      outfitId,
+      outfitId: null,
       kind,
       label,
       assetId: asset.id,
@@ -639,9 +546,6 @@ export function createCharactersRoutes(
       .update(characterImages)
       .set({
         ...(parsed.data.kind !== undefined ? { kind: parsed.data.kind } : {}),
-        ...(parsed.data.outfitId !== undefined
-          ? { outfitId: parsed.data.outfitId }
-          : {}),
         ...(parsed.data.label !== undefined ? { label: parsed.data.label } : {}),
         ...(parsed.data.isDefault !== undefined
           ? { isDefault: parsed.data.isDefault }

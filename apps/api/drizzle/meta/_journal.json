@@ -71,6 +71,13 @@
       "when": 1797929150801,
       "tag": "0009_robust_warstar",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797935500000,
+      "tag": "0010_merge_outfits_into_portraits",
+      "breakpoints": true
     }
   ]
 }

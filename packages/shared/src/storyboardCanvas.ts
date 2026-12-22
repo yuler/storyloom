@@ -8,7 +8,10 @@ import type {
   Shot,
   StoryboardShotPlan,
 } from "./schemas";
-import type { StoryboardCharacterLike } from "./storyboard";
+import {
+  getShotPortraitOverrides,
+  type StoryboardCharacterLike,
+} from "./storyboard";
 
 export const SyncStoryboardModeSchema = z.enum(["replace", "append"]);
 export type SyncStoryboardMode = z.infer<typeof SyncStoryboardModeSchema>;
@@ -117,7 +120,7 @@ export function buildStoryboardCanvasSync<
 
   const resolveRefImageId = (
     charId: string,
-    shotOutfitImageId?: string | null
+    shotPortraitImageId?: string | null
   ): string | null => {
     const character = charactersById?.get(charId);
     if (character) {
@@ -125,16 +128,16 @@ export function buildStoryboardCanvasSync<
         projectCast: castByCharId.get(charId),
         episodeStyling: storyboard.characterStylingMap?.[charId],
         legacyImageId: storyboard.characterImageMap?.[charId],
-        shotOutfitImageId,
+        shotPortraitImageId,
       });
       return resolved.ref2vaImage?.id ?? null;
     }
     return (
-      shotOutfitImageId ??
-      storyboard.characterStylingMap?.[charId]?.outfitImageId ??
-      castByCharId.get(charId)?.outfitImageId ??
+      shotPortraitImageId ??
       storyboard.characterStylingMap?.[charId]?.portraitImageId ??
+      storyboard.characterStylingMap?.[charId]?.outfitImageId ??
       castByCharId.get(charId)?.portraitImageId ??
+      castByCharId.get(charId)?.outfitImageId ??
       storyboard.characterImageMap?.[charId] ??
       null
     );
@@ -244,8 +247,9 @@ export function buildStoryboardCanvasSync<
       });
     }
 
+    const shotOverrides = getShotPortraitOverrides(plan);
     for (const charId of plan.characterIds) {
-      const overrideId = plan.characterOutfitOverrides?.[charId] ?? null;
+      const overrideId = shotOverrides[charId] ?? null;
       const imageId = resolveRefImageId(charId, overrideId);
       const charNodeId = ensureCharNode(charId, imageId);
       baseEdges.push({

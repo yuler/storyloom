@@ -16,7 +16,7 @@ export interface StoryboardCharacterBrief {
   name: string;
   summary?: string;
   description: string;
-  outfit: string;
+  outfit?: string;
 }
 
 export interface GenerateStoryboardInput {
@@ -107,7 +107,7 @@ export async function generateEpisodeStoryboard(
           const details = [
             c.summary?.trim() ? `简介：${c.summary.trim()}` : null,
             c.description.trim() ? `设定：${c.description.trim()}` : null,
-            c.outfit.trim() ? `穿搭：${c.outfit.trim()}` : null,
+            c.outfit?.trim() ? `穿搭：${c.outfit.trim()}` : null,
           ]
             .filter(Boolean)
             .join("；");

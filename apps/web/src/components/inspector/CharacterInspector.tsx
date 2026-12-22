@@ -2,9 +2,8 @@ import {
   getCharacterAvatarImage,
   type Character,
 } from "@storyloom/shared";
-import { ExternalLink, Shirt, Trash2 } from "lucide-react";
+import { ExternalLink, Trash2 } from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { NodeImagePicker } from "./NodeImagePicker";
@@ -70,7 +69,7 @@ export function CharacterInspector({
           onClick={() => onOpenCharacter(character.id)}
         >
           <ExternalLink className="size-3.5" />
-          前往角色库编辑资料与服装
+          前往角色库编辑资料与定妆照
         </Button>
       )}
 
@@ -85,7 +84,7 @@ export function CharacterInspector({
 
       {onSelectNodeImages && character.images.length === 0 && (
         <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
-          该角色还没有上传参考图，请前往角色库上传定妆照或服装照片。
+          该角色还没有上传参考图，请前往角色库上传人物定妆照。
         </p>
       )}
 
@@ -109,37 +108,6 @@ export function CharacterInspector({
             <p className="whitespace-pre-wrap leading-relaxed text-muted-foreground">
               {character.description}
             </p>
-          </div>
-        )}
-
-        {character.outfits.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <Shirt className="size-3" />
-              服装衣橱（{character.outfits.length}）
-            </div>
-            <div className="space-y-1.5">
-              {character.outfits.map((outfit) => (
-                <div
-                  key={outfit.id}
-                  className="rounded-md border bg-muted/30 px-2.5 py-1.5"
-                >
-                  <div className="flex items-center gap-1.5 font-medium">
-                    <span className="truncate">{outfit.name}</span>
-                    {outfit.isDefault && (
-                      <Badge variant="secondary" className="h-4 px-1 text-[9px]">
-                        默认
-                      </Badge>
-                    )}
-                  </div>
-                  {outfit.description && (
-                    <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                      {outfit.description}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
           </div>
         )}
       </div>

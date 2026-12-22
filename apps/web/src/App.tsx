@@ -530,7 +530,7 @@ function WorkspaceView() {
     const target = charactersById.get(id);
     const ok = await confirm({
       title: "删除角色",
-      description: `确定要永久删除角色「${target?.name ?? id}」及其所有形象图和服装吗？此操作不可撤销。`,
+      description: `确定要永久删除角色「${target?.name ?? id}」及其所有形象图吗？此操作不可撤销。`,
       confirmLabel: "确认删除",
     });
     if (!ok) return;
@@ -580,7 +580,7 @@ function WorkspaceView() {
   const handleUploadCharacterImage = async (
     characterId: string,
     file: File,
-    options: { kind: CharacterImageKind; label?: string; outfitId?: string }
+    options: { kind: CharacterImageKind; label?: string }
   ) => {
     const updated = await api.characters.uploadImage(
       characterId,
