@@ -11,7 +11,6 @@ import {
   Files,
   Image as ImageIcon,
   Loader2,
-  Sparkles,
   Users,
   ZoomIn,
 } from "lucide-react";
@@ -56,8 +55,7 @@ export function StoryboardCharacterBar({
 }: StoryboardCharacterBarProps) {
   if (refs.length === 0) return null;
 
-  const imageCount = allSlots.length;
-  const overrideSlots = allSlots.filter((s) => s.isShotOverride);
+  const imageCount = allSlots.filter((s) => !s.isShotOverride).length;
   const castByCharId = new Map(
     (projectCast ?? []).map((m) => [m.characterId, m])
   );
@@ -136,7 +134,7 @@ export function StoryboardCharacterBar({
           return (
             <div
               key={ref.character.id}
-              className="flex items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-xs"
+              className="flex items-center gap-3 rounded-lg border bg-background p-2 pr-3 text-xs"
             >
               {ref.portraitImage?.assetUrl ? (
                 <button
@@ -152,7 +150,7 @@ export function StoryboardCharacterBar({
                     })
                   }
                   title="点击放大查看定妆照"
-                  className="group relative size-16 shrink-0 overflow-hidden rounded-md border bg-muted transition hover:border-primary/60"
+                  className="group relative size-24 shrink-0 overflow-hidden rounded-md border bg-muted transition hover:border-primary/60"
                 >
                   <img
                     src={ref.portraitImage.assetUrl}
@@ -160,22 +158,22 @@ export function StoryboardCharacterBar({
                     className="size-full object-cover"
                   />
                   {ref.portraitImageIndex !== null && (
-                    <span className="absolute left-1 top-1 rounded bg-black/75 px-1 text-[10px] font-semibold leading-tight text-white">
+                    <span className="absolute left-1 top-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-white">
                       图{ref.portraitImageIndex}
                     </span>
                   )}
                   <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white opacity-0 transition group-hover:opacity-100">
-                    <ZoomIn className="size-4" />
+                    <ZoomIn className="size-5" />
                   </span>
                 </button>
               ) : (
-                <div className="flex size-16 shrink-0 items-center justify-center rounded-md border border-dashed bg-muted/50 text-[10px] text-muted-foreground">
+                <div className="flex size-24 shrink-0 items-center justify-center rounded-md border border-dashed bg-muted/50 text-[11px] text-muted-foreground">
                   无定妆
                 </div>
               )}
 
-              <div className="min-w-0 space-y-1.5">
-                <div className="max-w-[140px] truncate font-medium">
+              <div className="min-w-0 space-y-2">
+                <div className="max-w-[168px] truncate text-sm font-medium">
                   {ref.character.name}
                 </div>
 
@@ -187,7 +185,7 @@ export function StoryboardCharacterBar({
                         portraitImageId: e.target.value || null,
                       })
                     }
-                    className="h-6 max-w-[150px] rounded border bg-background px-1.5 text-[11px] text-muted-foreground"
+                    className="h-7 max-w-[176px] rounded border bg-background px-2 text-xs text-muted-foreground"
                     title="切换本集定妆照"
                   >
                     <option value="">
@@ -203,7 +201,7 @@ export function StoryboardCharacterBar({
                     ))}
                   </select>
                 ) : (
-                  <div className="text-[10px] text-muted-foreground">
+                  <div className="text-[11px] text-muted-foreground">
                     暂无定妆照（按文字）
                   </div>
                 )}
@@ -211,56 +209,6 @@ export function StoryboardCharacterBar({
             </div>
           );
         })}
-
-        {overrideSlots.map((slot) => (
-          <div
-            key={`${slot.characterId}::${slot.image.id}`}
-            className="flex items-center gap-2.5 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-xs"
-          >
-            {slot.image.assetUrl ? (
-              <button
-                type="button"
-                onClick={() =>
-                  onPreviewImage({
-                    url: slot.image.assetUrl!,
-                    title: `${slot.characterName} · ${slot.roleLabel}`,
-                    subtitle: `图 ${slot.imageIndex} · 单镜定妆`,
-                  })
-                }
-                title="点击放大查看单镜定妆照"
-                className="group relative size-16 shrink-0 overflow-hidden rounded-md border bg-muted transition hover:border-primary"
-              >
-                <img
-                  src={slot.image.assetUrl}
-                  alt={slot.roleLabel}
-                  className="size-full object-cover"
-                />
-                <span className="absolute left-1 top-1 rounded bg-primary/90 px-1 text-[10px] font-semibold leading-tight text-primary-foreground">
-                  图{slot.imageIndex}
-                </span>
-                <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white opacity-0 transition group-hover:opacity-100">
-                  <ZoomIn className="size-4" />
-                </span>
-              </button>
-            ) : (
-              <div className="flex size-16 shrink-0 items-center justify-center rounded-md border border-dashed bg-muted/50 text-[10px] text-muted-foreground">
-                图{slot.imageIndex}
-              </div>
-            )}
-
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-1 text-xs font-medium">
-                <Sparkles className="size-3 text-primary" />
-                <span className="max-w-[120px] truncate">
-                  {slot.characterName}
-                </span>
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                单镜定妆 · {slot.roleLabel}
-              </div>
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   );

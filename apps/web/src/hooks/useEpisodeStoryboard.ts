@@ -5,8 +5,10 @@ import {
   durationSecToFrames,
   removeShotImageFromCanvas,
   removeShotsFromCanvas,
+  resolveCharacterStyling,
   resolveDefaults,
   setShotCharactersOnCanvas,
+  syncCharacterStylingOnCanvas,
   upsertShotImageOnCanvas,
   type CanvasEdge,
   type CanvasNode,
@@ -117,9 +119,56 @@ export function useEpisodeStoryboard({
         shots: [],
       });
       updateCachedStoryboard(episode.id, saved);
+
+      // Keep canvas character nodes in sync with episode-level portrait selection
+      const stylingMap = saved.characterStylingMap ?? {};
+      const castByCharId = new Map(
+        (project?.cast ?? []).map((m) => [m.characterId, m])
+      );
+      let curNodes = nodes as unknown as CanvasNode[];
+      let curEdges = edges as unknown as CanvasEdge[];
+      let canvasChanged = false;
+
+      for (const charId of Object.keys(stylingMap)) {
+        const ch = charactersById.get(charId);
+        const portraitImageId = ch
+          ? (resolveCharacterStyling(ch, {
+              projectCast: castByCharId.get(charId),
+              episodeStyling: stylingMap[charId],
+              legacyImageId: saved.characterImageMap?.[charId],
+            }).ref2vaImage?.id ?? null)
+          : (stylingMap[charId]?.portraitImageId ?? null);
+        const synced = syncCharacterStylingOnCanvas({
+          characterId: charId,
+          portraitImageId,
+          nodes: curNodes,
+          edges: curEdges,
+        });
+        if (synced.updated) {
+          curNodes = synced.nodes;
+          curEdges = synced.edges;
+          canvasChanged = true;
+        }
+      }
+
+      if (canvasChanged) {
+        await replaceCanvas(
+          curNodes as unknown as StoryFlowNode[],
+          curEdges as unknown as Edge[]
+        );
+      }
+
       return saved;
     },
-    [episode, updateCachedStoryboard]
+    [
+      episode,
+      project?.cast,
+      charactersById,
+      nodes,
+      edges,
+      updateCachedStoryboard,
+      replaceCanvas,
+    ]
   );
 
   const updateShotPlan = useCallback(

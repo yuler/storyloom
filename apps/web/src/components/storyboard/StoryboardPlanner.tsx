@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
-  getShotPortraitOverrides,
   resolveDefaults,
   resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
@@ -671,7 +670,7 @@ export function StoryboardPlanner({
           )}
 
           <ScrollArea className="min-h-0 flex-1">
-            <div className="p-4">
+            <div className="@container p-3">
               {shots.length === 0 ? (
                 <div className="mx-auto flex max-w-md flex-col items-center justify-center py-12 text-center">
                   <div className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -699,7 +698,7 @@ export function StoryboardPlanner({
                   </Button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-2.5 @[920px]:grid-cols-2 @[1480px]:grid-cols-3">
                   {shots.map((shot, idx) => {
                     const shotRefs = resolveStoryboardCharacterRefs(
                       shot.characterIds,
@@ -708,7 +707,6 @@ export function StoryboardPlanner({
                       {
                         projectCast: project.cast,
                         characterStylingMap,
-                        shotPortraitOverrides: getShotPortraitOverrides(shot),
                       }
                     );
                     const shotSlots = shotRefs.flatMap((r) => r.slots);
@@ -722,8 +720,6 @@ export function StoryboardPlanner({
                         fps={resolved.fps}
                         allCharacters={characters}
                         charactersById={charactersById}
-                        projectCast={project.cast}
-                        episodeStylingMap={characterStylingMap}
                         uploading={uploadingShotId === shot.id}
                         copiedPrompt={copiedKey === shot.id}
                         copiedImages={copiedKey === shotImgKey}

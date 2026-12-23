@@ -5,6 +5,7 @@ import {
   buildStoryboardCanvasSync,
   findShotIdsWithManualVideo,
   removeShotsFromCanvas,
+  syncCharacterStylingOnCanvas,
 } from "./storyboardCanvas";
 
 const pos = { x: 0, y: 0 };
@@ -90,5 +91,37 @@ describe("buildStoryboardCanvasSync placeByOrder", () => {
     });
     const added = res.nodes.find((n) => n.type === "shot" && n.data.shotId === "sht_9");
     expect(added?.position.y).toBe(890);
+  });
+});
+
+describe("syncCharacterStylingOnCanvas", () => {
+  it("updates portrait image and merges duplicate nodes for the same character", () => {
+    const dupNodes: CanvasNode[] = [
+      { id: "c1", type: "character", position: pos, data: { characterId: "chr_1", imageIds: ["img_old"] } },
+      { id: "c2", type: "character", position: pos, data: { characterId: "chr_1", imageIds: ["img_override"] } },
+      { id: "s1", type: "shot", position: pos, data: { shotId: "sht_1" } },
+      { id: "s2", type: "shot", position: pos, data: { shotId: "sht_2" } },
+    ];
+    const dupEdges: CanvasEdge[] = [
+      { id: "e1", source: "c1", target: "s1" },
+      { id: "e2", source: "c2", target: "s2" },
+      { id: "e3", source: "c2", target: "s1" },
+    ];
+
+    const res = syncCharacterStylingOnCanvas({
+      characterId: "chr_1",
+      portraitImageId: "img_new",
+      nodes: dupNodes,
+      edges: dupEdges,
+    });
+
+    expect(res.updated).toBe(true);
+    expect(res.nodes.filter((n) => n.type === "character")).toEqual([
+      { id: "c1", type: "character", position: pos, data: { characterId: "chr_1", imageIds: ["img_new"] } },
+    ]);
+    expect(res.edges).toEqual([
+      { id: "e1", source: "c1", target: "s1" },
+      { id: "e2", source: "c1", target: "s2" },
+    ]);
   });
 });
