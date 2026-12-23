@@ -168,6 +168,8 @@ describe("storyboard helpers", () => {
     const all = buildGeminiStoryboardCopyAll(storyboard, chars, "日系动画");
     expect(all).toContain("2 张独立");
     expect(all).toContain("已自动跳过 1 个 ref2va 角色参考镜头");
+    expect(all).toContain("满画幅无边框（full-bleed edge-to-edge）");
+    expect(all).toContain("严禁继承参考图的纸张底纹、水彩晕染边缘");
     expect(all).not.toContain("【镜 3：苏晚特写】");
     expect(all).toContain("故事背景 / 剧情概要：\n雨夜重逢");
     expect(all).toContain("日系动画");
@@ -185,6 +187,8 @@ describe("storyboard helpers", () => {
       storyboard.characterImageMap
     );
     expect(single).toContain("镜 2：咖啡馆门前");
+    expect(single).toContain("满画幅无边框（full-bleed edge-to-edge）");
+    expect(single).toContain("严禁继承参考图的纸张底纹、水彩晕染边缘");
     expect(single).toContain("故事背景：\n雨夜重逢");
     expect(single).toContain("- 图 1：林深");
     expect(single).toContain("- 图 2：苏晚");
