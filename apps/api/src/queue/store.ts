@@ -61,6 +61,7 @@ export async function buildQueueSnapshot(
     colabError: string | null;
     defaultBudget: number;
     defaultIdleTimeoutMin: number;
+    autoStopWhenDone: boolean;
     currentGenerationId: string | null;
     logs: QueueLogEntry[];
   }
@@ -110,6 +111,7 @@ export async function buildQueueSnapshot(
     colabError: state.colabError,
     defaultBudget: state.defaultBudget,
     defaultIdleTimeoutMin: state.defaultIdleTimeoutMin,
+    autoStopWhenDone: state.autoStopWhenDone,
   };
 }
 

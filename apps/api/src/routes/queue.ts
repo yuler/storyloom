@@ -25,10 +25,15 @@ const createSessionSchema = z.object({
   gpu: z.string().min(1).optional(),
   budget: z.number().positive().nullable().optional(),
   idleTimeoutMin: z.number().positive().optional(),
+  autoStopWhenDone: z.boolean().optional(),
 });
 
 const extendSessionSchema = z.object({
   minutes: z.number().positive().optional(),
+});
+
+const autoStopSchema = z.object({
+  enabled: z.boolean(),
 });
 
 const addBudgetSchema = z.object({ add: z.number().positive().max(1000) });
@@ -85,14 +90,23 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
     const parsed = extendSessionSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
     try {
-      scheduler.extendIdle(parsed.data.minutes);
-      return c.json({ ok: true });
+      const result = scheduler.extendIdle(parsed.data.minutes);
+      return c.json({ ok: true, ...result });
     } catch (err) {
       if (err instanceof SchedulerError) {
         return c.json({ error: err.message }, err.status);
       }
       throw err;
     }
+  });
+
+  app.post("/session/auto-stop", async (c) => {
+    const parsed = autoStopSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    return c.json({
+      ok: true,
+      autoStopWhenDone: scheduler.setAutoStopWhenDone(parsed.data.enabled),
+    });
   });
 
   app.post("/session/budget", async (c) => {

@@ -41,6 +41,8 @@ const GPU_OPTIONS = [
 
 const QUEUE_EXPANDED_KEY = "storyloom:queueExpanded";
 const BUDGET_STEP_CU = 5;
+const DEFAULT_IDLE_MIN = 10;
+const EXTEND_STEPS_MIN = [10, 30] as const;
 
 function formatCountdown(deadlineIso: string | null, nowMs: number): string | null {
   if (!deadlineIso) return null;
@@ -62,7 +64,7 @@ export function QueuePanel({
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
   const [gpu, setGpu] = useState("A100,L4");
   const [budget, setBudget] = useState("20");
-  const [idleMin, setIdleMin] = useState("30");
+  const [idleMin, setIdleMin] = useState(String(DEFAULT_IDLE_MIN));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -75,6 +77,7 @@ export function QueuePanel({
     (t) => t.status === "done" || t.status === "failed" || t.status === "skipped"
   ).length;
   const session = queue?.session ?? null;
+  const autoStopWhenDone = queue?.autoStopWhenDone ?? false;
   const externalSessions = queue?.externalSessions ?? [];
   const running = queue?.running ?? false;
   const run = queue?.run;
@@ -127,7 +130,8 @@ export function QueuePanel({
       return api.queue.createSession({
         gpu,
         budget: parsedBudget !== null && Number.isFinite(parsedBudget) ? parsedBudget : null,
-        idleTimeoutMin: Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : 30,
+        idleTimeoutMin:
+          Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : DEFAULT_IDLE_MIN,
       });
     });
 
@@ -142,6 +146,26 @@ export function QueuePanel({
       <Plus className="size-3" />
       {BUDGET_STEP_CU}
     </button>
+  );
+
+  const autoStopToggle = (
+    <label
+      className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+      title="勾选后，当前所有排队和渲染任务完成时立即释放 Colab Session（触发后自动取消勾选）"
+    >
+      <input
+        type="checkbox"
+        className="size-3.5 cursor-pointer accent-primary"
+        checked={autoStopWhenDone}
+        disabled={busy}
+        onChange={(e) =>
+          void act(() => api.queue.setAutoStop(e.target.checked))
+        }
+      />
+      <span className={autoStopWhenDone ? "font-medium text-foreground" : undefined}>
+        完成后自动结束
+      </span>
+    </label>
   );
 
   const countdown = formatCountdown(session?.idleDeadlineAt ?? null, nowMs);
@@ -232,16 +256,22 @@ export function QueuePanel({
               <span className="hidden items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground md:inline-flex">
                 <Clock className="size-3" />
                 <span>{countdown} 后自动关机</span>
-                <button
-                  type="button"
-                  className="ml-0.5 font-medium text-foreground underline-offset-2 hover:underline"
-                  disabled={busy}
-                  onClick={() => void act(() => api.queue.extendSession())}
-                >
-                  +{session.idleTimeoutMin}m
-                </button>
+                {EXTEND_STEPS_MIN.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    title={`空闲倒计时追加 ${m} 分钟`}
+                    className="ml-0.5 font-medium text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => void act(() => api.queue.extendSession(m))}
+                  >
+                    +{m}m
+                  </button>
+                ))}
               </span>
             )}
+
+            {autoStopToggle}
 
             {session && session.budget != null && session.status !== "stopping" && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
@@ -438,26 +468,31 @@ export function QueuePanel({
                 min={1}
                 value={idleMin}
                 onChange={(e) => setIdleMin(e.target.value)}
+                disabled={Boolean(session)}
                 className="h-7 w-16 text-xs"
               />
             </label>
 
             {session?.status === "ready" && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 gap-1 px-2 text-xs"
-                disabled={busy}
-                onClick={() =>
-                  void act(() =>
-                    api.queue.extendSession(Number(idleMin.trim()) || undefined)
-                  )
-                }
-              >
-                <Clock className="size-3" />
-                重置空闲计时
-              </Button>
+              <div className="inline-flex items-center gap-1">
+                {EXTEND_STEPS_MIN.map((m) => (
+                  <Button
+                    key={m}
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={busy}
+                    title={`空闲倒计时追加 ${m} 分钟`}
+                    onClick={() => void act(() => api.queue.extendSession(m))}
+                  >
+                    <Clock className="size-3" />
+                    +{m}m
+                  </Button>
+                ))}
+              </div>
             )}
+
+            {autoStopToggle}
 
             <Button
               size="sm"

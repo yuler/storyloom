@@ -99,6 +99,8 @@ export interface QueueSnapshot {
   colabError: string | null;
   defaultBudget: number;
   defaultIdleTimeoutMin: number;
+  /** When true, automatically stop the Colab session once all queued/running tasks finish. */
+  autoStopWhenDone: boolean;
 }
 
 export interface GenerationView {

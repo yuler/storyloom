@@ -115,7 +115,8 @@ export function registerQueueCommands(
     .description("Allocate and warm up a Colab GPU session")
     .option("--gpu <chain>", "GPU fallback chain, e.g. A100,L4 or L4")
     .option("--budget <cu>", "Session CU budget limit (or 'none' for unlimited)")
-    .option("--idle-min <minutes>", "Auto-stop idle timeout in minutes")
+    .option("--idle-min <minutes>", "Auto-stop idle timeout in minutes (default 10)")
+    .option("--auto-stop", "Auto-stop the session once all queued/running tasks finish")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
@@ -128,14 +129,15 @@ export function registerQueueCommands(
       }
       const idleTimeoutMin = parseOptionalNumber(opts.idleMin, "--idle-min");
       if (idleTimeoutMin !== undefined) body.idleTimeoutMin = idleTimeoutMin;
+      if (opts.autoStop) body.autoStopWhenDone = true;
       const data = await api.post("/api/queue/session", body);
       emitResult(rt, data);
     });
 
   session
     .command("extend")
-    .description("Reset or extend the active session idle timer")
-    .option("--minutes <n>", "Idle timeout in minutes")
+    .description("Add minutes to the active session idle countdown (default +10m)")
+    .option("--minutes <n>", "Minutes to add to the remaining idle countdown")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const minutes = parseOptionalNumber(opts.minutes, "--minutes");
@@ -144,6 +146,32 @@ export function registerQueueCommands(
         minutes !== undefined ? { minutes } : {}
       );
       emitResult(rt, data);
+    });
+
+  session
+    .command("auto-stop <state>")
+    .description("Toggle auto-stopping the session when all tasks finish (on|off)")
+    .action(async (state: string) => {
+      const { rt, api } = getCtx();
+      const normalized = state.trim().toLowerCase();
+      let enabled: boolean;
+      if (normalized === "on" || normalized === "true" || normalized === "1") {
+        enabled = true;
+      } else if (normalized === "off" || normalized === "false" || normalized === "0") {
+        enabled = false;
+      } else {
+        throw new Error(`Invalid state "${state}": expected "on" or "off"`);
+      }
+      const data = await api.post<{ ok: boolean; autoStopWhenDone: boolean }>(
+        "/api/queue/session/auto-stop",
+        { enabled }
+      );
+      emitResult(
+        rt,
+        data,
+        () =>
+          `Auto-stop when done: ${data.autoStopWhenDone ? "ON" : "OFF"}`
+      );
     });
 
   session

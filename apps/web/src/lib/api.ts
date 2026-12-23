@@ -334,13 +334,19 @@ export const api = {
       gpu?: string;
       budget?: number | null;
       idleTimeoutMin?: number;
+      autoStopWhenDone?: boolean;
     } = {}) => request<unknown>("/api/queue/session", jsonInit("POST", data)),
     stopSession: () =>
       request<{ ok: boolean }>("/api/queue/session/stop", jsonInit("POST", {})),
     extendSession: (minutes?: number) =>
-      request<{ ok: boolean }>(
+      request<{ ok: boolean; idleDeadlineAt: string }>(
         "/api/queue/session/extend",
         jsonInit("POST", minutes ? { minutes } : {})
+      ),
+    setAutoStop: (enabled: boolean) =>
+      request<{ ok: boolean; autoStopWhenDone: boolean }>(
+        "/api/queue/session/auto-stop",
+        jsonInit("POST", { enabled })
       ),
     addBudget: (add: number) =>
       request<{ budget: number }>(

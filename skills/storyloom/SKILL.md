@@ -125,7 +125,7 @@ storyloom episode import-bundle <projectId> episode.zip
 | `character *` | `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                    |
 | `asset`       | `upload`, `get`, `download`                                                                   |
 | `queue`       | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`     |
-| `session`     | `start`, `extend`, `stop`, `stop-external`                                                    |
+| `session`     | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                       |
 | `generation`  | `list`                                                                                        |
 
 Run `storyloom <command> --help` for exact flags on any subcommand.

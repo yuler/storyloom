@@ -40,7 +40,8 @@ import { toSessionView } from "./sessionView";
  * Persistent Colab session + serial render queue:
  * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights, then background-prefetch ref2va).
  * - While session is ready, enqueued shots render immediately in serial order.
- * - Idle timer (default 30 min) auto-stops the session when idle; resets on render/enqueue/extend.
+ * - Idle timer (default 10 min) auto-stops the session when idle; extend adds time to the remaining countdown.
+ * - Optional `autoStopWhenDone` flag stops the session immediately once all queued/running tasks finish, then resets to false.
  * - Session-level CU budget auto-stops the session and requeues remaining shots if exceeded.
  */
 export class Scheduler {
@@ -49,6 +50,7 @@ export class Scheduler {
   private balance: number | null = null;
   private ratePerHour: number | null = null;
   private colabError: string | null = null;
+  private autoStopWhenDone = false;
   private readonly logBuffer = new QueueLogBuffer();
   private listeners = new Set<(s: QueueSnapshot) => void>();
   private broadcastChain: Promise<void> = Promise.resolve();
@@ -69,7 +71,7 @@ export class Scheduler {
     private readonly options: SchedulerOptions
   ) {
     this.defaultBudget = options.defaultBudget ?? 20;
-    this.defaultIdleTimeoutMin = options.defaultIdleTimeoutMin ?? 30;
+    this.defaultIdleTimeoutMin = options.defaultIdleTimeoutMin ?? 10;
     this.idleMinuteMs = options.idleMinuteMs ?? 60_000;
     this.allocRetryDelayMs = options.allocRetryDelayMs ?? 5_000;
     const rawLog =
@@ -124,6 +126,7 @@ export class Scheduler {
       colabError: this.colabError,
       defaultBudget: this.defaultBudget,
       defaultIdleTimeoutMin: this.defaultIdleTimeoutMin,
+      autoStopWhenDone: this.autoStopWhenDone,
       currentGenerationId: this.session?.generationId ?? null,
       logs: this.logBuffer.entries,
     });
@@ -287,11 +290,26 @@ export class Scheduler {
     return result;
   }
 
+  setAutoStopWhenDone(enabled: boolean): boolean {
+    this.autoStopWhenDone = enabled;
+    this.notify();
+    return this.autoStopWhenDone;
+  }
+
   async createSession(
-    opts: { gpu?: string; budget?: number | null; idleTimeoutMin?: number } = {}
+    opts: {
+      gpu?: string;
+      budget?: number | null;
+      idleTimeoutMin?: number;
+      autoStopWhenDone?: boolean;
+    } = {}
   ): Promise<Run> {
     if (this.session) {
       throw new SchedulerError("已有活跃 Session，请先结束当前 Session", 409);
+    }
+
+    if (opts.autoStopWhenDone !== undefined) {
+      this.autoStopWhenDone = opts.autoStopWhenDone;
     }
 
     const runId = newId("run");
@@ -465,9 +483,14 @@ export class Scheduler {
 
   private async runRenderLoop(runId: string, abort: AbortController): Promise<void> {
     let budgetExceeded = false;
+    let userStopped = false;
+    let runnerErrored = false;
 
     while (this.session && this.session.runId === runId && this.session.status === "rendering") {
-      if (abort.signal.aborted) break;
+      if (abort.signal.aborted) {
+        userStopped = true;
+        break;
+      }
 
       const rows = await claimQueuedBatch(this.db, runId);
       if (rows.length === 0) break;
@@ -512,7 +535,14 @@ export class Scheduler {
         budgetExceeded = true;
         break;
       }
-      if (summary?.status === "aborted" || summary?.status === "error") break;
+      if (summary?.status === "aborted") {
+        userStopped = true;
+        break;
+      }
+      if (summary?.status === "error") {
+        runnerErrored = true;
+        break;
+      }
     }
 
     if (!this.session || this.session.runId !== runId) return;
@@ -527,6 +557,27 @@ export class Scheduler {
     }
 
     if (this.session.status === "rendering") {
+      if (this.autoStopWhenDone && !userStopped && !abort.signal.aborted) {
+        const remaining = await this.db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(eq(tasks.status, "queued"))
+          .limit(1);
+        if (remaining.length > 0 && !runnerErrored) {
+          const nextAbort = new AbortController();
+          this.session.renderAbort = nextAbort;
+          await this.runRenderLoop(runId, nextAbort);
+          return;
+        }
+        if (remaining.length === 0) {
+          this.log(`[auto-stop] All queued tasks finished; stopping session ${this.session.name}.`);
+          this.autoStopWhenDone = false;
+          this.notify();
+          await this.stopSessionInternal("auto_done");
+          return;
+        }
+      }
+
       this.session.status = "ready";
       this.session.phase = null;
       await this.db.update(runs).set({ status: "idle" }).where(eq(runs.id, runId));
@@ -558,7 +609,7 @@ export class Scheduler {
     await op;
   }
 
-  private async stopSessionInternal(reason: "user" | "idle" | "budget"): Promise<void> {
+  private async stopSessionInternal(reason: "user" | "idle" | "budget" | "auto_done"): Promise<void> {
     const sess = this.session;
     if (!sess) return;
     this.disarmIdleTimer();
@@ -598,7 +649,7 @@ export class Scheduler {
     await this.db
       .update(runs)
       .set({
-        status: reason === "user" ? "completed" : "stopped",
+        status: reason === "user" || reason === "auto_done" ? "completed" : "stopped",
         cuAfter,
         cuUsed,
         endedAt: nowIso(),
@@ -625,24 +676,39 @@ export class Scheduler {
     await this.syncColab().catch(() => {});
   }
 
-  extendIdle(minutes?: number): void {
-    if (!this.session) throw new SchedulerError("当前没有活跃 Session", 409);
-    if (minutes !== undefined && minutes > 0) {
-      this.session.idleTimeoutMin = minutes;
+  extendIdle(minutes?: number): { idleDeadlineAt: string } {
+    const sess = this.session;
+    if (!sess) throw new SchedulerError("当前没有活跃 Session", 409);
+    if (sess.status !== "ready") {
+      throw new SchedulerError("当前 Session 不在空闲倒计时中，无法加时", 409);
     }
-    if (this.session.status === "ready") this.armIdleTimer();
+    const addMin =
+      minutes !== undefined && minutes > 0 ? minutes : this.defaultIdleTimeoutMin;
+    const baseMs = Math.max(Date.now(), sess.idleDeadlineAt ?? Date.now());
+    const newDeadlineMs = baseMs + addMin * this.idleMinuteMs;
+    this.armIdleTimerUntil(newDeadlineMs);
     this.notify();
+    return { idleDeadlineAt: new Date(newDeadlineMs).toISOString() };
   }
 
   private armIdleTimer(): void {
+    const sess = this.session;
+    if (!sess || sess.status !== "ready") {
+      this.disarmIdleTimer();
+      return;
+    }
+    this.armIdleTimerUntil(Date.now() + sess.idleTimeoutMin * this.idleMinuteMs);
+  }
+
+  private armIdleTimerUntil(deadlineMs: number): void {
     this.disarmIdleTimer();
     const sess = this.session;
     if (!sess || sess.status !== "ready") return;
-    const ms = sess.idleTimeoutMin * this.idleMinuteMs;
-    sess.idleDeadlineAt = Date.now() + ms;
+    const ms = Math.max(0, deadlineMs - Date.now());
+    sess.idleDeadlineAt = deadlineMs;
     sess.idleTimer = setTimeout(() => {
       if (this.session?.runId === sess.runId && this.session.status === "ready") {
-        this.log(`[idle] Session ${sess.name} idle for ${sess.idleTimeoutMin}m; auto-stopping.`);
+        this.log(`[idle] Session ${sess.name} idle timer expired; auto-stopping.`);
         const op = this.stopSessionInternal("idle").finally(() => {
           if (this.stopOp === op) this.stopOp = null;
         });

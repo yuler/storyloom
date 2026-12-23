@@ -21,7 +21,7 @@ export function createScheduler(db: AppDb): Scheduler {
   const dryState = dryRun ? createDryRunState() : undefined;
   return new Scheduler(db, {
     defaultBudget: Number.isFinite(budget) && budget > 0 ? budget : 20,
-    defaultIdleTimeoutMin: Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 30,
+    defaultIdleTimeoutMin: Number.isFinite(idleMin) && idleMin > 0 ? idleMin : 10,
     createBackend: ({ signal, log }) =>
       dryRun
         ? createDryRunBackend({ signal, log, stepMs: 800, state: dryState })

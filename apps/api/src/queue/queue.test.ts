@@ -50,6 +50,7 @@ beforeAll(() => {
 afterEach(async () => {
   failShots = [];
   cuPerShot = 0.2;
+  scheduler.setAutoStopWhenDone(false);
   const snap = await scheduler.snapshot();
   if (snap.session) {
     await scheduler.stopSession().catch(() => {});
@@ -217,23 +218,94 @@ describe("persistent session & queue", () => {
     expect(enq.data.queued).toHaveLength(2);
   });
 
-  it("auto-stops the session after idle timeout and supports extending", async () => {
-    await post("/api/queue/session", { gpu: "L4", idleTimeoutMin: 2 });
+  it("auto-stops the session after idle timeout and adds remaining time on extend", async () => {
+    await post("/api/queue/session", { gpu: "L4", idleTimeoutMin: 1 });
     await scheduler.idle();
 
     const snapBefore = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
     expect(snapBefore.session?.status).toBe("ready");
+    const deadlineBefore = Date.parse(snapBefore.session!.idleDeadlineAt!);
 
-    // Extend to 1 minute (50ms in tests) and wait for auto-stop.
-    const ext = await post("/api/queue/session/extend", { minutes: 1 });
+    // Add 3 minutes (+150ms in tests) on top of the remaining ~50ms countdown.
+    const ext = await post<{ ok: boolean; idleDeadlineAt: string }>("/api/queue/session/extend", {
+      minutes: 3,
+    });
     expect(ext.status).toBe(200);
+    expect(Date.parse(ext.data.idleDeadlineAt)).toBeGreaterThanOrEqual(deadlineBefore + 140);
 
-    await new Promise((r) => setTimeout(r, 120));
+    // Original 50ms window passes: session must still be alive thanks to additive extend.
+    await new Promise((r) => setTimeout(r, 90));
+    const snapMid = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapMid.session?.status).toBe("ready");
+    expect(snapMid.session?.idleTimeoutMin).toBe(1);
+
+    // Wait for the extended deadline to expire and auto-stop.
+    await new Promise((r) => setTimeout(r, 170));
     await scheduler.idle();
 
     const snapAfter = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
     expect(snapAfter.session).toBeNull();
     expect(dryState.sessions.size).toBe(0);
+  });
+
+  it("auto-stops session when all tasks finish if autoStopWhenDone is enabled, then resets flag", async () => {
+    const { shotIds } = await seedEpisode(2);
+    await post("/api/queue/enqueue", { shotIds });
+
+    // Pre-enable auto-stop before creating the session.
+    const toggle = await post<{ ok: boolean; autoStopWhenDone: boolean }>(
+      "/api/queue/session/auto-stop",
+      { enabled: true }
+    );
+    expect(toggle.status).toBe(200);
+    expect(toggle.data.autoStopWhenDone).toBe(true);
+
+    await post("/api/queue/session", { gpu: "L4" });
+    await scheduler.idle();
+
+    const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snap.session).toBeNull();
+    expect(snap.autoStopWhenDone).toBe(false);
+    expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(2);
+    expect(dryState.sessions.size).toBe(0);
+  });
+
+  it("auto-stops even when a shot fails, does not stop immediately when toggled idle, and respects manual stop", async () => {
+    // 1. Toggling auto-stop while ready + empty queue does NOT stop immediately.
+    await post("/api/queue/session", { gpu: "L4" });
+    await scheduler.idle();
+    await post("/api/queue/session/auto-stop", { enabled: true });
+    const snapIdle = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapIdle.session?.status).toBe("ready");
+    expect(snapIdle.autoStopWhenDone).toBe(true);
+
+    // 2. Next batch with a failing shot still auto-stops once queue empties.
+    const ep1 = await seedEpisode(2);
+    const enq1 = await post<{ queued: Array<{ generationId: string }> }>(
+      "/api/queue/enqueue",
+      { shotIds: ep1.shotIds }
+    );
+    failShots = [enq1.data.queued[0].generationId];
+    await scheduler.idle();
+
+    const snapAfterFail = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapAfterFail.session).toBeNull();
+    expect(snapAfterFail.autoStopWhenDone).toBe(false);
+    expect(snapAfterFail.tasks.filter((t) => t.status === "failed").length).toBeGreaterThanOrEqual(1);
+
+    // 3. Session started with --auto-stop does NOT stop if a new task is enqueued mid-render;
+    //    it finishes all tasks and only then stops.
+    const ep2 = await seedEpisode(2);
+    await post("/api/queue/enqueue", { shotIds: [ep2.shotIds[0]] });
+    await post("/api/queue/session", { gpu: "L4", autoStopWhenDone: true });
+    // Enqueue second shot while session is creating/rendering.
+    await post("/api/queue/enqueue", { shotIds: [ep2.shotIds[1]] });
+    await scheduler.idle();
+
+    const snapMid = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
+    expect(snapMid.session).toBeNull();
+    expect(snapMid.autoStopWhenDone).toBe(false);
+    expect(snapMid.tasks.filter((t) => t.status === "queued")).toHaveLength(0);
   });
 
   it("auto-stops the session and requeues remaining shots when session CU budget is exceeded", async () => {
@@ -349,7 +421,7 @@ describe("persistent session & queue", () => {
     expect(snap.tasks.some((t) => t.status === "queued")).toBe(true);
   });
 
-  it("defaults the session CU budget to 20", () => {
+  it("defaults the session CU budget to 20 and idle timeout to 10 minutes", () => {
     const fallback = new Scheduler(ctx.db, {
       createBackend: ({ signal }) =>
         createDryRunBackend({
@@ -360,6 +432,7 @@ describe("persistent session & queue", () => {
         }),
     });
     expect(fallback.defaultBudget).toBe(20);
+    expect(fallback.defaultIdleTimeoutMin).toBe(10);
     fallback.dispose();
   });
 
