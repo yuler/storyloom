@@ -74,7 +74,7 @@ def _weight_lock(models_root: Path, subdir: str, filename: str, label: str) -> I
 def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str], float]:
     """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
     t0 = time.time()
-    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
     token = (
         os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
     ).strip() or None

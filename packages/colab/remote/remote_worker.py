@@ -116,7 +116,7 @@ def ensure_comfyui() -> float:
         print("[setup] ComfyUI already present, verifying helper packages...", flush=True)
     with heartbeat("setup", "安装辅助依赖"):
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "hf_transfer", "safetensors", "accelerate"],
+            [sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "safetensors", "accelerate"],
             check=True,
         )
     elapsed = round(time.time() - t0, 1)
