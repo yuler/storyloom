@@ -1,0 +1,140 @@
+import {
+  downloadImagesBatch,
+  type DownloadFailure,
+  type FetchBinaryResult,
+} from "./downloader.ts";
+import { EXTRACTOR_VERSION } from "./extractor.ts";
+import { CANVAS_ONLY_KEY } from "./mapping.ts";
+import { normalizeArchiveFilename } from "./naming.ts";
+import { StoryloomClient, uploadImagesBatch, type UploadPlanItem } from "./storyloom.ts";
+import type {
+  CharacterImageKind,
+  EpisodeShotOption,
+  ExtractedImage,
+  PopupPreferences,
+  ScanResult,
+} from "./types.ts";
+import { createZipBlob } from "./zip.ts";
+
+export async function scanGeminiTab(tabId: number): Promise<ScanResult> {
+  try {
+    const result = (await chrome.tabs.sendMessage(tabId, {
+      type: "SCAN_GEMINI_IMAGES_V2",
+    })) as ScanResult | undefined;
+    if (result && result.extractorVersion === EXTRACTOR_VERSION) {
+      return result;
+    }
+  } catch {
+    // Content script not injected yet or stale listener ignored V2 message.
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  return (await chrome.tabs.sendMessage(tabId, {
+    type: "SCAN_GEMINI_IMAGES_V2",
+  })) as ScanResult;
+}
+
+export function buildUploadPlan(params: {
+  selected: ExtractedImage[];
+  prefs: PopupPreferences;
+  episodeShots: readonly EpisodeShotOption[];
+  episodeMap: ReadonlyMap<number, string>;
+  characterMap: ReadonlyMap<number, CharacterImageKind>;
+}): UploadPlanItem[] {
+  const { selected, prefs, episodeShots, episodeMap, characterMap } = params;
+  if (prefs.targetMode === "character") {
+    return selected.map((image) => ({
+      image,
+      target: {
+        mode: "character",
+        characterId: prefs.characterId,
+        kind: characterMap.get(image.index) ?? prefs.characterKind,
+      },
+    }));
+  }
+
+  const shotByKey = new Map(episodeShots.map((s) => [s.key, s]));
+  return selected.map((image) => {
+    const assigned = episodeMap.get(image.index) ?? CANVAS_ONLY_KEY;
+    const shot = assigned !== CANVAS_ONLY_KEY ? shotByKey.get(assigned) : undefined;
+    return {
+      image,
+      target: {
+        mode: "episode",
+        episodeId: prefs.episodeId,
+        storyboardShotId: shot?.storyboardShotId,
+        shotId: shot?.shotId,
+      },
+    };
+  });
+}
+
+export async function executeStoryloomUpload(params: {
+  plan: UploadPlanItem[];
+  totalInChat: number;
+  tabId: number;
+  apiUrl: string;
+  fetchImage: (image: ExtractedImage) => Promise<FetchBinaryResult>;
+  onProgress: (completed: number, total: number, failed: number) => void;
+}): Promise<{ uploaded: number; failures: DownloadFailure[] }> {
+  const client = new StoryloomClient(params.apiUrl);
+  const total = params.plan.length;
+  return uploadImagesBatch({
+    items: params.plan,
+    totalInChat: params.totalInChat,
+    tabId: params.tabId,
+    client,
+    fetchImage: params.fetchImage,
+    onProgress: ({ completed, failed }) => {
+      params.onProgress(completed, total, failed);
+    },
+  });
+}
+
+export async function executeZipExport(params: {
+  selected: ExtractedImage[];
+  tabId: number;
+  rawFilename: string;
+  defaultFilename: string;
+  fetchImage: (image: ExtractedImage) => Promise<FetchBinaryResult>;
+  onProgress: (completed: number, total: number, failed: number) => void;
+  onPacking: (count: number) => void;
+}): Promise<{
+  packed: number;
+  filename: string;
+  failures: DownloadFailure[];
+}> {
+  const total = params.selected.length;
+  const { entries, failures } = await downloadImagesBatch({
+    images: params.selected,
+    tabId: params.tabId,
+    fetchImage: params.fetchImage,
+    onProgress: ({ completed, failed }) => {
+      params.onProgress(completed, total, failed);
+    },
+  });
+
+  if (entries.length === 0) {
+    return { packed: 0, filename: "", failures };
+  }
+
+  params.onPacking(entries.length);
+  const blob = createZipBlob(entries);
+  const filename = normalizeArchiveFilename(params.rawFilename, params.defaultFilename);
+  const objectUrl = URL.createObjectURL(blob);
+
+  try {
+    await chrome.downloads.download({
+      url: objectUrl,
+      filename,
+      saveAs: false,
+    });
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  }
+
+  return { packed: entries.length, filename, failures };
+}

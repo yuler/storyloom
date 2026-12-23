@@ -26,6 +26,12 @@ import {
   extractEpisodeShotOptions,
 } from "../src/lib/mapping.ts";
 import {
+  buildThumbTargetOptions,
+  getAssignmentTone,
+  invertSelection,
+  toggleSelectionWithRange,
+} from "../src/lib/selection.ts";
+import {
   DEFAULT_STORYLOOM_API_URL,
   normalizeApiUrl,
   StoryloomClient,
@@ -479,6 +485,71 @@ describe("Storyloom API client and batch upload", () => {
         storyboardShotId: undefined,
         shotId: undefined,
       },
+    ]);
+  });
+});
+
+describe("selection & assignment UI helpers", () => {
+  test("toggleSelectionWithRange toggles single items and Shift ranges", () => {
+    const ordered = [1, 2, 3, 4, 5];
+    const afterSingle = toggleSelectionWithRange({
+      orderedIndices: ordered,
+      selected: new Set([1, 2, 3, 4, 5]),
+      targetIndex: 2,
+      anchorIndex: null,
+      shiftKey: false,
+    });
+    expect([...afterSingle]).toEqual([1, 3, 4, 5]);
+
+    const afterRangeDeselect = toggleSelectionWithRange({
+      orderedIndices: ordered,
+      selected: afterSingle,
+      targetIndex: 4,
+      anchorIndex: 2,
+      shiftKey: true,
+    });
+    expect([...afterRangeDeselect]).toEqual([1, 5]);
+
+    const afterRangeSelect = toggleSelectionWithRange({
+      orderedIndices: ordered,
+      selected: new Set([1]),
+      targetIndex: 4,
+      anchorIndex: 2,
+      shiftKey: true,
+    });
+    expect([...afterRangeSelect].sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("invertSelection flips selected indices", () => {
+    const inverted = invertSelection([1, 2, 3, 4], new Set([1, 3]));
+    expect([...inverted]).toEqual([2, 4]);
+  });
+
+  test("getAssignmentTone distinguishes empty shot, overwrite shot, and canvas-only", () => {
+    const shots = [
+      { key: "sb:1", order: 1, label: "镜头 01", hasImage: false },
+      { key: "sb:2", order: 2, label: "镜头 02", hasImage: true },
+    ];
+    expect(getAssignmentTone({ mode: "project", value: "sb:1", shots })).toBe("shot");
+    expect(getAssignmentTone({ mode: "project", value: "sb:2", shots })).toBe("overwrite");
+    expect(getAssignmentTone({ mode: "project", value: CANVAS_ONLY_KEY, shots })).toBe("canvas");
+    expect(getAssignmentTone({ mode: "character", value: "portrait", shots })).toBe("shot");
+  });
+
+  test("buildThumbTargetOptions builds compact labels for 4-column grid", () => {
+    const shots = [
+      { key: "sb:1", order: 1, label: "镜头 01", hasImage: false },
+      { key: "sb:2", order: 2, label: "镜头 02", hasImage: true },
+    ];
+    expect(buildThumbTargetOptions({ mode: "project", shots })).toEqual([
+      { value: "sb:1", label: "镜 01" },
+      { value: "sb:2", label: "镜 02 · 覆盖" },
+      { value: CANVAS_ONLY_KEY, label: "仅画布" },
+    ]);
+    expect(buildThumbTargetOptions({ mode: "character", shots })).toEqual([
+      { value: "avatar", label: "头像" },
+      { value: "portrait", label: "定妆照" },
+      { value: "real", label: "真实照" },
     ]);
   });
 });

@@ -104,9 +104,11 @@ export type UploadItemTarget =
       shotId?: string;
     };
 
+export type TargetMode = "project" | "character";
+
 export interface PopupPreferences {
   apiUrl: string;
-  targetMode: "project" | "character";
+  targetMode: TargetMode;
   characterId: string;
   characterKind: CharacterImageKind;
   projectId: string;

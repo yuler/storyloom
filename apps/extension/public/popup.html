@@ -9,48 +9,15 @@
   <body>
     <main class="panel">
       <header class="header">
-        <div class="header-main">
-          <h1 class="title">Storyloom Gemini 助手</h1>
-          <p id="chat-subtitle" class="subtitle">正在连接页面...</p>
-        </div>
-        <div class="header-actions">
-          <button
-            id="conn-pill"
-            class="conn-pill"
-            type="button"
-            data-state="checking"
-            title="点击配置本地 Storyloom API 地址"
-          >
-            <span class="conn-dot"></span>
-            <span id="conn-label">检测中</span>
-          </button>
-          <button id="refresh-btn" class="icon-btn" type="button" title="重新扫描">↻</button>
-        </div>
-      </header>
-
-      <section id="settings-box" class="settings-box" hidden>
-        <label class="field">
-          <span class="field-label">本地 Storyloom API 地址</span>
-          <div class="inline-row">
-            <input
-              id="api-url-input"
-              class="input"
-              type="url"
-              spellcheck="false"
-              placeholder="http://127.0.0.1:17321"
-            />
-            <button id="save-api-btn" class="secondary-btn compact-btn" type="button">
-              连接
-            </button>
-          </div>
-        </label>
-      </section>
-
-      <div id="notice-box" class="notice" hidden></div>
-
-      <section id="main-controls" class="controls">
-        <section class="target-card">
-          <div class="mode-tabs" role="tablist">
+        <div class="header-left">
+          <img
+            id="brand-icon"
+            class="brand-icon"
+            src="icons/icon-32.png"
+            alt="Storyloom"
+            title="Storyloom Gemini 助手"
+          />
+          <div class="mode-tabs" role="tablist" aria-label="目标类型">
             <button
               id="mode-project-btn"
               class="mode-tab"
@@ -70,100 +37,235 @@
               角色
             </button>
           </div>
+          <span id="chat-subtitle" class="chat-chip" title="正在连接页面...">连接中...</span>
+        </div>
 
-          <div id="offline-hint" class="inline-warn" hidden></div>
+        <div class="header-actions">
+          <button
+            id="conn-pill"
+            class="conn-pill"
+            type="button"
+            data-state="checking"
+            title="点击配置本地 Storyloom API 地址"
+          >
+            <span class="conn-dot"></span>
+            <span id="conn-label">检测中</span>
+          </button>
+          <button id="refresh-btn" class="icon-btn" type="button" title="重新扫描当前对话">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6" />
+              <path d="M13.5 2.75v2.75h-2.75" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section id="settings-box" class="settings-box" hidden>
+        <div class="inline-row">
+          <span class="settings-label">API</span>
+          <input
+            id="api-url-input"
+            class="input"
+            type="url"
+            spellcheck="false"
+            placeholder="http://127.0.0.1:17321"
+            aria-label="本地 Storyloom API 地址"
+          />
+          <button id="save-api-btn" class="secondary-btn compact-btn" type="button">
+            连接
+          </button>
+        </div>
+      </section>
+
+      <div id="notice-box" class="notice-wrap" hidden>
+        <div id="notice-text" class="notice"></div>
+      </div>
+
+      <section id="main-controls" class="controls">
+        <section class="target-bar">
+          <div id="offline-hint" class="inline-banner" data-tone="warn" hidden></div>
 
           <div id="project-fields" class="target-fields">
-            <div class="two-col">
-              <label class="field flex-1">
-                <span class="field-label">项目</span>
-                <select id="project-select" class="select"></select>
-              </label>
-              <label class="field flex-1">
-                <span class="field-label">剧集 (Episode)</span>
-                <select id="episode-select" class="select"></select>
-              </label>
+            <div class="target-row">
+              <div class="select-field flex-1">
+                <span class="select-prefix">项目</span>
+                <select id="project-select" class="select" aria-label="项目"></select>
+              </div>
+              <div class="select-field flex-12">
+                <span class="select-prefix">剧集</span>
+                <select id="episode-select" class="select" aria-label="剧集"></select>
+              </div>
+              <span id="shot-badge" class="shot-badge" hidden></span>
             </div>
-            <div class="two-col">
-              <label class="field flex-1">
-                <span class="field-label">镜头填充方式</span>
-                <select id="strategy-select" class="select">
+
+            <div class="target-row">
+              <div class="select-field flex-13">
+                <span class="select-prefix">填充</span>
+                <select id="strategy-select" class="select" aria-label="镜头填充方式">
+                  <option value="overwrite_from" selected>按顺序覆盖（指定起始镜头）</option>
                   <option value="skip_filled">仅填空白镜头（跳过已有图）</option>
-                  <option value="overwrite_from">按顺序覆盖（指定起始镜头）</option>
                 </select>
-              </label>
-              <label id="start-shot-wrap" class="field flex-1" hidden>
-                <span class="field-label">起始镜头</span>
-                <select id="start-shot-select" class="select"></select>
-              </label>
+              </div>
+              <div id="start-shot-wrap" class="select-field flex-1" hidden>
+                <span class="select-prefix">起始</span>
+                <select id="start-shot-select" class="select" aria-label="起始镜头"></select>
+              </div>
             </div>
-            <p id="episode-meta" class="hint" hidden></p>
+
+            <div id="zero-empty-banner" class="smart-banner" hidden>
+              <span class="smart-banner-text">当前剧集无空白镜头，图片将仅放画布</span>
+              <button id="switch-overwrite-btn" class="smart-banner-btn" type="button">
+                改为按顺序覆盖
+              </button>
+            </div>
           </div>
 
           <div id="character-fields" class="target-fields" hidden>
-            <div class="two-col">
-              <label class="field flex-2">
-                <span class="field-label">目标角色</span>
-                <select id="character-select" class="select"></select>
-              </label>
-              <label class="field flex-1">
-                <span class="field-label">默认分类</span>
-                <select id="kind-select" class="select">
+            <div class="target-row">
+              <div class="select-field flex-15">
+                <span class="select-prefix">角色</span>
+                <select id="character-select" class="select" aria-label="目标角色"></select>
+              </div>
+              <div class="select-field flex-1">
+                <span class="select-prefix">分类</span>
+                <select id="kind-select" class="select" aria-label="默认分类">
                   <option value="avatar">头像</option>
                   <option value="portrait" selected>人物定妆照</option>
                   <option value="real">真实照片</option>
                 </select>
-              </label>
+              </div>
             </div>
           </div>
 
-          <p id="target-warn" class="inline-warn" hidden></p>
+          <p id="target-warn" class="inline-banner" data-tone="warn" hidden></p>
         </section>
 
-        <div class="section-bar">
-          <span class="section-title">
-            已选 <strong id="selected-count">0</strong> / <span id="image-count">0</span> 张
-          </span>
-          <div class="bar-links">
-            <button id="reset-map-btn" class="link-btn" type="button" hidden>重置分配</button>
-            <button id="select-all-btn" class="link-btn" type="button">全选</button>
-            <button id="clear-sel-btn" class="link-btn" type="button">清空</button>
+        <section class="gallery-section">
+          <div class="section-bar">
+            <div class="section-meta">
+              <span class="section-title">
+                已选 <strong id="selected-count">0</strong> / <span id="image-count">0</span> 张
+              </span>
+              <span class="section-tip" title="按住 Shift 点击可连续勾选区间">Shift 范围选</span>
+            </div>
+            <div class="bar-links">
+              <button id="reset-map-btn" class="link-btn" type="button" hidden>重置分配</button>
+              <button id="invert-sel-btn" class="link-btn" type="button">反选</button>
+              <button id="select-all-btn" class="link-btn" type="button">全选</button>
+              <button id="clear-sel-btn" class="link-btn" type="button">清空</button>
+            </div>
           </div>
-        </div>
 
-        <div id="thumb-grid" class="thumb-grid"></div>
+          <div class="thumb-scroll">
+            <div id="thumb-grid" class="thumb-grid"></div>
+          </div>
+        </section>
 
-        <button id="send-btn" class="primary-btn" type="button" disabled>
-          发送到 Storyloom
-        </button>
+        <footer class="footer">
+          <div id="progress-wrap" class="progress-wrap" hidden>
+            <div id="progress-bar" class="progress-bar"></div>
+          </div>
 
-        <section class="zip-card">
-          <div class="inline-row">
+          <div id="failure-box" class="failure-box" hidden>
+            <div class="failure-header">
+              <span id="failure-summary" class="failure-title">部分图片处理失败</span>
+              <button id="failure-toggle-btn" class="link-btn" type="button">展开详情</button>
+            </div>
+            <ul id="failure-list" class="failure-list" hidden></ul>
+          </div>
+
+          <div id="zip-drawer" class="zip-drawer" hidden>
+            <span class="zip-drawer-label">文件名</span>
             <input
               id="filename-input"
               class="input"
               type="text"
               spellcheck="false"
               placeholder="20261223-chat-images.zip"
+              aria-label="ZIP 文件名"
             />
-            <button id="download-btn" class="secondary-btn compact-btn" type="button" disabled>
-              下载 ZIP
+            <button id="zip-drawer-download-btn" class="secondary-btn compact-btn" type="button">
+              下载
+            </button>
+            <button id="zip-drawer-close-btn" class="icon-btn tiny-icon-btn" type="button" title="收起">
+              ×
             </button>
           </div>
-        </section>
 
-        <div id="progress-wrap" class="progress-wrap" hidden>
-          <div id="progress-bar" class="progress-bar"></div>
-        </div>
+          <p id="status-text" class="status" hidden></p>
 
-        <p id="status-text" class="status"></p>
+          <div class="footer-actions">
+            <button id="send-btn" class="primary-btn" type="button" disabled>
+              发送到 Storyloom
+            </button>
 
-        <div id="failure-box" class="failure-box" hidden>
-          <p class="failure-title">以下图片处理失败（已跳过）：</p>
-          <ul id="failure-list" class="failure-list"></ul>
-        </div>
+            <div class="zip-split">
+              <button
+                id="download-btn"
+                class="secondary-btn zip-main-btn"
+                type="button"
+                disabled
+                title="按默认文件名直接下载 ZIP"
+              >
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 2.5v7.5" />
+                  <path d="M5 7.5 8 10.5 11 7.5" />
+                  <path d="M2.5 12.5h11" />
+                </svg>
+                <span>ZIP</span>
+              </button>
+              <button
+                id="zip-edit-btn"
+                class="secondary-btn zip-edit-btn"
+                type="button"
+                disabled
+                title="自定义 ZIP 文件名"
+                aria-expanded="false"
+              >
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11.2 2.4a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9 7.9-7.7Z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </footer>
       </section>
     </main>
+
+    <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="图片大图预览" hidden>
+      <div class="lightbox-top">
+        <div class="lightbox-meta">
+          <span id="lightbox-counter" class="lightbox-counter">#01 / 01</span>
+          <button id="lightbox-select-btn" class="lightbox-pill-btn" type="button">
+            已选
+          </button>
+        </div>
+        <button id="lightbox-close-btn" class="lightbox-icon-btn" type="button" title="关闭 (Esc)">
+          ×
+        </button>
+      </div>
+
+      <div class="lightbox-stage">
+        <button id="lightbox-prev-btn" class="lightbox-nav-btn" type="button" title="上一张 (←)">
+          ‹
+        </button>
+        <div class="lightbox-img-wrap">
+          <img id="lightbox-img" class="lightbox-img" alt="预览图片" />
+        </div>
+        <button id="lightbox-next-btn" class="lightbox-nav-btn" type="button" title="下一张 (→)">
+          ›
+        </button>
+      </div>
+
+      <div class="lightbox-bottom">
+        <div class="lightbox-assign">
+          <span class="lightbox-assign-label">去向</span>
+          <select id="lightbox-select" class="lightbox-select" aria-label="调整当前图片去向"></select>
+        </div>
+        <span class="lightbox-keys">← → 切图 · Space 勾选 · Esc 关闭</span>
+      </div>
+    </div>
+
     <script src="popup.js"></script>
   </body>
 </html>

@@ -26,7 +26,7 @@ export const DEFAULT_PREFERENCES: PopupPreferences = {
   characterKind: "portrait",
   projectId: "",
   episodeId: "",
-  fillStrategy: "skip_filled",
+  fillStrategy: "overwrite_from",
   startShotKey: "",
 };
 
@@ -49,7 +49,7 @@ export async function loadPreferences(): Promise<PopupPreferences> {
       projectId: typeof raw.projectId === "string" ? raw.projectId : "",
       episodeId: typeof raw.episodeId === "string" ? raw.episodeId : "",
       fillStrategy:
-        raw.fillStrategy === "overwrite_from" ? "overwrite_from" : "skip_filled",
+        raw.fillStrategy === "skip_filled" ? "skip_filled" : "overwrite_from",
       startShotKey: typeof raw.startShotKey === "string" ? raw.startShotKey : "",
     };
   } catch {
