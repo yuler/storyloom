@@ -281,4 +281,57 @@ describe("generateEpisodeStoryboard", () => {
       )
     ).rejects.toThrow("DeepSeek 输出被截断，请重试");
   });
+
+  it("allows 3~10s shot durations, preserves scripted durations, and clamps above 10s", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let systemPrompt = "";
+
+    const shots = await generateEpisodeStoryboard(
+      {
+        story: "S01 (0:00-0:07, 7s) 开场；S02 (0:07-0:15, 8s) 转场",
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        systemPrompt = body.messages[0]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "开场",
+                        durationSec: 7,
+                        videoPrompt: "无对白，键盘清脆敲击声。",
+                      },
+                      {
+                        title: "转场",
+                        durationSec: 8,
+                        videoPrompt: "无对白，咖啡吸管声。",
+                      },
+                      {
+                        title: "超长镜",
+                        durationSec: 12.6,
+                        videoPrompt: "无对白，环境底噪。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(systemPrompt).toContain("3~10 秒");
+    expect(systemPrompt).toContain("优先严格保留脚本标注的单镜时长");
+    expect(systemPrompt).toContain("约 3~4.5 个汉字/秒");
+    expect(shots.map((s) => s.durationSec)).toEqual([7, 8, 10]);
+  });
 });

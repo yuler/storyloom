@@ -55,12 +55,12 @@ export async function generateEpisodeStoryboard(
 
   const targetCountText =
     hasShotCount && hasDuration
-      ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒（单镜 durationSec 只能在 3~5 之间）。`
+      ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒（单镜 durationSec 需在 3~10 秒之间）。`
       : hasShotCount
-        ? `严格拆分为 ${input.shotCount} 个分镜镜头，每镜 durationSec 只能在 3~5 秒之间，请根据各镜剧情与节奏自行决定每镜时长。`
+        ? `严格拆分为 ${input.shotCount} 个分镜镜头，每镜 durationSec 需在 3~10 秒之间，请根据各镜剧情与节奏自行决定每镜时长。`
         : hasDuration
-          ? `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（每镜 durationSec 只能在 3~5 秒之间，总时长之和尽量贴近 ${input.durationSec} 秒）。`
-          : "未指定分镜数量与目标总时长，请根据故事概要的剧情内容、叙事节奏与转折完整度，自主决定最合适的分镜数量与每镜时长（单镜 durationSec 只能在 3~5 秒之间），不强行凑数或压缩剧情。";
+          ? `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（每镜 durationSec 需在 3~10 秒之间，总时长之和尽量贴近 ${input.durationSec} 秒）。`
+          : "未指定分镜数量与目标总时长，请根据故事概要的剧情内容、叙事节奏与转折完整度，自主决定最合适的分镜数量与每镜时长（单镜 durationSec 需在 3~10 秒之间），不强行凑数或压缩剧情。";
 
   const modeStrategyRule =
     modeStrategy === "i2v"
@@ -90,14 +90,14 @@ export async function generateEpisodeStoryboard(
     "     * 严禁写「张嘴说话」「诉说着什么」「大喊」「聊了几句」这类没有原话的虚指！",
     "     * MiniMax H3 会把引号里的文字当成画面上要画出来的字。对白一旦写成 “……” 「……」 \"……\"，就容易把台词画进画面。声音要保留，成片字幕后期再叠。",
     "     * 有对白的镜头：必须明确写出说话人、语气/情绪，并给说话人稳定编号 (S1)/(S2)。原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
-    "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配镜头时长（3~5 秒约 8~22 字），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
+    "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配该镜实际 durationSec（约 3~4.5 个汉字/秒，避免台词过长说不完或过短留白过多），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
     "     * 知识讲解、情绪转折、人物互动优先给短对白；纯动作、过场、空镜、书写或操作过程可以无对白。",
     "     * 无对白的镜头：必须明确写「无对白，」并写清具体现场环境音或动作音效（如「无对白，只有手机消息叮咚声、轻微叹气声和客厅环境底噪。」），防止模型乱编含糊人声。",
     "     * 描写通知或声音时用具象画面动作与纯听觉描述（如「手机在桌面连续震动并发出提示音」），避免在手机/屏幕描写旁堆砌「此起彼伏」「红光闪烁」等四字成语，防止模型把抽象词画成漂浮气泡文字。",
     "     * videoPrompt 只写看得见、听得见的内容。不要写字幕、caption、水印，也不要写「不要字幕」这类禁令。",
     "3. subtitle（用于成片外挂/烧录字幕）：",
     "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时只写台词原文，不要加「角色名：」或「人名：」前缀）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
-    "【单镜时长规则】每个镜头的 durationSec 必须在 3~5 秒之间，严禁超过 5 秒（视频模型超过 5 秒容易出现主体漂移与角色不一致）。偶尔需要长镜头、慢镜头或氛围镜头时，仍然把 durationSec 设为 5，不要加长数值；改为在 videoPrompt 里用时间感更长的描述来表现，如「缓慢持续的推进」「长镜头跟随」「镜头长时间停留」「动作舒缓拉长」「一镜到底般连续不切」，并配合更少的动作变化、更慢的节奏。需要更长的叙事时请拆成相邻的多个镜头，不要用加大 durationSec 来实现。",
+    "【单镜时长规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时再按 10 秒上限处理或拆镜）；若脚本未标注单镜时长，自由规划时常规动作镜头建议控制在 4~6 秒，需要完整口播、复杂动作、慢镜头或氛围长镜时可按需拉长至 7~10 秒，并在 videoPrompt 中搭配相应节奏的连续动作或运镜描述。超过 10 秒的长叙事请拆成相邻的多个镜头。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
     '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "...", "videoPrompt": "...", "subtitle": "..."}]}。不要输出 markdown 代码块或任何多余解释。',
@@ -174,7 +174,7 @@ export async function generateEpisodeStoryboard(
       id: newId("sb"),
       order: idx + 1,
       title: shot.title,
-      durationSec: Math.min(5, Math.round(shot.durationSec * 10) / 10),
+      durationSec: Math.min(10, Math.round(shot.durationSec * 10) / 10),
       mode: resolvedMode,
       characterIds,
       characterOutfitOverrides: {},
