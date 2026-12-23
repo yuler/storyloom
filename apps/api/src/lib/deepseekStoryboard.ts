@@ -21,7 +21,7 @@ export interface StoryboardCharacterBrief {
 
 export interface GenerateStoryboardInput {
   story: string;
-  durationSec: number;
+  durationSec?: number | null;
   shotCount?: number | null;
   modeStrategy?: StoryboardModeStrategy;
   stylePrefix?: string;
@@ -58,10 +58,17 @@ export async function generateEpisodeStoryboard(
 
   const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
   const hasCharacters = input.characters.length > 0;
+  const hasDuration = input.durationSec != null && input.durationSec > 0;
+  const hasShotCount = input.shotCount != null && input.shotCount > 0;
 
-  const targetCountText = input.shotCount
-    ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒（单镜 durationSec 只能在 3~5 之间）。`
-    : `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（每镜 durationSec 只能在 3~5 秒之间，总时长之和尽量贴近 ${input.durationSec} 秒）。`;
+  const targetCountText =
+    hasShotCount && hasDuration
+      ? `严格拆分为 ${input.shotCount} 个分镜镜头，所有镜头 durationSec 之和尽量贴近 ${input.durationSec} 秒（单镜 durationSec 只能在 3~5 之间）。`
+      : hasShotCount
+        ? `严格拆分为 ${input.shotCount} 个分镜镜头，每镜 durationSec 只能在 3~5 秒之间，请根据各镜剧情与节奏自行决定每镜时长。`
+        : hasDuration
+          ? `请根据目标总时长 ${input.durationSec} 秒自动规划合理的分镜数量（每镜 durationSec 只能在 3~5 秒之间，总时长之和尽量贴近 ${input.durationSec} 秒）。`
+          : "未指定分镜数量与目标总时长，请根据故事概要的剧情内容、叙事节奏与转折完整度，自主决定最合适的分镜数量与每镜时长（单镜 durationSec 只能在 3~5 秒之间），不强行凑数或压缩剧情。";
 
   const modeStrategyRule =
     modeStrategy === "i2v"
@@ -76,7 +83,7 @@ export async function generateEpisodeStoryboard(
 
   const systemPrompt = [
     "你是一位资深的动画/影视分镜导演、喜剧编剧与 AI 音视频提示词专家（目标视频模型为 MiniMax H3，会同步生成画面与原生人声/音效）。",
-    "用户会提供故事概要、目标总时长（秒）、可选分镜数、出场角色设定与画风要求。",
+    "用户会提供故事概要、可选的目标总时长（秒）与分镜数、出场角色设定与画风要求。",
     targetCountText,
     modeStrategyRule,
     "请为每个分镜输出 mode、imagePrompt、videoPrompt 与 subtitle：",
@@ -126,8 +133,8 @@ export async function generateEpisodeStoryboard(
 
   const userLines = [
     `故事概要：\n${input.story.trim()}`,
-    `目标总时长：${input.durationSec} 秒`,
-    input.shotCount ? `指定分镜数：${input.shotCount} 镜` : null,
+    hasDuration ? `目标总时长：${input.durationSec} 秒` : null,
+    hasShotCount ? `指定分镜数：${input.shotCount} 镜` : null,
     styleParts.length > 0 ? `画风与风格要求：${styleParts.join("；")}` : null,
     `可选出场角色：\n${characterLines.join("\n")}`,
   ].filter(Boolean);

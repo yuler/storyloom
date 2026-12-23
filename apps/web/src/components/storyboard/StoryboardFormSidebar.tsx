@@ -111,9 +111,11 @@ export function StoryboardFormSidebar({
           >
             <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="shrink-0 font-medium">故事与生成设置</span>
-            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-              {durationStr || "30"}s
-            </Badge>
+            {durationStr.trim() && (
+              <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                {durationStr}s
+              </Badge>
+            )}
             {shotCountStr.trim() && (
               <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
                 {shotCountStr} 镜
@@ -229,14 +231,14 @@ export function StoryboardFormSidebar({
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">目标总时长（秒）</Label>
+                  <Label className="text-xs">目标总时长（秒，可选）</Label>
                   <Input
                     type="number"
                     min="3"
                     max="600"
                     value={durationStr}
                     onChange={(e) => onDurationChange(e.target.value)}
-                    placeholder="30"
+                    placeholder="留空由 AI 决定"
                     className="h-8 font-mono text-xs"
                   />
                 </div>
@@ -248,7 +250,7 @@ export function StoryboardFormSidebar({
                     max="50"
                     value={shotCountStr}
                     onChange={(e) => onShotCountChange(e.target.value)}
-                    placeholder="留空按 3~5s 自动拆"
+                    placeholder="留空由 AI 决定"
                     className="h-8 font-mono text-xs"
                   />
                 </div>

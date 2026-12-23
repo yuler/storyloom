@@ -60,7 +60,7 @@ interface StoryboardPlannerProps {
   onOpenStitch: () => void;
   onGenerateStoryboard: (data: {
     story: string;
-    durationSec: number;
+    durationSec?: number | null;
     shotCount?: number | null;
     modeStrategy: StoryboardModeStrategy;
     characterIds: string[];
@@ -106,7 +106,7 @@ export function StoryboardPlanner({
 
   const [story, setStory] = useState(storyboard?.story ?? "");
   const [durationStr, setDurationStr] = useState(
-    String(storyboard?.durationSec ?? 30)
+    storyboard?.durationSec != null ? String(storyboard.durationSec) : ""
   );
   const [shotCountStr, setShotCountStr] = useState(
     storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
@@ -144,7 +144,9 @@ export function StoryboardPlanner({
 
   useEffect(() => {
     setStory(storyboard?.story ?? "");
-    setDurationStr(String(storyboard?.durationSec ?? 30));
+    setDurationStr(
+      storyboard?.durationSec != null ? String(storyboard.durationSec) : ""
+    );
     setShotCountStr(
       storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
     );
@@ -175,18 +177,36 @@ export function StoryboardPlanner({
     Math.round(shots.reduce((sum, s) => sum + s.durationSec, 0) * 10) / 10;
 
   const effectiveStoryboard = useMemo<EpisodeStoryboard>(
-    () => ({
-      story,
-      durationSec: Number.parseFloat(durationStr) || 30,
-      shotCount: shotCountStr.trim() ? Number.parseInt(shotCountStr, 10) : null,
-      modeStrategy,
-      characterIds: selectedCharIds,
-      characterImageMap: storyboard?.characterImageMap ?? {},
-      characterStylingMap,
-      styleHint,
-      shots,
-      updatedAt: storyboard?.updatedAt ?? new Date().toISOString(),
-    }),
+    () => {
+      const parsedDuration = durationStr.trim()
+        ? Number.parseFloat(durationStr.trim())
+        : null;
+      const parsedCount = shotCountStr.trim()
+        ? Number.parseInt(shotCountStr.trim(), 10)
+        : null;
+      return {
+        story,
+        durationSec:
+          parsedDuration !== null &&
+          Number.isFinite(parsedDuration) &&
+          parsedDuration > 0
+            ? parsedDuration
+            : null,
+        shotCount:
+          parsedCount !== null &&
+          Number.isFinite(parsedCount) &&
+          parsedCount > 0
+            ? parsedCount
+            : null,
+        modeStrategy,
+        characterIds: selectedCharIds,
+        characterImageMap: storyboard?.characterImageMap ?? {},
+        characterStylingMap,
+        styleHint,
+        shots,
+        updatedAt: storyboard?.updatedAt ?? new Date().toISOString(),
+      };
+    },
     [
       story,
       durationStr,
@@ -230,9 +250,16 @@ export function StoryboardPlanner({
       setError("请先填写故事概要");
       return;
     }
-    const durationSec = Number.parseFloat(durationStr);
-    if (!Number.isFinite(durationSec) || durationSec <= 0) {
-      setError("请输入有效的目标总时长（秒）");
+    const parsedDuration = durationStr.trim()
+      ? Number.parseFloat(durationStr.trim())
+      : null;
+    if (
+      parsedDuration !== null &&
+      (!Number.isFinite(parsedDuration) ||
+        parsedDuration <= 0 ||
+        parsedDuration > 600)
+    ) {
+      setError("目标总时长需为 1~600 秒的数字，或留空由 AI 决定");
       return;
     }
     const parsedCount = shotCountStr.trim()
@@ -242,7 +269,7 @@ export function StoryboardPlanner({
       parsedCount !== null &&
       (!Number.isFinite(parsedCount) || parsedCount <= 0 || parsedCount > 50)
     ) {
-      setError("分镜数需为 1~50 的整数，或留空自动拆分");
+      setError("分镜数需为 1~50 的整数，或留空由 AI 决定");
       return;
     }
 
@@ -260,7 +287,7 @@ export function StoryboardPlanner({
     try {
       await onGenerateStoryboard({
         story: story.trim(),
-        durationSec,
+        durationSec: parsedDuration,
         shotCount: parsedCount,
         modeStrategy,
         characterIds: selectedCharIds,
@@ -651,10 +678,10 @@ export function StoryboardPlanner({
                     <Sparkles className="size-6" />
                   </div>
                   <h3 className="text-sm font-semibold">
-                    输入故事与时长，一键生成全套分镜
+                    输入故事，一键生成全套分镜
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    1. 在下方填写故事概要、总时长与出场角色，点击「DeepSeek 生成分镜方案」（或点击下方直接新建镜头）。
+                    1. 在下方填写故事概要与出场角色（总时长与分镜数可留空由 AI 决定），点击「DeepSeek 生成分镜方案」（或点击下方直接新建镜头）。
                     <br />
                     2. 点「一键复制人物参考合图」贴进 Gemini，再点「一键复制完整 Prompt」发送，让 Gemini 逐镜出图。
                     <br />

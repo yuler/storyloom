@@ -230,7 +230,7 @@ export type StoryboardShotPlan = z.infer<typeof StoryboardShotPlanSchema>;
 
 export const EpisodeStoryboardSchema = z.object({
   story: z.string().default(""),
-  durationSec: z.number().positive().default(30),
+  durationSec: z.number().positive().nullable().optional(),
   shotCount: z.number().int().positive().nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),

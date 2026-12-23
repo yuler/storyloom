@@ -179,7 +179,9 @@ export function formatBundleStoryboardMarkdown(
       lines.push(sb.story.trim());
       lines.push("");
     }
-    lines.push(`- 目标时长：${sb.durationSec}s`);
+    if (sb.durationSec != null) {
+      lines.push(`- 目标时长：${sb.durationSec}s`);
+    }
     if (sb.styleHint.trim()) {
       lines.push(`- 风格补充：${sb.styleHint.trim()}`);
     }

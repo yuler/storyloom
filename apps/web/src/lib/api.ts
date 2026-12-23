@@ -126,7 +126,7 @@ export const api = {
       id: string,
       data: {
         story: string;
-        durationSec: number;
+        durationSec?: number | null;
         shotCount?: number | null;
         modeStrategy?: StoryboardModeStrategy;
         characterIds?: string[];

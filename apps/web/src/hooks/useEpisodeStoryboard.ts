@@ -91,7 +91,7 @@ export function useEpisodeStoryboard({
   const generateStoryboard = useCallback(
     async (data: {
       story: string;
-      durationSec: number;
+      durationSec?: number | null;
       shotCount?: number | null;
       modeStrategy: StoryboardModeStrategy;
       characterIds: string[];

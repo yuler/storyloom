@@ -48,7 +48,7 @@ const updateEpisodeSchema = z.object({
 
 const generateStoryboardSchema = z.object({
   story: z.string().trim().min(1, "请输入故事概要"),
-  durationSec: z.coerce.number().positive().max(600).default(30),
+  durationSec: z.coerce.number().positive().max(600).nullable().optional(),
   shotCount: z.coerce.number().int().positive().max(50).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
@@ -354,7 +354,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       const generatedShots = await generateEpisodeStoryboard(
         {
           story: parsed.data.story,
-          durationSec: parsed.data.durationSec,
+          durationSec: parsed.data.durationSec ?? null,
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: parsed.data.modeStrategy,
           stylePrefix: project?.stylePrefix ?? "",
@@ -373,7 +373,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       const now = nowIso();
       const storyboardMeta: EpisodeStoryboard = {
         story: parsed.data.story,
-        durationSec: parsed.data.durationSec,
+        durationSec: parsed.data.durationSec ?? null,
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: parsed.data.modeStrategy,
         characterIds: charRows.map((ch) => ch.id),

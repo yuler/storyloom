@@ -119,4 +119,95 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain('所有带中文对白的镜头默认优先设为 mode="i2v"');
     expect(systemPrompt).toContain("适合无对白的单人或双人中近景/特写");
   });
+
+  it("lets AI decide shot count and duration when both are omitted", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let systemPrompt = "";
+    let userPrompt = "";
+
+    await generateEpisodeStoryboard(
+      {
+        story: "一只猫在窗台看雨，忽然跳下去追蝴蝶",
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        systemPrompt = body.messages[0]?.content ?? "";
+        userPrompt = body.messages[1]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "窗台观雨",
+                        durationSec: 4,
+                        videoPrompt: "无对白，窗外细雨滴答作响。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(systemPrompt).toContain("未指定分镜数量与目标总时长");
+    expect(systemPrompt).toContain("自主决定最合适的分镜数量与每镜时长");
+    expect(userPrompt).not.toContain("目标总时长");
+    expect(userPrompt).not.toContain("指定分镜数");
+  });
+
+  it("lets AI decide per-shot duration when only shotCount is provided", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let systemPrompt = "";
+    let userPrompt = "";
+
+    await generateEpisodeStoryboard(
+      {
+        story: "两人推门进入旧书店",
+        shotCount: 3,
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        systemPrompt = body.messages[0]?.content ?? "";
+        userPrompt = body.messages[1]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "推门而入",
+                        durationSec: 4,
+                        videoPrompt: "无对白，门铃清脆作响。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(systemPrompt).toContain("严格拆分为 3 个分镜镜头");
+    expect(systemPrompt).toContain("自行决定每镜时长");
+    expect(userPrompt).not.toContain("目标总时长");
+    expect(userPrompt).toContain("指定分镜数：3 镜");
+  });
 });

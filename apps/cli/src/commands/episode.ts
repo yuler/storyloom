@@ -193,7 +193,7 @@ export function registerEpisodeCommands(
     )
     .option("--story <text>", "Story summary text")
     .option("--story-file <path>", "Read story text from file or '-' for stdin")
-    .option("--duration <sec>", "Target total duration in seconds", "30")
+    .option("--duration <sec>", "Optional target total duration in seconds")
     .option("--shot-count <n>", "Optional fixed shot count")
     .option("--mode-strategy <strategy>", "auto | i2v | ref2va", "i2v")
     .option("--characters <ids>", "Comma-separated character IDs")
@@ -224,11 +224,12 @@ export function registerEpisodeCommands(
 
       const body: Record<string, unknown> = {
         story,
-        durationSec: parseOptionalNumber(opts.duration, "--duration") ?? 30,
         modeStrategy: opts.modeStrategy,
         characterIds: parseCsv(opts.characters) ?? [],
         styleHint: opts.styleHint ?? "",
       };
+      const durationSec = parseOptionalNumber(opts.duration, "--duration");
+      if (durationSec !== undefined) body.durationSec = durationSec;
       const shotCount = parseOptionalInt(opts.shotCount, "--shot-count");
       if (shotCount !== undefined) body.shotCount = shotCount;
 
