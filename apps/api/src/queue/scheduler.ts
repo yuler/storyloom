@@ -7,7 +7,7 @@ import type {
 import { AbortedError, createColabSession } from "@storyloom/colab";
 import { eq } from "drizzle-orm";
 import type { AppDb } from "../db";
-import { formatLogPrefix } from "../lib/log";
+import { formatLogLines } from "../lib/log";
 import { generations, runs, tasks } from "../db/schema";
 import { enqueueShots } from "./enqueue";
 import { newId, nowIso } from "../lib/ids";
@@ -73,7 +73,11 @@ export class Scheduler {
     this.idleMinuteMs = options.idleMinuteMs ?? 60_000;
     this.allocRetryDelayMs = options.allocRetryDelayMs ?? 5_000;
     const rawLog =
-      options.log ?? ((l) => console.log(`${formatLogPrefix("queue")} ${l}`));
+      options.log ??
+      ((l) => {
+        const formatted = formatLogLines("queue", l);
+        if (formatted) console.log(formatted);
+      });
     this.log = (msg: string) => {
       rawLog(msg);
       if (this.logBuffer.add(msg)) this.notify();

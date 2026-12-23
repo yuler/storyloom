@@ -12,3 +12,17 @@ export function formatLogTimestamp(date: Date = new Date()): string {
 export function formatLogPrefix(scope: string, date?: Date): string {
   return `[${formatLogTimestamp(date)}] [${scope}]`;
 }
+
+export function formatLogLines(
+  scope: string,
+  message: string,
+  date?: Date
+): string {
+  const prefix = formatLogPrefix(scope, date);
+  return message
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .map((line) => `${prefix} ${line}`)
+    .join("\n");
+}
