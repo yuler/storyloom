@@ -71,18 +71,31 @@ def _weight_lock(models_root: Path, subdir: str, filename: str, label: str) -> I
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
-def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str], float]:
+def _is_cached_unlocked(models_root: Path, subdir: str, filename: str) -> bool:
+    """Return True if the weight file exists, is non-empty, and has no active download lock."""
+    target = models_root / subdir / filename
+    if not (target.is_file() and target.stat().st_size > 0):
+        return False
+    lock_path = models_root / ".locks" / f"{subdir}__{filename}.lock"
+    if not lock_path.is_file():
+        return True
+    with open(lock_path, "a+") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return True
+
+
+def download_weights(
+    cuda_version: str,
+    modes: set[str],
+    *,
+    quiet_if_cached: bool = False,
+) -> tuple[dict[str, str], float]:
     """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
     t0 = time.time()
-    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
-    token = (
-        os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
-    ).strip() or None
-    if token:
-        print("[weights] Hugging Face downloads authenticated with HF_TOKEN", flush=True)
-    else:
-        print("[weights] HF_TOKEN not set; Hugging Face downloads are unauthenticated", flush=True)
-    from huggingface_hub import hf_hub_download
 
     use_int8 = cuda_version.startswith("13.")
     variant = "int8_convrot" if use_int8 else "fp8_scaled"
@@ -108,9 +121,39 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
     if need_ref2va:
         files.extend([("diffusion_models", ref2va_unet), ("loras", ref2va_lora)])
 
+    active = {
+        "variant": variant,
+        "unet": fl2va_unet,
+        "lora": fl2va_lora,
+        "ref2va_unet": ref2va_unet,
+        "ref2va_lora": ref2va_lora,
+        "clip": clip_file,
+        "video_vae": vae_file,
+        "audio_vae": audio_vae_file,
+    }
+
     models_root = COMFY_ROOT / "models"
+    if all(_is_cached_unlocked(models_root, sd, fn) for sd, fn in files):
+        elapsed = round(time.time() - t0, 1)
+        if not quiet_if_cached:
+            print(
+                f"[weights] All {len(files)} weight files cached ({variant}, modes={sorted(modes)})",
+                flush=True,
+            )
+        return active, elapsed
+
+    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
+    token = (
+        os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
+    ).strip() or None
+    if token:
+        print("[weights] Hugging Face downloads authenticated with HF_TOKEN", flush=True)
+    else:
+        print("[weights] HF_TOKEN not set; Hugging Face downloads are unauthenticated", flush=True)
+
     print(f"[weights] Variant={variant} (CUDA {cuda_version}), modes={sorted(modes)}, downloading to {models_root}...", flush=True)
 
+    hf_hub_download = None
     total = len(files)
     for idx, (subdir, filename) in enumerate(files, start=1):
         target = models_root / subdir / filename
@@ -119,6 +162,10 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
             if target.is_file() and target.stat().st_size > 0:
                 print(f"[weights] {label} Cached: {subdir}/{filename}", flush=True)
                 continue
+            if hf_hub_download is None:
+                from huggingface_hub import hf_hub_download as _hf_hub_download
+
+                hf_hub_download = _hf_hub_download
             t_file = time.time()
             print(f"[weights] {label} Downloading {subdir}/{filename}...", flush=True)
             with heartbeat(
@@ -135,16 +182,6 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
             size_gb = target.stat().st_size / (1024**3)
             print(f"[weights] {label} Done {filename} ({size_gb:.2f} GiB in {time.time() - t_file:.1f}s)", flush=True)
 
-    active = {
-        "variant": variant,
-        "unet": fl2va_unet,
-        "lora": fl2va_lora,
-        "ref2va_unet": ref2va_unet,
-        "ref2va_lora": ref2va_lora,
-        "clip": clip_file,
-        "video_vae": vae_file,
-        "audio_vae": audio_vae_file,
-    }
     elapsed = round(time.time() - t0, 1)
     print(f"[weights] All {len(files)} weight files ready in {elapsed}s", flush=True)
     return active, elapsed

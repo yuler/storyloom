@@ -472,7 +472,7 @@ def cmd_render(shot_id: str) -> None:
 
     shot = shots[shot_id]
     mode = shot.get("mode", "t2v").lower()
-    weights, _ = download_weights(state["gpu"]["cuda_version"], {mode})
+    weights, _ = download_weights(state["gpu"]["cuda_version"], {mode}, quiet_if_cached=True)
     state["weights"] = weights
     ensure_comfyui_server()
     result = run_shot(shot, defaults, state["weights"])
