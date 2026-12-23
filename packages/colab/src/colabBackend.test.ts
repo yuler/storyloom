@@ -218,3 +218,131 @@ exit 1
     expect(cache.has("s-cache")).toBe(false);
   });
 });
+
+describe("createColabBackend phase polling & remoteClipExists via Contents REST", () => {
+  test("launches with exec once, polls via colab download, streams incremental logs, strips sentinel, and handles transient errors", async () => {
+    const callsFile = path.join(dir, "phase-calls.log");
+    const countFile = path.join(dir, "poll-count");
+    writeFileSync(countFile, "0");
+
+    const bin = writeFakeColab(`#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"
+echo "$cmd" >> "${callsFile}"
+if [[ "$cmd" == "exec" ]]; then
+  cat >/dev/null
+  echo "LAUNCHED"
+  exit 0
+fi
+if [[ "$cmd" == "download" ]]; then
+  # args: download -s <session> <remote_path> <local_path>
+  local_path="$5"
+  n=$(( $(cat "${countFile}") + 1 ))
+  echo "$n" > "${countFile}"
+  if [[ "$n" -eq 1 ]]; then
+    printf '[render] Submitting s1\n' > "$local_path"
+    exit 0
+  elif [[ "$n" -eq 2 ]]; then
+    echo "temporary 502" >&2
+    exit 1
+  elif [[ "$n" -eq 3 ]]; then
+    printf '[render] Submitting s1\n[render] 50%%\n' > "$local_path"
+    exit 0
+  else
+    printf '[render] Submitting s1\n[render] 50%%\n[render] Done s1\n\n__STORYLOOM_RC__=0\n' > "$local_path"
+    exit 0
+  fi
+fi
+exit 1
+`);
+
+    const logs: string[] = [];
+    const backend = createColabBackend({
+      colabBin: bin,
+      pollSec: 0.01,
+      log: (line) => logs.push(line),
+    });
+
+    await backend.phase("s-poll", "render", "s1");
+
+    const calls = readFileSync(callsFile, "utf-8").trim().split("\n");
+    expect(calls.filter((c) => c === "exec")).toHaveLength(1);
+    expect(calls.filter((c) => c === "download")).toHaveLength(4);
+    expect(logs).toContain("[render] Submitting s1");
+    expect(logs).toContain("[render] 50%");
+    expect(logs).toContain("[render] Done s1");
+    expect(logs.some((l) => l.includes("poll transient error"))).toBe(true);
+    expect(logs.some((l) => l.includes("__STORYLOOM_RC__"))).toBe(false);
+  });
+
+  test("throws when phase log sentinel reports non-zero exit code", async () => {
+    const bin = writeFakeColab(`#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"
+if [[ "$cmd" == "exec" ]]; then
+  cat >/dev/null
+  echo "LAUNCHED"
+  exit 0
+fi
+if [[ "$cmd" == "download" ]]; then
+  printf 'CUDA OOM\n\n__STORYLOOM_RC__=137\n' > "$5"
+  exit 0
+fi
+exit 1
+`);
+
+    const logs: string[] = [];
+    const backend = createColabBackend({
+      colabBin: bin,
+      pollSec: 0.01,
+      log: (line) => logs.push(line),
+    });
+
+    await expect(backend.phase("s-fail", "render", "s2")).rejects.toThrow(
+      "Remote phase 'render_s2' exited with status 137"
+    );
+    expect(logs).toContain("CUDA OOM");
+    expect(logs.some((l) => l.includes("__STORYLOOM_RC__"))).toBe(false);
+  });
+
+  test("remoteClipExists uses colab ls, matches exact filename, and returns false on missing out dir without retrying", async () => {
+    const callsFile = path.join(dir, "ls-calls.log");
+    const modeFile = path.join(dir, "ls-mode");
+    writeFileSync(modeFile, "missing");
+
+    const bin = writeFakeColab(`#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"
+echo "$cmd" >> "${callsFile}"
+if [[ "$cmd" == "ls" ]]; then
+  mode=$(cat "${modeFile}")
+  if [[ "$mode" == "missing" ]]; then
+    echo "[colab] Error: File or directory not found: /content/h3_job/out"
+    exit 1
+  fi
+  printf 's10.mp4\ns1.mp4\n'
+  exit 0
+fi
+exit 1
+`);
+
+    const backend = createColabBackend({ colabBin: bin });
+
+    // Missing out/ dir -> false on first attempt, no retries, no exec.
+    expect(await backend.remoteClipExists("s-ls", "s1.mp4")).toBe(false);
+    expect(readFileSync(callsFile, "utf-8").trim().split("\n")).toEqual(["ls"]);
+
+    // Existing out/ dir -> exact filename matching.
+    writeFileSync(modeFile, "present");
+    expect(await backend.remoteClipExists("s-ls", "s1.mp4")).toBe(true);
+    expect(await backend.remoteClipExists("s-ls", "s10.mp4")).toBe(true);
+    expect(await backend.remoteClipExists("s-ls", "s2.mp4")).toBe(false);
+    expect(await backend.remoteClipExists("s-ls", "s1")).toBe(false);
+    expect(
+      readFileSync(callsFile, "utf-8")
+        .trim()
+        .split("\n")
+        .every((c) => c === "ls")
+    ).toBe(true);
+  });
+});

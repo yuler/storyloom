@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
@@ -21,6 +21,9 @@ import {
 } from "./types";
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
+const RC_SENTINEL_PREFIX = "__STORYLOOM_RC__=";
+const RC_SENTINEL_RE = /(?:^|\n)__STORYLOOM_RC__=(\d+)\r?\n?$/;
+const REMOTE_NOT_FOUND_RE = /not found/i;
 /**
  * Colab CLI assign defaults: 120s HTTP timeout × 4 POSTs + 10/20/40s backoff
  * (~9.5 min). Keep a small margin so `colab new` can finish its own retries.
@@ -216,55 +219,66 @@ export function createColabBackend(
     const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
     const env = [`H3_ACTION=${action}`, ...(shotId ? [`H3_SHOT_ID=${shotId}`] : [])];
 
+    const shellCmd = `PYTHONUNBUFFERED=1 ${env.join(" ")} python3 ${REMOTE_JOB_DIR}/remote_worker.py > ${logFile} 2>&1; rc=$?; echo $rc > ${rcFile}; printf '\\n${RC_SENTINEL_PREFIX}%s\\n' "$rc" >> ${logFile}`;
     const launchPy = [
       "import pathlib, subprocess",
       `pathlib.Path(${JSON.stringify(rcFile)}).unlink(missing_ok=True)`,
       `pathlib.Path(${JSON.stringify(logFile)}).write_text('', encoding='utf-8')`,
-      `cmd = f'PYTHONUNBUFFERED=1 ${env.join(" ")} python3 ${REMOTE_JOB_DIR}/remote_worker.py > ${logFile} 2>&1; echo $? > ${rcFile}'`,
-      "subprocess.Popen(['bash', '-c', cmd], start_new_session=True)",
+      `subprocess.Popen(['bash', '-c', ${JSON.stringify(shellCmd)}], start_new_session=True)`,
       "print('LAUNCHED')",
     ].join("\n");
     log(`[phase] Launching detached remote phase: ${tag}`);
     await run(["exec", "-s", session], launchPy);
 
+    const tmpLog = path.join(
+      process.env.TMPDIR ?? "/tmp",
+      `storyloom-poll-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`
+    );
     let offset = 0;
-    for (;;) {
-      await sleep(pollSec * 1000, signal);
-      const pollPy = [
-        "import json, pathlib",
-        `log_p = pathlib.Path(${JSON.stringify(logFile)})`,
-        `rc_p = pathlib.Path(${JSON.stringify(rcFile)})`,
-        "data = log_p.read_bytes() if log_p.exists() else b''",
-        `chunk = data[${offset}:].decode('utf-8', errors='replace')`,
-        "rc = int(rc_p.read_text().strip()) if rc_p.exists() and rc_p.read_text().strip() else None",
-        "print(json.dumps({'offset': len(data), 'chunk': chunk, 'rc': rc}))",
-      ].join("\n");
-
-      let payload: { offset: number; chunk: string; rc: number | null };
-      try {
-        const { stdout } = await execRetry([bin, "exec", "-s", session], {
-          ...retryOpts,
-          signal,
-          input: pollPy,
-          retries: 6,
-          baseDelayMs: 4000,
-        });
-        const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
-        payload = JSON.parse(lines[lines.length - 1]);
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
-        continue;
-      }
-
-      if (payload.chunk) log(payload.chunk.trimEnd());
-      offset = payload.offset ?? offset;
-      if (payload.rc !== null && payload.rc !== undefined) {
-        if (payload.rc !== 0) {
-          throw new Error(`Remote phase '${tag}' exited with status ${payload.rc}`);
+    try {
+      for (;;) {
+        await sleep(pollSec * 1000, signal);
+        let data: Buffer;
+        try {
+          // Poll via Contents REST (`colab download`) instead of `colab exec`
+          // to avoid reconnecting the unstable Colab kernel WebSocket.
+          await exec([bin, "download", "-s", session, logFile, tmpLog], {
+            signal,
+            timeoutMs: 20_000,
+          });
+          data = readFileSync(tmpLog);
+        } catch (err) {
+          if (
+            err instanceof AbortedError ||
+            err instanceof ColabAuthError ||
+            signal?.aborted
+          ) {
+            throw err;
+          }
+          log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
+          continue;
         }
-        return;
+
+        const start = Math.min(offset, data.length);
+        const rawChunk = data.subarray(start).toString("utf-8");
+        offset = data.length;
+
+        const match = RC_SENTINEL_RE.exec(rawChunk);
+        const rc = match ? Number(match[1]) : null;
+        const cleanChunk = match
+          ? rawChunk.slice(0, match.index)
+          : rawChunk;
+
+        if (cleanChunk.trimEnd()) log(cleanChunk.trimEnd());
+        if (rc !== null) {
+          if (rc !== 0) {
+            throw new Error(`Remote phase '${tag}' exited with status ${rc}`);
+          }
+          return;
+        }
       }
+    } finally {
+      rmSync(tmpLog, { force: true });
     }
   }
 
@@ -424,9 +438,30 @@ export function createColabBackend(
     phase: runRemotePhase,
 
     async remoteClipExists(session, fileName) {
-      const py = `import pathlib; p = pathlib.Path('${REMOTE_JOB_DIR}/out/${fileName}'); print('EXISTS' if (p.is_file() and p.stat().st_size > 0) else 'MISSING')`;
-      const { stdout } = await run(["exec", "-s", session], py, 30_000);
-      return stdout.includes("EXISTS");
+      const outDir = `${REMOTE_JOB_DIR}/out`;
+      let lastErr: Error = new Error("unreachable");
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const { stdout } = await exec([bin, "ls", "-s", session, outDir], {
+            signal,
+            timeoutMs: 20_000,
+          });
+          return stdout.split(/\r?\n/).some((line) => line.trim() === fileName);
+        } catch (err) {
+          if (err instanceof AbortedError || err instanceof ColabAuthError) {
+            throw err;
+          }
+          lastErr = err as Error;
+          if (REMOTE_NOT_FOUND_RE.test(lastErr.message)) {
+            return false;
+          }
+          if (attempt < 3) {
+            retryOpts.onRetry(attempt, lastErr);
+            await sleep(2000 * attempt, signal);
+          }
+        }
+      }
+      throw lastErr;
     },
 
     async download(session, fileName, localPath) {
