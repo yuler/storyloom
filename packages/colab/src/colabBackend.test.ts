@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createColabBackend } from "./colabBackend";
-import { AbortedError } from "./types";
+import { createColabBackend, REMOTE_WORKER_FILES } from "./colabBackend";
+import { getHfToken } from "./hfToken";
+import { AbortedError, type RemoteInventory } from "./types";
 
 let dir: string;
 
@@ -104,5 +106,115 @@ exit 1
     setTimeout(() => abort.abort(), 50);
     await expect(pending).rejects.toBeInstanceOf(AbortedError);
     expect(readFileSync(stopLog, "utf-8")).toContain("stop");
+  });
+});
+
+describe("createColabBackend remote inventory & dedupe", () => {
+  test("skips remote-cached refs/workers, re-uploads truncated refs, caches across instances, and clears on stop", async () => {
+    const callsFile = path.join(dir, "calls.log");
+    const refGood = path.join(dir, "good.png");
+    const refTruncated = path.join(dir, "trunc.png");
+    const refNew = path.join(dir, "new.png");
+    writeFileSync(refGood, "good-image-bytes");
+    writeFileSync(refTruncated, "full-image-bytes-here");
+    writeFileSync(refNew, "brand-new-bytes");
+
+    const workerHash = createHash("sha256")
+      .update(readFileSync(REMOTE_WORKER_FILES[0].local))
+      .digest("hex");
+    const hfToken = getHfToken();
+    const workerInventory: Record<string, string> = {
+      // remote_worker.py matches; weights.py is missing and must be uploaded.
+      "remote_worker.py": workerHash,
+    };
+    if (hfToken) {
+      workerInventory["hf.env"] = createHash("sha256")
+        .update(`HF_TOKEN=${hfToken}\n`)
+        .digest("hex");
+    }
+
+    const remoteInventoryJson = JSON.stringify({
+      refs: {
+        "good.png": Buffer.byteLength("good-image-bytes"),
+        // Truncated remote file (wrong byte size) must be re-uploaded.
+        "trunc.png": 4,
+      },
+      worker: workerInventory,
+    });
+
+    const bin = writeFakeColab(`#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"
+echo "$*" >> "${callsFile}"
+if [[ "$cmd" == "exec" ]]; then
+  cat >/dev/null
+  echo '${remoteInventoryJson}'
+  exit 0
+fi
+if [[ "$cmd" == "upload" || "$cmd" == "stop" ]]; then
+  exit 0
+fi
+exit 1
+`);
+
+    const cache = new Map<string, RemoteInventory>();
+    const backend1 = createColabBackend({
+      colabBin: bin,
+      inventoryCache: cache,
+    });
+
+    await backend1.prepare("s-cache", '{"shots":[]}', []);
+    const upGood = await backend1.uploadRef("s-cache", {
+      local: refGood,
+      remote: "/content/h3_job/refs/good.png",
+      name: "good.png",
+      size: Buffer.byteLength("good-image-bytes"),
+    });
+    const upTrunc = await backend1.uploadRef("s-cache", {
+      local: refTruncated,
+      remote: "/content/h3_job/refs/trunc.png",
+      name: "trunc.png",
+      size: Buffer.byteLength("full-image-bytes-here"),
+    });
+    const upNew = await backend1.uploadRef("s-cache", {
+      local: refNew,
+      remote: "/content/h3_job/refs/new.png",
+      name: "new.png",
+      size: Buffer.byteLength("brand-new-bytes"),
+    });
+
+    expect(upGood).toBe(false);
+    expect(upTrunc).toBe(true);
+    expect(upNew).toBe(true);
+
+    // Second backend instance sharing cache skips exec inventory + skips all refs & workers.
+    const backend2 = createColabBackend({
+      colabBin: bin,
+      inventoryCache: cache,
+    });
+    await backend2.prepare("s-cache", '{"shots":[]}', []);
+    expect(
+      await backend2.uploadRef("s-cache", {
+        local: refNew,
+        remote: "/content/h3_job/refs/new.png",
+        name: "new.png",
+        size: Buffer.byteLength("brand-new-bytes"),
+      })
+    ).toBe(false);
+
+    const calls = readFileSync(callsFile, "utf-8").trim().split("\n");
+    // Only 1 exec call across both batches (inventory hydrated once).
+    expect(calls.filter((c) => c.startsWith("exec "))).toHaveLength(1);
+    // remote_worker.py was skipped; weights.py uploaded once; job.json uploaded twice.
+    expect(calls.some((c) => c.includes("remote_worker.py"))).toBe(false);
+    expect(calls.filter((c) => c.includes("weights.py"))).toHaveLength(1);
+    expect(calls.filter((c) => c.includes("job.json"))).toHaveLength(2);
+    expect(calls.some((c) => c.includes("good.png"))).toBe(false);
+    expect(calls.filter((c) => c.includes("trunc.png"))).toHaveLength(1);
+    expect(calls.filter((c) => c.includes("new.png"))).toHaveLength(1);
+
+    // stop() clears the session's cache entry.
+    await backend2.stop("s-cache");
+    expect(cache.has("s-cache")).toBe(false);
   });
 });

@@ -19,6 +19,8 @@ export interface RenderPipelineOptions {
     remainingIds: string[]
   ) => string | undefined | Promise<string | undefined>;
   shouldSkip?: (shotId: string) => boolean | Promise<boolean>;
+  /** Wait until a shot's reference images have been uploaded to the remote VM. */
+  waitForShotUploads?: (shotId: string) => Promise<void>;
   onEvent: (event: RunnerEvent) => void;
   log: (line: string) => void;
   /** Mutable result map updated as shots complete or fail. */
@@ -134,6 +136,8 @@ export async function runRenderPipeline(
           onEvent({ type: "shot_done", shot_id: shot.id, path: localClip, sec });
         } else {
           if (!(await backend.remoteClipExists(session, fileName))) {
+            await opts.waitForShotUploads?.(shot.id);
+            if (signal?.aborted) throw new AbortedError();
             await backend.phase(session, "render", shot.id);
           }
           // Ensure at most 1 in-flight download before starting this shot's download.

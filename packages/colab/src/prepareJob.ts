@@ -1,53 +1,86 @@
-import { existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Job } from "@storyloom/shared";
 import { REMOTE_JOB_DIR } from "./colabBackend";
 import type { Upload } from "./types";
 
-/**
- * Validate refs and add the remote_ref_name(s) remote_worker.py expects.
- * Returns a copy of the job plus the list of files to upload.
- */
-export function prepareRemoteJob(
-  job: Job,
-  baseDir: string
-): { job: Job; uploads: Upload[] } {
-  const uploads: Upload[] = [];
-  const seen = new Set<string>();
+export interface PreparedRemoteJob {
+  job: Job;
+  /** Deduplicated list of all ref images referenced by the batch. */
+  uploads: Upload[];
+  /** Per-shot ref image dependencies (deduplicated per shot). */
+  shotUploads: Record<string, Upload[]>;
+}
 
-  const register = (relPath: string, remoteName: string): string => {
+/**
+ * Validate refs, assign content-addressed remote names (`<sha256_16><ext>`),
+ * and add the `remote_ref_name(s)` remote_worker.py expects.
+ * Returns a copy of the job, deduplicated batch uploads, and per-shot upload deps.
+ */
+export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
+  const uploads: Upload[] = [];
+  const byRemote = new Map<string, Upload>();
+  const localCache = new Map<string, Upload>();
+
+  const register = (relPath: string): Upload => {
     const local = path.resolve(baseDir, relPath);
+    const cached = localCache.get(local);
+    if (cached) return cached;
+
     if (!existsSync(local) || !statSync(local).isFile()) {
       throw new Error(`Reference image not found: ${local}`);
     }
-    const remote = `${REMOTE_JOB_DIR}/refs/${remoteName}`;
-    if (!seen.has(remote)) {
-      seen.add(remote);
-      uploads.push({ local, remote });
+    const data = readFileSync(local);
+    const hash = createHash("sha256").update(data).digest("hex").slice(0, 16);
+    const ext = path.extname(relPath).toLowerCase();
+    const name = `${hash}${ext}`;
+    const remote = `${REMOTE_JOB_DIR}/refs/${name}`;
+
+    let entry = byRemote.get(remote);
+    if (!entry) {
+      entry = { local, remote, name, size: data.byteLength };
+      byRemote.set(remote, entry);
+      uploads.push(entry);
     }
-    return remoteName;
+    localCache.set(local, entry);
+    return entry;
   };
+
+  const shotUploads: Record<string, Upload[]> = {};
 
   const shots = job.shots.map((shot) => {
     const out: Record<string, unknown> = { ...shot };
+    const deps: Upload[] = [];
+    const seenForShot = new Set<string>();
+    const addDep = (u: Upload) => {
+      if (!seenForShot.has(u.remote)) {
+        seenForShot.add(u.remote);
+        deps.push(u);
+      }
+    };
+
     if (shot.mode === "i2v") {
       if (!shot.ref_image) {
         throw new Error(`Shot '${shot.id}' has mode=i2v but no 'ref_image'.`);
       }
-      out.remote_ref_name = register(
-        shot.ref_image,
-        `${shot.id}_${path.basename(shot.ref_image)}`
-      );
+      const u = register(shot.ref_image);
+      out.remote_ref_name = u.name;
+      addDep(u);
     } else if (shot.mode === "ref2va") {
       if (!shot.ref_images?.length) {
         throw new Error(`Shot '${shot.id}' has mode=ref2va but no 'ref_images'.`);
       }
-      out.remote_ref_names = shot.ref_images.map((ref) =>
-        register(ref, `shared_${path.basename(ref)}`)
-      );
+      out.remote_ref_names = shot.ref_images.map((ref) => {
+        const u = register(ref);
+        addDep(u);
+        return u.name;
+      });
     }
+
+    shotUploads[shot.id] = deps;
     return out;
   });
 
-  return { job: { ...job, shots } as Job, uploads };
+  return { job: { ...job, shots } as Job, uploads, shotUploads };
 }

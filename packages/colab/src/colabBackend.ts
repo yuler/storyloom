@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +16,8 @@ import {
   type ColabBackend,
   type ColabSessionInfo,
   type RemoteAction,
+  type RemoteInventory,
+  type Upload,
 } from "./types";
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
@@ -29,6 +32,20 @@ export const REMOTE_WORKER_FILES = ["remote_worker.py", "weights.py"].map((name)
   local: path.resolve(import.meta.dir, "../remote", name),
 }));
 
+const defaultInventoryCache = new Map<string, RemoteInventory>();
+
+/** Clear cached remote file inventory for one session or all sessions. */
+export function clearSessionInventoryCache(session?: string): void {
+  if (session) {
+    defaultInventoryCache.delete(session);
+  } else {
+    defaultInventoryCache.clear();
+  }
+}
+
+const sha256Hex = (data: Buffer | string) =>
+  createHash("sha256").update(data).digest("hex");
+
 export interface ColabBackendOptions {
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -39,6 +56,8 @@ export interface ColabBackendOptions {
   allocateTimeoutMs?: number;
   /** Override Colab CLI session store path; tests use a temp file. */
   sessionStorePath?: string;
+  /** Override in-process remote inventory cache; tests can inject an isolated Map. */
+  inventoryCache?: Map<string, RemoteInventory>;
 }
 
 /** Drive a real Colab VM through the local `colab` CLI. */
@@ -51,6 +70,8 @@ export function createColabBackend(
   const sessionStorePath =
     options.sessionStorePath ??
     path.join(os.homedir(), ".config", "colab-cli", "sessions.json");
+  const inventoryCache = options.inventoryCache ?? defaultInventoryCache;
+  const inventoryInFlight = new Map<string, Promise<RemoteInventory>>();
   const retryOpts = {
     signal,
     onRetry: (attempt: number, err: Error) =>
@@ -59,34 +80,130 @@ export function createColabBackend(
   const run = (args: string[], input?: string, timeoutMs = 60_000) =>
     execRetry([bin, ...args], { ...retryOpts, input, timeoutMs });
 
-  async function uploadWorkerFiles(session: string): Promise<void> {
-    for (const { name, local } of REMOTE_WORKER_FILES) {
-      await run(["upload", "-s", session, local, `${REMOTE_JOB_DIR}/${name}`]);
-    }
-    await uploadHfToken(session);
+  /**
+   * Ensure remote job dirs exist and hydrate the session's remote file inventory
+   * with a single `colab exec` call on first use (per session in this process).
+   */
+  async function ensureInventory(session: string): Promise<RemoteInventory> {
+    const cached = inventoryCache.get(session);
+    if (cached) return cached;
+    const inflight = inventoryInFlight.get(session);
+    if (inflight) return inflight;
+
+    const promise = (async (): Promise<RemoteInventory> => {
+      const py = [
+        "import hashlib, json, pathlib",
+        `job_dir = pathlib.Path(${JSON.stringify(REMOTE_JOB_DIR)})`,
+        "refs_dir = job_dir / 'refs'",
+        "refs_dir.mkdir(parents=True, exist_ok=True)",
+        "refs = {p.name: p.stat().st_size for p in refs_dir.iterdir() if p.is_file()}",
+        "worker = {}",
+        "for name in ('remote_worker.py', 'weights.py', 'hf.env'):",
+        "    p = job_dir / name",
+        "    if p.is_file():",
+        "        worker[name] = hashlib.sha256(p.read_bytes()).hexdigest()",
+        "print(json.dumps({'refs': refs, 'worker': worker}))",
+      ].join("\n");
+      const { stdout } = await run(["exec", "-s", session], py, 30_000);
+      let inv: RemoteInventory = { refs: {}, worker: {} };
+      try {
+        const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+        const parsed = JSON.parse(lines[lines.length - 1] ?? "{}");
+        if (parsed && typeof parsed === "object") {
+          inv = {
+            refs:
+              parsed.refs && typeof parsed.refs === "object"
+                ? (parsed.refs as Record<string, number>)
+                : {},
+            worker:
+              parsed.worker && typeof parsed.worker === "object"
+                ? (parsed.worker as Record<string, string>)
+                : {},
+          };
+        }
+      } catch {
+        inv = { refs: {}, worker: {} };
+      }
+      inventoryCache.set(session, inv);
+      const refCount = Object.keys(inv.refs).length;
+      if (refCount > 0) {
+        log(`[upload] 远端已有 ${refCount} 张参考图缓存`);
+      }
+      return inv;
+    })().finally(() => {
+      inventoryInFlight.delete(session);
+    });
+
+    inventoryInFlight.set(session, promise);
+    return promise;
   }
 
-  async function uploadHfToken(session: string): Promise<void> {
+  async function uploadWorkerFiles(session: string): Promise<void> {
+    const inv = await ensureInventory(session);
+    const uploaded: string[] = [];
+
+    for (const { name, local } of REMOTE_WORKER_FILES) {
+      const localHash = sha256Hex(readFileSync(local));
+      if (inv.worker[name] === localHash) continue;
+      await run(["upload", "-s", session, local, `${REMOTE_JOB_DIR}/${name}`]);
+      inv.worker[name] = localHash;
+      uploaded.push(name);
+    }
+
+    const tokenUploaded = await uploadHfToken(session, inv);
+    if (tokenUploaded) uploaded.push("hf.env");
+
+    if (uploaded.length === 0) {
+      log("[upload] worker 脚本无变更，跳过上传");
+    } else {
+      log(`[upload] 同步 worker: ${uploaded.join(", ")}`);
+    }
+  }
+
+  async function uploadHfToken(
+    session: string,
+    inv: RemoteInventory
+  ): Promise<boolean> {
     const token = getHfToken();
     if (!token) {
-      log("[upload] HF_TOKEN 未设置，Hugging Face 将使用匿名下载");
-      return;
+      if (!inv.worker["hf.env"]) {
+        log("[upload] HF_TOKEN 未设置，Hugging Face 将使用匿名下载");
+      }
+      return false;
     }
+    const content = `HF_TOKEN=${token}\n`;
+    const localHash = sha256Hex(content);
+    if (inv.worker["hf.env"] === localHash) return false;
+
     const tmp = path.join(
       process.env.TMPDIR ?? "/tmp",
       `storyloom-hf-${Date.now()}.env`
     );
-    await Bun.write(tmp, `HF_TOKEN=${token}\n`);
+    await Bun.write(tmp, content);
     try {
-      log("[upload] hf.env");
       await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/hf.env`]);
       await run(
         ["exec", "-s", session],
         `import os; os.chmod(${JSON.stringify(`${REMOTE_JOB_DIR}/hf.env`)}, 0o600)`
       );
+      inv.worker["hf.env"] = localHash;
+      return true;
     } finally {
       await Bun.file(tmp).delete().catch(() => {});
     }
+  }
+
+  async function uploadSingleRef(
+    session: string,
+    upload: Upload
+  ): Promise<boolean> {
+    const inv = await ensureInventory(session);
+    if (inv.refs[upload.name] === upload.size) {
+      return false;
+    }
+    await run(["upload", "-s", session, upload.local, upload.remote]);
+    inv.refs[upload.name] = upload.size;
+    return true;
   }
 
   async function runRemotePhase(
@@ -277,19 +394,11 @@ export function createColabBackend(
 
     async uploadWorker(session) {
       log(`[upload] Uploading remote worker -> ${session}`);
-      await run(
-        ["exec", "-s", session],
-        `import pathlib; pathlib.Path('${REMOTE_JOB_DIR}/refs').mkdir(parents=True, exist_ok=True)`
-      );
       await uploadWorkerFiles(session);
     },
 
     async prepare(session, jobJson, uploads) {
-      log(`[upload] Preparing job.json + ${uploads.length} ref(s) -> ${session}`);
-      await run(
-        ["exec", "-s", session],
-        `import pathlib; pathlib.Path('${REMOTE_JOB_DIR}/refs').mkdir(parents=True, exist_ok=True)`
-      );
+      await ensureInventory(session);
       const tmp = path.join(
         process.env.TMPDIR ?? "/tmp",
         `storyloom-job-${Date.now()}.json`
@@ -297,18 +406,20 @@ export function createColabBackend(
       await Bun.write(tmp, jobJson);
       try {
         log("[upload] job.json");
-      await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/job.json`]);
+        await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/job.json`]);
       } finally {
         await Bun.file(tmp).delete().catch(() => {});
       }
-      log("[upload] remote_worker.py + weights.py");
       await uploadWorkerFiles(session);
-      for (const [i, { local, remote }] of uploads.entries()) {
-        log(`[upload] 参考图 ${i + 1}/${uploads.length} ${path.basename(remote)}`);
-        await run(["upload", "-s", session, local, remote]);
+      for (const [i, upload] of uploads.entries()) {
+        const uploaded = await uploadSingleRef(session, upload);
+        log(
+          `[upload] 参考图 ${i + 1}/${uploads.length} ${upload.name}${uploaded ? "" : " (已缓存跳过)"}`
+        );
       }
-      log("[upload] 上传完成，准备启动远端任务");
     },
+
+    uploadRef: uploadSingleRef,
 
     phase: runRemotePhase,
 
@@ -353,6 +464,7 @@ export function createColabBackend(
     },
 
     async stop(session) {
+      inventoryCache.delete(session);
       // No signal: teardown must still run after an abort.
       await execRetry([bin, "stop", "-s", session], {
         retries: 5,

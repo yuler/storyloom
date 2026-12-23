@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Job, RunnerEvent } from "@storyloom/shared";
 import { createDryRunBackend, createDryRunState } from "./dryRunBackend";
+import { prepareRemoteJob } from "./prepareJob";
 import { runJob } from "./runJob";
 import { renderShotsOnSession } from "./session";
 import type { ColabBackend } from "./types";
@@ -268,5 +269,161 @@ describe("async render + download pipeline", () => {
     expect(timeline.indexOf("render_start:g3")).toBeLessThan(
       timeline.indexOf("download_end:g2.mp4")
     );
+  });
+});
+
+describe("concurrent + pipelined ref upload", () => {
+  test("prepareRemoteJob deduplicates identical bytes across i2v and ref2va with content hashes", () => {
+    writeFileSync(path.join(dir, "refs/same1.png"), "identical-pixels");
+    writeFileSync(path.join(dir, "refs/same2.png"), "identical-pixels");
+    writeFileSync(path.join(dir, "refs/other.JPG"), "other-pixels");
+
+    const job: Job = {
+      gpu: "L4",
+      session: "storyloom-hash",
+      defaults: { width: 960, height: 544, steps: 8, fps: 24 },
+      shots: [
+        { id: "s1", mode: "i2v", prompt: "p", seed: 1, ref_image: "refs/same1.png" },
+        {
+          id: "s2",
+          mode: "ref2va",
+          prompt: "p",
+          seed: 2,
+          ref_images: ["refs/same2.png", "refs/other.JPG"],
+        },
+      ],
+    };
+
+    const prepared = prepareRemoteJob(job, dir);
+    expect(prepared.uploads).toHaveLength(2);
+    const s1 = prepared.job.shots[0] as unknown as { remote_ref_name: string };
+    const s2 = prepared.job.shots[1] as unknown as { remote_ref_names: string[] };
+    expect(s1.remote_ref_name).toMatch(/^[0-9a-f]{16}\.png$/);
+    expect(s2.remote_ref_names[0]).toBe(s1.remote_ref_name);
+    expect(s2.remote_ref_names[1]).toMatch(/^[0-9a-f]{16}\.jpg$/);
+    expect(prepared.shotUploads.s1).toHaveLength(1);
+    expect(prepared.shotUploads.s2).toHaveLength(2);
+  });
+
+  test("starts shot 1 render while remaining shots upload concurrently (capped at 3) and skips on 2nd batch", async () => {
+    for (const name of ["r1.png", "r2.png", "r3.png", "r4.png", "r5.png"]) {
+      writeFileSync(path.join(dir, "refs", name), `bytes-${name}`);
+    }
+    const job: Job = {
+      gpu: "L4",
+      session: "storyloom-up",
+      defaults: { width: 960, height: 544, steps: 8, fps: 24 },
+      shots: [
+        { id: "g1", mode: "i2v", prompt: "p", seed: 1, ref_image: "refs/r1.png" },
+        { id: "g2", mode: "i2v", prompt: "p", seed: 2, ref_image: "refs/r2.png" },
+        { id: "g3", mode: "i2v", prompt: "p", seed: 3, ref_image: "refs/r3.png" },
+        { id: "g4", mode: "i2v", prompt: "p", seed: 4, ref_image: "refs/r4.png" },
+        { id: "g5", mode: "i2v", prompt: "p", seed: 5, ref_image: "refs/r5.png" },
+      ],
+    };
+
+    const timeline: string[] = [];
+    let activeUploads = 0;
+    let maxActiveUploads = 0;
+    let uploadCalls = 0;
+    const state = createDryRunState({ balance: 50 });
+    const base = createDryRunBackend({
+      state,
+      stepMs: 15,
+      uploadDelayMs: 40,
+      downloadDelayMs: 5,
+      ffmpeg: false,
+    });
+    const instrumented: ColabBackend = {
+      ...base,
+      async uploadRef(session, upload) {
+        activeUploads += 1;
+        maxActiveUploads = Math.max(maxActiveUploads, activeUploads);
+        const label = path.basename(upload.local);
+        timeline.push(`upload_start:${label}`);
+        try {
+          const uploaded = await base.uploadRef(session, upload);
+          if (uploaded) uploadCalls += 1;
+          return uploaded;
+        } finally {
+          timeline.push(`upload_end:${label}`);
+          activeUploads -= 1;
+        }
+      },
+      async phase(session, action, shotId) {
+        if (action === "render" && shotId) timeline.push(`render_start:${shotId}`);
+        await base.phase(session, action, shotId);
+      },
+    };
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-up",
+      job,
+      baseDir: dir,
+      outDir: path.join(dir, "out-up1"),
+      backend: instrumented,
+    });
+
+    expect(summary.status).toBe("done");
+    expect(uploadCalls).toBe(5);
+    expect(maxActiveUploads).toBeGreaterThan(1);
+    expect(maxActiveUploads).toBeLessThanOrEqual(3);
+    // Shot 1 starts rendering before shot 5's ref finishes uploading.
+    expect(timeline.indexOf("render_start:g1")).toBeLessThan(
+      timeline.indexOf("upload_end:r5.png")
+    );
+
+    // Second batch on the same session reuses cached refs with 0 actual uploads.
+    uploadCalls = 0;
+    const summary2 = await renderShotsOnSession({
+      session: "storyloom-up",
+      job,
+      baseDir: dir,
+      outDir: path.join(dir, "out-up2"),
+      backend: instrumented,
+    });
+    expect(summary2.status).toBe("done");
+    expect(uploadCalls).toBe(0);
+  });
+
+  test("shot 1 ref upload failure only fails shot 1 while shot 2 still succeeds", async () => {
+    writeFileSync(path.join(dir, "refs/bad.png"), "bad-ref");
+    writeFileSync(path.join(dir, "refs/ok.png"), "ok-ref");
+    const job: Job = {
+      gpu: "L4",
+      session: "storyloom-fail-up",
+      defaults: { width: 960, height: 544, steps: 8, fps: 24 },
+      shots: [
+        { id: "g1", mode: "i2v", prompt: "p", seed: 1, ref_image: "refs/bad.png" },
+        { id: "g2", mode: "i2v", prompt: "p", seed: 2, ref_image: "refs/ok.png" },
+      ],
+    };
+    const events: RunnerEvent[] = [];
+    const backend = createDryRunBackend({
+      stepMs: 5,
+      uploadDelayMs: 10,
+      failUploads: ["bad.png"],
+      ffmpeg: false,
+    });
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-fail-up",
+      job,
+      baseDir: dir,
+      outDir: path.join(dir, "out-fail-up"),
+      backend,
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(summary.status).toBe("done");
+    expect(summary.shots.g1.status).toBe("failed");
+    expect(summary.shots.g1.error).toContain("upload failed");
+    expect(summary.shots.g2.status).toBe("done");
+    expect(
+      events.filter((e) => e.type === "shot_error").map((e) => e.type === "shot_error" && e.shot_id)
+    ).toEqual(["g1"]);
+    expect(
+      events.filter((e) => e.type === "shot_done").map((e) => e.type === "shot_done" && e.shot_id)
+    ).toEqual(["g2"]);
   });
 });

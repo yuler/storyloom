@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import type { RunnerEndStatus, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
 import { prepareRemoteJob } from "./prepareJob";
 import { runRenderPipeline } from "./renderPipeline";
+import { createRefUploadQueue, type RefUploadQueue } from "./uploadQueue";
 import {
   AbortedError,
   type RunJobOptions,
@@ -20,7 +21,7 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
   const { backend, outDir, signal, budgetCu, reuseSession, keepSession } = opts;
   const emit = (e: RunnerEvent) => opts.onEvent?.(e);
   const log = opts.log ?? (() => {});
-  const { job, uploads } = prepareRemoteJob(opts.job, opts.baseDir);
+  const { job, uploads, shotUploads } = prepareRemoteJob(opts.job, opts.baseDir);
   mkdirSync(outDir, { recursive: true });
 
   const gpus = (opts.gpu ?? job.gpu)
@@ -50,6 +51,7 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
   let status: RunnerEndStatus = "done";
   let error: string | undefined;
   let remote: unknown;
+  let uploadQueue: RefUploadQueue | null = null;
 
   try {
     if (!reuseSession) {
@@ -81,13 +83,30 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
       gpu = gpus[0] ?? null;
     }
 
-    await phase("upload", () =>
-      backend.prepare(session, JSON.stringify(job, null, 2), uploads)
-    );
+    uploadQueue = await phase("upload", async () => {
+      await backend.prepare(session, JSON.stringify(job, null, 2), []);
+      if (uploads.length === 0) return null;
+      const queue = createRefUploadQueue({
+        backend,
+        session,
+        uploads,
+        shotUploads,
+        signal,
+        log,
+      });
+      uploadQueue = queue;
+      if (job.shots.length > 0) {
+        await queue.waitForShot(job.shots[0].id).catch((err) => {
+          if (signal?.aborted || err instanceof AbortedError) throw new AbortedError();
+        });
+      }
+      return queue;
+    });
     if (!reuseSession) {
       await phase("setup", () => backend.phase(session, "setup"));
     }
 
+    const activeUploads = uploadQueue;
     await phase("render", async () => {
       const { budgetExceeded } = await runRenderPipeline({
         backend,
@@ -97,6 +116,9 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
         signal,
         cuBefore: usageBefore.balance,
         budgetCu,
+        waitForShotUploads: activeUploads
+          ? (shotId) => activeUploads.waitForShot(shotId)
+          : undefined,
         onEvent: emit,
         log,
         results: shots,
@@ -114,6 +136,7 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
       log(`[error] ${error}`);
     }
   } finally {
+    await uploadQueue?.stop();
     if (allocated && !keepSession) {
       emit({ type: "phase", name: "stop", state: "start" });
       const tStop = Date.now();

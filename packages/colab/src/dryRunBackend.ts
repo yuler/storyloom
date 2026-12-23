@@ -9,6 +9,8 @@ export interface DryRunState {
   balance: number;
   sessions: Map<string, ColabSessionInfo>;
   rendered: Set<string>;
+  /** Uploaded refs keyed by `<session>:<remoteName>` -> byte size. */
+  uploadedRefs: Map<string, number>;
   stopped: string[];
   /** Remote phases launched, e.g. "setup", "render:<shot>". */
   phases: string[];
@@ -21,6 +23,7 @@ export function createDryRunState(
     balance: initial.balance ?? 100,
     sessions: new Map((initial.sessions ?? []).map((s) => [s.name, s])),
     rendered: new Set<string>(),
+    uploadedRefs: new Map<string, number>(),
     stopped: [],
     phases: [],
   };
@@ -30,12 +33,16 @@ export interface DryRunOptions {
   signal?: AbortSignal;
   /** Delay per backend step; 0 in tests. */
   stepMs?: number;
+  /** Override delay for ref image upload (defaults to stepMs); useful for overlap tests. */
+  uploadDelayMs?: number;
   /** Override delay for clip download (defaults to stepMs); useful for overlap tests. */
   downloadDelayMs?: number;
   startBalance?: number;
   cuPerShot?: number;
   /** Shot ids whose render phase fails. */
   failShots?: string[];
+  /** Ref filenames (local basename or remote hashed name) whose upload fails. */
+  failUploads?: string[];
   /** Shot ids (or `<id>.mp4`) whose download fails. */
   failDownloads?: string[];
   /** GPU names whose allocation fails (exercise the fallback chain). */
@@ -55,10 +62,12 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
   const {
     signal,
     stepMs = 300,
+    uploadDelayMs,
     downloadDelayMs,
     startBalance = 100,
     cuPerShot = 0.2,
     failShots = [],
+    failUploads = [],
     failDownloads = [],
     failGpus = [],
     ffmpeg = true,
@@ -129,8 +138,36 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
     async uploadWorker(session) {
       await step(`upload remote_worker.py -> ${session}`);
     },
-    async prepare() {
-      await step("upload job + refs");
+    async prepare(session, _jobJson, uploads) {
+      await step("upload job.json");
+      for (const upload of uploads) {
+        const key = `${session}:${upload.name}`;
+        if (state.uploadedRefs.get(key) === upload.size) continue;
+        await sleep(uploadDelayMs ?? stepMs, signal);
+        if (
+          failUploads.includes(upload.name) ||
+          failUploads.includes(path.basename(upload.local))
+        ) {
+          throw new Error(`upload failed for ${upload.name} (dry-run)`);
+        }
+        state.uploadedRefs.set(key, upload.size);
+      }
+    },
+    async uploadRef(session, upload) {
+      const key = `${session}:${upload.name}`;
+      if (state.uploadedRefs.get(key) === upload.size) {
+        return false;
+      }
+      log(`[dry-run] upload ref ${upload.name}`);
+      await sleep(uploadDelayMs ?? stepMs, signal);
+      if (
+        failUploads.includes(upload.name) ||
+        failUploads.includes(path.basename(upload.local))
+      ) {
+        throw new Error(`upload failed for ${upload.name} (dry-run)`);
+      }
+      state.uploadedRefs.set(key, upload.size);
+      return true;
     },
     async phase(_session, action, shotId) {
       state.phases.push(shotId ? `${action}:${shotId}` : action);
@@ -162,6 +199,9 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
       log(`[dry-run] colab stop -s ${session}`);
       await sleep(stepMs);
       state.sessions.delete(session);
+      for (const k of state.uploadedRefs.keys()) {
+        if (k.startsWith(`${session}:`)) state.uploadedRefs.delete(k);
+      }
       state.stopped.push(session);
     },
   };

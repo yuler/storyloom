@@ -20,6 +20,17 @@ export interface ColabSessionInfo {
 export interface Upload {
   local: string;
   remote: string;
+  /** Remote filename inside `${REMOTE_JOB_DIR}/refs/`, e.g. `<sha256_16>.png`. */
+  name: string;
+  /** Local file size in bytes, used to verify completeness on the remote VM. */
+  size: number;
+}
+
+export interface RemoteInventory {
+  /** Remote ref filename -> byte size inside `${REMOTE_JOB_DIR}/refs/`. */
+  refs: Record<string, number>;
+  /** Remote worker filename -> sha256 hex inside `${REMOTE_JOB_DIR}/`. */
+  worker: Record<string, string>;
 }
 
 export type RemoteAction = "setup" | "render";
@@ -33,8 +44,10 @@ export interface ColabBackend {
   allocate(session: string, gpu: string): Promise<void>;
   /** Create remote dirs and upload the remote worker files (for session pre-warming). */
   uploadWorker(session: string): Promise<void>;
-  /** Create remote dirs, then upload job.json text, the remote worker files and ref images. */
+  /** Create remote dirs, sync worker files, upload job.json, and optionally upload refs. */
   prepare(session: string, jobJson: string, uploads: Upload[]): Promise<void>;
+  /** Upload a single ref image if not already present with matching size; returns true if uploaded. */
+  uploadRef(session: string, upload: Upload): Promise<boolean>;
   /** Run a remote_worker phase to completion; throws if it fails. */
   phase(session: string, action: RemoteAction, shotId?: string): Promise<void>;
   remoteClipExists(session: string, fileName: string): Promise<boolean>;

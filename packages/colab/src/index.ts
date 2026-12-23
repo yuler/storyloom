@@ -1,4 +1,9 @@
-export { ALLOCATE_TIMEOUT_MS, createColabBackend, REMOTE_JOB_DIR } from "./colabBackend";
+export {
+  ALLOCATE_TIMEOUT_MS,
+  clearSessionInventoryCache,
+  createColabBackend,
+  REMOTE_JOB_DIR,
+} from "./colabBackend";
 export {
   createDryRunBackend,
   createDryRunState,
@@ -6,7 +11,7 @@ export {
   type DryRunState,
 } from "./dryRunBackend";
 export { resolveColabBin } from "./exec";
-export { prepareRemoteJob } from "./prepareJob";
+export { prepareRemoteJob, type PreparedRemoteJob } from "./prepareJob";
 export {
   runRenderPipeline,
   type RenderPipelineOptions,
@@ -15,6 +20,12 @@ export {
 export { runJob } from "./runJob";
 export { createColabSession, renderShotsOnSession } from "./session";
 export * from "./types";
+export {
+  createRefUploadQueue,
+  DEFAULT_UPLOAD_CONCURRENCY,
+  type RefUploadQueue,
+  type UploadQueueOptions,
+} from "./uploadQueue";
 export {
   assertUsageAuthorized,
   parseSessions,

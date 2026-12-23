@@ -3,6 +3,7 @@ import type { RunnerEndStatus, RunnerEvent, RunnerPhaseName } from "@storyloom/s
 import { sleep } from "./exec";
 import { prepareRemoteJob } from "./prepareJob";
 import { runRenderPipeline } from "./renderPipeline";
+import { createRefUploadQueue, type RefUploadQueue } from "./uploadQueue";
 import {
   AbortedError,
   ColabAuthError,
@@ -144,7 +145,7 @@ export async function renderShotsOnSession(
   const { backend, session, outDir, signal, budgetCu } = opts;
   const emit = (e: RunnerEvent) => opts.onEvent?.(e);
   const log = opts.log ?? (() => {});
-  const { job, uploads } = prepareRemoteJob(opts.job, opts.baseDir);
+  const { job, uploads, shotUploads } = prepareRemoteJob(opts.job, opts.baseDir);
   mkdirSync(outDir, { recursive: true });
 
   const shots: Record<string, ShotResult> = {};
@@ -168,12 +169,35 @@ export async function renderShotsOnSession(
 
   let status: RunnerEndStatus = "done";
   let error: string | undefined;
+  let uploadQueue: RefUploadQueue | null = null;
 
   try {
-    await phase("upload", () =>
-      backend.prepare(session, JSON.stringify(job, null, 2), uploads)
-    );
+    uploadQueue = await phase("upload", async () => {
+      await backend.prepare(session, JSON.stringify(job, null, 2), []);
+      if (uploads.length === 0) return null;
+      const queue = createRefUploadQueue({
+        backend,
+        session,
+        uploads,
+        shotUploads,
+        signal,
+        log,
+      });
+      uploadQueue = queue;
+      if (job.shots.length > 0) {
+        const firstId = opts.pickNextShot
+          ? (await opts.pickNextShot(job.shots.map((s) => s.id))) ?? job.shots[0].id
+          : job.shots[0].id;
+        // Wait only for the first shot's refs before entering render; swallow per-shot
+        // upload errors here so runRenderPipeline isolates them to that shot.
+        await queue.waitForShot(firstId).catch((err) => {
+          if (signal?.aborted || err instanceof AbortedError) throw new AbortedError();
+        });
+      }
+      return queue;
+    });
 
+    const activeUploads = uploadQueue;
     await phase("render", async () => {
       const { budgetExceeded } = await runRenderPipeline({
         backend,
@@ -186,6 +210,9 @@ export async function renderShotsOnSession(
         getBudgetCu: opts.getBudgetCu,
         pickNextShot: opts.pickNextShot,
         shouldSkip: opts.shouldSkip,
+        waitForShotUploads: activeUploads
+          ? (shotId) => activeUploads.waitForShot(shotId)
+          : undefined,
         onEvent: emit,
         log,
         results: shots,
@@ -200,6 +227,8 @@ export async function renderShotsOnSession(
       error = (err as Error).message;
       log(`[error] ${error}`);
     }
+  } finally {
+    await uploadQueue?.stop();
   }
 
   const usageAfter = await backend.usage().catch(() => null);
