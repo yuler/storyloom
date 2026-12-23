@@ -79,7 +79,19 @@ export function QueuePanel({
   const running = queue?.running ?? false;
   const run = queue?.run;
   const currentTask =
-    tasks.find((t) => t.generationId === queue?.currentGenerationId) ?? null;
+    tasks.find(
+      (t) => t.status === "running" && t.generationId === queue?.currentGenerationId
+    ) ?? null;
+  const waitingCount = tasks.filter(
+    (t) =>
+      t.status === "queued" ||
+      (t.status === "running" && t.generationId !== currentTask?.generationId)
+  ).length;
+  const queueBadgeLabel = currentTask
+    ? waitingCount > 0
+      ? `1 生成中 · ${waitingCount} 排队`
+      : "1 生成中"
+    : `${waitingCount} 排队`;
   const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
@@ -202,7 +214,7 @@ export function QueuePanel({
             <span className="shrink-0 font-semibold">渲染队列</span>
 
             <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
-              {queuedCount} 排队
+              {queueBadgeLabel}
             </Badge>
 
             <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
