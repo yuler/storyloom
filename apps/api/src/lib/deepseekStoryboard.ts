@@ -56,7 +56,7 @@ export async function generateEpisodeStoryboard(
     );
   }
 
-  const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "auto";
+  const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
   const hasCharacters = input.characters.length > 0;
 
   const targetCountText = input.shotCount

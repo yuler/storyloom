@@ -65,7 +65,7 @@ cat <<'EOF' | storyloom episode storyboard set <episodeId> -f -
 {
   "story": "...",
   "durationSec": 30,
-  "modeStrategy": "auto",
+  "modeStrategy": "i2v",
   "characterIds": ["chr_xxx"],
   "characterImageMap": {},
   "styleHint": "",

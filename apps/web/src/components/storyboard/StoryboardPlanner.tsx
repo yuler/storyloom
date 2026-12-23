@@ -98,7 +98,7 @@ export function StoryboardPlanner({
     storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
   );
   const [modeStrategy, setModeStrategy] = useState<StoryboardModeStrategy>(
-    storyboard?.modeStrategy ?? "auto"
+    storyboard?.modeStrategy ?? "i2v"
   );
   const [styleHint, setStyleHint] = useState(storyboard?.styleHint ?? "");
   const defaultCharIds = useMemo(() => {
@@ -138,7 +138,7 @@ export function StoryboardPlanner({
     setShotCountStr(
       storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
     );
-    setModeStrategy(storyboard?.modeStrategy ?? "auto");
+    setModeStrategy(storyboard?.modeStrategy ?? "i2v");
     setStyleHint(storyboard?.styleHint ?? "");
     setSelectedCharIds(defaultCharIds);
     setCharacterStylingMap(storyboard?.characterStylingMap ?? {});

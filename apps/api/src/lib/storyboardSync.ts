@@ -7,16 +7,13 @@ import {
 /** Shot row fields derived from a storyboard plan item. */
 export function shotFieldsFromPlan(plan: StoryboardShotPlan, fps: number) {
   const hasChars = plan.characterIds.length > 0;
+  const plannedMode = plan.mode ?? "i2v";
   const mode: ShotMode =
-    (plan.mode ?? "i2v") === "ref2va"
+    plannedMode === "ref2va"
       ? hasChars
         ? "ref2va"
         : "t2v"
-      : plan.imageAssetId
-        ? "i2v"
-        : hasChars
-          ? "ref2va"
-          : "t2v";
+      : "i2v";
   return {
     name: `镜 ${plan.order}：${plan.title}`,
     prompt: plan.videoPrompt,

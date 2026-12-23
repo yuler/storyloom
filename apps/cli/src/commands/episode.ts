@@ -189,7 +189,7 @@ export function registerEpisodeCommands(
     .option("--story-file <path>", "Read story text from file or '-' for stdin")
     .option("--duration <sec>", "Target total duration in seconds", "30")
     .option("--shot-count <n>", "Optional fixed shot count")
-    .option("--mode-strategy <strategy>", "auto | i2v | ref2va", "auto")
+    .option("--mode-strategy <strategy>", "auto | i2v | ref2va", "i2v")
     .option("--characters <ids>", "Comma-separated character IDs")
     .option("--style-hint <text>", "Optional style hint", "")
     .action(async (episodeId: string, opts) => {

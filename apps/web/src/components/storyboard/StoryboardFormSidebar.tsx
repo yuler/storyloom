@@ -268,11 +268,11 @@ export function StoryboardFormSidebar({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="auto">
-                      自动混排（场景用 i2v，特写/对白用 ref2va）
-                    </SelectItem>
                     <SelectItem value="i2v">
                       全部 i2v（每镜均出首帧图）
+                    </SelectItem>
+                    <SelectItem value="auto">
+                      自动混排（场景用 i2v，特写/对白用 ref2va）
                     </SelectItem>
                     <SelectItem value="ref2va">
                       全部 ref2va（有角色镜直接用角色参考图）

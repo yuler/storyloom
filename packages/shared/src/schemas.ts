@@ -232,7 +232,7 @@ export const EpisodeStoryboardSchema = z.object({
   story: z.string().default(""),
   durationSec: z.number().positive().default(30),
   shotCount: z.number().int().positive().nullable().optional(),
-  modeStrategy: StoryboardModeStrategySchema.optional().default("auto"),
+  modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),

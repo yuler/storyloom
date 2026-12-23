@@ -52,6 +52,7 @@ describe("generateEpisodeStoryboard", () => {
       }) as typeof fetch
     );
 
+    expect(systemPrompt).toContain('所有镜头统一设为 mode="i2v"');
     expect(systemPrompt).toContain("<d>[Chinese]");
     expect(systemPrompt).toContain("严禁把对白放进任何引号");
     expect(systemPrompt).toContain("(S1)");
