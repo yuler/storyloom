@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import {
   getCharacterAvatarImage,
@@ -68,6 +69,28 @@ const MODE_LABELS: Record<StoryboardModeStrategy, string> = {
   ref2va: "全部 ref2va",
 };
 
+const STYLE_HINT_NONE = "不补充";
+const STYLE_HINT_CUSTOM = "自定义";
+
+const STYLE_HINT_PRESETS = [
+  { value: STYLE_HINT_NONE, text: "" },
+  { value: "暖色电影感", text: "暖色电影感" },
+  { value: "2D 搞笑 Q 版", text: "2D 搞笑 Q 版" },
+  { value: "雨夜霓虹", text: "雨夜霓虹" },
+  { value: "清新日光", text: "清新日光" },
+  { value: "吉卜力暖色", text: "吉卜力暖色" },
+  { value: STYLE_HINT_CUSTOM, text: "" },
+] as const;
+
+function resolveStyleHintPresetValue(styleHint: string): string {
+  const trimmed = styleHint.trim();
+  if (!trimmed) return STYLE_HINT_NONE;
+  return (
+    STYLE_HINT_PRESETS.find((preset) => preset.text === trimmed)?.value ??
+    STYLE_HINT_CUSTOM
+  );
+}
+
 export function StoryboardFormSidebar({
   project,
   characters,
@@ -99,6 +122,12 @@ export function StoryboardFormSidebar({
     (project.cast ?? []).map((m) => [m.characterId, m])
   );
   const storySnippet = story.trim().replace(/\s+/g, " ");
+  const [preferCustomStyle, setPreferCustomStyle] = useState(false);
+  const matchedStylePresetValue = resolveStyleHintPresetValue(styleHint);
+  const stylePresetValue =
+    preferCustomStyle && matchedStylePresetValue === STYLE_HINT_NONE
+      ? STYLE_HINT_CUSTOM
+      : matchedStylePresetValue;
 
   if (!expanded) {
     return (
@@ -214,20 +243,8 @@ export function StoryboardFormSidebar({
             </div>
           )}
 
-          <div className="grid gap-4 lg:grid-cols-[1.35fr_0.9fr_1.35fr]">
-            {/* Col 1: Story */}
-            <div className="flex flex-col space-y-1.5">
-              <Label className="text-xs font-medium">故事概要 / 背景故事</Label>
-              <Textarea
-                rows={7}
-                value={story}
-                onChange={(e) => onStoryChange(e.target.value)}
-                placeholder="讲一下这一集的背景、剧情起承转合、关键情绪或台词..."
-                className="min-h-[150px] flex-1 text-xs leading-relaxed"
-              />
-            </div>
-
-            {/* Col 2: Params */}
+          <div className="grid gap-4 lg:grid-cols-[1.2fr_1.15fr_1.4fr]">
+            {/* Col 1: Params */}
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1.5">
@@ -285,12 +302,40 @@ export function StoryboardFormSidebar({
 
               <div className="space-y-1.5">
                 <Label className="text-xs">风格补充（可选）</Label>
-                <Input
-                  value={styleHint}
-                  onChange={(e) => onStyleHintChange(e.target.value)}
-                  placeholder="如：暖色电影感 / 2D 搞笑 Q 版 / 雨夜霓虹"
-                  className="h-8 text-xs"
-                />
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Select
+                    value={stylePresetValue}
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      if (value === STYLE_HINT_CUSTOM) {
+                        setPreferCustomStyle(true);
+                        return;
+                      }
+                      setPreferCustomStyle(false);
+                      const preset = STYLE_HINT_PRESETS.find(
+                        (item) => item.value === value
+                      );
+                      onStyleHintChange(preset?.text ?? "");
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-full shrink-0 text-xs sm:w-[8.75rem]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {STYLE_HINT_PRESETS.map((preset) => (
+                        <SelectItem key={preset.value} value={preset.value}>
+                          {preset.value}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    value={styleHint}
+                    onChange={(e) => onStyleHintChange(e.target.value)}
+                    placeholder="选预设后可改，或直接写风格提示词"
+                    className="h-8 min-w-0 flex-1 text-xs"
+                  />
+                </div>
                 {project.stylePrefix && (
                   <p className="text-[10px] text-muted-foreground">
                     将自动继承项目画风：{project.stylePrefix}
@@ -299,7 +344,7 @@ export function StoryboardFormSidebar({
               </div>
             </div>
 
-            {/* Col 3: Characters */}
+            {/* Col 2: Characters */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="flex items-center gap-1 text-xs">
@@ -447,6 +492,18 @@ export function StoryboardFormSidebar({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Col 3: Story prompt */}
+            <div className="flex flex-col space-y-1.5">
+              <Label className="text-xs font-medium">故事概要 / 背景故事</Label>
+              <Textarea
+                rows={7}
+                value={story}
+                onChange={(e) => onStoryChange(e.target.value)}
+                placeholder="讲一下这一集的背景、剧情起承转合、关键情绪或台词..."
+                className="min-h-[150px] flex-1 text-xs leading-relaxed"
+              />
             </div>
           </div>
         </div>
