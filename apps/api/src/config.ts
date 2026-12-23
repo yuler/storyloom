@@ -50,6 +50,18 @@ export function loadEnvFiles(): void {
   }
 }
 
+export const DEFAULT_API_PORT = 17321;
+
+export function getApiPort(): number {
+  loadEnvFiles();
+  const raw =
+    process.env.STORYLOOM_API_PORT?.trim() || process.env.PORT?.trim();
+  const parsed = raw ? Number(raw) : Number.NaN;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535
+    ? parsed
+    : DEFAULT_API_PORT;
+}
+
 export interface DeepSeekConfig {
   apiKey: string | undefined;
   baseUrl: string;

@@ -1,10 +1,43 @@
-import { cpSync, mkdirSync, rmSync, watch } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, watch } from "node:fs";
 import { resolve } from "node:path";
 
 const rootDir = resolve(import.meta.dir, "..");
+const repoRoot = resolve(rootDir, "../..");
 const srcDir = resolve(rootDir, "src");
 const publicDir = resolve(rootDir, "public");
 const distDir = resolve(rootDir, "dist");
+
+function resolveDefaultApiUrl(): string {
+  const envFromProcess =
+    process.env.STORYLOOM_API_URL?.trim() ||
+    (process.env.STORYLOOM_API_PORT?.trim()
+      ? `http://127.0.0.1:${process.env.STORYLOOM_API_PORT.trim()}`
+      : "");
+  if (envFromProcess) return envFromProcess.replace(/\/+$/, "");
+
+  let port = "17321";
+  for (const file of [resolve(repoRoot, ".env"), resolve(repoRoot, ".env.local")]) {
+    if (!existsSync(file)) continue;
+    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (key === "STORYLOOM_API_PORT" && val) {
+        port = val;
+      }
+    }
+  }
+  return `http://127.0.0.1:${port}`;
+}
 
 async function buildOnce(): Promise<boolean> {
   const startedAt = performance.now();
@@ -12,6 +45,8 @@ async function buildOnce(): Promise<boolean> {
   mkdirSync(distDir, { recursive: true });
 
   cpSync(publicDir, distDir, { recursive: true });
+
+  const defaultApiUrl = resolveDefaultApiUrl();
 
   const entries = [
     { entry: resolve(srcDir, "content.ts"), name: "content.js" },
@@ -27,6 +62,9 @@ async function buildOnce(): Promise<boolean> {
       format: "iife",
       minify: false,
       sourcemap: "inline",
+      define: {
+        __STORYLOOM_DEFAULT_API_URL__: JSON.stringify(defaultApiUrl),
+      },
     });
 
     if (!result.success) {

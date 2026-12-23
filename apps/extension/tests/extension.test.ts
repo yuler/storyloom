@@ -19,6 +19,18 @@ import {
   isGoogleAvatarUrl,
   upgradeToFullResUrl,
 } from "../src/lib/url.ts";
+import {
+  CANVAS_ONLY_KEY,
+  computeCharacterKinds,
+  computeEpisodeAssignments,
+  extractEpisodeShotOptions,
+} from "../src/lib/mapping.ts";
+import {
+  DEFAULT_STORYLOOM_API_URL,
+  normalizeApiUrl,
+  StoryloomClient,
+  uploadImagesBatch,
+} from "../src/lib/storyloom.ts";
 import { createZipBytes } from "../src/lib/zip.ts";
 
 describe("url helpers", () => {
@@ -187,6 +199,41 @@ describe("DOM image extractor", () => {
       "https://lh3.googleusercontent.com/gg-dl/MODEL2=s0",
     );
   });
+
+  test("does not drop generated-image elements when prompt alt contains 'avatar'", () => {
+    const imgs: ImageElementLike[] = [
+      mockImg(
+        "blob:https://gemini.google.com/c28a1716-9393-4c84-9995-bc71a028a98e",
+        ["generated-image", "single-image"],
+        { alt: "A cute 1:1 chibi anime avatar of the adult Asian male, AI generated" },
+      ),
+      mockImg(
+        "blob:https://gemini.google.com/e13280e1-c01f-4bfe-bc67-152ef115dc0d",
+        ["generated-image", "single-image"],
+        { alt: "A Live2D anime character design model sheet, AI generated" },
+      ),
+      mockImg(
+        "blob:https://gemini.google.com/af8dc274-bd44-40fa-aa6c-ea77ca619fca",
+        ["generated-image", "single-image"],
+        { alt: "A soft watercolor character design turnaround sheet, AI generated" },
+      ),
+    ];
+
+    const doc: DocumentLike = {
+      title: "Google Gemini",
+      querySelector(selector: string) {
+        if (selector.includes("generated-image")) return { textContent: null };
+        return null;
+      },
+      querySelectorAll() {
+        return imgs;
+      },
+    };
+
+    const result = extractGeminiModelImages(doc, "https://gemini.google.com/app/abc");
+    expect(result.images).toHaveLength(3);
+    expect(result.images.map((i) => i.index)).toEqual([1, 2, 3]);
+  });
 });
 
 describe("downloader and zip bundler", () => {
@@ -251,5 +298,187 @@ describe("downloader and zip bundler", () => {
     const unzipped = unzipSync(zipBytes);
     expect(Object.keys(unzipped).sort()).toEqual(["01.png", "02.webp", "04.png"]);
     expect(Array.from(unzipped["04.png"]!)).toEqual([4, 9, 9]);
+  });
+});
+
+describe("episode shot and character mapping", () => {
+  const sampleImages = [1, 2, 3].map((index) => ({
+    index,
+    originalUrl: `https://example.com/${index}.png`,
+    fullResUrl: `https://example.com/${index}.png`,
+    alt: "",
+  }));
+
+  test("extracts storyboard + extra canvas shots and detects existing keyframe images", () => {
+    const shots = extractEpisodeShotOptions({
+      id: "ep_1",
+      name: "Ep 1",
+      storyboard: {
+        shots: [
+          { id: "sb_1", order: 1, title: "开场", imageAssetId: "ast_1", syncedShotId: "sht_1" },
+          { id: "sb_2", order: 2, title: "特写", imageAssetId: null, syncedShotId: "sht_2" },
+        ],
+      },
+      shots: [
+        { id: "sht_1", name: "分镜 01" },
+        { id: "sht_2", name: "分镜 02" },
+        { id: "sht_3", name: "手工分镜 03" },
+      ],
+      canvas: {
+        nodes: [
+          { id: "n_img_1", type: "image" },
+          { id: "n_sht_3", type: "shot", data: { shotId: "sht_3" } },
+        ],
+        edges: [{ source: "n_img_1", target: "n_sht_3" }],
+      },
+    });
+
+    expect(shots.map((s) => [s.key, s.hasImage])).toEqual([
+      ["sb:sb_1", true],
+      ["sb:sb_2", false],
+      ["sht:sht_3", true],
+    ]);
+  });
+
+  test("auto-assigns empty shots first, respects overrides, and overflows to canvas", () => {
+    const shots = [
+      { key: "sb:1", order: 1, label: "镜头 01", hasImage: true },
+      { key: "sb:2", order: 2, label: "镜头 02", hasImage: false },
+      { key: "sb:3", order: 3, label: "镜头 03", hasImage: false },
+    ];
+
+    const skipFilled = computeEpisodeAssignments({
+      images: sampleImages,
+      selectedIndices: new Set([1, 2, 3]),
+      shots,
+      strategy: "skip_filled",
+      overrides: new Map(),
+    });
+    expect(skipFilled.get(1)).toBe("sb:2");
+    expect(skipFilled.get(2)).toBe("sb:3");
+    expect(skipFilled.get(3)).toBe(CANVAS_ONLY_KEY);
+
+    const overwriteFrom = computeEpisodeAssignments({
+      images: sampleImages,
+      selectedIndices: new Set([1, 2, 3]),
+      shots,
+      strategy: "overwrite_from",
+      startShotKey: "sb:1",
+      overrides: new Map([[1, "sb:3"]]),
+    });
+    expect(overwriteFrom.get(1)).toBe("sb:3");
+    expect(overwriteFrom.get(2)).toBe("sb:1");
+    expect(overwriteFrom.get(3)).toBe("sb:2");
+  });
+
+  test("computes per-image character kind with overrides", () => {
+    const kinds = computeCharacterKinds({
+      images: sampleImages,
+      defaultKind: "portrait",
+      overrides: new Map([[1, "avatar"]]),
+    });
+    expect(kinds.get(1)).toBe("avatar");
+    expect(kinds.get(2)).toBe("portrait");
+    expect(kinds.get(3)).toBe("portrait");
+  });
+});
+
+describe("Storyloom API client and batch upload", () => {
+  test("normalizes API URLs with safe fallback", () => {
+    expect(normalizeApiUrl("http://127.0.0.1:17321///")).toBe("http://127.0.0.1:17321");
+    expect(normalizeApiUrl("  ")).toBe(DEFAULT_STORYLOOM_API_URL);
+    expect(normalizeApiUrl("javascript:alert(1)")).toBe(DEFAULT_STORYLOOM_API_URL);
+  });
+
+  test("uploads selected images sequentially with mixed character kinds and shot targets", async () => {
+    const requests: Array<{
+      url: string;
+      method: string;
+      kind?: string;
+      label?: string;
+      storyboardShotId?: string;
+      shotId?: string;
+    }> = [];
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const form = init?.body as FormData | undefined;
+      requests.push({
+        url,
+        method: init?.method ?? "GET",
+        kind: form?.get("kind")?.toString(),
+        label: form?.get("label")?.toString(),
+        storyboardShotId: form?.get("storyboardShotId")?.toString(),
+        shotId: form?.get("shotId")?.toString(),
+      });
+      return new Response(JSON.stringify({ ok: true }), { status: 201 });
+    }) as typeof fetch;
+
+    const client = new StoryloomClient("http://127.0.0.1:17321", mockFetch);
+    const images = [
+      { index: 1, originalUrl: "https://example.com/1.png", fullResUrl: "https://example.com/1.png", alt: "" },
+      { index: 3, originalUrl: "https://example.com/3.png", fullResUrl: "https://example.com/3.png", alt: "" },
+    ];
+
+    const charRes = await uploadImagesBatch({
+      items: [
+        { image: images[0]!, target: { mode: "character", characterId: "chr_1", kind: "avatar" } },
+        { image: images[1]!, target: { mode: "character", characterId: "chr_1", kind: "portrait" } },
+      ],
+      totalInChat: 3,
+      tabId: 1,
+      client,
+      fetchImage: async (img) => ({
+        bytes: new Uint8Array([img.index]),
+        contentType: "image/png",
+        usedUrl: img.fullResUrl,
+      }),
+    });
+    expect(charRes.uploaded).toBe(2);
+    expect(charRes.failures).toEqual([]);
+    expect(requests.map((r) => [r.url, r.kind, r.label])).toEqual([
+      ["http://127.0.0.1:17321/api/characters/chr_1/images", "avatar", "Gemini #01"],
+      ["http://127.0.0.1:17321/api/characters/chr_1/images", "portrait", "Gemini #03"],
+    ]);
+
+    requests.length = 0;
+    const epRes = await uploadImagesBatch({
+      items: [
+        {
+          image: images[0]!,
+          target: { mode: "episode", episodeId: "ep_1", storyboardShotId: "sb_1", shotId: "sht_1" },
+        },
+        {
+          image: images[1]!,
+          target: { mode: "episode", episodeId: "ep_1" },
+        },
+      ],
+      totalInChat: 3,
+      tabId: 1,
+      client,
+      fetchImage: async () => ({
+        bytes: new Uint8Array([1]),
+        contentType: "image/webp",
+        usedUrl: "https://example.com/1.webp",
+      }),
+    });
+    expect(epRes.uploaded).toBe(2);
+    expect(requests).toEqual([
+      {
+        url: "http://127.0.0.1:17321/api/episodes/ep_1/canvas/images",
+        method: "POST",
+        kind: undefined,
+        label: "Gemini #01",
+        storyboardShotId: "sb_1",
+        shotId: "sht_1",
+      },
+      {
+        url: "http://127.0.0.1:17321/api/episodes/ep_1/canvas/images",
+        method: "POST",
+        kind: undefined,
+        label: "Gemini #03",
+        storyboardShotId: undefined,
+        shotId: undefined,
+      },
+    ]);
   });
 });

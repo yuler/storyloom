@@ -6,12 +6,15 @@
   "permissions": [
     "activeTab",
     "downloads",
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "host_permissions": [
     "https://gemini.google.com/*",
     "https://*.googleusercontent.com/*",
-    "https://*.google.com/*"
+    "https://*.google.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "action": {
     "default_popup": "popup.html",

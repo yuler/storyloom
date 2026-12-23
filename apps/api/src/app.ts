@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { getDeepSeekConfig } from "./config";
 import type { AppDb } from "./db";
 import { createDataEventBus, resolveMutationResources } from "./lib/events";
@@ -21,12 +22,27 @@ export interface AppOptions {
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+const ALLOWED_ORIGIN_RE =
+  /^(?:chrome-extension:\/\/[a-z]+|moz-extension:\/\/[0-9a-f-]+|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/i;
+
 export function createApp(db: AppDb, options?: AppOptions) {
   const app = new Hono();
   const scheduler = options?.scheduler ?? createScheduler(db);
   const dataEvents = createDataEventBus();
 
+  app.use(
+    "/api/*",
+    cors({
+      origin: (origin) => (ALLOWED_ORIGIN_RE.test(origin) ? origin : ""),
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: ["Content-Type"],
+    })
+  );
+
   app.use("/api/*", async (c, next) => {
+    if (c.req.header("Access-Control-Request-Private-Network") === "true") {
+      c.header("Access-Control-Allow-Private-Network", "true");
+    }
     await next();
     if (MUTATION_METHODS.has(c.req.method) && c.res.status < 400) {
       const changed = resolveMutationResources(c.req.path);

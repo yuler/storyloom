@@ -10,6 +10,7 @@ import {
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
   SyncStoryboardRequestSchema,
+  upsertShotImageOnCanvas,
   VideoDefaultsSchema,
   type CanvasData,
   type CharacterImage,
@@ -30,6 +31,7 @@ import {
   projects,
   shots,
 } from "../db/schema";
+import { saveUploadedFile } from "../lib/assets";
 import { DeepSeekConfigError } from "../lib/deepseek";
 import { generateEpisodeStoryboard } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
@@ -48,7 +50,7 @@ const generateStoryboardSchema = z.object({
   story: z.string().trim().min(1, "请输入故事概要"),
   durationSec: z.coerce.number().positive().max(600).default(30),
   shotCount: z.coerce.number().int().positive().max(30).nullable().optional(),
-  modeStrategy: StoryboardModeStrategySchema.optional().default("auto"),
+  modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
   styleHint: z.string().optional().default(""),
@@ -75,6 +77,39 @@ function toEpisodeDto(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+function nextCanvasImagePosition(
+  nodes: CanvasData["nodes"]
+): { x: number; y: number } {
+  const BASE_X = 80;
+  const BASE_Y = 80;
+  const COL_STEP = 240;
+  const ROW_STEP = 260;
+  const MAX_PER_ROW = 4;
+
+  if (nodes.length === 0) {
+    return { x: BASE_X, y: BASE_Y };
+  }
+
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    if (node.position.y > maxY) {
+      maxY = node.position.y;
+    }
+  }
+
+  const bottomRow = nodes.filter((n) => Math.abs(n.position.y - maxY) < 10);
+  if (
+    bottomRow.length > 0 &&
+    bottomRow.length < MAX_PER_ROW &&
+    bottomRow.every((n) => n.type === "image")
+  ) {
+    const maxX = Math.max(...bottomRow.map((n) => n.position.x));
+    return { x: maxX + COL_STEP, y: maxY };
+  }
+
+  return { x: BASE_X, y: maxY + ROW_STEP };
 }
 
 export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
@@ -137,6 +172,145 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       .where(eq(episodes.id, id));
 
     return c.json({ ok: true, updatedAt });
+  });
+
+  app.post("/:id/canvas/images", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.episodes.findFirst({
+      where: eq(episodes.id, id),
+    });
+    if (!existing) return c.json({ error: "Episode not found" }, 404);
+
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!(file instanceof File)) {
+      return c.json({ error: "Missing multipart field 'file'" }, 400);
+    }
+
+    const asset = await saveUploadedFile(db, file);
+    const label =
+      typeof body.label === "string" && body.label.trim()
+        ? body.label.trim()
+        : asset.filename;
+    const rawShotId =
+      typeof body.shotId === "string" && body.shotId.trim()
+        ? body.shotId.trim()
+        : null;
+    const rawStoryboardShotId =
+      typeof body.storyboardShotId === "string" && body.storyboardShotId.trim()
+        ? body.storyboardShotId.trim()
+        : null;
+
+    const currentCanvas = CanvasDataSchema.parse(
+      parseJson<CanvasData>(existing.canvasJson, { nodes: [], edges: [] })
+    );
+    const updatedAt = nowIso();
+
+    if (rawShotId || rawStoryboardShotId) {
+      let nextStoryboardJson = existing.storyboardJson;
+      let storyboardUpdated = false;
+      let resolvedShotId = rawShotId;
+      let shotLabel = label;
+
+      if (existing.storyboardJson) {
+        const sb = parseJson<EpisodeStoryboard | null>(
+          existing.storyboardJson,
+          null
+        );
+        if (sb && Array.isArray(sb.shots)) {
+          const match = sb.shots.find(
+            (s) =>
+              (rawStoryboardShotId && s.id === rawStoryboardShotId) ||
+              (rawShotId && s.syncedShotId === rawShotId)
+          );
+          if (match) {
+            if (!resolvedShotId && match.syncedShotId) {
+              resolvedShotId = match.syncedShotId;
+            }
+            if (!body.label && match.title) {
+              shotLabel = match.title;
+            }
+            const nextSb: EpisodeStoryboard = {
+              ...sb,
+              shots: sb.shots.map((s) =>
+                s.id === match.id
+                  ? { ...s, imageAssetId: asset.id, imageAssetUrl: asset.url }
+                  : s
+              ),
+              updatedAt,
+            };
+            nextStoryboardJson = JSON.stringify(nextSb);
+            storyboardUpdated = true;
+          }
+        }
+      }
+
+      let nextCanvas = currentCanvas;
+      let canvasUpdated = false;
+      if (resolvedShotId) {
+        const synced = upsertShotImageOnCanvas({
+          shotId: resolvedShotId,
+          label: shotLabel,
+          assetId: asset.id,
+          assetUrl: asset.url,
+          nodes: currentCanvas.nodes,
+          edges: currentCanvas.edges,
+        });
+        if (synced.updated) {
+          nextCanvas = {
+            ...currentCanvas,
+            nodes: synced.nodes,
+            edges: synced.edges,
+          };
+          canvasUpdated = true;
+        }
+      }
+
+      if (!storyboardUpdated && !canvasUpdated) {
+        return c.json({ error: "Target shot not found in episode" }, 404);
+      }
+
+      await db
+        .update(episodes)
+        .set({
+          storyboardJson: nextStoryboardJson,
+          canvasJson: JSON.stringify(nextCanvas),
+          updatedAt,
+        })
+        .where(eq(episodes.id, id));
+
+      return c.json(
+        { asset, storyboardUpdated, canvasUpdated, updatedAt },
+        201
+      );
+    }
+
+    const position = nextCanvasImagePosition(currentCanvas.nodes);
+    const node = {
+      id: newId("img"),
+      type: "image" as const,
+      position,
+      data: {
+        assetId: asset.id,
+        assetUrl: asset.url,
+        filename: asset.filename,
+        label,
+      },
+    };
+
+    const nextCanvas: CanvasData = {
+      ...currentCanvas,
+      nodes: [...currentCanvas.nodes, node],
+    };
+    await db
+      .update(episodes)
+      .set({
+        canvasJson: JSON.stringify(nextCanvas),
+        updatedAt,
+      })
+      .where(eq(episodes.id, id));
+
+    return c.json({ asset, node, updatedAt }, 201);
   });
 
   app.put("/:id/storyboard", async (c) => {

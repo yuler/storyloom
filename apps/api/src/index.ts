@@ -1,11 +1,11 @@
-import { getStoryloomHome, loadEnvFiles } from "./config";
+import { getApiPort, getStoryloomHome, loadEnvFiles } from "./config";
 import { createApp } from "./app";
 import { createDb } from "./db";
 import { createScheduler } from "./queue";
 
 loadEnvFiles();
 
-const port = Number(process.env.PORT || 3001);
+const port = getApiPort();
 const hostname = "127.0.0.1";
 
 const { db } = createDb();

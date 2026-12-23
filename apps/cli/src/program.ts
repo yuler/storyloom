@@ -42,8 +42,11 @@ async function defaultPromptConfirm(message: string): Promise<boolean> {
 }
 
 export async function runCli(options: RunCliOptions): Promise<number> {
+  const apiPort = process.env.STORYLOOM_API_PORT?.trim() || "17321";
   const defaultApiUrl =
-    options.apiUrl ?? process.env.STORYLOOM_API_URL ?? "http://127.0.0.1:3001";
+    options.apiUrl ??
+    process.env.STORYLOOM_API_URL ??
+    `http://127.0.0.1:${apiPort}`;
   const writeOut = options.writeOut ?? ((s) => process.stdout.write(s));
   const writeErr = options.writeErr ?? ((s) => process.stderr.write(s));
   const isTTY = options.isTTY ?? Boolean(process.stdout.isTTY);

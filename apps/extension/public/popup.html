@@ -3,43 +3,154 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Storyloom Gemini Image Downloader</title>
+    <title>Storyloom Gemini 助手</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="panel">
       <header class="header">
-        <div>
-          <h1 class="title">Gemini 图片打包下载</h1>
+        <div class="header-main">
+          <h1 class="title">Storyloom Gemini 助手</h1>
           <p id="chat-subtitle" class="subtitle">正在连接页面...</p>
         </div>
-        <button id="refresh-btn" class="icon-btn" type="button" title="重新扫描">↻</button>
+        <div class="header-actions">
+          <button
+            id="conn-pill"
+            class="conn-pill"
+            type="button"
+            data-state="checking"
+            title="点击配置本地 Storyloom API 地址"
+          >
+            <span class="conn-dot"></span>
+            <span id="conn-label">检测中</span>
+          </button>
+          <button id="refresh-btn" class="icon-btn" type="button" title="重新扫描">↻</button>
+        </div>
       </header>
+
+      <section id="settings-box" class="settings-box" hidden>
+        <label class="field">
+          <span class="field-label">本地 Storyloom API 地址</span>
+          <div class="inline-row">
+            <input
+              id="api-url-input"
+              class="input"
+              type="url"
+              spellcheck="false"
+              placeholder="http://127.0.0.1:17321"
+            />
+            <button id="save-api-btn" class="secondary-btn compact-btn" type="button">
+              连接
+            </button>
+          </div>
+        </label>
+      </section>
 
       <div id="notice-box" class="notice" hidden></div>
 
       <section id="main-controls" class="controls">
-        <div class="stat-card">
-          <span class="stat-label">识别到的模型图片</span>
-          <span id="image-count" class="stat-value">0</span>
+        <section class="target-card">
+          <div class="mode-tabs" role="tablist">
+            <button
+              id="mode-project-btn"
+              class="mode-tab"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              项目
+            </button>
+            <button
+              id="mode-character-btn"
+              class="mode-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              角色
+            </button>
+          </div>
+
+          <div id="offline-hint" class="inline-warn" hidden></div>
+
+          <div id="project-fields" class="target-fields">
+            <div class="two-col">
+              <label class="field flex-1">
+                <span class="field-label">项目</span>
+                <select id="project-select" class="select"></select>
+              </label>
+              <label class="field flex-1">
+                <span class="field-label">剧集 (Episode)</span>
+                <select id="episode-select" class="select"></select>
+              </label>
+            </div>
+            <div class="two-col">
+              <label class="field flex-1">
+                <span class="field-label">镜头填充方式</span>
+                <select id="strategy-select" class="select">
+                  <option value="skip_filled">仅填空白镜头（跳过已有图）</option>
+                  <option value="overwrite_from">按顺序覆盖（指定起始镜头）</option>
+                </select>
+              </label>
+              <label id="start-shot-wrap" class="field flex-1" hidden>
+                <span class="field-label">起始镜头</span>
+                <select id="start-shot-select" class="select"></select>
+              </label>
+            </div>
+            <p id="episode-meta" class="hint" hidden></p>
+          </div>
+
+          <div id="character-fields" class="target-fields" hidden>
+            <div class="two-col">
+              <label class="field flex-2">
+                <span class="field-label">目标角色</span>
+                <select id="character-select" class="select"></select>
+              </label>
+              <label class="field flex-1">
+                <span class="field-label">默认分类</span>
+                <select id="kind-select" class="select">
+                  <option value="portrait">人物定妆照</option>
+                  <option value="avatar">头像</option>
+                  <option value="real">真实照片</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <p id="target-warn" class="inline-warn" hidden></p>
+        </section>
+
+        <div class="section-bar">
+          <span class="section-title">
+            已选 <strong id="selected-count">0</strong> / <span id="image-count">0</span> 张
+          </span>
+          <div class="bar-links">
+            <button id="reset-map-btn" class="link-btn" type="button" hidden>重置分配</button>
+            <button id="select-all-btn" class="link-btn" type="button">全选</button>
+            <button id="clear-sel-btn" class="link-btn" type="button">清空</button>
+          </div>
         </div>
 
-        <label class="field">
-          <span class="field-label">压缩包名称</span>
-          <input
-            id="filename-input"
-            class="input"
-            type="text"
-            spellcheck="false"
-            placeholder="20261222-chat-images.zip"
-          />
-        </label>
+        <div id="thumb-grid" class="thumb-grid"></div>
 
-        <p class="hint">提示：长对话请先向上滚动加载完整历史，再点击右上角重新扫描。</p>
-
-        <button id="download-btn" class="primary-btn" type="button" disabled>
-          打包下载 ZIP
+        <button id="send-btn" class="primary-btn" type="button" disabled>
+          发送到 Storyloom
         </button>
+
+        <section class="zip-card">
+          <div class="inline-row">
+            <input
+              id="filename-input"
+              class="input"
+              type="text"
+              spellcheck="false"
+              placeholder="20261223-chat-images.zip"
+            />
+            <button id="download-btn" class="secondary-btn compact-btn" type="button" disabled>
+              下载 ZIP
+            </button>
+          </div>
+        </section>
 
         <div id="progress-wrap" class="progress-wrap" hidden>
           <div id="progress-bar" class="progress-bar"></div>
@@ -48,7 +159,7 @@
         <p id="status-text" class="status"></p>
 
         <div id="failure-box" class="failure-box" hidden>
-          <p class="failure-title">以下图片下载失败（已跳过并保留原序号）：</p>
+          <p class="failure-title">以下图片处理失败（已跳过）：</p>
           <ul id="failure-list" class="failure-list"></ul>
         </div>
       </section>

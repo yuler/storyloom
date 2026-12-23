@@ -525,10 +525,12 @@ describe("Storyloom REST API", () => {
       const generated = (await genRes.json()) as {
         story: string;
         durationSec: number;
+        modeStrategy?: string;
         shots: Array<{
           id: string;
           order: number;
           title: string;
+          mode?: string;
           characterIds: string[];
           imagePrompt: string;
           videoPrompt: string;
@@ -536,6 +538,9 @@ describe("Storyloom REST API", () => {
         }>;
       };
       expect(generated.shots).toHaveLength(2);
+      expect(generated.modeStrategy).toBe("i2v");
+      expect(generated.shots[0].mode).toBe("i2v");
+      expect(generated.shots[1].mode).toBe("i2v");
       expect(generated.shots[0].characterIds).toEqual([char.id]);
       // Name fallback should also resolve to char.id
       expect(generated.shots[1].characterIds).toEqual([char.id]);
@@ -590,7 +595,7 @@ describe("Storyloom REST API", () => {
       expect(synced.mode).toBe("replace");
       expect(synced.createdShots).toHaveLength(2);
       expect(synced.createdShots[0].mode).toBe("i2v");
-      expect(synced.createdShots[1].mode).toBe("ref2va");
+      expect(synced.createdShots[1].mode).toBe("i2v");
       expect(synced.episode.shots).toHaveLength(2);
       expect(
         synced.episode.canvas.nodes.filter((n) => n.type === "shot")
@@ -674,5 +679,118 @@ describe("Storyloom REST API", () => {
         process.env.DEEPSEEK_API_KEY = prevKey;
       }
     }
+  });
+
+  it("sets CORS headers for extension origins and appends canvas images neatly", async () => {
+    const corsRes = await app.request("/api/health", {
+      headers: { Origin: "chrome-extension://abcdefghijklmnop" },
+    });
+    expect(corsRes.status).toBe(200);
+    expect(corsRes.headers.get("access-control-allow-origin")).toBe(
+      "chrome-extension://abcdefghijklmnop"
+    );
+
+    const created = (await (
+      await app.request("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Canvas Image Push" }),
+      })
+    ).json()) as { episodes: Array<{ id: string }> };
+    const epId = created.episodes[0].id;
+
+    // Seed an existing shot node so appended images start below it
+    await app.request(`/api/episodes/${epId}/canvas`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nodes: [{ id: "sht_1", type: "shot", position: { x: 100, y: 120 }, data: {} }],
+        edges: [],
+      }),
+    });
+
+    const upload = async (name: string, label: string) => {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
+      form.append("label", label);
+      const res = await app.request(`/api/episodes/${epId}/canvas/images`, {
+        method: "POST",
+        body: form,
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as {
+        asset: { id: string; url: string };
+        node: { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> };
+      };
+    };
+
+    const first = await upload("01.png", "Gemini #01");
+    const second = await upload("02.png", "Gemini #02");
+
+    expect(first.node.type).toBe("image");
+    expect(first.node.position).toEqual({ x: 80, y: 380 });
+    expect(second.node.position).toEqual({ x: 320, y: 380 });
+    expect(first.node.data.assetId).toBe(first.asset.id);
+    expect(first.node.data.label).toBe("Gemini #01");
+
+    // Also test binding directly to a storyboard shot + synced canvas ShotNode
+    await app.request(`/api/episodes/${epId}/storyboard`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        story: "test",
+        durationSec: 10,
+        characterIds: [],
+        characterImageMap: {},
+        shots: [
+          {
+            id: "sb_1",
+            order: 1,
+            title: "镜头 01",
+            durationSec: 5,
+            mode: "i2v",
+            characterIds: [],
+            imagePrompt: "",
+            videoPrompt: "test",
+            syncedShotId: "sht_1",
+          },
+        ],
+        updatedAt: new Date().toISOString(),
+      }),
+    });
+    // Ensure ShotNode carries data.shotId = "sht_1"
+    await app.request(`/api/episodes/${epId}/canvas`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nodes: [{ id: "n_sht_1", type: "shot", position: { x: 400, y: 120 }, data: { shotId: "sht_1" } }],
+        edges: [],
+      }),
+    });
+
+    const shotForm = new FormData();
+    shotForm.append("file", new File([new Uint8Array([137, 80, 78, 71])], "shot1.png", { type: "image/png" }));
+    shotForm.append("storyboardShotId", "sb_1");
+    shotForm.append("shotId", "sht_1");
+    const shotRes = await app.request(`/api/episodes/${epId}/canvas/images`, {
+      method: "POST",
+      body: shotForm,
+    });
+    expect(shotRes.status).toBe(201);
+    const shotBody = (await shotRes.json()) as {
+      asset: { id: string; url: string };
+      storyboardUpdated: boolean;
+      canvasUpdated: boolean;
+    };
+    expect(shotBody.storyboardUpdated).toBe(true);
+    expect(shotBody.canvasUpdated).toBe(true);
+
+    const epAfter = (await (await app.request(`/api/episodes/${epId}`)).json()) as {
+      storyboard: { shots: Array<{ id: string; imageAssetId: string | null }> };
+      canvas: { nodes: Array<{ type: string; data: Record<string, unknown> }>; edges: Array<{ target: string }> };
+    };
+    expect(epAfter.storyboard.shots[0].imageAssetId).toBe(shotBody.asset.id);
+    expect(epAfter.canvas.nodes.some((n) => n.type === "image" && n.data.assetId === shotBody.asset.id)).toBe(true);
+    expect(epAfter.canvas.edges.some((e) => e.target === "n_sht_1")).toBe(true);
   });
 });

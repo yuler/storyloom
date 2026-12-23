@@ -81,6 +81,12 @@ function isLikelyUiIconOrAvatar(img: ImageElementLike, src: string): boolean {
     return true;
   }
 
+  // If explicitly inside a Gemini generated-image component, trust it unconditionally.
+  // Gemini puts the full generation prompt in `alt`, which may legitimately contain words like "avatar".
+  if (img.closest(EXPLICIT_GENERATED_IMAGE_SELECTOR)) {
+    return false;
+  }
+
   const alt = (img.alt ?? "").trim().toLowerCase();
   if (
     alt.includes("profile photo") ||
@@ -89,11 +95,6 @@ function isLikelyUiIconOrAvatar(img: ImageElementLike, src: string): boolean {
     alt === "gemini"
   ) {
     return true;
-  }
-
-  // If explicitly inside a Gemini generated-image component, trust it even before layout finishes
-  if (img.closest(EXPLICIT_GENERATED_IMAGE_SELECTOR)) {
-    return false;
   }
 
   const w = img.naturalWidth || img.width || 0;
