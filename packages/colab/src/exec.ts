@@ -35,6 +35,39 @@ export const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+/** Colab kernel websocket drops often leave `colab exec` hung after this traceback. */
+const CONNECTION_LOST_RE = /Connection was lost/;
+
+function killHard(proc: ReturnType<typeof Bun.spawn>): void {
+  try {
+    proc.kill("SIGKILL");
+  } catch {
+    // Process already exited.
+  }
+}
+
+async function readStream(
+  stream: ReadableStream<Uint8Array> | undefined,
+  onChunk: (full: string) => void
+): Promise<string> {
+  if (!stream) return "";
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let out = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out += decoder.decode(value, { stream: true });
+    onChunk(out);
+  }
+  const tail = decoder.decode();
+  if (tail) {
+    out += tail;
+    onChunk(out);
+  }
+  return out;
+}
+
 /** Run a command, capture output, throw on non-zero exit / timeout / abort. */
 export async function exec(
   cmd: string[],
@@ -45,29 +78,67 @@ export async function exec(
     stdin: input !== undefined ? new Blob([input]) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    signal,
-    timeout: timeoutMs,
   });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (signal?.aborted) throw new AbortedError();
-  if (code !== 0) {
-    const combined = `${stdout}\n${stderr}`;
-    if (isAuthPromptText(combined)) {
-      throw new ColabAuthError();
+
+  let stdout = "";
+  let stderr = "";
+  let lost = false;
+  let timedOut = false;
+
+  const maybeKillLost = () => {
+    if (lost || timedOut || signal?.aborted) return;
+    if (CONNECTION_LOST_RE.test(stderr) || CONNECTION_LOST_RE.test(stdout)) {
+      lost = true;
+      killHard(proc);
     }
-    const reason =
-      proc.signalCode && timeoutMs
-        ? `timed out after ${timeoutMs}ms`
-        : `exit ${code}`;
-    throw new Error(
-      `${cmd.slice(0, 3).join(" ")} failed (${reason}): ${(stderr || stdout).trim().slice(-400)}`
-    );
+  };
+
+  const onAbort = () => killHard(proc);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const timer =
+    timeoutMs !== undefined
+      ? setTimeout(() => {
+          timedOut = true;
+          killHard(proc);
+        }, timeoutMs)
+      : undefined;
+
+  try {
+    const [out, err, code] = await Promise.all([
+      readStream(proc.stdout, (full) => {
+        stdout = full;
+        maybeKillLost();
+      }),
+      readStream(proc.stderr, (full) => {
+        stderr = full;
+        maybeKillLost();
+      }),
+      proc.exited,
+    ]);
+    stdout = out;
+    stderr = err;
+
+    if (signal?.aborted) throw new AbortedError();
+    const detail = (stderr || stdout).trim().slice(-400);
+    const label = cmd.slice(0, 3).join(" ");
+    if (lost) {
+      throw new Error(`${label} failed (connection lost): ${detail}`);
+    }
+    if (timedOut) {
+      throw new Error(`${label} failed (timed out after ${timeoutMs}ms): ${detail}`);
+    }
+    if (code !== 0) {
+      const combined = `${stdout}\n${stderr}`;
+      if (isAuthPromptText(combined)) {
+        throw new ColabAuthError();
+      }
+      throw new Error(`${label} failed (exit ${code}): ${detail}`);
+    }
+    return { stdout, stderr };
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
-  return { stdout, stderr };
 }
 
 export interface RetryOptions extends ExecOptions {
