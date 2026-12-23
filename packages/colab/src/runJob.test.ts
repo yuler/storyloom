@@ -6,7 +6,12 @@ import type { Job, RunnerEvent } from "@storyloom/shared";
 import { createDryRunBackend, createDryRunState, type DryRunOptions } from "./dryRunBackend";
 import { runJob } from "./runJob";
 import { createColabSession, renderShotsOnSession } from "./session";
-import { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
+import {
+  assertUsageAuthorized,
+  parseSessions,
+  parseUsage,
+  pickRecoveredSession,
+} from "./usage";
 
 let dir: string;
 
@@ -178,6 +183,18 @@ describe("parseSessions", () => {
         stoppable: false,
       },
     ]);
+  });
+
+  test("recovers a named session or a matching anonymous GPU assignment", () => {
+    const live = parseSessions(
+      [
+        "[storyloom-run_1] m-s-abc123 | Hardware: L4 | Shape: STANDARD | Variant: GPU",
+        "[?] m-s-orphan | Hardware: A100 | Shape: HIGH_RAM | Variant: GPU",
+      ].join("\n")
+    );
+    expect(pickRecoveredSession(live, "storyloom-run_1", "L4")?.endpoint).toBe("m-s-abc123");
+    expect(pickRecoveredSession(live, "storyloom-run_2", "A100")?.endpoint).toBe("m-s-orphan");
+    expect(pickRecoveredSession(live, "storyloom-run_2", "L4")).toBeUndefined();
   });
 });
 

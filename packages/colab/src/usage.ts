@@ -53,3 +53,23 @@ export function parseSessions(text: string): ColabSessionInfo[] {
   }
   return results;
 }
+
+function sameGpu(a: string, b: string): boolean {
+  return a.trim().toUpperCase() === b.trim().toUpperCase();
+}
+
+/**
+ * After `colab new` fails or is interrupted, the backend may still have assigned
+ * a runtime. Prefer the named session; otherwise adopt an anonymous `[?]` GPU
+ * assignment for the requested accelerator.
+ */
+export function pickRecoveredSession(
+  live: ColabSessionInfo[],
+  session: string,
+  gpu: string
+): ColabSessionInfo | undefined {
+  return (
+    live.find((s) => s.name === session) ??
+    live.find((s) => (!s.stoppable || s.name === "?") && sameGpu(s.gpu, gpu))
+  );
+}

@@ -2,10 +2,26 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
-import { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
-import type { ColabBackend, RemoteAction } from "./types";
+import {
+  assertUsageAuthorized,
+  parseSessions,
+  parseUsage,
+  pickRecoveredSession,
+} from "./usage";
+import {
+  AbortedError,
+  ColabAuthError,
+  type ColabBackend,
+  type ColabSessionInfo,
+  type RemoteAction,
+} from "./types";
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
+/**
+ * Colab CLI assign defaults: 120s HTTP timeout × 4 POSTs + 10/20/40s backoff
+ * (~9.5 min). Keep a small margin so `colab new` can finish its own retries.
+ */
+export const ALLOCATE_TIMEOUT_MS = 12 * 60_000;
 /** Files uploaded next to each other (remote_worker.py imports weights.py). */
 export const REMOTE_WORKER_FILES = ["remote_worker.py", "weights.py"].map((name) => ({
   name,
@@ -18,6 +34,10 @@ export interface ColabBackendOptions {
   /** Seconds between remote log polls. */
   pollSec?: number;
   colabBin?: string;
+  /** Override allocate timeout; tests use a short value. */
+  allocateTimeoutMs?: number;
+  /** Override Colab CLI session store path; tests use a temp file. */
+  sessionStorePath?: string;
 }
 
 /** Drive a real Colab VM through the local `colab` CLI. */
@@ -26,6 +46,10 @@ export function createColabBackend(
 ): ColabBackend {
   const { signal, log = () => {}, pollSec = 5 } = options;
   const bin = options.colabBin ?? resolveColabBin();
+  const allocateTimeoutMs = options.allocateTimeoutMs ?? ALLOCATE_TIMEOUT_MS;
+  const sessionStorePath =
+    options.sessionStorePath ??
+    path.join(os.homedir(), ".config", "colab-cli", "sessions.json");
   const retryOpts = {
     signal,
     onRetry: (attempt: number, err: Error) =>
@@ -102,6 +126,76 @@ export function createColabBackend(
     }
   }
 
+  async function fetchSessions(useSignal: boolean): Promise<ColabSessionInfo[]> {
+    const { stdout, stderr } = await execRetry([bin, "sessions"], {
+      ...retryOpts,
+      signal: useSignal ? signal : undefined,
+      retries: 2,
+      baseDelayMs: 2000,
+      timeoutMs: 30_000,
+    });
+    assertUsageAuthorized(`${stdout}\n${stderr}`);
+    return parseSessions(stdout);
+  }
+
+  async function bindSession(
+    name: string,
+    info: ColabSessionInfo,
+    useSignal: boolean
+  ): Promise<void> {
+    const storePath = sessionStorePath;
+    mkdirSync(path.dirname(storePath), { recursive: true });
+    let current: Record<string, unknown> = {};
+    if (existsSync(storePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(storePath, "utf-8"));
+        if (parsed && typeof parsed === "object") current = parsed;
+      } catch {
+        current = {};
+      }
+    }
+    const shape = /high/i.test(info.shape) ? "HIGHMEM" : "STANDARD";
+    current[name] = {
+      name,
+      token: "",
+      url: "",
+      endpoint: info.endpoint,
+      token_expires_at: null,
+      variant: info.variant.toUpperCase(),
+      accelerator: info.gpu.toUpperCase() === "CPU" ? "NONE" : info.gpu.toUpperCase(),
+      machine_shape: shape,
+    };
+    writeFileSync(storePath, JSON.stringify(current, null, 2), { mode: 0o600 });
+    // Trigger colab-cli sync_sessions() so it refreshes runtime_proxy_info (token + url).
+    await execRetry([bin, "sessions"], {
+      ...retryOpts,
+      signal: useSignal ? signal : undefined,
+      retries: 2,
+      baseDelayMs: 2000,
+      timeoutMs: 30_000,
+    });
+  }
+
+  /** If `colab new` died after the backend assigned a VM, adopt it instead of retrying. */
+  async function recoverAllocated(session: string, gpu: string): Promise<boolean> {
+    try {
+      const live = await fetchSessions(false);
+      const found = pickRecoveredSession(live, session, gpu);
+      if (!found) return false;
+      if (found.name !== session) {
+        await bindSession(session, found, false);
+      }
+      log(
+        `[colab] Recovered assignment ${found.endpoint} (${found.gpu}) as session ${session}`
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof ColabAuthError) throw err;
+      log(`[warn] session reconcile after allocate failed: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
   return {
     async usage() {
       const { stdout, stderr } = await execRetry([bin, "usage"], {
@@ -115,55 +209,45 @@ export function createColabBackend(
     },
 
     async listSessions() {
-      const { stdout, stderr } = await execRetry([bin, "sessions"], {
-        ...retryOpts,
-        retries: 2,
-        baseDelayMs: 2000,
-        timeoutMs: 30_000,
-      });
-      assertUsageAuthorized(`${stdout}\n${stderr}`);
-      return parseSessions(stdout);
+      return fetchSessions(true);
     },
 
     async registerSession(name, info) {
-      const storePath = path.join(os.homedir(), ".config", "colab-cli", "sessions.json");
-      mkdirSync(path.dirname(storePath), { recursive: true });
-      let current: Record<string, unknown> = {};
-      if (existsSync(storePath)) {
-        try {
-          const parsed = JSON.parse(readFileSync(storePath, "utf-8"));
-          if (parsed && typeof parsed === "object") current = parsed;
-        } catch {
-          current = {};
-        }
-      }
-      const shape = /high/i.test(info.shape) ? "HIGHMEM" : "STANDARD";
-      current[name] = {
-        name,
-        token: "",
-        url: "",
-        endpoint: info.endpoint,
-        token_expires_at: null,
-        variant: info.variant.toUpperCase(),
-        accelerator: info.gpu.toUpperCase() === "CPU" ? "NONE" : info.gpu.toUpperCase(),
-        machine_shape: shape,
-      };
-      writeFileSync(storePath, JSON.stringify(current, null, 2), { mode: 0o600 });
-      // Trigger colab-cli sync_sessions() so it refreshes runtime_proxy_info (token + url).
-      await execRetry([bin, "sessions"], {
-        ...retryOpts,
-        retries: 2,
-        baseDelayMs: 2000,
-        timeoutMs: 30_000,
-      });
+      await bindSession(name, info, true);
     },
 
     async allocate(session, gpu) {
       log(`$ colab new -s ${session} --gpu ${gpu}`);
-      await exec([bin, "new", "-s", session, "--gpu", gpu], {
-        signal,
-        timeoutMs: 60_000,
-      });
+      try {
+        await exec([bin, "new", "-s", session, "--gpu", gpu], {
+          signal,
+          timeoutMs: allocateTimeoutMs,
+        });
+      } catch (err) {
+        if (err instanceof ColabAuthError) throw err;
+        const recovered = await recoverAllocated(session, gpu);
+        if (signal?.aborted || err instanceof AbortedError) {
+          if (recovered) {
+            try {
+              await execRetry([bin, "stop", "-s", session], {
+                retries: 5,
+                baseDelayMs: 4000,
+                timeoutMs: 60_000,
+              });
+            } catch (stopErr) {
+              log(
+                `[warn] colab stop after aborted allocate failed: ${(stopErr as Error).message}`
+              );
+            }
+          }
+          throw err instanceof AbortedError ? err : new AbortedError();
+        }
+        if (recovered) {
+          log(`[colab] Session ${session} is active after allocate error; continuing`);
+          return;
+        }
+        throw err;
+      }
     },
 
     async uploadWorker(session) {

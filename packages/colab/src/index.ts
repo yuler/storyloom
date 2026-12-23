@@ -1,4 +1,4 @@
-export { createColabBackend, REMOTE_JOB_DIR } from "./colabBackend";
+export { ALLOCATE_TIMEOUT_MS, createColabBackend, REMOTE_JOB_DIR } from "./colabBackend";
 export {
   createDryRunBackend,
   createDryRunState,
@@ -10,4 +10,9 @@ export { prepareRemoteJob } from "./prepareJob";
 export { runJob } from "./runJob";
 export { createColabSession, renderShotsOnSession } from "./session";
 export * from "./types";
-export { assertUsageAuthorized, parseSessions, parseUsage } from "./usage";
+export {
+  assertUsageAuthorized,
+  parseSessions,
+  parseUsage,
+  pickRecoveredSession,
+} from "./usage";
