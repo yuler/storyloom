@@ -245,7 +245,7 @@ export function StoryboardFormSidebar({
                   <Input
                     type="number"
                     min="1"
-                    max="30"
+                    max="50"
                     value={shotCountStr}
                     onChange={(e) => onShotCountChange(e.target.value)}
                     placeholder="留空按 3~5s 自动拆"

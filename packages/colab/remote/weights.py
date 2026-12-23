@@ -75,6 +75,13 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
     """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
     t0 = time.time()
     os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+    token = (
+        os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
+    ).strip() or None
+    if token:
+        print("[weights] Hugging Face downloads authenticated with HF_TOKEN", flush=True)
+    else:
+        print("[weights] HF_TOKEN not set; Hugging Face downloads are unauthenticated", flush=True)
     from huggingface_hub import hf_hub_download
 
     use_int8 = cuda_version.startswith("13.")
@@ -123,6 +130,7 @@ def download_weights(cuda_version: str, modes: set[str]) -> tuple[dict[str, str]
                     repo_id=REPO_ID,
                     filename=f"{subdir}/{filename}",
                     local_dir=str(models_root),
+                    token=token,
                 )
             size_gb = target.stat().st_size / (1024**3)
             print(f"[weights] {label} Done {filename} ({size_gb:.2f} GiB in {time.time() - t_file:.1f}s)", flush=True)

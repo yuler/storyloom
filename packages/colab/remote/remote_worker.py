@@ -28,6 +28,32 @@ OUT_DIR = JOB_DIR / "out"
 METRICS_FILE = JOB_DIR / "remote_metrics.json"
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_REPO = "https://github.com/comfyanonymous/ComfyUI.git"
+HF_ENV_FILE = JOB_DIR / "hf.env"
+
+
+def load_hf_token() -> None:
+    """Load HF_TOKEN from the environment or the uploaded hf.env file."""
+    existing = (
+        os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
+    ).strip()
+    if existing:
+        os.environ["HF_TOKEN"] = existing
+        os.environ["HUGGING_FACE_HUB_TOKEN"] = existing
+        return
+    if not HF_ENV_FILE.is_file():
+        return
+    for raw in HF_ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() != "HF_TOKEN":
+            continue
+        value = value.strip().strip('"').strip("'")
+        if value:
+            os.environ["HF_TOKEN"] = value
+            os.environ["HUGGING_FACE_HUB_TOKEN"] = value
+        return
 
 
 def check_gpu() -> dict[str, Any]:
@@ -455,6 +481,7 @@ def cmd_render(shot_id: str) -> None:
 
 
 def main() -> None:
+    load_hf_token()
     mode = os.environ.get("H3_ACTION", "all")
     if mode == "setup":
         cmd_setup()

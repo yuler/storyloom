@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
+import { getHfToken } from "./hfToken";
 import {
   assertUsageAuthorized,
   parseSessions,
@@ -61,6 +62,30 @@ export function createColabBackend(
   async function uploadWorkerFiles(session: string): Promise<void> {
     for (const { name, local } of REMOTE_WORKER_FILES) {
       await run(["upload", "-s", session, local, `${REMOTE_JOB_DIR}/${name}`]);
+    }
+    await uploadHfToken(session);
+  }
+
+  async function uploadHfToken(session: string): Promise<void> {
+    const token = getHfToken();
+    if (!token) {
+      log("[upload] HF_TOKEN 未设置，Hugging Face 将使用匿名下载");
+      return;
+    }
+    const tmp = path.join(
+      process.env.TMPDIR ?? "/tmp",
+      `storyloom-hf-${Date.now()}.env`
+    );
+    await Bun.write(tmp, `HF_TOKEN=${token}\n`);
+    try {
+      log("[upload] hf.env");
+      await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/hf.env`]);
+      await run(
+        ["exec", "-s", session],
+        `import os; os.chmod(${JSON.stringify(`${REMOTE_JOB_DIR}/hf.env`)}, 0o600)`
+      );
+    } finally {
+      await Bun.file(tmp).delete().catch(() => {});
     }
   }
 

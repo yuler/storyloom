@@ -49,7 +49,7 @@ const updateEpisodeSchema = z.object({
 const generateStoryboardSchema = z.object({
   story: z.string().trim().min(1, "请输入故事概要"),
   durationSec: z.coerce.number().positive().max(600).default(30),
-  shotCount: z.coerce.number().int().positive().max(30).nullable().optional(),
+  shotCount: z.coerce.number().int().positive().max(50).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),

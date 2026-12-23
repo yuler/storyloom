@@ -240,9 +240,9 @@ export function StoryboardPlanner({
       : null;
     if (
       parsedCount !== null &&
-      (!Number.isFinite(parsedCount) || parsedCount <= 0)
+      (!Number.isFinite(parsedCount) || parsedCount <= 0 || parsedCount > 50)
     ) {
-      setError("分镜数需为正整数，或留空自动拆分");
+      setError("分镜数需为 1~50 的整数，或留空自动拆分");
       return;
     }
 

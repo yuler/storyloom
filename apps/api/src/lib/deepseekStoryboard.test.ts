@@ -59,6 +59,8 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("防止模型把抽象词画成漂浮气泡文字");
     expect(systemPrompt).toContain("冷蓝环境光");
     expect(systemPrompt).toContain("不要写色温、灯光颜色或光线色调");
+    expect(systemPrompt).toContain("不要加「角色名：」或「人名：」前缀");
+    expect(systemPrompt).not.toContain("必要时可带说话人");
     expect(systemPrompt).not.toContain("光线色调与角色站位");
     expect(systemPrompt).not.toContain("用中文双引号写出要说的原话");
     expect(systemPrompt).not.toContain("严禁要求画面出现字幕");
@@ -99,7 +101,7 @@ describe("generateEpisodeStoryboard", () => {
                         characterIds: ["chr_1"],
                         imagePrompt: "原野坐在桌前",
                         videoPrompt: "原野 (S1) 说：<d>[Chinese] 准备好了。</d>",
-                        subtitle: "原野：准备好了。",
+                        subtitle: "准备好了。",
                       },
                     ],
                   }),
