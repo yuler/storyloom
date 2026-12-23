@@ -1,0 +1,1 @@
+ALTER TABLE `episodes` ADD `archived_at` text;

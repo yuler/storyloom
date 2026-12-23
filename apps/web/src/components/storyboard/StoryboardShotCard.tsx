@@ -11,6 +11,8 @@ import {
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   Copy,
   Image as ImageIcon,
@@ -18,6 +20,7 @@ import {
   Loader2,
   Plus,
   Sparkles,
+  Trash2,
   Upload,
   Users,
   X,
@@ -50,7 +53,12 @@ interface StoryboardShotCardProps {
   copiedImages: boolean;
   copyingImages: boolean;
   hasCharacterImages: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   onUpdate: (patch: Partial<StoryboardShotPlan>) => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDelete: () => void;
   onCopyPrompt: () => void;
   onCopyImages: () => void;
   onUploadImage: (file: File) => Promise<void>;
@@ -78,7 +86,12 @@ export function StoryboardShotCard({
   copiedImages,
   copyingImages,
   hasCharacterImages,
+  canMoveUp,
+  canMoveDown,
   onUpdate,
+  onMoveUp,
+  onMoveDown,
+  onDelete,
   onCopyPrompt,
   onCopyImages,
   onUploadImage,
@@ -265,14 +278,40 @@ export function StoryboardShotCard({
               <SelectItem value="ref2va">ref2va · 角色参考</SelectItem>
             </SelectContent>
           </Select>
-          {shot.syncedShotId && (
-            <Badge
-              variant="outline"
-              className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-700 dark:text-emerald-300"
+          <div className="flex items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={!canMoveUp}
+              title="上移镜头"
+              className="size-6 text-muted-foreground"
+              onClick={onMoveUp}
             >
-              已同步画布
-            </Badge>
-          )}
+              <ArrowUp className="size-3" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={!canMoveDown}
+              title="下移镜头"
+              className="size-6 text-muted-foreground"
+              onClick={onMoveDown}
+            >
+              <ArrowDown className="size-3" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              title="删除镜头（同步移除画布节点）"
+              className="size-6 text-muted-foreground hover:text-destructive"
+              onClick={onDelete}
+            >
+              <Trash2 className="size-3" />
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

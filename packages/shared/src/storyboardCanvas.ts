@@ -9,7 +9,9 @@ import type {
   StoryboardShotPlan,
 } from "./schemas";
 import {
+  framesToDurationSec,
   getShotPortraitOverrides,
+  stripShotOrderPrefix,
   type StoryboardCharacterLike,
 } from "./storyboard";
 
@@ -411,4 +413,344 @@ export function upsertShotImageOnCanvas<
     edges: [...edges, newEdge as TEdge],
     updated: true,
   };
+}
+
+/**
+ * Disconnect the keyframe image from a shot node and drop the image node if no other shot uses it.
+ */
+export function removeShotImageFromCanvas<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  shotId: string;
+  nodes: TNode[];
+  edges: TEdge[];
+}): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
+  const { shotId, nodes, edges } = args;
+  const shotNode = nodes.find(
+    (n) => n.type === "shot" && n.data.shotId === shotId
+  );
+  if (!shotNode) return { nodes, edges, updated: false };
+
+  const imageNodeIds = new Set(
+    nodes.filter((n) => n.type === "image").map((n) => n.id)
+  );
+  const removedEdges = edges.filter(
+    (e) => e.target === shotNode.id && imageNodeIds.has(e.source)
+  );
+  if (removedEdges.length === 0) return { nodes, edges, updated: false };
+
+  const removedEdgeIds = new Set(removedEdges.map((e) => e.id));
+  const nextEdges = edges.filter((e) => !removedEdgeIds.has(e.id));
+  const candidateImages = new Set(removedEdges.map((e) => e.source));
+  const droppedImages = new Set<string>();
+  for (const imgId of candidateImages) {
+    if (!nextEdges.some((e) => e.source === imgId)) {
+      droppedImages.add(imgId);
+    }
+  }
+  const nextNodes =
+    droppedImages.size > 0
+      ? nodes.filter((n) => !droppedImages.has(n.id))
+      : nodes;
+
+  return { nodes: nextNodes, edges: nextEdges, updated: true };
+}
+
+/**
+ * Append a new shot node and its paired video node onto the canvas below existing shots.
+ */
+export function addShotToCanvas<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  shotId: string;
+  label: string;
+  nodes: TNode[];
+  edges: TEdge[];
+}): { nodes: TNode[]; edges: TEdge[]; shotNodeId: string } {
+  const { shotId, label, nodes, edges } = args;
+  const existing = nodes.find(
+    (n) => n.type === "shot" && n.data.shotId === shotId
+  );
+  if (existing) {
+    return { nodes, edges, shotNodeId: existing.id };
+  }
+
+  const maxY = nodes
+    .filter((n) => n.type === "shot" || n.type === "video")
+    .reduce((max, n) => Math.max(max, n.position.y), START_Y - ROW_HEIGHT);
+  const y = Math.round(maxY + ROW_HEIGHT);
+
+  const shotNodeId = makeId("n_shot");
+  const videoNodeId = makeId("n_vid");
+
+  const shotNode: CanvasNode = {
+    id: shotNodeId,
+    type: "shot",
+    position: { x: SHOT_X, y },
+    data: { shotId },
+  };
+  const videoNode: CanvasNode = {
+    id: videoNodeId,
+    type: "video",
+    position: { x: VIDEO_X, y },
+    data: { label },
+  };
+  const edge: CanvasEdge = {
+    id: makeId("e"),
+    source: shotNodeId,
+    target: videoNodeId,
+  };
+
+  return {
+    nodes: [...nodes, shotNode as TNode, videoNode as TNode],
+    edges: [...edges, edge as TEdge],
+    shotNodeId,
+  };
+}
+
+/**
+ * Rewire a shot's incoming character->shot edges on the canvas to match the given
+ * characterIds and optional per-shot portrait overrides.
+ * Reuses matching character nodes on the canvas or creates new ones as needed.
+ */
+export function setShotCharactersOnCanvas<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  shotId: string;
+  characterIds: readonly string[];
+  portraitOverrides?: Readonly<Record<string, string>>;
+  nodes: TNode[];
+  edges: TEdge[];
+  charactersById?: ReadonlyMap<string, StoryboardCharacterLike>;
+  projectCast?: readonly ProjectCastMember[];
+  characterStylingMap?: Readonly<Record<string, { portraitImageId?: string | null; outfitImageId?: string | null }>>;
+  characterImageMap?: Readonly<Record<string, string>>;
+}): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
+  const {
+    shotId,
+    characterIds,
+    portraitOverrides,
+    nodes,
+    edges,
+    charactersById,
+    projectCast,
+    characterStylingMap,
+    characterImageMap,
+  } = args;
+
+  const shotNode = nodes.find(
+    (n) => n.type === "shot" && n.data.shotId === shotId
+  );
+  if (!shotNode) return { nodes, edges, updated: false };
+
+  const castByCharId = new Map(
+    (projectCast ?? []).map((m) => [m.characterId, m])
+  );
+
+  const resolveImageId = (charId: string): string | null => {
+    const overrideId = portraitOverrides?.[charId] ?? null;
+    const character = charactersById?.get(charId);
+    if (character) {
+      const resolved = resolveCharacterStyling(character, {
+        projectCast: castByCharId.get(charId),
+        episodeStyling: characterStylingMap?.[charId],
+        legacyImageId: characterImageMap?.[charId],
+        shotPortraitImageId: overrideId,
+      });
+      return resolved.ref2vaImage?.id ?? null;
+    }
+    return (
+      overrideId ??
+      characterStylingMap?.[charId]?.portraitImageId ??
+      characterStylingMap?.[charId]?.outfitImageId ??
+      castByCharId.get(charId)?.portraitImageId ??
+      castByCharId.get(charId)?.outfitImageId ??
+      characterImageMap?.[charId] ??
+      null
+    );
+  };
+
+  const charNodeIdByKey = new Map<string, string>();
+  const charNodeIds = new Set<string>();
+  for (const n of nodes) {
+    if (n.type !== "character" || typeof n.data.characterId !== "string") {
+      continue;
+    }
+    charNodeIds.add(n.id);
+    const imgId =
+      Array.isArray(n.data.imageIds) && typeof n.data.imageIds[0] === "string"
+        ? n.data.imageIds[0]
+        : typeof n.data.imageId === "string"
+          ? n.data.imageId
+          : "";
+    const key = `${n.data.characterId}::${imgId}`;
+    if (!charNodeIdByKey.has(key)) {
+      charNodeIdByKey.set(key, n.id);
+    }
+  }
+
+  let nextCharY = nodes
+    .filter((n) => n.type === "character")
+    .reduce((max, n) => Math.max(max, n.position.y + 240), START_Y);
+
+  const nextNodes: CanvasNode[] = [...nodes];
+  const nextEdges: CanvasEdge[] = edges.filter(
+    (e) => !(e.target === shotNode.id && charNodeIds.has(e.source))
+  );
+
+  const seenCharIds = new Set<string>();
+  for (const charId of characterIds) {
+    if (seenCharIds.has(charId)) continue;
+    seenCharIds.add(charId);
+    const imageId = resolveImageId(charId);
+    const key = `${charId}::${imageId ?? ""}`;
+    let charNodeId = charNodeIdByKey.get(key);
+    if (!charNodeId) {
+      charNodeId = makeId("n_chr");
+      nextNodes.push({
+        id: charNodeId,
+        type: "character",
+        position: { x: CHAR_X, y: nextCharY },
+        data: imageId
+          ? { characterId: charId, imageIds: [imageId] }
+          : { characterId: charId },
+      });
+      charNodeIdByKey.set(key, charNodeId);
+      nextCharY += 240;
+    }
+    nextEdges.push({
+      id: makeId("e"),
+      source: charNodeId,
+      target: shotNode.id,
+    });
+  }
+
+  return {
+    nodes: nextNodes as TNode[],
+    edges: nextEdges as TEdge[],
+    updated: true,
+  };
+}
+
+/**
+ * Derive StoryboardShotPlan[] directly from the single source of truth:
+ * Shot rows (ordered by sortOrder) + Canvas edges (image->shot and character->shot).
+ */
+export function deriveShotPlansFromEpisode(args: {
+  shots: ReadonlyArray<Shot>;
+  nodes: ReadonlyArray<CanvasNode>;
+  edges: ReadonlyArray<CanvasEdge>;
+  fps: number;
+  charactersById?: ReadonlyMap<string, StoryboardCharacterLike>;
+  projectCast?: readonly ProjectCastMember[];
+  characterStylingMap?: Readonly<Record<string, { portraitImageId?: string | null; outfitImageId?: string | null }>>;
+  characterImageMap?: Readonly<Record<string, string>>;
+}): StoryboardShotPlan[] {
+  const {
+    shots,
+    nodes,
+    edges,
+    fps,
+    charactersById,
+    projectCast,
+    characterStylingMap,
+    characterImageMap,
+  } = args;
+
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const shotNodeByShotId = new Map<string, CanvasNode>();
+  for (const n of nodes) {
+    if (n.type === "shot" && typeof n.data.shotId === "string") {
+      shotNodeByShotId.set(n.data.shotId, n);
+    }
+  }
+
+  const castByCharId = new Map(
+    (projectCast ?? []).map((m) => [m.characterId, m])
+  );
+
+  const sortedShots = [...shots].sort(
+    (a, b) =>
+      (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+      a.createdAt.localeCompare(b.createdAt)
+  );
+
+  return sortedShots.map((shot, idx) => {
+    const shotNode = shotNodeByShotId.get(shot.id);
+    let imageAssetId: string | null = null;
+    let imageAssetUrl: string | null = null;
+    const characterIds: string[] = [];
+    const characterPortraitOverrides: Record<string, string> = {};
+
+    if (shotNode) {
+      for (const e of edges) {
+        if (e.target !== shotNode.id) continue;
+        const src = nodeById.get(e.source);
+        if (!src) continue;
+        if (src.type === "image" && !imageAssetId) {
+          const aid =
+            typeof src.data.assetId === "string" ? src.data.assetId : null;
+          const aurl =
+            typeof src.data.assetUrl === "string"
+              ? src.data.assetUrl
+              : aid
+                ? `/api/assets/${aid}/file`
+                : null;
+          if (aid || aurl) {
+            imageAssetId = aid;
+            imageAssetUrl = aurl;
+          }
+        } else if (
+          src.type === "character" &&
+          typeof src.data.characterId === "string"
+        ) {
+          const charId = src.data.characterId;
+          if (!characterIds.includes(charId)) {
+            characterIds.push(charId);
+          }
+          const nodeImgId =
+            Array.isArray(src.data.imageIds) &&
+            typeof src.data.imageIds[0] === "string"
+              ? src.data.imageIds[0]
+              : typeof src.data.imageId === "string"
+                ? src.data.imageId
+                : null;
+          if (nodeImgId) {
+            const character = charactersById?.get(charId);
+            const defaultImgId = character
+              ? (resolveCharacterStyling(character, {
+                  projectCast: castByCharId.get(charId),
+                  episodeStyling: characterStylingMap?.[charId],
+                  legacyImageId: characterImageMap?.[charId],
+                }).ref2vaImage?.id ?? null)
+              : null;
+            if (defaultImgId && nodeImgId !== defaultImgId) {
+              characterPortraitOverrides[charId] = nodeImgId;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      id: shot.id,
+      order: idx + 1,
+      title: stripShotOrderPrefix(shot.name),
+      durationSec: framesToDurationSec(shot.length, fps),
+      mode: shot.mode === "ref2va" ? "ref2va" : "i2v",
+      characterIds,
+      ...(Object.keys(characterPortraitOverrides).length > 0
+        ? { characterPortraitOverrides }
+        : {}),
+      imagePrompt: shot.imagePrompt ?? "",
+      videoPrompt: shot.prompt ?? "",
+      subtitle: shot.subtitle ?? "",
+      imageAssetId,
+      imageAssetUrl,
+      syncedShotId: shot.id,
+    };
+  });
 }

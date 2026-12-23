@@ -47,25 +47,12 @@ export function EpisodeStitchDialog({
   onStitched,
 }: EpisodeStitchDialogProps) {
   const orderedShots = useMemo<Shot[]>(() => {
-    const sbShots = episode.storyboard?.shots ?? [];
-    if (sbShots.length === 0) return episode.shots;
-    const byId = new Map(episode.shots.map((s) => [s.id, s]));
-    const seen = new Set<string>();
-    const list: Shot[] = [];
-    for (const sb of [...sbShots].sort((a, b) => a.order - b.order)) {
-      if (sb.syncedShotId) {
-        const s = byId.get(sb.syncedShotId);
-        if (s && !seen.has(s.id)) {
-          list.push(s);
-          seen.add(s.id);
-        }
-      }
-    }
-    for (const s of episode.shots) {
-      if (!seen.has(s.id)) list.push(s);
-    }
-    return list;
-  }, [episode.shots, episode.storyboard]);
+    return [...episode.shots].sort(
+      (a, b) =>
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+        a.createdAt.localeCompare(b.createdAt)
+    );
+  }, [episode.shots]);
 
   const doneByShotId = useMemo(() => {
     const map = new Map<string, GenerationView[]>();

@@ -15,7 +15,9 @@ export function shotFieldsFromPlan(plan: StoryboardShotPlan, fps: number) {
         : "t2v"
       : "i2v";
   return {
+    sortOrder: Math.max(0, plan.order - 1),
     name: `镜 ${plan.order}：${plan.title}`,
+    imagePrompt: plan.imagePrompt ?? "",
     prompt: plan.videoPrompt,
     subtitle: plan.subtitle ?? "",
     mode,

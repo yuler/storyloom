@@ -66,6 +66,26 @@ export function durationSecToFrames(durationSec: number, fps = 24): number {
 }
 
 /**
+ * Convert frame count back to duration in seconds (rounded to 0.1s).
+ */
+export function framesToDurationSec(
+  frames: number | null | undefined,
+  fps = 24
+): number {
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 24;
+  if (!frames || !Number.isFinite(frames) || frames <= 0) return 4;
+  return Math.max(0.5, Math.round((frames / safeFps) * 10) / 10);
+}
+
+/**
+ * Strip leading "镜 1：" / "镜 1:" numbering prefix from a shot name for clean title editing.
+ */
+export function stripShotOrderPrefix(name: string): string {
+  const stripped = name.replace(/^镜\s*\d+\s*[:：]\s*/, "").trim();
+  return stripped || name.trim();
+}
+
+/**
  * Sort files naturally by filename (e.g. shot1.png, shot2.png, shot10.png).
  */
 export function sortNamedItemsNaturally<T extends { name: string }>(

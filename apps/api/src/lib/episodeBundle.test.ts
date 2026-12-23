@@ -120,6 +120,7 @@ describe("Episode bundle export & import", () => {
         body: JSON.stringify({
           episodeId: epId,
           name: "镜 1",
+          imagePrompt: "女孩推开门",
           prompt: "小红走在阳光下",
           subtitle: "早上好",
           mode: "i2v",
@@ -252,20 +253,22 @@ describe("Episode bundle export & import", () => {
     expect(importedSame.summary.charactersReused).toEqual(["小红"]);
     expect(importedSame.summary.charactersCreated).toEqual([]);
     expect(importedSame.summary.shotsCreated).toBe(1);
-    expect(importedSame.summary.assetsImported).toBe(2); // storyboard + canvas images only
+    expect(importedSame.summary.assetsImported).toBe(1); // canvas image only (unified model)
     expect(importedSame.episode.id).not.toBe(epId);
     expect(importedSame.episode.shots[0].id).not.toBe(shot.id);
 
-    // Verify storyboard image asset is remapped and fetchable
-    const remappedSbAssetId =
-      importedSame.episode.storyboard?.shots[0].imageAssetId;
-    expect(remappedSbAssetId).toBeTruthy();
-    expect(remappedSbAssetId).not.toBe(sbAsset.id);
+    // Verify canvas image asset is remapped and fetchable
+    const remappedImgNode = importedSame.episode.canvas.nodes.find(
+      (n) => n.type === "image"
+    );
+    const remappedImgAssetId = remappedImgNode?.data.assetId as string;
+    expect(remappedImgAssetId).toBeTruthy();
+    expect(remappedImgAssetId).not.toBe(canvasAsset.id);
     const fetchedAsset = await ws1.app.request(
-      `/api/assets/${remappedSbAssetId}/file`
+      `/api/assets/${remappedImgAssetId}/file`
     );
     expect(fetchedAsset.status).toBe(200);
-    expect(await fetchedAsset.text()).toBe("SB-FRAME-1");
+    expect(await fetchedAsset.text()).toBe("CANVAS-SCENE");
 
     ws1.dbCtx.sqlite.close();
 
@@ -293,7 +296,7 @@ describe("Episode bundle export & import", () => {
       (await importFreshRes.json()) as ImportEpisodeBundleResult;
     expect(importedFresh.summary.charactersCreated).toEqual(["小红"]);
     expect(importedFresh.summary.charactersReused).toEqual([]);
-    expect(importedFresh.summary.assetsImported).toBe(4); // 2 char imgs + 1 sb + 1 canvas
+    expect(importedFresh.summary.assetsImported).toBe(3); // 2 char imgs + 1 canvas image
 
     const charsInWs2 = (await (
       await ws2.app.request("/api/characters")

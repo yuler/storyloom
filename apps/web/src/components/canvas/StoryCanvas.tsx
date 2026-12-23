@@ -18,7 +18,9 @@ import "@xyflow/react/dist/style.css";
 import {
   Check,
   ChevronRight,
+  LayoutGrid,
   LayoutList,
+  ListOrdered,
   Map,
   Maximize,
   Minus,
@@ -31,7 +33,6 @@ import {
   Loader2,
   Play,
   Settings2,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -204,15 +205,31 @@ export function StoryCanvas({
           )}
         </span>
         <div className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            title="AI 分镜策划"
-            onClick={onOpenStoryboard}
+          <div
+            role="tablist"
+            aria-label="视图切换"
+            className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
           >
-            <Sparkles className="text-primary" />
-            <span className="hidden @[400px]:inline">AI 分镜策划</span>
-          </Button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="inline-flex items-center gap-1 rounded-md bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
+            >
+              <LayoutGrid className="size-3.5 text-primary" />
+              画布
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              onClick={onOpenStoryboard}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
+            >
+              <ListOrdered className="size-3.5" />
+              分镜
+            </button>
+          </div>
           <Button
             variant="outline"
             size="sm"

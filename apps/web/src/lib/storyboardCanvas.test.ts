@@ -9,7 +9,9 @@ function makeShot(id: string, name: string): Shot {
   return {
     id,
     episodeId: "ep_1",
+    sortOrder: 0,
     name,
+    imagePrompt: "",
     prompt: "motion",
     subtitle: "",
     mode: "t2v",

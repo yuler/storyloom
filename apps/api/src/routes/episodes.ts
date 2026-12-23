@@ -9,7 +9,6 @@ import {
   resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
-  SyncStoryboardRequestSchema,
   upsertShotImageOnCanvas,
   VideoDefaultsSchema,
   type CanvasData,
@@ -44,6 +43,7 @@ const updateEpisodeSchema = z.object({
   name: z.string().trim().min(1).optional(),
   sortOrder: z.number().int().optional(),
   defaults: VideoDefaultsSchema.optional(),
+  archived: z.boolean().optional(),
 });
 
 const generateStoryboardSchema = z.object({
@@ -73,6 +73,7 @@ function toEpisodeDto(
     lastExport: row.lastExportJson
       ? parseJson<EpisodeExport | null>(row.lastExportJson, null)
       : null,
+    archivedAt: row.archivedAt,
     ...(shotRows ? { shots: shotRows } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -125,7 +126,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       .select()
       .from(shots)
       .where(eq(shots.episodeId, id))
-      .orderBy(asc(shots.createdAt));
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
     return c.json(toEpisodeDto(row, shotRows));
   });
 
@@ -139,6 +140,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const parsed = updateEpisodeSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+    const now = nowIso();
     const updated = {
       name: parsed.data.name ?? existing.name,
       sortOrder: parsed.data.sortOrder ?? existing.sortOrder,
@@ -146,7 +148,13 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         parsed.data.defaults !== undefined
           ? JSON.stringify(parsed.data.defaults)
           : existing.defaultsJson,
-      updatedAt: nowIso(),
+      archivedAt:
+        parsed.data.archived === undefined
+          ? existing.archivedAt
+          : parsed.data.archived
+            ? (existing.archivedAt ?? now)
+            : null,
+      updatedAt: now,
     };
     await db.update(episodes).set(updated).where(eq(episodes.id, id));
     return c.json(toEpisodeDto({ ...existing, ...updated }));
@@ -207,82 +215,49 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const updatedAt = nowIso();
 
     if (rawShotId || rawStoryboardShotId) {
-      let nextStoryboardJson = existing.storyboardJson;
-      let storyboardUpdated = false;
-      let resolvedShotId = rawShotId;
-      let shotLabel = label;
+      const targetShotId = rawShotId ?? rawStoryboardShotId!;
+      const shotRow = await db.query.shots.findFirst({
+        where: and(eq(shots.id, targetShotId), eq(shots.episodeId, id)),
+      });
+      const shotLabel =
+        typeof body.label === "string" && body.label.trim()
+          ? body.label.trim()
+          : shotRow?.name || label;
 
-      if (existing.storyboardJson) {
-        const sb = parseJson<EpisodeStoryboard | null>(
-          existing.storyboardJson,
-          null
-        );
-        if (sb && Array.isArray(sb.shots)) {
-          const match = sb.shots.find(
-            (s) =>
-              (rawStoryboardShotId && s.id === rawStoryboardShotId) ||
-              (rawShotId && s.syncedShotId === rawShotId)
-          );
-          if (match) {
-            if (!resolvedShotId && match.syncedShotId) {
-              resolvedShotId = match.syncedShotId;
-            }
-            if (!body.label && match.title) {
-              shotLabel = match.title;
-            }
-            const nextSb: EpisodeStoryboard = {
-              ...sb,
-              shots: sb.shots.map((s) =>
-                s.id === match.id
-                  ? { ...s, imageAssetId: asset.id, imageAssetUrl: asset.url }
-                  : s
-              ),
-              updatedAt,
-            };
-            nextStoryboardJson = JSON.stringify(nextSb);
-            storyboardUpdated = true;
-          }
-        }
-      }
+      const synced = upsertShotImageOnCanvas({
+        shotId: targetShotId,
+        label: shotLabel,
+        assetId: asset.id,
+        assetUrl: asset.url,
+        nodes: currentCanvas.nodes,
+        edges: currentCanvas.edges,
+      });
 
-      let nextCanvas = currentCanvas;
-      let canvasUpdated = false;
-      if (resolvedShotId) {
-        const synced = upsertShotImageOnCanvas({
-          shotId: resolvedShotId,
-          label: shotLabel,
-          assetId: asset.id,
-          assetUrl: asset.url,
-          nodes: currentCanvas.nodes,
-          edges: currentCanvas.edges,
-        });
-        if (synced.updated) {
-          nextCanvas = {
-            ...currentCanvas,
-            nodes: synced.nodes,
-            edges: synced.edges,
-          };
-          canvasUpdated = true;
-        }
-      }
-
-      if (!storyboardUpdated && !canvasUpdated) {
+      if (!synced.updated) {
         return c.json({ error: "Target shot not found in episode" }, 404);
       }
 
+      const nextCanvas: CanvasData = {
+        ...currentCanvas,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
       await db
         .update(episodes)
         .set({
-          storyboardJson: nextStoryboardJson,
           canvasJson: JSON.stringify(nextCanvas),
           updatedAt,
         })
         .where(eq(episodes.id, id));
 
-      return c.json(
-        { asset, storyboardUpdated, canvasUpdated, updatedAt },
-        201
-      );
+      if (shotRow && !shotRow.modeManual && shotRow.mode !== "i2v") {
+        await db
+          .update(shots)
+          .set({ mode: "i2v", updatedAt })
+          .where(eq(shots.id, shotRow.id));
+      }
+
+      return c.json({ asset, canvasUpdated: true, updatedAt }, 201);
     }
 
     const position = nextCanvasImagePosition(currentCanvas.nodes);
@@ -326,6 +301,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const updatedAt = nowIso();
     const storyboard: EpisodeStoryboard = {
       ...parsed.data,
+      shots: [],
       updatedAt,
     };
 
@@ -394,8 +370,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         fetchImpl
       );
 
-      const updatedAt = nowIso();
-      const storyboard: EpisodeStoryboard = {
+      const now = nowIso();
+      const storyboardMeta: EpisodeStoryboard = {
         story: parsed.data.story,
         durationSec: parsed.data.durationSec,
         shotCount: parsed.data.shotCount ?? null,
@@ -404,80 +380,27 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         characterImageMap: prevImageMap,
         characterStylingMap: effectiveStylingMap,
         styleHint: parsed.data.styleHint,
-        shots: generatedShots,
-        updatedAt,
+        shots: [],
+        updatedAt: now,
       };
 
-      await db
-        .update(episodes)
-        .set({
-          storyboardJson: JSON.stringify(storyboard),
-          updatedAt,
-        })
-        .where(eq(episodes.id, id));
+      const projectDefaults = project ? parseJson(project.defaultsJson, {}) : {};
+      const episodeDefaults = parseJson(existing.defaultsJson, {});
+      const resolved = resolveDefaults(
+        { defaults: projectDefaults },
+        { defaults: episodeDefaults }
+      );
 
-      return c.json(storyboard);
-    } catch (err) {
-      if (err instanceof DeepSeekConfigError) {
-        return c.json({ error: err.message }, 503);
-      }
-      const message =
-        err instanceof Error ? err.message : "DeepSeek 分镜生成失败";
-      return c.json({ error: message }, 502);
-    }
-  });
+      const existingCanvas = parseJson<CanvasData>(existing.canvasJson, {
+        nodes: [],
+        edges: [],
+      });
+      const oldShots = await db
+        .select()
+        .from(shots)
+        .where(eq(shots.episodeId, id))
+        .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
 
-  app.post("/:id/storyboard/sync", async (c) => {
-    const id = c.req.param("id");
-    const existing = await db.query.episodes.findFirst({
-      where: eq(episodes.id, id),
-    });
-    if (!existing) return c.json({ error: "Episode not found" }, 404);
-
-    const storyboard = existing.storyboardJson
-      ? parseJson<EpisodeStoryboard | null>(existing.storyboardJson, null)
-      : null;
-    if (!storyboard || storyboard.shots.length === 0) {
-      return c.json({ error: "当前分集还没有可同步的分镜草稿" }, 400);
-    }
-
-    const body = await c.req.json().catch(() => ({}));
-    const parsed = SyncStoryboardRequestSchema.safeParse(body);
-    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
-    const { mode } = parsed.data;
-
-    const project = await db.query.projects.findFirst({
-      where: eq(projects.id, existing.projectId),
-    });
-    const projectDefaults = project ? parseJson(project.defaultsJson, {}) : {};
-    const episodeDefaults = parseJson(existing.defaultsJson, {});
-    const resolved = resolveDefaults(
-      { defaults: projectDefaults },
-      { defaults: episodeDefaults }
-    );
-
-    const existingCanvas = parseJson<CanvasData>(existing.canvasJson, {
-      nodes: [],
-      edges: [],
-    });
-    const oldShots = await db
-      .select()
-      .from(shots)
-      .where(eq(shots.episodeId, id));
-
-    // Replace is ID-aware: a plan whose syncedShotId still exists keeps that shot
-    // (and its videos / queued tasks); only unmatched plans create new shots.
-    const matched = new Map<string, typeof shots.$inferSelect>();
-    const keptShotIds = new Set<string>(); // have a video, never touched
-    const updatedShotIds = new Set<string>(); // matched, no video yet: refreshed from plan
-    const removedShotIds = new Set<string>();
-    const now = nowIso();
-    if (mode === "replace") {
-      const oldById = new Map(oldShots.map((s) => [s.id, s]));
-      for (const plan of storyboard.shots) {
-        const row = plan.syncedShotId ? oldById.get(plan.syncedShotId) : undefined;
-        if (row) matched.set(plan.id, row);
-      }
       const withVideo = new Set(
         findShotIdsWithManualVideo(existingCanvas.nodes, existingCanvas.edges)
       );
@@ -496,187 +419,159 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           );
         for (const r of doneRows) withVideo.add(r.shotId);
       }
-      const matchedIds = new Set([...matched.values()].map((r) => r.id));
+
+      const keptShotIds = new Set<string>();
+      const removedShotIds = new Set<string>();
       for (const s of oldShots) {
         if (withVideo.has(s.id)) keptShotIds.add(s.id);
-        else if (matchedIds.has(s.id)) updatedShotIds.add(s.id);
         else removedShotIds.add(s.id);
       }
       if (removedShotIds.size > 0) {
         await db.delete(shots).where(inArray(shots.id, [...removedShotIds]));
       }
-      for (const [planId, row] of matched) {
-        if (!updatedShotIds.has(row.id)) continue;
-        const plan = storyboard.shots.find((p) => p.id === planId)!;
-        const f = shotFieldsFromPlan(plan, resolved.fps);
+
+      const incremental = keptShotIds.size > 0;
+      const base = incremental
+        ? removeShotsFromCanvas({
+            nodes: existingCanvas.nodes,
+            edges: existingCanvas.edges,
+            shotIds: removedShotIds,
+          })
+        : { nodes: existingCanvas.nodes, edges: existingCanvas.edges };
+
+      const keptShots = oldShots.filter((s) => keptShotIds.has(s.id));
+      for (let i = 0; i < keptShots.length; i++) {
         await db
           .update(shots)
-          .set({
-            name: f.name,
-            prompt: f.prompt,
-            subtitle: f.subtitle,
-            length: f.length,
-            ...(row.modeManual ? {} : { mode: f.mode }),
-            updatedAt: now,
-          })
-          .where(eq(shots.id, row.id));
+          .set({ sortOrder: i })
+          .where(eq(shots.id, keptShots[i].id));
       }
-    }
+      const orderOffset = keptShots.length;
 
-    // With surviving shots, edit the canvas in place instead of rebuilding it.
-    const incremental =
-      mode === "replace" && keptShotIds.size + updatedShotIds.size > 0;
-    // Canvas shot nodes whose shot row no longer exists are dropped too.
-    const liveShotIds = new Set(oldShots.map((s) => s.id));
-    const pruneShotIds = new Set(removedShotIds);
-    for (const n of existingCanvas.nodes) {
-      const sid = n.type === "shot" ? (n.data.shotId as string) : null;
-      if (sid && !liveShotIds.has(sid)) pruneShotIds.add(sid);
-    }
-    const base = incremental
-      ? removeShotsFromCanvas({
-          nodes: existingCanvas.nodes,
-          edges: existingCanvas.edges,
-          shotIds: pruneShotIds,
-        })
-      : { nodes: existingCanvas.nodes, edges: existingCanvas.edges };
-    const shotIdsOnCanvas = new Set(
-      base.nodes
-        .filter((n) => n.type === "shot")
-        .map((n) => n.data.shotId as string)
-    );
+      const createdShots: Array<typeof shots.$inferSelect> = [];
+      const pairs: Array<{
+        plan: EpisodeStoryboard["shots"][number];
+        shot: typeof shots.$inferSelect;
+      }> = [];
 
-    const createdShots: Array<typeof shots.$inferSelect> = [];
-    const pairs: Array<{
-      plan: EpisodeStoryboard["shots"][number];
-      shot: typeof shots.$inferSelect;
-    }> = [];
-
-    for (const plan of [...storyboard.shots].sort((a, b) => a.order - b.order)) {
-      const row = matched.get(plan.id);
-      if (row) {
-        // Existing shot whose nodes went missing from the canvas: put them back.
-        if (!shotIdsOnCanvas.has(row.id)) pairs.push({ plan, shot: row });
-        continue;
-      }
-      const f = shotFieldsFromPlan(plan, resolved.fps);
-      const inserted: typeof shots.$inferSelect = {
-        id: newId("sht"),
-        episodeId: id,
-        ...f,
-        modeManual: false,
-        seed: Math.floor(Math.random() * 2_000_000_000) + 1,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.insert(shots).values(inserted);
-      createdShots.push(inserted);
-      pairs.push({ plan, shot: inserted });
-    }
-
-    const syncCharIds = collectStoryboardCharacterIds(storyboard);
-    const syncCharRows =
-      syncCharIds.length > 0
-        ? await db
-            .select()
-            .from(characters)
-            .where(inArray(characters.id, syncCharIds))
-        : [];
-    const syncImageRows =
-      syncCharIds.length > 0
-        ? await db
-            .select()
-            .from(characterImages)
-            .where(inArray(characterImages.characterId, syncCharIds))
-            .orderBy(asc(characterImages.createdAt))
-        : [];
-    const syncCharsById = new Map<string, StoryboardCharacterLike>();
-    for (const ch of syncCharRows) {
-      syncCharsById.set(ch.id, {
-        id: ch.id,
-        name: ch.name,
-        summary: ch.summary,
-        description: ch.description,
-        images: syncImageRows
-          .filter((img) => img.characterId === ch.id)
-          .map((img) => ({
-            id: img.id,
-            characterId: img.characterId,
-            kind: (img.kind === "outfit"
-              ? "portrait"
-              : img.kind) as CharacterImage["kind"],
-            label: img.label,
-            assetId: img.assetId,
-            assetUrl: `/api/assets/${img.assetId}/file`,
-            isDefault: img.isDefault,
-            createdAt: img.createdAt,
-          })),
-      });
-    }
-    const projectCast = project
-      ? parseJson<ProjectCastMember[]>(project.castJson, [])
-      : [];
-
-    const { nodes, edges } = buildStoryboardCanvasSync({
-      mode: incremental ? "append" : mode,
-      storyboard,
-      pairs,
-      existingNodes: base.nodes,
-      existingEdges: base.edges,
-      placeByOrder: incremental,
-      charactersById: syncCharsById,
-      projectCast,
-    });
-    const nextCanvas: CanvasData = {
-      nodes,
-      edges,
-      ...(existingCanvas.viewport ? { viewport: existingCanvas.viewport } : {}),
-    };
-
-    const shotIdByPlanId = new Map([
-      ...[...matched].map(([planId, row]) => [planId, row.id] as const),
-      ...pairs.map((p) => [p.plan.id, p.shot.id] as const),
-    ]);
-    const nextStoryboard: EpisodeStoryboard = {
-      ...storyboard,
-      shots: storyboard.shots.map((s) => ({
-        ...s,
-        syncedShotId: shotIdByPlanId.get(s.id) ?? s.syncedShotId ?? null,
-      })),
-      updatedAt: now,
-    };
-
-    await db
-      .update(episodes)
-      .set({
-        canvasJson: JSON.stringify(nextCanvas),
-        storyboardJson: JSON.stringify(nextStoryboard),
-        updatedAt: now,
-      })
-      .where(eq(episodes.id, id));
-
-    const allShots = await db
-      .select()
-      .from(shots)
-      .where(eq(shots.episodeId, id))
-      .orderBy(asc(shots.createdAt));
-
-    return c.json({
-      mode,
-      createdShots,
-      keptShotIds: [...keptShotIds],
-      updatedShotIds: [...updatedShotIds],
-      removedShotIds: [...removedShotIds],
-      episode: toEpisodeDto(
-        {
-          ...existing,
-          canvasJson: JSON.stringify(nextCanvas),
-          storyboardJson: JSON.stringify(nextStoryboard),
+      const sortedPlans = [...generatedShots].sort((a, b) => a.order - b.order);
+      for (let idx = 0; idx < sortedPlans.length; idx++) {
+        const plan = sortedPlans[idx];
+        const f = shotFieldsFromPlan(plan, resolved.fps);
+        const inserted: typeof shots.$inferSelect = {
+          id: newId("sht"),
+          episodeId: id,
+          ...f,
+          sortOrder: orderOffset + idx,
+          modeManual: false,
+          seed: Math.floor(Math.random() * 2_000_000_000) + 1,
+          createdAt: now,
           updatedAt: now,
-        },
-        allShots
-      ),
-    });
+        };
+        await db.insert(shots).values(inserted);
+        createdShots.push(inserted);
+        pairs.push({ plan, shot: inserted });
+      }
+
+      const syncCharIds = collectStoryboardCharacterIds({
+        characterIds: storyboardMeta.characterIds,
+        shots: generatedShots,
+      });
+      const syncCharRows =
+        syncCharIds.length > 0
+          ? await db
+              .select()
+              .from(characters)
+              .where(inArray(characters.id, syncCharIds))
+          : [];
+      const syncImageRows =
+        syncCharIds.length > 0
+          ? await db
+              .select()
+              .from(characterImages)
+              .where(inArray(characterImages.characterId, syncCharIds))
+              .orderBy(asc(characterImages.createdAt))
+          : [];
+      const syncCharsById = new Map<string, StoryboardCharacterLike>();
+      for (const ch of syncCharRows) {
+        syncCharsById.set(ch.id, {
+          id: ch.id,
+          name: ch.name,
+          summary: ch.summary,
+          description: ch.description,
+          images: syncImageRows
+            .filter((img) => img.characterId === ch.id)
+            .map((img) => ({
+              id: img.id,
+              characterId: img.characterId,
+              kind: (img.kind === "outfit"
+                ? "portrait"
+                : img.kind) as CharacterImage["kind"],
+              label: img.label,
+              assetId: img.assetId,
+              assetUrl: `/api/assets/${img.assetId}/file`,
+              isDefault: img.isDefault,
+              createdAt: img.createdAt,
+            })),
+        });
+      }
+      const projectCast = project
+        ? parseJson<ProjectCastMember[]>(project.castJson, [])
+        : [];
+
+      const { nodes, edges } = buildStoryboardCanvasSync({
+        mode: incremental ? "append" : "replace",
+        storyboard: { ...storyboardMeta, shots: generatedShots },
+        pairs,
+        existingNodes: base.nodes,
+        existingEdges: base.edges,
+        placeByOrder: incremental,
+        charactersById: syncCharsById,
+        projectCast,
+      });
+      const nextCanvas: CanvasData = {
+        nodes,
+        edges,
+        ...(existingCanvas.viewport ? { viewport: existingCanvas.viewport } : {}),
+      };
+
+      await db
+        .update(episodes)
+        .set({
+          canvasJson: JSON.stringify(nextCanvas),
+          storyboardJson: JSON.stringify(storyboardMeta),
+          updatedAt: now,
+        })
+        .where(eq(episodes.id, id));
+
+      const allShots = await db
+        .select()
+        .from(shots)
+        .where(eq(shots.episodeId, id))
+        .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+
+      return c.json({
+        createdShots,
+        keptShotIds: [...keptShotIds],
+        removedShotIds: [...removedShotIds],
+        episode: toEpisodeDto(
+          {
+            ...existing,
+            canvasJson: JSON.stringify(nextCanvas),
+            storyboardJson: JSON.stringify(storyboardMeta),
+            updatedAt: now,
+          },
+          allShots
+        ),
+      });
+    } catch (err) {
+      if (err instanceof DeepSeekConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message =
+        err instanceof Error ? err.message : "DeepSeek 分镜生成失败";
+      return c.json({ error: message }, 502);
+    }
   });
 
   app.post("/:id/subtitles/generate", async (c) => {
@@ -690,7 +585,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       .select()
       .from(shots)
       .where(eq(shots.episodeId, id))
-      .orderBy(asc(shots.createdAt));
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
     if (shotRows.length === 0) {
       return c.json({ error: "当前分集还没有分镜" }, 400);
     }
@@ -699,11 +594,6 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       ? parseJson<EpisodeStoryboard | null>(existing.storyboardJson, null)
       : null;
     const orderedShots = orderEpisodeShots(shotRows, storyboard);
-    const sbShotBySyncedId = new Map(
-      (storyboard?.shots ?? [])
-        .filter((s) => s.syncedShotId)
-        .map((s) => [s.syncedShotId!, s])
-    );
 
     const charIds = storyboard?.characterIds ?? [];
     const charRows =
@@ -721,10 +611,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           story: storyboard?.story ?? "",
           characterNames: charRows.map((ch) => ch.name),
           shots: orderedShots.map((s, idx) => {
-            const sb = sbShotBySyncedId.get(s.id);
-            const dur =
-              sb?.durationSec ??
-              (s.length ? Math.round((s.length / 24) * 10) / 10 : 4);
+            const dur = s.length ? Math.round((s.length / 24) * 10) / 10 : 4;
             return {
               shotId: s.id,
               order: idx + 1,

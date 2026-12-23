@@ -1,4 +1,4 @@
-import type { EpisodeStoryboard } from "@storyloom/shared";
+import type { EpisodeStoryboard, Shot } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import type { StoryFlowNode } from "@/types/canvas";
 
@@ -11,18 +11,27 @@ const CHAR_ROW_HEIGHT = 240;
 const START_Y = 80;
 
 /**
- * Re-lay out canvas nodes in storyboard order (falling back to current Y order for
- * manual shots) without altering node data or edges.
+ * Re-lay out canvas nodes in shot sortOrder (falling back to legacy storyboard order
+ * or current Y order) without altering node data or edges.
  */
 export function arrangeCanvasNodes(
   nodes: StoryFlowNode[],
   edges: Edge[],
-  storyboard: EpisodeStoryboard | null | undefined
+  shotsOrStoryboard?:
+    | ReadonlyArray<Pick<Shot, "id" | "sortOrder">>
+    | EpisodeStoryboard
+    | null
 ): StoryFlowNode[] {
   const orderByShotId = new Map<string, number>();
-  for (const plan of storyboard?.shots ?? []) {
-    if (plan.syncedShotId) {
-      orderByShotId.set(plan.syncedShotId, plan.order);
+  if (Array.isArray(shotsOrStoryboard)) {
+    shotsOrStoryboard.forEach((shot, idx) => {
+      orderByShotId.set(shot.id, shot.sortOrder ?? idx);
+    });
+  } else if (shotsOrStoryboard && "shots" in shotsOrStoryboard) {
+    for (const plan of shotsOrStoryboard.shots ?? []) {
+      if (plan.syncedShotId) {
+        orderByShotId.set(plan.syncedShotId, plan.order);
+      }
     }
   }
 

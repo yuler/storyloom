@@ -1,10 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { basename } from "node:path";
-import {
-  findShotIdsWithManualVideo,
-  type CanvasEdge,
-  type CanvasNode,
-  type ImportEpisodeBundleResult,
+import type {
+  CanvasEdge,
+  CanvasNode,
+  ImportEpisodeBundleResult,
 } from "@storyloom/shared";
 import type { Command } from "commander";
 import type { ApiClient, CliRuntime } from "../client";
@@ -22,6 +21,7 @@ interface EpisodeInfo {
   id: string;
   projectId: string;
   name: string;
+  archivedAt?: string | null;
   shots?: Array<{ id: string; name?: string }>;
   canvas?: { nodes?: CanvasNode[]; edges?: CanvasEdge[] };
   storyboard?: { shots?: Array<{ syncedShotId?: string | null }> } | null;
@@ -64,10 +64,12 @@ export function registerEpisodeCommands(
 
   episode
     .command("update <id>")
-    .description("Update episode name, sort order, or default parameters")
+    .description("Update episode name, sort order, default parameters, or archive state")
     .option("--name <name>", "Episode name")
     .option("--sort-order <n>", "Sort order integer")
     .option("--defaults <file>", "Video defaults JSON file or '-' for stdin")
+    .option("--archive", "Archive this episode")
+    .option("--unarchive", "Restore archived episode")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
@@ -77,6 +79,8 @@ export function registerEpisodeCommands(
       if (opts.defaults !== undefined) {
         body.defaults = await readJsonInput(rt, opts.defaults);
       }
+      if (opts.archive) body.archived = true;
+      if (opts.unarchive) body.archived = false;
       const data = await api.patch<EpisodeInfo>(`/api/episodes/${id}`, body);
       emitResult(rt, data, () => `Updated episode ${data.id} (${data.name})`);
     });
@@ -184,7 +188,9 @@ export function registerEpisodeCommands(
 
   storyboard
     .command("generate <episodeId>")
-    .description("Generate episode storyboard via DeepSeek")
+    .description(
+      "Generate episode storyboard via DeepSeek and immediately update shots and canvas (preserving shots that already have a video)"
+    )
     .option("--story <text>", "Story summary text")
     .option("--story-file <path>", "Read story text from file or '-' for stdin")
     .option("--duration <sec>", "Target total duration in seconds", "30")
@@ -204,12 +210,12 @@ export function registerEpisodeCommands(
 
       try {
         const existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
-        const count = existing.storyboard?.shots?.length ?? 0;
+        const count = existing.shots?.length ?? 0;
         if (count > 0) {
           await requireConfirmation(rt, {
             action: "episode storyboard generate",
             target: episodeId,
-            summary: `Regenerating storyboard will overwrite ${count} existing draft shot(s) in "${existing.name}".`,
+            summary: `Regenerating storyboard will replace existing shots without a video in "${existing.name}" (currently ${count} shot(s)) and update its canvas.`,
           });
         }
       } catch (err) {
@@ -230,71 +236,6 @@ export function registerEpisodeCommands(
         `/api/episodes/${episodeId}/storyboard/generate`,
         body
       );
-      emitResult(rt, data);
-    });
-
-  episode
-    .command("sync-canvas <episodeId>")
-    .description("Sync episode storyboard draft to canvas nodes, edges, and shots")
-    .option(
-      "--mode <mode>",
-      "replace (keeps shots that already have a video) | append",
-      "replace"
-    )
-    .action(async (episodeId: string, opts) => {
-      const { rt, api } = getCtx();
-      const mode = opts.mode === "append" ? "append" : "replace";
-      if (mode === "replace") {
-        let existing: EpisodeInfo | null = null;
-        let doneShotIds = new Set<string>();
-        try {
-          existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
-          const gens = await api.get<Array<{ shotId: string; status: string }>>(
-            `/api/generations?episodeId=${encodeURIComponent(episodeId)}`
-          );
-          doneShotIds = new Set(
-            gens.filter((g) => g.status === "done").map((g) => g.shotId)
-          );
-        } catch {
-          // Ignore lookup error
-        }
-        const shotRows = existing?.shots ?? [];
-        // Mirrors the server: shots with a generated or uploaded video are kept.
-        const withVideo = findShotIdsWithManualVideo(
-          existing?.canvas?.nodes ?? [],
-          existing?.canvas?.edges ?? []
-        );
-        for (const id of doneShotIds) withVideo.add(id);
-        const label = (sh: { id: string; name?: string }) => sh.name ?? sh.id;
-        // Shots still referenced by the storyboard draft are kept (and refreshed).
-        const inDraft = new Set(
-          (existing?.storyboard?.shots ?? []).map((p) => p.syncedShotId)
-        );
-        const kept = shotRows.filter((sh) => withVideo.has(sh.id));
-        const refreshed = shotRows.filter(
-          (sh) => !withVideo.has(sh.id) && inDraft.has(sh.id)
-        );
-        const removed = shotRows.filter(
-          (sh) => !withVideo.has(sh.id) && !inDraft.has(sh.id)
-        );
-        if (removed.length > 0) {
-          const notes =
-            (kept.length > 0
-              ? ` Kept (already have a video): ${kept.map(label).join(", ")}.`
-              : "") +
-            (refreshed.length > 0
-              ? ` Kept and refreshed from the draft: ${refreshed.map(label).join(", ")}.`
-              : "");
-          await requireConfirmation(rt, {
-            action: "episode sync-canvas --mode replace",
-            target: episodeId,
-            summary: `Replace mode will delete ${removed.length} shot(s) that have no video and are not in the storyboard draft (${removed.map(label).join(", ")}) on "${existing?.name ?? episodeId}". Missing draft shots are re-inserted.${notes}`,
-          });
-        }
-      }
-      const data = await api.post(`/api/episodes/${episodeId}/storyboard/sync`, {
-        mode,
-      });
       emitResult(rt, data);
     });
 

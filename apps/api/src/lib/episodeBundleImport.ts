@@ -6,10 +6,11 @@ import {
   type ImportEpisodeBundleResult,
   type ShotMode,
 } from "@storyloom/shared";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { strFromU8, unzipSync } from "fflate";
 import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
+import { migrateLegacyStoryboards } from "../db/migrateStoryboard";
 import {
   assets,
   characterImages,
@@ -246,13 +247,16 @@ export async function importEpisodeBundle(
   // 3. Create Shots
   const shotIdMap = new Map<string, string>();
   const createdShots: Array<typeof shots.$inferSelect> = [];
-  for (const bShot of manifest.shots) {
+  for (let idx = 0; idx < manifest.shots.length; idx++) {
+    const bShot = manifest.shots[idx];
     const newShotId = newId("sht");
     shotIdMap.set(bShot.id, newShotId);
     const shotRow = {
       id: newShotId,
       episodeId: newEpisodeId,
+      sortOrder: bShot.sortOrder ?? idx,
       name: bShot.name,
+      imagePrompt: bShot.imagePrompt ?? "",
       prompt: bShot.prompt,
       subtitle: bShot.subtitle,
       mode: bShot.mode,
@@ -410,6 +414,20 @@ export async function importEpisodeBundle(
     })
     .where(eq(episodes.id, newEpisodeId));
 
+  // If importing a legacy bundle whose storyboard contained shots[], merge them into unified shots + canvas.
+  if (remappedStoryboard && remappedStoryboard.shots.length > 0) {
+    migrateLegacyStoryboards(db);
+  }
+
+  const finalEp = await db.query.episodes.findFirst({
+    where: eq(episodes.id, newEpisodeId),
+  });
+  const finalShots = await db
+    .select()
+    .from(shots)
+    .where(eq(shots.episodeId, newEpisodeId))
+    .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+
   return {
     episode: {
       id: newEpisodeId,
@@ -417,10 +435,14 @@ export async function importEpisodeBundle(
       name: episodeName,
       sortOrder,
       defaults: manifest.episode.defaults ?? {},
-      canvas: remappedCanvas,
-      storyboard: remappedStoryboard,
+      canvas: finalEp
+        ? (JSON.parse(finalEp.canvasJson) as CanvasData)
+        : remappedCanvas,
+      storyboard: finalEp?.storyboardJson
+        ? (JSON.parse(finalEp.storyboardJson) as EpisodeStoryboard)
+        : remappedStoryboard,
       lastExport: null,
-      shots: createdShots.map((s) => ({
+      shots: finalShots.map((s) => ({
         ...s,
         mode: s.mode as ShotMode,
       })),
@@ -429,7 +451,7 @@ export async function importEpisodeBundle(
     },
     summary: {
       episodeName,
-      shotsCreated: createdShots.length,
+      shotsCreated: finalShots.length,
       assetsImported: assetIdMap.size,
       charactersCreated,
       charactersReused,

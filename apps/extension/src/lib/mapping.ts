@@ -67,8 +67,11 @@ export function extractEpisodeShotOptions(
     });
   }
 
+  const orderedShots = [...(episode.shots ?? [])].sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
+  );
   let nextOrder = options.length + 1;
-  for (const shot of episode.shots ?? []) {
+  for (const shot of orderedShots) {
     if (coveredShotIds.has(shot.id)) continue;
     const seq = String(nextOrder).padStart(2, "0");
     options.push({

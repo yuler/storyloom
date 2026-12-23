@@ -51,7 +51,7 @@ export async function exportEpisodeBundle(
     .select()
     .from(shots)
     .where(eq(shots.episodeId, episodeId))
-    .orderBy(asc(shots.createdAt));
+    .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
 
   const rawCanvas = parseJson<CanvasData>(ep.canvasJson, {
     nodes: [],
@@ -239,7 +239,9 @@ export async function exportEpisodeBundle(
     },
     shots: shotRows.map((s) => ({
       id: s.id,
+      sortOrder: s.sortOrder,
       name: s.name,
+      imagePrompt: s.imagePrompt,
       prompt: s.prompt,
       subtitle: s.subtitle,
       mode: s.mode as ShotMode,

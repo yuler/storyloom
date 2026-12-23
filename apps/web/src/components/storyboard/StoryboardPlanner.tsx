@@ -15,20 +15,22 @@ import {
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import {
-  ArrowLeft,
   Check,
+  ChevronRight,
   Copy,
+  Film,
   Images,
-  Layers,
+  LayoutGrid,
+  ListOrdered,
   Loader2,
   Play,
+  Plus,
+  Settings2,
   Sparkles,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage, type EpisodeDetail } from "@/lib/api";
 import {
@@ -44,17 +46,18 @@ import {
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
 import { StoryboardImagePreviewDialog } from "./StoryboardImagePreviewDialog";
 import { StoryboardShotCard } from "./StoryboardShotCard";
-import { StoryboardSyncDialog } from "./StoryboardSyncDialog";
 
 interface StoryboardPlannerProps {
   project: Project;
   episode: EpisodeDetail;
+  shotPlans: StoryboardShotPlan[];
   characters: Character[];
   charactersById: ReadonlyMap<string, Character>;
   canvasCharacterIds: string[];
-  existingCanvasShotCount: number;
   deepseekConfigured: boolean;
   onBackToCanvas: () => void;
+  onInspectEpisode: () => void;
+  onOpenStitch: () => void;
   onGenerateStoryboard: (data: {
     story: string;
     durationSec: number;
@@ -63,28 +66,39 @@ interface StoryboardPlannerProps {
     characterIds: string[];
     characterStylingMap?: Record<string, CharacterStyling>;
     styleHint: string;
-  }) => Promise<EpisodeStoryboard>;
+  }) => Promise<unknown>;
   onSaveStoryboard: (storyboard: EpisodeStoryboard) => Promise<EpisodeStoryboard>;
-  onUploadShotImage: (planShotId: string, file: File) => Promise<void>;
+  onUpdateShotPlan: (
+    shotId: string,
+    patch: Partial<StoryboardShotPlan>
+  ) => Promise<void>;
+  onAddShot: () => Promise<void>;
+  onDeleteShot: (shotId: string) => Promise<void>;
+  onMoveShot: (shotId: string, direction: "up" | "down") => Promise<void>;
+  onUploadShotImage: (shotId: string, file: File) => Promise<void>;
   onBatchUploadImages: (files: File[]) => Promise<void>;
-  onSyncToCanvas: (mode: "replace" | "append") => Promise<void>;
   onEnqueueEpisode: () => void;
 }
 
 export function StoryboardPlanner({
   project,
   episode,
+  shotPlans,
   characters,
   charactersById,
   canvasCharacterIds,
-  existingCanvasShotCount,
   deepseekConfigured,
   onBackToCanvas,
+  onInspectEpisode,
+  onOpenStitch,
   onGenerateStoryboard,
   onSaveStoryboard,
+  onUpdateShotPlan,
+  onAddShot,
+  onDeleteShot,
+  onMoveShot,
   onUploadShotImage,
   onBatchUploadImages,
-  onSyncToCanvas,
   onEnqueueEpisode,
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
@@ -115,17 +129,13 @@ export function StoryboardPlanner({
   const [characterStylingMap, setCharacterStylingMap] = useState<
     Record<string, CharacterStyling>
   >(storyboard?.characterStylingMap ?? {});
-  const [formExpanded, setFormExpanded] = useState(
-    (storyboard?.shots.length ?? 0) === 0
-  );
+  const [formExpanded, setFormExpanded] = useState(shotPlans.length === 0);
   const [previewImage, setPreviewImage] =
     useState<StoryboardPreviewImage | null>(null);
 
   const [generating, setGenerating] = useState(false);
   const [batchUploading, setBatchUploading] = useState(false);
   const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
   const [backfillDialogOpen, setBackfillDialogOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +156,7 @@ export function StoryboardPlanner({
   }, [episode.id, storyboard?.updatedAt]);
 
   useEffect(() => {
-    setFormExpanded((storyboard?.shots.length ?? 0) === 0);
+    setFormExpanded(shotPlans.length === 0);
   }, [episode.id]);
 
   const styleContext = useMemo(
@@ -157,38 +167,49 @@ export function StoryboardPlanner({
     [project.stylePrefix, project.styleSuffix, styleHint]
   );
 
-  const shots = storyboard?.shots ?? [];
+  const shots = shotPlans;
   const i2vShots = shots.filter((s) => (s.mode ?? "i2v") !== "ref2va");
   const ref2vaCount = shots.length - i2vShots.length;
   const uploadedCount = i2vShots.filter((s) => Boolean(s.imageAssetUrl)).length;
   const plannedTotalSec =
     Math.round(shots.reduce((sum, s) => sum + s.durationSec, 0) * 10) / 10;
 
-  const episodeGemini = useMemo(() => {
-    if (storyboard) {
-      return resolveEpisodeGeminiRefs(storyboard, charactersById, project.cast);
-    }
-    const refs = resolveStoryboardCharacterRefs(
+  const effectiveStoryboard = useMemo<EpisodeStoryboard>(
+    () => ({
+      story,
+      durationSec: Number.parseFloat(durationStr) || 30,
+      shotCount: shotCountStr.trim() ? Number.parseInt(shotCountStr, 10) : null,
+      modeStrategy,
+      characterIds: selectedCharIds,
+      characterImageMap: storyboard?.characterImageMap ?? {},
+      characterStylingMap,
+      styleHint,
+      shots,
+      updatedAt: storyboard?.updatedAt ?? new Date().toISOString(),
+    }),
+    [
+      story,
+      durationStr,
+      shotCountStr,
+      modeStrategy,
       selectedCharIds,
-      charactersById,
-      undefined,
-      {
-        projectCast: project.cast,
-        characterStylingMap,
-      }
-    );
-    return {
-      refs,
-      allSlots: refs.flatMap((r) => r.slots),
-      overrideSlotByKey: new Map(),
-    };
-  }, [
-    storyboard,
-    selectedCharIds,
-    characterStylingMap,
-    charactersById,
-    project.cast,
-  ]);
+      storyboard?.characterImageMap,
+      storyboard?.updatedAt,
+      characterStylingMap,
+      styleHint,
+      shots,
+    ]
+  );
+
+  const episodeGemini = useMemo(
+    () =>
+      resolveEpisodeGeminiRefs(
+        effectiveStoryboard,
+        charactersById,
+        project.cast
+      ),
+    [effectiveStoryboard, charactersById, project.cast]
+  );
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
@@ -227,9 +248,9 @@ export function StoryboardPlanner({
 
     if (shots.length > 0) {
       const ok = await confirm({
-        title: "覆盖已有分镜草稿",
-        description: `当前分集已有 ${shots.length} 个分镜草稿，重新生成将覆盖现有分镜内容（含已绑定的首帧图引用）。确定继续吗？`,
-        confirmLabel: "确认覆盖",
+        title: "重新生成分镜",
+        description: `当前分集已有 ${shots.length} 个镜头。重新生成将保留已有视频的镜头，替换其余未出片镜头并实时更新画布。确定继续吗？`,
+        confirmLabel: "确认重新生成",
       });
       if (!ok) return;
     }
@@ -269,9 +290,9 @@ export function StoryboardPlanner({
   };
 
   const handleCopyAllPrompt = () => {
-    if (!storyboard || i2vShots.length === 0) return;
+    if (i2vShots.length === 0) return;
     const text = buildGeminiStoryboardCopyAll(
-      storyboard,
+      effectiveStoryboard,
       charactersById,
       styleContext,
       project.cast
@@ -386,10 +407,10 @@ export function StoryboardPlanner({
     };
     setCharacterStylingMap(nextMap);
 
-    if (!storyboard) return;
     const next: EpisodeStoryboard = {
-      ...storyboard,
+      ...effectiveStoryboard,
       characterStylingMap: nextMap,
+      shots: [],
       updatedAt: new Date().toISOString(),
     };
     void onSaveStoryboard(next).catch((err) => {
@@ -398,27 +419,29 @@ export function StoryboardPlanner({
   };
 
   const handleUpdateShotPlan = (
-    planShotId: string,
+    shotId: string,
     patch: Partial<StoryboardShotPlan>
   ) => {
-    if (!storyboard) return;
-    const next: EpisodeStoryboard = {
-      ...storyboard,
-      shots: storyboard.shots.map((s) =>
-        s.id === planShotId ? { ...s, ...patch } : s
-      ),
-      updatedAt: new Date().toISOString(),
-    };
-    void onSaveStoryboard(next).catch((err) => {
+    void onUpdateShotPlan(shotId, patch).catch((err) => {
       setError(err instanceof Error ? err.message : "保存分镜失败");
     });
   };
 
-  const handleSingleUpload = async (planShotId: string, file: File) => {
+  const handleDeleteShot = async (shot: StoryboardShotPlan) => {
+    const ok = await confirm({
+      title: "删除镜头",
+      description: `确定要删除「镜 ${shot.order}：${shot.title}」及其画布节点和生成记录吗？此操作不可撤销。`,
+      confirmLabel: "确认删除",
+    });
+    if (!ok) return;
+    await onDeleteShot(shot.id);
+  };
+
+  const handleSingleUpload = async (shotId: string, file: File) => {
     setError(null);
-    setUploadingShotId(planShotId);
+    setUploadingShotId(shotId);
     try {
-      await onUploadShotImage(planShotId, file);
+      await onUploadShotImage(shotId, file);
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传首帧图失败");
     } finally {
@@ -441,55 +464,25 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleRequestSync = () => {
-    if (shots.length === 0) return;
-    if (existingCanvasShotCount > 0) {
-      setSyncDialogOpen(true);
-    } else {
-      void executeSync("replace");
-    }
-  };
-
-  const executeSync = async (mode: "replace" | "append") => {
-    setSyncDialogOpen(false);
-    setError(null);
-    setSyncing(true);
-    try {
-      await onSyncToCanvas(mode);
-      onBackToCanvas();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "同步到画布失败");
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-muted/15">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b bg-background px-3">
-        <div className="flex items-center gap-2 text-xs">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={onBackToCanvas}
-          >
-            <ArrowLeft className="size-3.5" />
-            返回画布
-          </Button>
-          <Separator orientation="vertical" className="h-4" />
-          <span className="text-muted-foreground">{project.name}</span>
-          <span className="text-muted-foreground">/</span>
-          <span className="font-semibold">{episode.name}</span>
-          <Badge variant="secondary" className="gap-1 text-[10px]">
-            <Sparkles className="size-2.5" />
-            AI 分镜策划
-          </Badge>
-        </div>
+      <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
+        <button
+          type="button"
+          onClick={onInspectEpisode}
+          title={`${project.name} / ${episode.name} · 分集设置`}
+          className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
+        >
+          <span className="hidden max-w-[55%] truncate text-muted-foreground @[520px]:block">
+            {project.name}
+          </span>
+          <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
+          <span className="truncate font-semibold">{episode.name}</span>
+          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
 
         {shots.length > 0 && (
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="hidden items-center gap-2 text-[11px] text-muted-foreground lg:flex">
             <span>共 {shots.length} 镜</span>
             <span>·</span>
             <span>约 {plannedTotalSec} 秒</span>
@@ -505,13 +498,59 @@ export function StoryboardPlanner({
               <>
                 <span>·</span>
                 <span>
-                  已回传首帧图 {uploadedCount}/{i2vShots.length}
+                  首帧图 {uploadedCount}/{i2vShots.length}
                 </span>
               </>
             )}
           </div>
         )}
-      </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="视图切换"
+            className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              onClick={onBackToCanvas}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
+            >
+              <LayoutGrid className="size-3.5" />
+              画布
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="inline-flex items-center gap-1 rounded-md bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
+            >
+              <ListOrdered className="size-3.5 text-primary" />
+              分镜
+            </button>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            title="合成成片"
+            onClick={onOpenStitch}
+          >
+            <Film className="text-emerald-600" />
+            <span className="hidden @[480px]:inline">合成成片</span>
+          </Button>
+          <Button
+            size="sm"
+            disabled={shots.length === 0}
+            title="批量生成本集"
+            onClick={onEnqueueEpisode}
+          >
+            <Play className="fill-current" />
+            <span>批量生成</span>
+          </Button>
+        </div>
+      </header>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -566,33 +605,13 @@ export function StoryboardPlanner({
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
+                    variant="outline"
                     size="sm"
-                    disabled={syncing}
                     className="h-8 gap-1.5 text-xs"
-                    onClick={handleRequestSync}
+                    onClick={() => void onAddShot()}
                   >
-                    {syncing ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Layers className="size-3.5" />
-                    )}
-                    {syncing ? "同步中..." : "同步到画布"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={existingCanvasShotCount === 0}
-                    title={
-                      existingCanvasShotCount === 0
-                        ? "先同步到画布"
-                        : "把画布上全部分镜加入渲染队列"
-                    }
-                    className="h-8 gap-1.5 text-xs"
-                    onClick={onEnqueueEpisode}
-                  >
-                    <Play className="size-3.5 fill-current" />
-                    批量生成（{existingCanvasShotCount} 镜）
+                    <Plus className="size-3.5" />
+                    新建镜头
                   </Button>
                 </div>
               </div>
@@ -635,16 +654,26 @@ export function StoryboardPlanner({
                     输入故事与时长，一键生成全套分镜
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    1. 在下方填写故事概要、总时长与出场角色，点击「DeepSeek 生成分镜方案」。
+                    1. 在下方填写故事概要、总时长与出场角色，点击「DeepSeek 生成分镜方案」（或点击下方直接新建镜头）。
                     <br />
                     2. 点「一键复制人物参考合图」贴进 Gemini，再点「一键复制完整 Prompt」发送，让 Gemini 逐镜出图。
                     <br />
-                    3. 批量上传或直接在对应分镜槽粘贴回传首帧图，最后点「同步到画布」。
+                    3. 批量上传或直接在对应分镜槽粘贴回传首帧图，所有改动与画布实时同步。
                   </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-4 gap-1.5 text-xs"
+                    onClick={() => void onAddShot()}
+                  >
+                    <Plus className="size-3.5" />
+                    手动新建镜头
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {shots.map((shot) => {
+                  {shots.map((shot, idx) => {
                     const shotRefs = resolveStoryboardCharacterRefs(
                       shot.characterIds,
                       charactersById,
@@ -673,9 +702,14 @@ export function StoryboardPlanner({
                         copiedImages={copiedKey === shotImgKey}
                         copyingImages={busyCopyKey === shotImgKey}
                         hasCharacterImages={hasCharImages}
+                        canMoveUp={idx > 0}
+                        canMoveDown={idx < shots.length - 1}
                         onUpdate={(patch) =>
                           handleUpdateShotPlan(shot.id, patch)
                         }
+                        onMoveUp={() => void onMoveShot(shot.id, "up")}
+                        onMoveDown={() => void onMoveShot(shot.id, "down")}
+                        onDelete={() => void handleDeleteShot(shot)}
                         onCopyPrompt={() =>
                           void copyText(
                             shot.id,
@@ -683,7 +717,7 @@ export function StoryboardPlanner({
                               shot,
                               charactersById,
                               styleContext,
-                              storyboard?.story,
+                              story,
                               storyboard?.characterImageMap,
                               {
                                 projectCast: project.cast,
@@ -743,20 +777,13 @@ export function StoryboardPlanner({
         shots={i2vShots}
         batchUploading={batchUploading}
         onUploadShotImage={handleSingleUpload}
-        onClearShotImage={(planShotId) =>
-          handleUpdateShotPlan(planShotId, {
+        onClearShotImage={(shotId) =>
+          handleUpdateShotPlan(shotId, {
             imageAssetId: null,
             imageAssetUrl: null,
           })
         }
         onBatchUploadImages={handleBatchUploadFiles}
-      />
-
-      <StoryboardSyncDialog
-        open={syncDialogOpen}
-        existingCanvasShotCount={existingCanvasShotCount}
-        onOpenChange={setSyncDialogOpen}
-        onConfirm={(mode) => void executeSync(mode)}
       />
 
       <StoryboardImagePreviewDialog

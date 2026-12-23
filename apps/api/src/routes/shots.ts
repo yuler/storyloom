@@ -9,7 +9,9 @@ import { newId, nowIso } from "../lib/ids";
 const createShotSchema = z.object({
   id: z.string().trim().min(1).optional(),
   episodeId: z.string().min(1),
+  sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
+  imagePrompt: z.string().optional().default(""),
   prompt: z.string().optional().default(""),
   subtitle: z.string().optional().default(""),
   mode: ShotModeSchema.optional().default("t2v"),
@@ -19,13 +21,20 @@ const createShotSchema = z.object({
 });
 
 const updateShotSchema = z.object({
+  sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
+  imagePrompt: z.string().optional(),
   prompt: z.string().optional(),
   subtitle: z.string().optional(),
   mode: ShotModeSchema.optional(),
   modeManual: z.boolean().optional(),
   seed: z.number().int().optional(),
   length: z.number().int().positive().nullable().optional(),
+});
+
+const reorderShotsSchema = z.object({
+  episodeId: z.string().min(1),
+  shotIds: z.array(z.string().min(1)),
 });
 
 export function createShotsRoutes(db: AppDb) {
@@ -40,7 +49,27 @@ export function createShotsRoutes(db: AppDb) {
       .select()
       .from(shots)
       .where(eq(shots.episodeId, episodeId))
-      .orderBy(asc(shots.createdAt));
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+    return c.json(rows);
+  });
+
+  app.put("/order", async (c) => {
+    const parsed = reorderShotsSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const { episodeId, shotIds } = parsed.data;
+    const now = nowIso();
+    for (let i = 0; i < shotIds.length; i++) {
+      await db
+        .update(shots)
+        .set({ sortOrder: i, updatedAt: now })
+        .where(eq(shots.id, shotIds[i]));
+    }
+    const rows = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, episodeId))
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
     return c.json(rows);
   });
 
@@ -66,10 +95,18 @@ export function createShotsRoutes(db: AppDb) {
     const seed =
       parsed.data.seed ?? Math.floor(1000 + Math.random() * 9000);
 
+    const nextSortOrder =
+      parsed.data.sortOrder ??
+      (existingShots.length > 0
+        ? Math.max(...existingShots.map((s) => s.sortOrder)) + 1
+        : 0);
+
     const row = {
       id,
       episodeId: parsed.data.episodeId,
+      sortOrder: nextSortOrder,
       name,
+      imagePrompt: parsed.data.imagePrompt,
       prompt: parsed.data.prompt,
       subtitle: parsed.data.subtitle,
       mode: parsed.data.mode,

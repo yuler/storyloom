@@ -117,7 +117,9 @@ function WorkspaceView() {
     const allEps = projects
       .filter((p) => !p.archivedAt)
       .flatMap((p) =>
-        p.episodes.map((ep) => ({ projectId: p.id, episodeId: ep.id }))
+        p.episodes
+          .filter((ep) => !ep.archivedAt)
+          .map((ep) => ({ projectId: p.id, episodeId: ep.id }))
       );
 
     if (
@@ -203,8 +205,11 @@ function WorkspaceView() {
     (
       shotId: string,
       patch: {
+        sortOrder?: number;
         name?: string;
+        imagePrompt?: string;
         prompt?: string;
+        subtitle?: string;
         mode?: ShotMode;
         modeManual?: boolean;
         seed?: number;
@@ -271,6 +276,7 @@ function WorkspaceView() {
   const storyboard = useEpisodeStoryboard({
     project: activeProject,
     episode: activeEpisode,
+    charactersById,
     nodes: canvas.nodes,
     edges: canvas.edges,
     shotsById,
@@ -288,11 +294,6 @@ function WorkspaceView() {
             .map((n) => n.data.characterId)
         )
       ),
-    [canvas.nodes]
-  );
-
-  const existingCanvasShotCount = useMemo(
-    () => canvas.nodes.filter((n) => n.type === "shot").length,
     [canvas.nodes]
   );
 
@@ -452,12 +453,25 @@ function WorkspaceView() {
 
   const handleUpdateEpisode = (
     id: string,
-    patch: { name?: string; defaults?: VideoDefaults }
+    patch: { name?: string; defaults?: VideoDefaults; archived?: boolean }
   ) => {
     void api.episodes.update(id, patch).then(() => {
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
       void queryClient.invalidateQueries({ queryKey: ["episode", id] });
     });
+  };
+
+  const handleArchiveEpisode = async (episodeId: string, archived: boolean) => {
+    await api.episodes.update(episodeId, { archived });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["projects"] }),
+      queryClient.invalidateQueries({ queryKey: ["episode", episodeId] }),
+    ]);
+    if (archived && activeEpisodeId === episodeId) {
+      setLastEpisodeId(null);
+      localStorage.removeItem(ACTIVE_EPISODE_KEY);
+      navigate("/projects", { replace: true });
+    }
   };
 
   const handleDeleteEpisode = async (episodeId: string) => {
@@ -716,6 +730,7 @@ function WorkspaceView() {
             onUpdateProject={handleUpdateProject}
             onArchiveProject={handleArchiveProject}
             onUpdateEpisode={handleUpdateEpisode}
+            onArchiveEpisode={handleArchiveEpisode}
             onCreateEpisode={handleCreateEpisode}
             onExportEpisode={handleExportEpisodeBundle}
             onImportEpisodeBundle={handleImportEpisodeBundle}
@@ -755,17 +770,27 @@ function WorkspaceView() {
               <StoryboardPlanner
                 project={activeProject}
                 episode={activeEpisode}
+                shotPlans={storyboard.shotPlans}
                 characters={characters}
                 charactersById={charactersById}
                 canvasCharacterIds={canvasCharacterIds}
-                existingCanvasShotCount={existingCanvasShotCount}
                 deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
                 onBackToCanvas={() => setStoryboardOpen(false)}
+                onInspectEpisode={() => {
+                  setSelectedNodeId(null);
+                  navigate(
+                    `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
+                  );
+                }}
+                onOpenStitch={() => setStitchOpen(true)}
                 onGenerateStoryboard={storyboard.generateStoryboard}
                 onSaveStoryboard={storyboard.saveStoryboard}
+                onUpdateShotPlan={storyboard.updateShotPlan}
+                onAddShot={storyboard.addShot}
+                onDeleteShot={storyboard.deleteShot}
+                onMoveShot={storyboard.moveShot}
                 onUploadShotImage={storyboard.uploadShotImage}
                 onBatchUploadImages={storyboard.batchUploadImages}
-                onSyncToCanvas={storyboard.syncToCanvas}
                 onEnqueueEpisode={() =>
                   void handleEnqueue({ episodeId: activeEpisode.id })
                 }
@@ -810,7 +835,7 @@ function WorkspaceView() {
                       const arranged = arrangeCanvasNodes(
                         canvas.nodes,
                         canvas.edges,
-                        activeEpisode.storyboard
+                        activeEpisode.shots
                       );
                       void canvas.replaceCanvas(arranged, canvas.edges);
                       toast.add({

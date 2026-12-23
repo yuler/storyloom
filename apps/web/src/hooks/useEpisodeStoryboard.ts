@@ -1,32 +1,57 @@
-import { useCallback } from "react";
-import type {
-  CharacterStyling,
-  EpisodeStoryboard,
-  Project,
-  Shot,
-  ShotMode,
-  StoryboardModeStrategy,
+import { useCallback, useMemo } from "react";
+import {
+  addShotToCanvas,
+  deriveShotPlansFromEpisode,
+  durationSecToFrames,
+  removeShotImageFromCanvas,
+  removeShotsFromCanvas,
+  resolveDefaults,
+  setShotCharactersOnCanvas,
+  upsertShotImageOnCanvas,
+  type CanvasEdge,
+  type CanvasNode,
+  type Character,
+  type CharacterStyling,
+  type EpisodeStoryboard,
+  type Project,
+  type Shot,
+  type ShotMode,
+  type StoryboardModeStrategy,
+  type StoryboardShotPlan,
 } from "@storyloom/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Edge } from "@xyflow/react";
 import { api, type EpisodeDetail } from "@/lib/api";
-import { upsertShotImageOnCanvas } from "@/lib/storyboardCanvas";
 import type { StoryFlowNode } from "@/types/canvas";
 
 interface UseEpisodeStoryboardArgs {
   project: Project | null;
   episode: EpisodeDetail | null;
+  charactersById: ReadonlyMap<string, Character>;
   nodes: StoryFlowNode[];
   edges: Edge[];
   shotsById: ReadonlyMap<string, Shot>;
   queryClient: QueryClient;
   replaceCanvas: (nodes: StoryFlowNode[], edges: Edge[]) => Promise<void>;
-  onUpdateShot: (shotId: string, patch: { mode?: ShotMode }) => void;
+  onUpdateShot: (
+    shotId: string,
+    patch: {
+      sortOrder?: number;
+      name?: string;
+      imagePrompt?: string;
+      prompt?: string;
+      subtitle?: string;
+      mode?: ShotMode;
+      modeManual?: boolean;
+      length?: number | null;
+    }
+  ) => void;
 }
 
 export function useEpisodeStoryboard({
   project,
   episode,
+  charactersById,
   nodes,
   edges,
   shotsById,
@@ -34,6 +59,25 @@ export function useEpisodeStoryboard({
   replaceCanvas,
   onUpdateShot,
 }: UseEpisodeStoryboardArgs) {
+  const fps = useMemo(
+    () => (project && episode ? resolveDefaults(project, episode).fps : 24),
+    [project, episode]
+  );
+
+  const shotPlans = useMemo<StoryboardShotPlan[]>(() => {
+    if (!episode) return [];
+    return deriveShotPlansFromEpisode({
+      shots: episode.shots,
+      nodes: nodes as unknown as CanvasNode[],
+      edges: edges as unknown as CanvasEdge[],
+      fps,
+      charactersById,
+      projectCast: project?.cast,
+      characterStylingMap: episode.storyboard?.characterStylingMap,
+      characterImageMap: episode.storyboard?.characterImageMap,
+    });
+  }, [episode, nodes, edges, fps, charactersById, project?.cast]);
+
   const updateCachedStoryboard = useCallback(
     (episodeId: string, storyboard: EpisodeStoryboard) => {
       queryClient.setQueryData<EpisodeDetail>(
@@ -55,110 +99,242 @@ export function useEpisodeStoryboard({
       styleHint: string;
     }) => {
       if (!episode) throw new Error("未选择分集");
-      const generated = await api.episodes.generateStoryboard(episode.id, data);
-      updateCachedStoryboard(episode.id, generated);
-      return generated;
+      const res = await api.episodes.generateStoryboard(episode.id, data);
+      queryClient.setQueryData<EpisodeDetail>(
+        ["episode", episode.id],
+        res.episode
+      );
+      return res;
     },
-    [episode, updateCachedStoryboard]
+    [episode, queryClient]
   );
 
   const saveStoryboard = useCallback(
     async (storyboard: EpisodeStoryboard) => {
       if (!episode) throw new Error("未选择分集");
-      const saved = await api.episodes.saveStoryboard(episode.id, storyboard);
+      const saved = await api.episodes.saveStoryboard(episode.id, {
+        ...storyboard,
+        shots: [],
+      });
       updateCachedStoryboard(episode.id, saved);
       return saved;
     },
     [episode, updateCachedStoryboard]
   );
 
-  const uploadShotImage = useCallback(
-    async (planShotId: string, file: File) => {
-      if (!episode?.storyboard) return;
-      const asset = await api.assets.upload(file);
-      const targetPlan = episode.storyboard.shots.find(
-        (s) => s.id === planShotId
-      );
-      if (!targetPlan) return;
+  const updateShotPlan = useCallback(
+    async (shotId: string, patch: Partial<StoryboardShotPlan>) => {
+      if (!episode) return;
+      const currentPlan = shotPlans.find((s) => s.id === shotId);
+      const shotPatch: {
+        name?: string;
+        imagePrompt?: string;
+        prompt?: string;
+        subtitle?: string;
+        length?: number | null;
+        mode?: ShotMode;
+        modeManual?: boolean;
+      } = {};
 
-      const nextStoryboard: EpisodeStoryboard = {
-        ...episode.storyboard,
-        shots: episode.storyboard.shots.map((s) =>
-          s.id === planShotId
-            ? { ...s, imageAssetId: asset.id, imageAssetUrl: asset.url }
-            : s
-        ),
-        updatedAt: new Date().toISOString(),
-      };
-      await saveStoryboard(nextStoryboard);
+      if (patch.title !== undefined) {
+        const order = currentPlan?.order ?? 1;
+        shotPatch.name = `镜 ${order}：${patch.title}`;
+      }
+      if (patch.imagePrompt !== undefined) {
+        shotPatch.imagePrompt = patch.imagePrompt;
+      }
+      if (patch.videoPrompt !== undefined) {
+        shotPatch.prompt = patch.videoPrompt;
+      }
+      if (patch.subtitle !== undefined) {
+        shotPatch.subtitle = patch.subtitle;
+      }
+      if (patch.durationSec !== undefined) {
+        shotPatch.length = durationSecToFrames(patch.durationSec, fps);
+      }
+      if (patch.mode !== undefined) {
+        shotPatch.mode = patch.mode;
+        shotPatch.modeManual = true;
+      }
 
-      if (targetPlan.syncedShotId) {
-        const res = upsertShotImageOnCanvas({
-          shotId: targetPlan.syncedShotId,
-          label: `镜 ${targetPlan.order} 首帧：${targetPlan.title}`,
-          assetId: asset.id,
-          assetUrl: asset.url,
-          nodes,
-          edges,
+      if (Object.keys(shotPatch).length > 0) {
+        onUpdateShot(shotId, shotPatch);
+      }
+
+      if (patch.imageAssetId === null) {
+        const cleared = removeShotImageFromCanvas({
+          shotId,
+          nodes: nodes as unknown as CanvasNode[],
+          edges: edges as unknown as CanvasEdge[],
         });
-        if (res.updated) {
-          await replaceCanvas(res.nodes, res.edges);
-          const shot = shotsById.get(targetPlan.syncedShotId);
-          if (shot && !shot.modeManual && shot.mode !== "i2v") {
-            onUpdateShot(shot.id, { mode: "i2v" });
-          }
+        if (cleared.updated) {
+          await replaceCanvas(
+            cleared.nodes as unknown as StoryFlowNode[],
+            cleared.edges as unknown as Edge[]
+          );
+        }
+      }
+
+      if (
+        patch.characterIds !== undefined ||
+        patch.characterPortraitOverrides !== undefined
+      ) {
+        const nextCharIds =
+          patch.characterIds ?? currentPlan?.characterIds ?? [];
+        const nextOverrides =
+          patch.characterPortraitOverrides ??
+          currentPlan?.characterPortraitOverrides ??
+          {};
+        const rewired = setShotCharactersOnCanvas({
+          shotId,
+          characterIds: nextCharIds,
+          portraitOverrides: nextOverrides,
+          nodes: nodes as unknown as CanvasNode[],
+          edges: edges as unknown as CanvasEdge[],
+          charactersById,
+          projectCast: project?.cast,
+          characterStylingMap: episode.storyboard?.characterStylingMap,
+          characterImageMap: episode.storyboard?.characterImageMap,
+        });
+        if (rewired.updated) {
+          await replaceCanvas(
+            rewired.nodes as unknown as StoryFlowNode[],
+            rewired.edges as unknown as Edge[]
+          );
         }
       }
     },
-    [episode, nodes, edges, shotsById, saveStoryboard, replaceCanvas, onUpdateShot]
+    [
+      episode,
+      shotPlans,
+      fps,
+      nodes,
+      edges,
+      charactersById,
+      project?.cast,
+      onUpdateShot,
+      replaceCanvas,
+    ]
+  );
+
+  const addShot = useCallback(async () => {
+    if (!episode) return;
+    const nextOrder = shotPlans.length + 1;
+    const name = `镜 ${nextOrder}：新镜头`;
+    const created = await api.shots.create({
+      episodeId: episode.id,
+      name,
+      mode: "i2v",
+      length: durationSecToFrames(4, fps),
+    });
+    const nextCanvas = addShotToCanvas({
+      shotId: created.id,
+      label: name,
+      nodes: nodes as unknown as CanvasNode[],
+      edges: edges as unknown as CanvasEdge[],
+    });
+    queryClient.setQueryData<EpisodeDetail>(["episode", episode.id], (prev) =>
+      prev ? { ...prev, shots: [...prev.shots, created] } : prev
+    );
+    await replaceCanvas(
+      nextCanvas.nodes as unknown as StoryFlowNode[],
+      nextCanvas.edges as unknown as Edge[]
+    );
+  }, [episode, shotPlans.length, fps, nodes, edges, queryClient, replaceCanvas]);
+
+  const deleteShot = useCallback(
+    async (shotId: string) => {
+      if (!episode) return;
+      await api.shots.delete(shotId);
+      const nextCanvas = removeShotsFromCanvas({
+        nodes: nodes as unknown as CanvasNode[],
+        edges: edges as unknown as CanvasEdge[],
+        shotIds: new Set([shotId]),
+      });
+      queryClient.setQueryData<EpisodeDetail>(["episode", episode.id], (prev) =>
+        prev
+          ? { ...prev, shots: prev.shots.filter((s) => s.id !== shotId) }
+          : prev
+      );
+      await replaceCanvas(
+        nextCanvas.nodes as unknown as StoryFlowNode[],
+        nextCanvas.edges as unknown as Edge[]
+      );
+    },
+    [episode, nodes, edges, queryClient, replaceCanvas]
+  );
+
+  const moveShot = useCallback(
+    async (shotId: string, direction: "up" | "down") => {
+      if (!episode) return;
+      const orderedIds = shotPlans.map((s) => s.id);
+      const idx = orderedIds.indexOf(shotId);
+      if (idx === -1) return;
+      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= orderedIds.length) return;
+
+      const nextIds = [...orderedIds];
+      const [moved] = nextIds.splice(idx, 1);
+      nextIds.splice(targetIdx, 0, moved);
+
+      const updatedShots = await api.shots.reorder(episode.id, nextIds);
+      queryClient.setQueryData<EpisodeDetail>(["episode", episode.id], (prev) =>
+        prev ? { ...prev, shots: updatedShots } : prev
+      );
+    },
+    [episode, shotPlans, queryClient]
+  );
+
+  const uploadShotImage = useCallback(
+    async (shotId: string, file: File) => {
+      if (!episode) return;
+      const targetPlan = shotPlans.find((s) => s.id === shotId);
+      const asset = await api.assets.upload(file);
+      const label = targetPlan
+        ? `镜 ${targetPlan.order} 首帧：${targetPlan.title}`
+        : asset.filename;
+
+      const res = upsertShotImageOnCanvas({
+        shotId,
+        label,
+        assetId: asset.id,
+        assetUrl: asset.url,
+        nodes: nodes as unknown as CanvasNode[],
+        edges: edges as unknown as CanvasEdge[],
+      });
+      if (res.updated) {
+        await replaceCanvas(
+          res.nodes as unknown as StoryFlowNode[],
+          res.edges as unknown as Edge[]
+        );
+        const shot = shotsById.get(shotId);
+        if (shot && !shot.modeManual && shot.mode !== "i2v") {
+          onUpdateShot(shot.id, { mode: "i2v" });
+        }
+      }
+    },
+    [episode, shotPlans, nodes, edges, shotsById, replaceCanvas, onUpdateShot]
   );
 
   const batchUploadImages = useCallback(
     async (files: File[]) => {
-      if (!episode?.storyboard || files.length === 0) return;
-      const plans = episode.storyboard.shots;
-      const i2vPlans = plans.filter((s) => (s.mode ?? "i2v") !== "ref2va");
+      if (!episode || files.length === 0) return;
+      const i2vPlans = shotPlans.filter((s) => (s.mode ?? "i2v") !== "ref2va");
       const count = Math.min(files.length, i2vPlans.length);
-      const uploadedByPlanId = new Map<
-        string,
-        { id: string; url: string; label: string; syncedShotId?: string | null }
-      >();
+
+      let curNodes = nodes as unknown as CanvasNode[];
+      let curEdges = edges as unknown as CanvasEdge[];
+      let canvasChanged = false;
+      const shotsToSwitchI2v: string[] = [];
 
       for (let i = 0; i < count; i++) {
         const plan = i2vPlans[i];
         const asset = await api.assets.upload(files[i]);
-        uploadedByPlanId.set(plan.id, {
-          id: asset.id,
-          url: asset.url,
-          label: `镜 ${plan.order} 首帧：${plan.title}`,
-          syncedShotId: plan.syncedShotId,
-        });
-      }
-
-      const nextStoryboard: EpisodeStoryboard = {
-        ...episode.storyboard,
-        shots: plans.map((s) => {
-          const hit = uploadedByPlanId.get(s.id);
-          return hit
-            ? { ...s, imageAssetId: hit.id, imageAssetUrl: hit.url }
-            : s;
-        }),
-        updatedAt: new Date().toISOString(),
-      };
-      await saveStoryboard(nextStoryboard);
-
-      let curNodes = nodes;
-      let curEdges = edges;
-      let canvasChanged = false;
-      const shotsToSwitchI2v: string[] = [];
-
-      for (const hit of uploadedByPlanId.values()) {
-        if (!hit.syncedShotId) continue;
         const res = upsertShotImageOnCanvas({
-          shotId: hit.syncedShotId,
-          label: hit.label,
-          assetId: hit.id,
-          assetUrl: hit.url,
+          shotId: plan.id,
+          label: `镜 ${plan.order} 首帧：${plan.title}`,
+          assetId: asset.id,
+          assetUrl: asset.url,
           nodes: curNodes,
           edges: curEdges,
         });
@@ -166,7 +342,7 @@ export function useEpisodeStoryboard({
           curNodes = res.nodes;
           curEdges = res.edges;
           canvasChanged = true;
-          const shot = shotsById.get(hit.syncedShotId);
+          const shot = shotsById.get(plan.id);
           if (shot && !shot.modeManual && shot.mode !== "i2v") {
             shotsToSwitchI2v.push(shot.id);
           }
@@ -174,32 +350,27 @@ export function useEpisodeStoryboard({
       }
 
       if (canvasChanged) {
-        await replaceCanvas(curNodes, curEdges);
+        await replaceCanvas(
+          curNodes as unknown as StoryFlowNode[],
+          curEdges as unknown as Edge[]
+        );
         for (const shotId of shotsToSwitchI2v) {
           onUpdateShot(shotId, { mode: "i2v" });
         }
       }
     },
-    [episode, nodes, edges, shotsById, saveStoryboard, replaceCanvas, onUpdateShot]
-  );
-
-  const syncToCanvas = useCallback(
-    async (mode: "replace" | "append") => {
-      if (!project || !episode?.storyboard) return;
-      const res = await api.episodes.syncStoryboard(episode.id, mode);
-      queryClient.setQueryData<EpisodeDetail>(
-        ["episode", episode.id],
-        res.episode
-      );
-    },
-    [project, episode, queryClient]
+    [episode, shotPlans, nodes, edges, shotsById, replaceCanvas, onUpdateShot]
   );
 
   return {
+    shotPlans,
     generateStoryboard,
     saveStoryboard,
+    updateShotPlan,
+    addShot,
+    deleteShot,
+    moveShot,
     uploadShotImage,
     batchUploadImages,
-    syncToCanvas,
   };
 }

@@ -49,6 +49,7 @@ function toProjectDto(
             name: ep.name,
             sortOrder: ep.sortOrder,
             defaults: parseJson(ep.defaultsJson, {}),
+            archivedAt: ep.archivedAt,
             createdAt: ep.createdAt,
             updatedAt: ep.updatedAt,
           })),
@@ -110,6 +111,7 @@ export function createProjectsRoutes(db: AppDb) {
       canvasJson: JSON.stringify({ nodes: [], edges: [] }),
       storyboardJson: null,
       lastExportJson: null,
+      archivedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -207,6 +209,7 @@ export function createProjectsRoutes(db: AppDb) {
       sortOrder,
       defaultsJson: JSON.stringify(parsed.data.defaults),
       canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+      archivedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -220,6 +223,7 @@ export function createProjectsRoutes(db: AppDb) {
         sortOrder: row.sortOrder,
         defaults: parsed.data.defaults,
         canvas: { nodes: [], edges: [] },
+        archivedAt: null,
         shots: [],
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,

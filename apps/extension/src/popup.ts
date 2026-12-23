@@ -525,7 +525,7 @@ async function loadEpisodesForProject(
   const client = new StoryloomClient(prefs.apiUrl);
   try {
     const project = await client.getProject(projectId);
-    episodes = project.episodes ?? [];
+    episodes = (project.episodes ?? []).filter((ep) => !ep.archivedAt);
     prefs.episodeId = populateSelect(
       episodeSelect,
       episodes.map((ep) => ({ value: ep.id, label: ep.name })),

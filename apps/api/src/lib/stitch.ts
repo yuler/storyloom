@@ -413,7 +413,7 @@ export async function stitchEpisode(
     .select()
     .from(shots)
     .where(eq(shots.episodeId, episodeId))
-    .orderBy(asc(shots.createdAt));
+    .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
 
   const storyboard = ep.storyboardJson
     ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)

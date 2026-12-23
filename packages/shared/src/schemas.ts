@@ -251,6 +251,7 @@ export const EpisodeSchema = z.object({
   canvas: CanvasDataSchema,
   storyboard: EpisodeStoryboardSchema.nullable().optional(),
   lastExport: EpisodeExportSchema.nullable().optional(),
+  archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -259,7 +260,9 @@ export type Episode = z.infer<typeof EpisodeSchema>;
 export const ShotSchema = z.object({
   id: z.string(),
   episodeId: z.string(),
+  sortOrder: z.number().int().default(0),
   name: z.string(),
+  imagePrompt: z.string().default(""),
   prompt: z.string(),
   subtitle: z.string().default(""),
   mode: ShotModeSchema,

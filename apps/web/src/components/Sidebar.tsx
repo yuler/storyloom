@@ -46,6 +46,7 @@ interface SidebarProps {
   onUpdateProject: (id: string, patch: { name?: string }) => void;
   onArchiveProject: (projectId: string, archived: boolean) => Promise<void>;
   onUpdateEpisode: (id: string, patch: { name?: string }) => void;
+  onArchiveEpisode: (episodeId: string, archived: boolean) => Promise<void>;
   onCreateEpisode: (projectId: string, name: string) => Promise<void>;
   onExportEpisode: (episodeId: string, episodeName: string) => void;
   onImportEpisodeBundle: (projectId: string, file: File) => Promise<void>;
@@ -70,6 +71,7 @@ export function Sidebar({
   onUpdateProject,
   onArchiveProject,
   onUpdateEpisode,
+  onArchiveEpisode,
   onCreateEpisode,
   onExportEpisode,
   onImportEpisodeBundle,
@@ -88,6 +90,9 @@ export function Sidebar({
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [showArchivedEpisodes, setShowArchivedEpisodes] = useState<
+    Record<string, boolean>
+  >({});
   const [importingProjectId, setImportingProjectId] = useState<string | null>(
     null
   );
@@ -175,6 +180,13 @@ export function Sidebar({
                 const isCollapsed = !!collapsedProjects[project.id];
                 const isProjectSelected =
                   selection?.kind === "project" && selection.id === project.id;
+                const activeEpisodes = project.episodes.filter(
+                  (ep) => !ep.archivedAt
+                );
+                const archivedEpisodes = project.episodes.filter(
+                  (ep) => ep.archivedAt
+                );
+                const isArchivedEpisodesOpen = !!showArchivedEpisodes[project.id];
 
                 return (
                   <div key={project.id} className="space-y-0.5">
@@ -244,7 +256,7 @@ export function Sidebar({
 
                     {!isCollapsed && (
                       <div className="ml-4 space-y-0.5 border-l pl-2">
-                        {project.episodes.map((ep) => {
+                        {activeEpisodes.map((ep) => {
                           const isActive = ep.id === activeEpisodeId;
                           return (
                             <div
@@ -295,6 +307,16 @@ export function Sidebar({
                               </button>
                               <button
                                 type="button"
+                                onClick={() =>
+                                  void onArchiveEpisode(ep.id, true)
+                                }
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                                title="归档分集"
+                              >
+                                <Archive className="size-3" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void onDeleteEpisode(ep.id)}
                                 className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
                                 title="删除分集"
@@ -321,6 +343,72 @@ export function Sidebar({
                             <Upload className="size-3" /> 导入
                           </button>
                         </div>
+                        {archivedEpisodes.length > 0 && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowArchivedEpisodes((prev) => ({
+                                  ...prev,
+                                  [project.id]: !prev[project.id],
+                                }))
+                              }
+                              className="flex w-full items-center gap-1 px-1 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              {isArchivedEpisodesOpen ? (
+                                <ChevronDown className="size-3" />
+                              ) : (
+                                <ChevronRight className="size-3" />
+                              )}
+                              已归档 · {archivedEpisodes.length}
+                            </button>
+                            {isArchivedEpisodesOpen &&
+                              archivedEpisodes.map((ep) => {
+                                const isActive = ep.id === activeEpisodeId;
+                                return (
+                                  <div
+                                    key={ep.id}
+                                    className={`group flex items-center gap-1 rounded-md px-2 py-1.5 text-[13px] ${
+                                      isActive
+                                        ? "bg-accent font-semibold text-primary"
+                                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSelectEpisode(project.id, ep.id)
+                                      }
+                                      title={ep.name}
+                                      className="flex-1 truncate text-left"
+                                    >
+                                      {ep.name}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void onArchiveEpisode(ep.id, false)
+                                      }
+                                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground"
+                                      title="取消归档"
+                                    >
+                                      <ArchiveRestore className="size-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void onDeleteEpisode(ep.id)
+                                      }
+                                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive"
+                                      title="删除分集"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

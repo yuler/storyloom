@@ -87,6 +87,32 @@ describe("Storyloom REST API", () => {
       })
     ).json()) as { archivedAt: string | null };
     expect(restored.archivedAt).toBeNull();
+
+    const epId = created.episodes[0].id;
+    const epArchived = (await (
+      await app.request(`/api/episodes/${epId}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify({ archived: true }),
+      })
+    ).json()) as { archivedAt: string | null };
+    expect(epArchived.archivedAt).toBeTruthy();
+
+    const projectAfterEpArchive = (await (
+      await app.request(`/api/projects/${created.id}`)
+    ).json()) as { episodes: Array<{ id: string; archivedAt: string | null }> };
+    expect(projectAfterEpArchive.episodes[0].archivedAt).toBe(
+      epArchived.archivedAt
+    );
+
+    const epRestored = (await (
+      await app.request(`/api/episodes/${epId}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify({ archived: false }),
+      })
+    ).json()) as { archivedAt: string | null };
+    expect(epRestored.archivedAt).toBeNull();
   });
 
   it("creates projects, episodes, saves canvas, and syncs shots", async () => {
@@ -523,155 +549,91 @@ describe("Storyloom REST API", () => {
       );
       expect(genRes.status).toBe(200);
       const generated = (await genRes.json()) as {
-        story: string;
-        durationSec: number;
-        modeStrategy?: string;
-        shots: Array<{
+        createdShots: Array<{
           id: string;
-          order: number;
-          title: string;
-          mode?: string;
-          characterIds: string[];
+          sortOrder: number;
+          name: string;
           imagePrompt: string;
-          videoPrompt: string;
-          imageAssetUrl?: string | null;
+          prompt: string;
+          mode: string;
         }>;
-      };
-      expect(generated.shots).toHaveLength(2);
-      expect(generated.modeStrategy).toBe("i2v");
-      expect(generated.shots[0].mode).toBe("i2v");
-      expect(generated.shots[1].mode).toBe("i2v");
-      expect(generated.shots[0].characterIds).toEqual([char.id]);
-      // Name fallback should also resolve to char.id
-      expect(generated.shots[1].characterIds).toEqual([char.id]);
-
-      // 3. PUT storyboard persists image binding
-      const updatedPayload = {
-        ...generated,
-        shots: generated.shots.map((s, idx) =>
-          idx === 0
-            ? { ...s, imageAssetId: "ast_1", imageAssetUrl: "/api/assets/ast_1/file" }
-            : s
-        ),
-      };
-      const putRes = await mockedApp.request(
-        `/api/episodes/${epId}/storyboard`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(updatedPayload),
-        }
-      );
-      expect(putRes.status).toBe(200);
-
-      const getEpRes = await mockedApp.request(`/api/episodes/${epId}`);
-      expect(getEpRes.status).toBe(200);
-      const ep = (await getEpRes.json()) as {
-        storyboard: typeof updatedPayload | null;
-      };
-      expect(ep.storyboard?.shots[0].imageAssetUrl).toBe(
-        "/api/assets/ast_1/file"
-      );
-
-      // 4. POST storyboard/sync creates shots, canvas nodes/edges, and records syncedShotId
-      const syncRes = await mockedApp.request(
-        `/api/episodes/${epId}/storyboard/sync`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "replace" }),
-        }
-      );
-      expect(syncRes.status).toBe(200);
-      const synced = (await syncRes.json()) as {
-        mode: string;
-        createdShots: Array<{ id: string; mode: string }>;
+        keptShotIds: string[];
+        removedShotIds: string[];
         episode: {
-          shots: Array<{ id: string }>;
-          canvas: { nodes: Array<{ type: string }>; edges: Array<unknown> };
-          storyboard: { shots: Array<{ syncedShotId?: string | null }> } | null;
+          shots: Array<{ id: string; sortOrder: number; imagePrompt: string; mode: string }>;
+          canvas: {
+            nodes: Array<{ id: string; type: string; data: Record<string, unknown>; position: { x: number; y: number } }>;
+            edges: Array<{ source: string; target: string }>;
+          };
+          storyboard: {
+            story: string;
+            durationSec: number;
+            modeStrategy?: string;
+            shots: unknown[];
+          } | null;
         };
       };
-      expect(synced.mode).toBe("replace");
-      expect(synced.createdShots).toHaveLength(2);
-      expect(synced.createdShots[0].mode).toBe("i2v");
-      expect(synced.createdShots[1].mode).toBe("i2v");
-      expect(synced.episode.shots).toHaveLength(2);
+      // Generate immediately creates shots and wires canvas nodes/edges (single source of truth)
+      expect(generated.createdShots).toHaveLength(2);
+      expect(generated.episode.shots).toHaveLength(2);
+      expect(generated.episode.storyboard?.modeStrategy).toBe("i2v");
+      expect(generated.episode.storyboard?.shots).toEqual([]);
+      expect(generated.createdShots[0].mode).toBe("i2v");
+      expect(generated.createdShots[1].mode).toBe("i2v");
+      expect(generated.createdShots[0].imagePrompt).toBeTruthy();
       expect(
-        synced.episode.canvas.nodes.filter((n) => n.type === "shot")
+        generated.episode.canvas.nodes.filter((n) => n.type === "shot")
       ).toHaveLength(2);
-      expect(synced.episode.storyboard?.shots[0].syncedShotId).toBe(
-        synced.createdShots[0].id
+      const charNodes = generated.episode.canvas.nodes.filter(
+        (n) => n.type === "character"
       );
+      expect(charNodes).toHaveLength(1);
+      expect(charNodes[0].data.characterId).toBe(char.id);
 
-      // 5. Append mode keeps existing shots and adds new ones
-      const appendRes = await mockedApp.request(
-        `/api/episodes/${epId}/storyboard/sync`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "append" }),
-        }
-      );
-      expect(appendRes.status).toBe(200);
-      const appended = (await appendRes.json()) as typeof synced;
-      expect(appended.episode.shots).toHaveLength(4);
+      // 3. Reordering shots updates sortOrder without mutating canvas
+      const reversedIds = generated.episode.shots.map((s) => s.id).reverse();
+      const reorderRes = await mockedApp.request("/api/shots/order", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ episodeId: epId, shotIds: reversedIds }),
+      });
+      expect(reorderRes.status).toBe(200);
+      const reordered = (await reorderRes.json()) as Array<{ id: string; sortOrder: number }>;
+      expect(reordered.map((s) => s.id)).toEqual(reversedIds);
 
-      // 6. Replace keeps shots that already have a generated video
-      const keptId = appended.createdShots[0].id;
+      // 4. Regenerating storyboard keeps shots that already have a generated video
+      const keptId = generated.createdShots[0].id;
       dbCtx.sqlite
         .query(
           "insert into generations (id, shot_id, status, params_snapshot_json, created_at) values (?, ?, 'done', '{}', ?)"
         )
         .run("gen_keep_1", keptId, new Date().toISOString());
-      const replaceRes = await mockedApp.request(
-        `/api/episodes/${epId}/storyboard/sync`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "replace" }),
-        }
-      );
-      expect(replaceRes.status).toBe(200);
-      const replaced = (await replaceRes.json()) as typeof synced & {
-        keptShotIds: string[];
-        updatedShotIds: string[];
-      };
-      expect(replaced.keptShotIds).toEqual([keptId]);
-      const replacedIds = replaced.episode.shots.map((s) => s.id);
-      expect(replacedIds).toContain(keptId);
-      expect(replacedIds).toHaveLength(2);
-      expect(
-        replaced.episode.canvas.nodes.filter((n) => n.type === "shot")
-      ).toHaveLength(2);
-      expect(
-        replaced.episode.canvas.nodes.filter((n) => n.type === "video")
-      ).toHaveLength(2);
-      expect(replaced.updatedShotIds).toHaveLength(1);
 
-      // 7. A shot that went missing is inserted again; the one with a video stays
-      const missingId = replaced.updatedShotIds[0];
-      const delRes = await mockedApp.request(`/api/shots/${missingId}`, {
-        method: "DELETE",
-      });
-      expect(delRes.status).toBe(200);
-      const reinsertRes = await mockedApp.request(
-        `/api/episodes/${epId}/storyboard/sync`,
+      const regenRes = await mockedApp.request(
+        `/api/episodes/${epId}/storyboard/generate`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "replace" }),
+          body: JSON.stringify({
+            story: "雨夜小橘在公交站偶遇流浪猫 v2",
+            durationSec: 10,
+            shotCount: 2,
+            characterIds: [char.id],
+            styleHint: "吉卜力暖色",
+          }),
         }
       );
-      const reinserted = (await reinsertRes.json()) as typeof replaced;
-      expect(reinserted.keptShotIds).toEqual([keptId]);
-      expect(reinserted.createdShots).toHaveLength(1);
-      expect(reinserted.episode.shots.map((s) => s.id)).toContain(keptId);
-      expect(reinserted.episode.shots).toHaveLength(2);
-      const ys = reinserted.episode.canvas.nodes
-        .filter((n) => n.type === "shot")
-        .map((n) => (n as unknown as { position: { y: number } }).position.y);
-      expect(new Set(ys).size).toBe(2);
+      expect(regenRes.status).toBe(200);
+      const regened = (await regenRes.json()) as typeof generated;
+      expect(regened.keptShotIds).toEqual([keptId]);
+      expect(regened.removedShotIds).toHaveLength(1);
+      expect(regened.createdShots).toHaveLength(2);
+      const regenedIds = regened.episode.shots.map((s) => s.id);
+      expect(regenedIds).toContain(keptId);
+      expect(regenedIds).toHaveLength(3);
+      expect(
+        regened.episode.canvas.nodes.filter((n) => n.type === "shot")
+      ).toHaveLength(3);
     } finally {
       if (prevKey === undefined) {
         delete process.env.DEEPSEEK_API_KEY;
@@ -733,32 +695,7 @@ describe("Storyloom REST API", () => {
     expect(first.node.data.assetId).toBe(first.asset.id);
     expect(first.node.data.label).toBe("Gemini #01");
 
-    // Also test binding directly to a storyboard shot + synced canvas ShotNode
-    await app.request(`/api/episodes/${epId}/storyboard`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        story: "test",
-        durationSec: 10,
-        characterIds: [],
-        characterImageMap: {},
-        shots: [
-          {
-            id: "sb_1",
-            order: 1,
-            title: "镜头 01",
-            durationSec: 5,
-            mode: "i2v",
-            characterIds: [],
-            imagePrompt: "",
-            videoPrompt: "test",
-            syncedShotId: "sht_1",
-          },
-        ],
-        updatedAt: new Date().toISOString(),
-      }),
-    });
-    // Ensure ShotNode carries data.shotId = "sht_1"
+    // Also test binding directly to a canvas ShotNode
     await app.request(`/api/episodes/${epId}/canvas`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -770,7 +707,6 @@ describe("Storyloom REST API", () => {
 
     const shotForm = new FormData();
     shotForm.append("file", new File([new Uint8Array([137, 80, 78, 71])], "shot1.png", { type: "image/png" }));
-    shotForm.append("storyboardShotId", "sb_1");
     shotForm.append("shotId", "sht_1");
     const shotRes = await app.request(`/api/episodes/${epId}/canvas/images`, {
       method: "POST",
@@ -779,17 +715,13 @@ describe("Storyloom REST API", () => {
     expect(shotRes.status).toBe(201);
     const shotBody = (await shotRes.json()) as {
       asset: { id: string; url: string };
-      storyboardUpdated: boolean;
       canvasUpdated: boolean;
     };
-    expect(shotBody.storyboardUpdated).toBe(true);
     expect(shotBody.canvasUpdated).toBe(true);
 
     const epAfter = (await (await app.request(`/api/episodes/${epId}`)).json()) as {
-      storyboard: { shots: Array<{ id: string; imageAssetId: string | null }> };
       canvas: { nodes: Array<{ type: string; data: Record<string, unknown> }>; edges: Array<{ target: string }> };
     };
-    expect(epAfter.storyboard.shots[0].imageAssetId).toBe(shotBody.asset.id);
     expect(epAfter.canvas.nodes.some((n) => n.type === "image" && n.data.assetId === shotBody.asset.id)).toBe(true);
     expect(epAfter.canvas.edges.some((e) => e.target === "n_sht_1")).toBe(true);
   });

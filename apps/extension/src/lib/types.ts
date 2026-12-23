@@ -41,6 +41,7 @@ export interface StoryloomCharacter {
 export interface StoryloomEpisodeSummary {
   id: string;
   name: string;
+  archivedAt?: string | null;
 }
 
 export interface StoryloomProject {
@@ -76,6 +77,7 @@ export interface StoryloomEpisodeDetail {
   shots?: Array<{
     id: string;
     name: string;
+    sortOrder?: number;
   }>;
 }
 

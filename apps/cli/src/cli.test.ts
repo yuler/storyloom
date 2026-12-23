@@ -69,7 +69,7 @@ describe("Storyloom CLI", () => {
     expect(JSON.parse(forcedJsonRes.out).ok).toBe(true);
   });
 
-  it("manages projects, episodes, storyboards via stdin, and sync-canvas", async () => {
+  it("manages projects, episodes, storyboards via stdin, shots, and bundles", async () => {
     const created = await execCli([
       "project",
       "create",
@@ -85,7 +85,7 @@ describe("Storyloom CLI", () => {
     };
     const epId = proj.episodes[0].id;
 
-    // Write storyboard from stdin (no existing shots -> no confirmation needed)
+    // Write episode storyboard metadata from stdin
     const storyboardPayload = {
       story: "Rainy night encounter",
       durationSec: 10,
@@ -94,19 +94,7 @@ describe("Storyloom CLI", () => {
       characterIds: [],
       characterImageMap: {},
       styleHint: "",
-      shots: [
-        {
-          id: "sb_1",
-          order: 1,
-          title: "Opening",
-          durationSec: 5,
-          mode: "i2v",
-          characterIds: [],
-          imagePrompt: "Rainy street",
-          videoPrompt: "Slow pan across rainy street",
-          subtitle: "It was a rainy night.",
-        },
-      ],
+      shots: [],
       updatedAt: new Date().toISOString(),
     };
     const setSb = await execCli(["episode", "storyboard", "set", epId], {
@@ -114,70 +102,29 @@ describe("Storyloom CLI", () => {
     });
     expect(setSb.code).toBe(0);
 
-    // Overwriting existing storyboard without --yes fails in non-TTY
-    const overwriteDenied = await execCli(
-      ["episode", "storyboard", "set", epId],
-      { stdin: JSON.stringify(storyboardPayload) }
-    );
-    expect(overwriteDenied.code).toBe(3);
-    expect(overwriteDenied.err).toContain("CONFIRMATION_REQUIRED");
-
-    // With --yes it succeeds
-    const overwriteAllowed = await execCli(
-      ["--yes", "episode", "storyboard", "set", epId],
-      { stdin: JSON.stringify(storyboardPayload) }
-    );
-    expect(overwriteAllowed.code).toBe(0);
-
-    // First sync-canvas (no existing shots -> no confirmation needed)
-    const sync1 = await execCli([
-      "episode",
-      "sync-canvas",
+    // Create two shots with imagePrompt and reorder them
+    const s1 = await execCli([
+      "shot",
+      "create",
       epId,
-      "--mode",
-      "replace",
+      "--name",
+      "Opening",
+      "--image-prompt",
+      "Rainy street",
+      "--prompt",
+      "Slow pan across rainy street",
     ]);
-    expect(sync1.code).toBe(0);
-    const sync1Json = JSON.parse(sync1.out) as {
-      createdShots: Array<{ id: string }>;
-    };
-    expect(sync1Json.createdShots).toHaveLength(1);
+    expect(s1.code).toBe(0);
+    const s1Id = (JSON.parse(s1.out) as { id: string }).id;
 
-    // Second replace: the shot is still in the draft, nothing is deleted -> no confirmation
-    const syncAgain = await execCli([
-      "episode",
-      "sync-canvas",
-      epId,
-      "--mode",
-      "replace",
-    ]);
-    expect(syncAgain.code).toBe(0);
-    expect(JSON.parse(syncAgain.out).episode.shots).toHaveLength(1);
+    const s2 = await execCli(["shot", "create", epId, "--name", "Second"]);
+    expect(s2.code).toBe(0);
+    const s2Id = (JSON.parse(s2.out) as { id: string }).id;
 
-    // A shot outside the draft with no video would be deleted -> refused without --yes
-    const extra = await execCli(["shot", "create", epId, "--name", "extra"]);
-    expect(extra.code).toBe(0);
-    const syncDenied = await execCli([
-      "episode",
-      "sync-canvas",
-      epId,
-      "--mode",
-      "replace",
-    ]);
-    expect(syncDenied.code).toBe(3);
-    expect(syncDenied.err).toContain("CONFIRMATION_REQUIRED");
-    expect(syncDenied.err).toContain("extra");
-
-    // Append mode does not require confirmation
-    const syncAppend = await execCli([
-      "episode",
-      "sync-canvas",
-      epId,
-      "--mode",
-      "append",
-    ]);
-    expect(syncAppend.code).toBe(0);
-    expect(JSON.parse(syncAppend.out).episode.shots).toHaveLength(3);
+    const reordered = await execCli(["shot", "reorder", epId, s2Id, s1Id]);
+    expect(reordered.code).toBe(0);
+    const reorderedShots = JSON.parse(reordered.out) as Array<{ id: string }>;
+    expect(reorderedShots.map((s) => s.id)).toEqual([s2Id, s1Id]);
 
     // Export episode bundle to .zip and re-import as a new episode
     const zipPath = join(tempDir, "ep-bundle.zip");
@@ -203,7 +150,7 @@ describe("Storyloom CLI", () => {
       summary: { episodeName: string; shotsCreated: number };
     };
     expect(importedData.episode.id).not.toBe(epId);
-    expect(importedData.summary.shotsCreated).toBe(3);
+    expect(importedData.summary.shotsCreated).toBe(2);
   });
 
   it("enforces confirmation for delete in both non-TTY and interactive TTY", async () => {

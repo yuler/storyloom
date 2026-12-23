@@ -18,7 +18,6 @@ import type {
   ShotMode,
   StitchEpisodeRequest,
   StoryboardModeStrategy,
-  SyncStoryboardMode,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -106,7 +105,12 @@ export const api = {
     get: (id: string) => request<EpisodeDetail>(`/api/episodes/${id}`),
     update: (
       id: string,
-      data: { name?: string; sortOrder?: number; defaults?: VideoDefaults }
+      data: {
+        name?: string;
+        sortOrder?: number;
+        defaults?: VideoDefaults;
+        archived?: boolean;
+      }
     ) => request<Episode>(`/api/episodes/${id}`, jsonInit("PATCH", data)),
     saveCanvas: (id: string, canvas: CanvasData) =>
       request<{ ok: boolean; updatedAt: string }>(
@@ -130,16 +134,12 @@ export const api = {
         styleHint?: string;
       }
     ) =>
-      request<EpisodeStoryboard>(
-        `/api/episodes/${id}/storyboard/generate`,
-        jsonInit("POST", data)
-      ),
-    syncStoryboard: (id: string, mode: SyncStoryboardMode) =>
       request<{
-        mode: SyncStoryboardMode;
         createdShots: Shot[];
+        keptShotIds: string[];
+        removedShotIds: string[];
         episode: EpisodeDetail;
-      }>(`/api/episodes/${id}/storyboard/sync`, jsonInit("POST", { mode })),
+      }>(`/api/episodes/${id}/storyboard/generate`, jsonInit("POST", data)),
     generateSubtitles: (id: string) =>
       request<GenerateSubtitlesResponse>(
         `/api/episodes/${id}/subtitles/generate`,
@@ -190,7 +190,9 @@ export const api = {
   shots: {
     create: (data: {
       episodeId: string;
+      sortOrder?: number;
       name?: string;
+      imagePrompt?: string;
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;
@@ -201,7 +203,9 @@ export const api = {
     update: (
       id: string,
       data: {
+        sortOrder?: number;
         name?: string;
+        imagePrompt?: string;
         prompt?: string;
         subtitle?: string;
         mode?: ShotMode;
@@ -210,6 +214,8 @@ export const api = {
         length?: number | null;
       }
     ) => request<Shot>(`/api/shots/${id}`, jsonInit("PATCH", data)),
+    reorder: (episodeId: string, shotIds: string[]) =>
+      request<Shot[]>("/api/shots/order", jsonInit("PUT", { episodeId, shotIds })),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/shots/${id}`, { method: "DELETE" }),
   },

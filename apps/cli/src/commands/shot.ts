@@ -54,6 +54,8 @@ export function registerShotCommands(
     .command("create <episodeId>")
     .description("Create a new shot in an episode")
     .option("--name <name>", "Shot name")
+    .option("--sort-order <n>", "Sort order integer")
+    .option("--image-prompt <text>", "Keyframe image prompt text")
     .option("--prompt <text>", "Video prompt text")
     .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
     .option("--subtitle <text>", "Subtitle text")
@@ -65,6 +67,9 @@ export function registerShotCommands(
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { episodeId };
       if (opts.name !== undefined) body.name = opts.name;
+      const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
+      if (sortOrder !== undefined) body.sortOrder = sortOrder;
+      if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
       if (opts.promptFile !== undefined) {
         body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
       } else if (opts.prompt !== undefined) {
@@ -86,6 +91,8 @@ export function registerShotCommands(
     .command("update <id>")
     .description("Update an existing shot")
     .option("--name <name>", "Shot name")
+    .option("--sort-order <n>", "Sort order integer")
+    .option("--image-prompt <text>", "Keyframe image prompt text")
     .option("--prompt <text>", "Video prompt text")
     .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
     .option("--subtitle <text>", "Subtitle text")
@@ -97,6 +104,9 @@ export function registerShotCommands(
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.name !== undefined) body.name = opts.name;
+      const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
+      if (sortOrder !== undefined) body.sortOrder = sortOrder;
+      if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
       if (opts.promptFile !== undefined) {
         body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
       } else if (opts.prompt !== undefined) {
@@ -118,6 +128,18 @@ export function registerShotCommands(
 
       const data = await api.patch<ShotItem>(`/api/shots/${id}`, body);
       emitResult(rt, data, () => `Updated shot ${data.id} (${data.name})`);
+    });
+
+  shot
+    .command("reorder <episodeId> <shotIds...>")
+    .description("Reorder shots in an episode by listing their IDs in desired order")
+    .action(async (episodeId: string, shotIds: string[]) => {
+      const { rt, api } = getCtx();
+      const data = await api.put<ShotItem[]>("/api/shots/order", {
+        episodeId,
+        shotIds,
+      });
+      emitResult(rt, data, () => `Reordered ${data.length} shot(s)`);
     });
 
   shot

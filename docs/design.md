@@ -35,6 +35,7 @@
 | Q25 | 画布同步   | 分镜草稿排布逻辑抽到 `packages/shared`，新增 `POST /api/episodes/:id/storyboard/sync`，Web 与 CLI (`storyloom episode sync-canvas`) 共用                                                                                                                                                                     |
 | Q26 | SKILL/刷新 | Agent SKILL 源码放 `skills/storyloom/SKILL.md`（强制要求调不可逆命令前先问用户确认再传 `--yes`），`mise run cli:install` 一键装二进制并软链到 `~/.agents/skills/storyloom`；复用 `/api/events` SSE 推送 `data_changed` 让 Web 秒刷新                                                                         |
 | Q27 | 造型贯穿   | 角色资产按职责拆分：`avatar`/`real` 不参与分镜与视频生成；`portrait`（定妆照）锚定脸部/表情/画风，`outfit`（服装照）锚定穿搭。造型按 `Character 默认 → Project 默认（常驻角色与默认定妆/服装）→ Episode 覆盖（分镜策划选装）→ Shot 单镜换装（可选）` 继承；DeepSeek 读取本集所选服装，Gemini `i2v` 同时喂「定妆照+服装照」，画布/H3 `ref2va` 按「角色+服装」建节点并默认每人 1 张（优先服装照，无则定妆照） |
+| Q28 | 分镜画布统一 | 单一数据源：`shots` 表新增 `sortOrder`、`imagePrompt`，成为每个镜头的唯一数据源；`episodes.storyboard_json` 精简为集级策划元数据（不再重复存 `shots[]`）；首帧图与出场角色/造型以画布连线（`image → shot`、`character → shot`）为准。顶部提供平级「画布 / 分镜」视图切换，双向实时一致，移除手动「同步到画布」按钮与 CLI `sync-canvas`；DeepSeek 重新生成分镜时保留已有视频的镜头，其余直接替换并实时更新画布；启动迁移自动合并旧 `storyboard_json` 分镜，分集包兼容旧包 |
 
 ## Repo 结构
 

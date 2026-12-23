@@ -3,6 +3,7 @@ import path from "node:path";
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { ensureDataDirs, getDbPath } from "../config";
+import { migrateLegacyStoryboards } from "./migrateStoryboard";
 import * as schema from "./schema";
 
 export type AppDb = BunSQLiteDatabase<typeof schema>;
@@ -23,5 +24,6 @@ export function createDb(dbPath?: string): DbContext {
   sqlite.exec("PRAGMA foreign_keys = ON;");
   const db = drizzle(sqlite, { schema });
   migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  migrateLegacyStoryboards(db);
   return { sqlite, db };
 }

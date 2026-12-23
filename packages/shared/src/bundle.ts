@@ -59,7 +59,9 @@ export type BundleCharacter = z.infer<typeof BundleCharacterSchema>;
 
 export const BundleShotSchema = z.object({
   id: z.string(),
+  sortOrder: z.number().int().default(0),
   name: z.string(),
+  imagePrompt: z.string().default(""),
   prompt: z.string().default(""),
   subtitle: z.string().default(""),
   mode: ShotModeSchema.default("t2v"),
@@ -223,7 +225,7 @@ export function formatBundleStoryboardMarkdown(
   }
 
   if (manifest.shots.length > 0) {
-    lines.push("## 画布镜头列表");
+    lines.push("## 镜头列表");
     lines.push("");
     for (let i = 0; i < manifest.shots.length; i++) {
       const shot = manifest.shots[i];
@@ -231,8 +233,11 @@ export function formatBundleStoryboardMarkdown(
       if (shot.subtitle.trim()) {
         lines.push(`- 字幕：${shot.subtitle.trim()}`);
       }
+      if (shot.imagePrompt?.trim()) {
+        lines.push(`- 画面 Prompt（首帧图）：${shot.imagePrompt.trim()}`);
+      }
       if (shot.prompt.trim()) {
-        lines.push(`- Prompt：${shot.prompt.trim()}`);
+        lines.push(`- 视频 Prompt：${shot.prompt.trim()}`);
       }
       lines.push("");
     }
