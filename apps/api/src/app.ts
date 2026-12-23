@@ -18,6 +18,7 @@ import { createScheduler, type Scheduler } from "./queue";
 export interface AppOptions {
   fetchImpl?: typeof fetch;
   scheduler?: Scheduler;
+  logRequests?: boolean;
 }
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -40,10 +41,19 @@ export function createApp(db: AppDb, options?: AppOptions) {
   );
 
   app.use("/api/*", async (c, next) => {
+    const startedAt = performance.now();
     if (c.req.header("Access-Control-Request-Private-Network") === "true") {
       c.header("Access-Control-Allow-Private-Network", "true");
     }
     await next();
+    if (options?.logRequests) {
+      const ms = Math.round(performance.now() - startedAt);
+      const origin = c.req.header("origin");
+      const originSuffix = origin ? ` origin=${origin}` : "";
+      console.log(
+        `[storyloom-api] ${c.req.method} ${c.req.path} -> ${c.res.status} (${ms}ms)${originSuffix}`
+      );
+    }
     if (MUTATION_METHODS.has(c.req.method) && c.res.status < 400) {
       const changed = resolveMutationResources(c.req.path);
       if (changed) {

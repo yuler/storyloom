@@ -10,6 +10,7 @@ export interface ExtractedImage {
 }
 
 export interface ScanResult {
+  extractorVersion?: number;
   chatTitle: string;
   chatId: string;
   pageUrl: string;
@@ -17,7 +18,7 @@ export interface ScanResult {
 }
 
 export type ExtensionMessage =
-  | { type: "SCAN_GEMINI_IMAGES" }
+  | { type: "SCAN_GEMINI_IMAGES_V2" }
   | { type: "FETCH_BLOB_IMAGE"; url: string };
 
 export interface FetchBlobResponse {

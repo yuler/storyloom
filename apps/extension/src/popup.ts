@@ -4,6 +4,7 @@ import {
   type DownloadFailure,
   type FetchBinaryResult,
 } from "./lib/downloader.ts";
+import { EXTRACTOR_VERSION } from "./lib/extractor.ts";
 import {
   CANVAS_ONLY_KEY,
   CHARACTER_KIND_LABELS,
@@ -12,7 +13,13 @@ import {
   extractEpisodeShotOptions,
 } from "./lib/mapping.ts";
 import { buildArchiveFilename, normalizeArchiveFilename } from "./lib/naming.ts";
-import { DEFAULT_PREFERENCES, loadPreferences, savePreferences } from "./lib/storage.ts";
+import {
+  DEFAULT_PREFERENCES,
+  loadFormCache,
+  loadPreferences,
+  saveFormCache,
+  savePreferences,
+} from "./lib/storage.ts";
 import {
   DEFAULT_STORYLOOM_API_URL,
   normalizeApiUrl,
@@ -147,26 +154,38 @@ function populateSelect(
   preferredValue: string,
   emptyLabel: string,
 ): string {
-  select.innerHTML = "";
+  const nextOptions =
+    items.length === 0 ? [{ value: "", label: emptyLabel }] : items;
+  const sameOptions =
+    select.options.length === nextOptions.length &&
+    nextOptions.every((item, i) => {
+      const opt = select.options[i];
+      return opt?.value === item.value && opt?.textContent === item.label;
+    });
+
+  if (!sameOptions) {
+    select.innerHTML = "";
+    for (const item of nextOptions) {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      select.appendChild(opt);
+    }
+  }
+
   if (items.length === 0) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = emptyLabel;
-    select.appendChild(opt);
+    select.value = "";
     select.disabled = true;
     return "";
   }
+
   select.disabled = isBusy;
-  for (const item of items) {
-    const opt = document.createElement("option");
-    opt.value = item.value;
-    opt.textContent = item.label;
-    select.appendChild(opt);
-  }
   const matched = items.some((i) => i.value === preferredValue)
     ? preferredValue
     : items[0]!.value;
-  select.value = matched;
+  if (select.value !== matched) {
+    select.value = matched;
+  }
   return matched;
 }
 
@@ -194,29 +213,43 @@ function populateThumbSelectOptions(
   currentValue: string,
   selected: boolean,
 ): void {
-  select.innerHTML = "";
-  if (prefs.targetMode === "character") {
-    for (const kind of ["portrait", "avatar", "real"] as const) {
+  const nextOptions: Array<{ value: string; label: string }> =
+    prefs.targetMode === "character"
+      ? (["avatar", "portrait", "real"] as const).map((kind) => ({
+          value: kind,
+          label: CHARACTER_KIND_LABELS[kind],
+        }))
+      : [
+          ...episodeShots.map((shot) => {
+            const shortSeq = String(shot.order).padStart(2, "0");
+            return {
+              value: shot.key,
+              label: shot.hasImage
+                ? `→ 镜${shortSeq} (已有图)`
+                : `→ 镜头 ${shortSeq}`,
+            };
+          }),
+          { value: CANVAS_ONLY_KEY, label: "仅放画布" },
+        ];
+
+  const sameOptions =
+    select.options.length === nextOptions.length &&
+    nextOptions.every((item, i) => {
+      const opt = select.options[i];
+      return opt?.value === item.value && opt?.textContent === item.label;
+    });
+
+  if (!sameOptions) {
+    select.innerHTML = "";
+    for (const item of nextOptions) {
       const opt = document.createElement("option");
-      opt.value = kind;
-      opt.textContent = CHARACTER_KIND_LABELS[kind];
+      opt.value = item.value;
+      opt.textContent = item.label;
       select.appendChild(opt);
     }
-    select.value = currentValue;
-  } else {
-    for (const shot of episodeShots) {
-      const opt = document.createElement("option");
-      opt.value = shot.key;
-      const shortSeq = String(shot.order).padStart(2, "0");
-      opt.textContent = shot.hasImage
-        ? `→ 镜${shortSeq} (已有图)`
-        : `→ 镜头 ${shortSeq}`;
-      select.appendChild(opt);
-    }
-    const canvasOpt = document.createElement("option");
-    canvasOpt.value = CANVAS_ONLY_KEY;
-    canvasOpt.textContent = "仅放画布";
-    select.appendChild(canvasOpt);
+  }
+
+  if (select.value !== currentValue) {
     select.value = currentValue;
   }
   select.disabled = isBusy || !selected;
@@ -403,8 +436,53 @@ async function loadThumbnailInto(
   }
 }
 
-async function loadEpisodeShots(episodeId: string): Promise<void> {
-  shotOverrides.clear();
+async function persistFormCache(): Promise<void> {
+  await saveFormCache({
+    apiUrl: prefs.apiUrl,
+    characters,
+    projects,
+    episodes,
+    episodeShots,
+  });
+}
+
+function hydrateFormSelectsFromState(): void {
+  prefs.characterId = populateSelect(
+    characterSelect,
+    characters.map((c) => ({ value: c.id, label: c.name })),
+    prefs.characterId,
+    "暂无角色",
+  );
+  prefs.projectId = populateSelect(
+    projectSelect,
+    projects.map((p) => ({ value: p.id, label: p.name })),
+    prefs.projectId,
+    "暂无项目",
+  );
+  prefs.episodeId = populateSelect(
+    episodeSelect,
+    episodes.map((ep) => ({ value: ep.id, label: ep.name })),
+    prefs.episodeId,
+    "暂无剧集",
+  );
+  prefs.startShotKey = populateSelect(
+    startShotSelect,
+    episodeShots.map((s) => ({
+      value: s.key,
+      label: s.hasImage ? `${s.label}（已有图）` : s.label,
+    })),
+    prefs.startShotKey,
+    "暂无镜头",
+  );
+}
+
+async function loadEpisodeShots(
+  episodeId: string,
+  options?: { preserveOverrides?: boolean },
+): Promise<void> {
+  if (!options?.preserveOverrides) {
+    shotOverrides.clear();
+  }
   if (!apiOnline || !episodeId) {
     episodeShots = [];
     prefs.startShotKey = populateSelect(startShotSelect, [], "", "暂无镜头");
@@ -425,6 +503,7 @@ async function loadEpisodeShots(episodeId: string): Promise<void> {
       prefs.startShotKey,
       "暂无镜头",
     );
+    await persistFormCache();
   } catch {
     episodeShots = [];
     prefs.startShotKey = populateSelect(startShotSelect, [], "", "加载镜头失败");
@@ -432,11 +511,14 @@ async function loadEpisodeShots(episodeId: string): Promise<void> {
   updateActionButtons();
 }
 
-async function loadEpisodesForProject(projectId: string): Promise<void> {
+async function loadEpisodesForProject(
+  projectId: string,
+  options?: { preserveOverrides?: boolean },
+): Promise<void> {
   if (!apiOnline || !projectId) {
     episodes = [];
     prefs.episodeId = populateSelect(episodeSelect, [], "", "暂无剧集");
-    await loadEpisodeShots("");
+    await loadEpisodeShots("", options);
     return;
   }
 
@@ -451,11 +533,11 @@ async function loadEpisodesForProject(projectId: string): Promise<void> {
       "暂无剧集",
     );
     await savePreferences(prefs);
-    await loadEpisodeShots(prefs.episodeId);
+    await loadEpisodeShots(prefs.episodeId, options);
   } catch {
     episodes = [];
     prefs.episodeId = populateSelect(episodeSelect, [], "", "加载剧集失败");
-    await loadEpisodeShots("");
+    await loadEpisodeShots("", options);
   }
 }
 
@@ -511,8 +593,9 @@ async function refreshStoryloomConnection(): Promise<void> {
       "暂无项目",
     );
 
-    await loadEpisodesForProject(prefs.projectId);
+    await loadEpisodesForProject(prefs.projectId, { preserveOverrides: true });
     await savePreferences(prefs);
+    await persistFormCache();
   } catch {
     setStatus("连接成功，但加载角色/项目列表失败。", "error");
   }
@@ -522,26 +605,30 @@ async function refreshStoryloomConnection(): Promise<void> {
 
 async function scanTab(tabId: number): Promise<ScanResult> {
   try {
-    return (await chrome.tabs.sendMessage(tabId, {
-      type: "SCAN_GEMINI_IMAGES",
-    })) as ScanResult;
+    const result = (await chrome.tabs.sendMessage(tabId, {
+      type: "SCAN_GEMINI_IMAGES_V2",
+    })) as ScanResult | undefined;
+    if (result && result.extractorVersion === EXTRACTOR_VERSION) {
+      return result;
+    }
   } catch {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ["content.js"],
-    });
-    return (await chrome.tabs.sendMessage(tabId, {
-      type: "SCAN_GEMINI_IMAGES",
-    })) as ScanResult;
+    // Content script not injected yet or stale listener ignored V2 message.
   }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  return (await chrome.tabs.sendMessage(tabId, {
+    type: "SCAN_GEMINI_IMAGES_V2",
+  })) as ScanResult;
 }
 
 async function runScan(): Promise<void> {
   if (isBusy) return;
 
+  const prevChatId = lastScan?.chatId ?? "";
   clearPreviewCache();
-  shotOverrides.clear();
-  kindOverrides.clear();
   renderFailures([]);
   progressWrap.hidden = true;
   progressBar.style.width = "0%";
@@ -567,6 +654,19 @@ async function runScan(): Promise<void> {
 
   try {
     const result = await scanTab(tab.id);
+    const sameChat = Boolean(prevChatId && prevChatId === result.chatId);
+    if (!sameChat) {
+      shotOverrides.clear();
+      kindOverrides.clear();
+    } else {
+      const validIndices = new Set(result.images.map((i) => i.index));
+      for (const k of shotOverrides.keys()) {
+        if (!validIndices.has(k)) shotOverrides.delete(k);
+      }
+      for (const k of kindOverrides.keys()) {
+        if (!validIndices.has(k)) kindOverrides.delete(k);
+      }
+    }
     lastScan = result;
     selectedIndices = new Set(result.images.map((img) => img.index));
     subtitleEl.textContent = result.chatTitle || result.chatId || "Gemini 对话";
@@ -861,7 +961,12 @@ downloadBtn.addEventListener("click", () => {
 });
 
 refreshBtn.addEventListener("click", () => {
-  void Promise.all([runScan(), refreshStoryloomConnection()]);
+  // Only re-scan images when already connected so form selections stay untouched.
+  if (apiOnline) {
+    void runScan();
+  } else {
+    void Promise.all([runScan(), refreshStoryloomConnection()]);
+  }
 });
 
 async function init(): Promise<void> {
@@ -869,6 +974,16 @@ async function init(): Promise<void> {
   apiUrlInput.value = prefs.apiUrl;
   kindSelect.value = prefs.characterKind;
   strategySelect.value = prefs.fillStrategy;
+
+  const cached = await loadFormCache(prefs.apiUrl);
+  if (cached) {
+    characters = cached.characters;
+    projects = cached.projects;
+    episodes = cached.episodes;
+    episodeShots = cached.episodeShots;
+    hydrateFormSelectsFromState();
+  }
+
   updateActionButtons();
   await Promise.all([runScan(), refreshStoryloomConnection()]);
 }

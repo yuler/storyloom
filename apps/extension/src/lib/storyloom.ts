@@ -57,13 +57,19 @@ export interface HealthCheckResult {
   error?: string;
 }
 
+export type FetchLike = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
 export class StoryloomClient {
   private readonly baseUrl: string;
-  private readonly fetchImpl: typeof fetch;
+  private readonly fetchImpl: FetchLike;
 
-  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch) {
+  constructor(baseUrl: string, fetchImpl?: FetchLike) {
     this.baseUrl = normalizeApiUrl(baseUrl);
-    this.fetchImpl = fetchImpl;
+    this.fetchImpl =
+      fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   async checkHealth(): Promise<HealthCheckResult> {

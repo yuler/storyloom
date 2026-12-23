@@ -14,7 +14,7 @@ await scheduler.recover();
 void scheduler.syncColab().catch((err) => {
   console.warn(`[storyloom-api] initial colab sync failed: ${(err as Error).message}`);
 });
-const app = createApp(db, { scheduler });
+const app = createApp(db, { scheduler, logRequests: true });
 
 console.log(
   `[storyloom-api] listening on http://${hostname}:${port} (home: ${getStoryloomHome()})`

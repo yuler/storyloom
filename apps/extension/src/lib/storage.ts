@@ -1,7 +1,23 @@
 import { DEFAULT_STORYLOOM_API_URL, normalizeApiUrl } from "./storyloom.ts";
-import type { CharacterImageKind, PopupPreferences } from "./types.ts";
+import type {
+  CharacterImageKind,
+  EpisodeShotOption,
+  PopupPreferences,
+  StoryloomCharacter,
+  StoryloomEpisodeSummary,
+  StoryloomProject,
+} from "./types.ts";
 
 const STORAGE_KEY = "storyloom_ext_prefs_v1";
+const CACHE_KEY = "storyloom_ext_form_cache_v1";
+
+export interface FormOptionsCache {
+  apiUrl: string;
+  characters: StoryloomCharacter[];
+  projects: StoryloomProject[];
+  episodes: StoryloomEpisodeSummary[];
+  episodeShots: EpisodeShotOption[];
+}
 
 export const DEFAULT_PREFERENCES: PopupPreferences = {
   apiUrl: DEFAULT_STORYLOOM_API_URL,
@@ -46,5 +62,32 @@ export async function savePreferences(prefs: PopupPreferences): Promise<void> {
     await chrome.storage.local.set({ [STORAGE_KEY]: prefs });
   } catch {
     // Ignore storage write failures in restricted environments
+  }
+}
+
+export async function loadFormCache(apiUrl: string): Promise<FormOptionsCache | null> {
+  try {
+    const result = await chrome.storage.local.get(CACHE_KEY);
+    const raw = result?.[CACHE_KEY] as Partial<FormOptionsCache> | undefined;
+    if (!raw || typeof raw !== "object" || raw.apiUrl !== apiUrl) {
+      return null;
+    }
+    return {
+      apiUrl,
+      characters: Array.isArray(raw.characters) ? raw.characters : [],
+      projects: Array.isArray(raw.projects) ? raw.projects : [],
+      episodes: Array.isArray(raw.episodes) ? raw.episodes : [],
+      episodeShots: Array.isArray(raw.episodeShots) ? raw.episodeShots : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveFormCache(cache: FormOptionsCache): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [CACHE_KEY]: cache });
+  } catch {
+    // Ignore storage write failures
   }
 }

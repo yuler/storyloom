@@ -120,6 +120,8 @@ export function extractChatTitle(doc: DocumentLike): string {
   return (doc.title ?? "").trim();
 }
 
+export const EXTRACTOR_VERSION = 2;
+
 /**
  * Scans the Gemini chat DOM and returns model-generated images in top-to-bottom DOM order.
  */
@@ -159,6 +161,7 @@ export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): Sc
   }
 
   return {
+    extractorVersion: EXTRACTOR_VERSION,
     chatTitle: extractChatTitle(doc),
     chatId: extractChatIdFromUrl(pageUrl),
     pageUrl,
