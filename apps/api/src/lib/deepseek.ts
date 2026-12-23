@@ -26,11 +26,15 @@ export class DeepSeekConfigError extends Error {
   }
 }
 
-async function callDeepSeekJson(
-  systemPrompt: string,
-  userPrompt: string,
-  fetchImpl: typeof fetch
-): Promise<unknown> {
+/** DeepSeek 非 thinking 模式默认 max_tokens 只有 8K，长分镜 JSON 会被截断。 */
+export const DEEPSEEK_JSON_MAX_TOKENS = 32_768;
+
+export async function requestDeepSeekJson(input: {
+  systemPrompt: string;
+  userPrompt: string;
+  fetchImpl?: typeof fetch;
+  invalidJsonError?: string;
+}): Promise<unknown> {
   const { apiKey, baseUrl, model } = getDeepSeekConfig();
   if (!apiKey) {
     throw new DeepSeekConfigError(
@@ -38,6 +42,7 @@ async function callDeepSeekJson(
     );
   }
 
+  const fetchImpl = input.fetchImpl ?? fetch;
   const response = await fetchImpl(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
@@ -47,10 +52,11 @@ async function callDeepSeekJson(
     body: JSON.stringify({
       model,
       temperature: 0.7,
+      max_tokens: DEEPSEEK_JSON_MAX_TOKENS,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "system", content: input.systemPrompt },
+        { role: "user", content: input.userPrompt },
       ],
     }),
   });
@@ -61,9 +67,16 @@ async function callDeepSeekJson(
   }
 
   const payload = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      finish_reason?: string;
+      message?: { content?: string };
+    }>;
   };
-  const rawContent = payload.choices?.[0]?.message?.content?.trim();
+  const choice = payload.choices?.[0];
+  const rawContent = choice?.message?.content?.trim();
+  if (choice?.finish_reason === "length") {
+    throw new Error("DeepSeek 输出被截断，请重试");
+  }
   if (!rawContent) {
     throw new Error("DeepSeek API 返回内容为空");
   }
@@ -75,8 +88,18 @@ async function callDeepSeekJson(
   try {
     return JSON.parse(cleaned);
   } catch {
-    throw new Error("DeepSeek 返回的内容不是合法 JSON，请重试");
+    throw new Error(
+      input.invalidJsonError ?? "DeepSeek 返回的内容不是合法 JSON，请重试"
+    );
   }
+}
+
+async function callDeepSeekJson(
+  systemPrompt: string,
+  userPrompt: string,
+  fetchImpl: typeof fetch
+): Promise<unknown> {
+  return requestDeepSeekJson({ systemPrompt, userPrompt, fetchImpl });
 }
 
 export async function generateCharacterGeminiPrompt(

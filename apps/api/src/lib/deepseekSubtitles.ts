@@ -1,7 +1,6 @@
 import type { SubtitleItem } from "@storyloom/shared";
 import { z } from "zod";
-import { getDeepSeekConfig } from "../config";
-import { DeepSeekConfigError } from "./deepseek";
+import { requestDeepSeekJson } from "./deepseek";
 
 export interface SubtitleShotBrief {
   shotId: string;
@@ -33,13 +32,6 @@ export async function generateEpisodeSubtitles(
   input: GenerateSubtitlesInput,
   fetchImpl: typeof fetch = fetch
 ): Promise<SubtitleItem[]> {
-  const { apiKey, baseUrl, model } = getDeepSeekConfig();
-  if (!apiKey) {
-    throw new DeepSeekConfigError(
-      "未配置 DEEPSEEK_API_KEY，请在项目根目录 .env 或 .env.local 中设置后重试"
-    );
-  }
-
   const systemPrompt = [
     "你是一位擅长喜剧短视频与国漫分镜的编剧与字幕师。",
     "用户会提供故事梗概、角色名单以及按时间排列的分镜列表（含每镜的 shotId、镜名、画面动作描述、时长）。",
@@ -64,46 +56,12 @@ export async function generateEpisodeSubtitles(
     `分镜列表（共 ${input.shots.length} 镜）：\n${shotLines.join("\n")}`,
   ].filter(Boolean);
 
-  const response = await fetchImpl(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.7,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userLines.join("\n\n") },
-      ],
-    }),
+  const parsedJson = await requestDeepSeekJson({
+    systemPrompt,
+    userPrompt: userLines.join("\n\n"),
+    fetchImpl,
+    invalidJsonError: "DeepSeek 返回的字幕不是合法 JSON，请重试",
   });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => response.statusText);
-    throw new Error(`DeepSeek API 请求失败 (${response.status}): ${errText}`);
-  }
-
-  const payload = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const rawContent = payload.choices?.[0]?.message?.content?.trim();
-  if (!rawContent) {
-    throw new Error("DeepSeek API 返回内容为空");
-  }
-
-  const cleaned = rawContent
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(cleaned);
-  } catch {
-    throw new Error("DeepSeek 返回的字幕不是合法 JSON，请重试");
-  }
 
   const validated = RawSubtitleResponseSchema.safeParse(parsedJson);
   if (!validated.success) {

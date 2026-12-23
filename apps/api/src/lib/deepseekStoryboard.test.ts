@@ -210,4 +210,75 @@ describe("generateEpisodeStoryboard", () => {
     expect(userPrompt).not.toContain("目标总时长");
     expect(userPrompt).toContain("指定分镜数：3 镜");
   });
+
+  it("asks DeepSeek for enough output tokens to return a full storyboard JSON", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let maxTokens: number | undefined;
+
+    await generateEpisodeStoryboard(
+      {
+        story: "两人推门进入旧书店",
+        shotCount: 3,
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          max_tokens?: number;
+        };
+        maxTokens = body.max_tokens;
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "推门而入",
+                        durationSec: 4,
+                        videoPrompt: "无对白，门铃清脆作响。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(maxTokens).toBeGreaterThanOrEqual(16384);
+  });
+
+  it("reports truncated DeepSeek output instead of a generic invalid JSON error", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+
+    await expect(
+      generateEpisodeStoryboard(
+        {
+          story: "控糖知识讲解要拆成很多镜头",
+          shotCount: 50,
+          characters: [],
+        },
+        (async (_url, _init) =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "length",
+                  message: {
+                    content:
+                      '{"shots":[{"title":"开场","durationSec":4,"videoPrompt":"近景，余乐站在白板旁"',
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )) as typeof fetch
+      )
+    ).rejects.toThrow("DeepSeek 输出被截断，请重试");
+  });
 });

@@ -7,8 +7,7 @@ import {
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import { z } from "zod";
-import { getDeepSeekConfig } from "../config";
-import { DeepSeekConfigError } from "./deepseek";
+import { requestDeepSeekJson } from "./deepseek";
 import { newId } from "./ids";
 
 export interface StoryboardCharacterBrief {
@@ -49,13 +48,6 @@ export async function generateEpisodeStoryboard(
   input: GenerateStoryboardInput,
   fetchImpl: typeof fetch = fetch
 ): Promise<StoryboardShotPlan[]> {
-  const { apiKey, baseUrl, model } = getDeepSeekConfig();
-  if (!apiKey) {
-    throw new DeepSeekConfigError(
-      "未配置 DEEPSEEK_API_KEY，请在项目根目录 .env 或 .env.local 中设置后重试"
-    );
-  }
-
   const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
   const hasCharacters = input.characters.length > 0;
   const hasDuration = input.durationSec != null && input.durationSec > 0;
@@ -139,46 +131,11 @@ export async function generateEpisodeStoryboard(
     `可选出场角色：\n${characterLines.join("\n")}`,
   ].filter(Boolean);
 
-  const response = await fetchImpl(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.7,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userLines.join("\n\n") },
-      ],
-    }),
+  const parsedJson = await requestDeepSeekJson({
+    systemPrompt,
+    userPrompt: userLines.join("\n\n"),
+    fetchImpl,
   });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => response.statusText);
-    throw new Error(`DeepSeek API 请求失败 (${response.status}): ${errText}`);
-  }
-
-  const payload = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const rawContent = payload.choices?.[0]?.message?.content?.trim();
-  if (!rawContent) {
-    throw new Error("DeepSeek API 返回内容为空");
-  }
-
-  const cleaned = rawContent
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(cleaned);
-  } catch {
-    throw new Error("DeepSeek 返回的内容不是合法 JSON，请重试");
-  }
 
   const validated = DeepSeekStoryboardResponseSchema.safeParse(parsedJson);
   if (!validated.success) {
