@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { getDeepSeekConfig } from "./config";
 import type { AppDb } from "./db";
 import { createDataEventBus, resolveMutationResources } from "./lib/events";
+import { formatLogPrefix } from "./lib/log";
 import { createAssetsRoutes } from "./routes/assets";
 import { createCharactersRoutes } from "./routes/characters";
 import { createEpisodesRoutes } from "./routes/episodes";
@@ -51,7 +52,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
       const origin = c.req.header("origin");
       const originSuffix = origin ? ` origin=${origin}` : "";
       console.log(
-        `[storyloom-api] ${c.req.method} ${c.req.path} -> ${c.res.status} (${ms}ms)${originSuffix}`
+        `${formatLogPrefix("storyloom-api")} ${c.req.method} ${c.req.path} -> ${c.res.status} (${ms}ms)${originSuffix}`
       );
     }
     if (MUTATION_METHODS.has(c.req.method) && c.res.status < 400) {
@@ -78,7 +79,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.route("/api/generations", createGenerationsRoutes(db, scheduler));
 
   app.onError((err, c) => {
-    console.error("[storyloom-api]", err);
+    console.error(formatLogPrefix("storyloom-api"), err);
     return c.json({ error: err.message || "Internal server error" }, 500);
   });
 

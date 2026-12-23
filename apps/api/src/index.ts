@@ -1,6 +1,7 @@
 import { getApiPort, getStoryloomHome, loadEnvFiles } from "./config";
 import { createApp } from "./app";
 import { createDb } from "./db";
+import { formatLogPrefix } from "./lib/log";
 import { createScheduler } from "./queue";
 
 loadEnvFiles();
@@ -12,12 +13,14 @@ const { db } = createDb();
 const scheduler = createScheduler(db);
 await scheduler.recover();
 void scheduler.syncColab().catch((err) => {
-  console.warn(`[storyloom-api] initial colab sync failed: ${(err as Error).message}`);
+  console.warn(
+    `${formatLogPrefix("storyloom-api")} initial colab sync failed: ${(err as Error).message}`
+  );
 });
 const app = createApp(db, { scheduler, logRequests: true });
 
 console.log(
-  `[storyloom-api] listening on http://${hostname}:${port} (home: ${getStoryloomHome()})`
+  `${formatLogPrefix("storyloom-api")} listening on http://${hostname}:${port} (home: ${getStoryloomHome()})`
 );
 
 Bun.serve({
