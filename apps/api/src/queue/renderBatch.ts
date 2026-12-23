@@ -34,6 +34,7 @@ export interface RenderBatchParams {
   log: (line: string) => void;
   onPhase: (phase: RunnerPhaseName) => void;
   onShotStart: (generationId: string) => void;
+  onShotSettle?: (generationId: string) => void;
   onCu: (balance: number | null, used: number | null) => void;
   notify: () => void;
 }
@@ -66,11 +67,13 @@ export async function executeRenderBatch(
         case "shot_done": {
           const row = taskByGeneration.get(e.shot_id);
           if (row) await finishShotTask(p.db, row, e.path);
+          p.onShotSettle?.(e.shot_id);
           break;
         }
         case "shot_error": {
           const row = taskByGeneration.get(e.shot_id);
           if (row) await failShotTask(p.db, row.task.id, row.generation.id, e.error);
+          p.onShotSettle?.(e.shot_id);
           break;
         }
         case "cu":

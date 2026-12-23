@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Job, RunnerEvent } from "@storyloom/shared";
+import { createDryRunBackend, createDryRunState } from "./dryRunBackend";
+import { runJob } from "./runJob";
+import { renderShotsOnSession } from "./session";
+import type { ColabBackend } from "./types";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(os.tmpdir(), "colab-pipeline-"));
+  mkdirSync(path.join(dir, "refs"));
+  writeFileSync(path.join(dir, "refs/a.png"), "png");
+});
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function makeJob(ids: string[]): Job {
+  return {
+    gpu: "L4",
+    session: "storyloom-pipe",
+    defaults: { width: 960, height: 544, steps: 8, fps: 24 },
+    shots: ids.map((id) => ({
+      id,
+      mode: "i2v" as const,
+      prompt: "p",
+      seed: 1,
+      ref_image: "refs/a.png",
+    })),
+  };
+}
+
+describe("async render + download pipeline", () => {
+  test("starts shot 2 render before shot 1 slow download finishes while capping concurrency", async () => {
+    const timeline: string[] = [];
+    let activeRenders = 0;
+    let maxActiveRenders = 0;
+    let activeDownloads = 0;
+    let maxActiveDownloads = 0;
+
+    const base = createDryRunBackend({
+      stepMs: 10,
+      downloadDelayMs: 60,
+      ffmpeg: false,
+    });
+    const instrumented: ColabBackend = {
+      ...base,
+      async phase(session, action, shotId) {
+        if (action === "render" && shotId) {
+          activeRenders += 1;
+          maxActiveRenders = Math.max(maxActiveRenders, activeRenders);
+          timeline.push(`render_start:${shotId}`);
+          try {
+            await base.phase(session, action, shotId);
+          } finally {
+            timeline.push(`render_end:${shotId}`);
+            activeRenders -= 1;
+          }
+          return;
+        }
+        await base.phase(session, action, shotId);
+      },
+      async download(session, fileName, localPath) {
+        activeDownloads += 1;
+        maxActiveDownloads = Math.max(maxActiveDownloads, activeDownloads);
+        timeline.push(`download_start:${fileName}`);
+        try {
+          await base.download(session, fileName, localPath);
+        } finally {
+          timeline.push(`download_end:${fileName}`);
+          activeDownloads -= 1;
+        }
+      },
+    };
+
+    const events: RunnerEvent[] = [];
+    const outDir = path.join(dir, "out");
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pipe",
+      job: makeJob(["g1", "g2", "g3"]),
+      baseDir: dir,
+      outDir,
+      backend: instrumented,
+      onEvent: (e) => {
+        events.push(e);
+        if (e.type === "shot_done") {
+          expect(existsSync(e.path)).toBe(true);
+          timeline.push(`shot_done:${e.shot_id}`);
+        }
+      },
+    });
+
+    expect(summary.status).toBe("done");
+    expect(maxActiveRenders).toBe(1);
+    expect(maxActiveDownloads).toBe(1);
+    // Shot 2's remote render starts before shot 1's download finishes.
+    expect(timeline.indexOf("render_start:g2")).toBeLessThan(
+      timeline.indexOf("download_end:g1.mp4")
+    );
+    expect(timeline.indexOf("render_start:g2")).toBeLessThan(
+      timeline.indexOf("shot_done:g1")
+    );
+    // All clips exist and no .part files remain.
+    for (const id of ["g1", "g2", "g3"]) {
+      expect(summary.shots[id].status).toBe("done");
+      expect(existsSync(path.join(outDir, `${id}.mp4`))).toBe(true);
+      expect(existsSync(path.join(outDir, `${id}.mp4.part`))).toBe(false);
+    }
+    expect(events.filter((e) => e.type === "shot_done")).toHaveLength(3);
+  });
+
+  test("shot 1 download failure only fails shot 1 while shot 2 still succeeds", async () => {
+    const events: RunnerEvent[] = [];
+    const outDir = path.join(dir, "out-fail-dl");
+    const backend = createDryRunBackend({
+      stepMs: 5,
+      downloadDelayMs: 30,
+      failDownloads: ["g1"],
+      ffmpeg: false,
+    });
+
+    const summary = await runJob({
+      job: makeJob(["g1", "g2"]),
+      baseDir: dir,
+      outDir,
+      backend,
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(summary.status).toBe("done");
+    expect(summary.shots.g1.status).toBe("failed");
+    expect(summary.shots.g1.error).toContain("download failed");
+    expect(summary.shots.g2.status).toBe("done");
+    expect(existsSync(path.join(outDir, "g1.mp4"))).toBe(false);
+    expect(existsSync(path.join(outDir, "g1.mp4.part"))).toBe(false);
+    expect(existsSync(path.join(outDir, "g2.mp4"))).toBe(true);
+    expect(events.filter((e) => e.type === "shot_error").map((e) => e.type === "shot_error" && e.shot_id)).toEqual(["g1"]);
+    expect(events.filter((e) => e.type === "shot_done").map((e) => e.type === "shot_done" && e.shot_id)).toEqual(["g2"]);
+  });
+
+  test("abort while shot 1 is downloading still finishes shot 1 and leaves shot 2 skipped", async () => {
+    const controller = new AbortController();
+    const events: RunnerEvent[] = [];
+    const outDir = path.join(dir, "out-abort");
+    const base = createDryRunBackend({
+      signal: controller.signal,
+      stepMs: 10,
+      downloadDelayMs: 60,
+      ffmpeg: false,
+    });
+    const backend: ColabBackend = {
+      ...base,
+      async download(session, fileName, localPath) {
+        // Trigger abort as soon as g1 starts downloading, before g2 can finish.
+        if (fileName === "g1.mp4") controller.abort();
+        await base.download(session, fileName, localPath);
+      },
+    };
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pipe",
+      job: makeJob(["g1", "g2"]),
+      baseDir: dir,
+      outDir,
+      backend,
+      signal: controller.signal,
+      onEvent: (e) => events.push(e),
+    });
+
+    expect(summary.status).toBe("aborted");
+    expect(summary.shots.g1.status).toBe("done");
+    expect(summary.shots.g2.status).toBe("skipped");
+    expect(existsSync(path.join(outDir, "g1.mp4"))).toBe(true);
+    expect(existsSync(path.join(outDir, "g2.mp4"))).toBe(false);
+    expect(events.filter((e) => e.type === "shot_done").map((e) => e.type === "shot_done" && e.shot_id)).toEqual(["g1"]);
+  });
+
+  test("budget exceeded right after shot 1 render still finishes shot 1 download and skips shot 2", async () => {
+    const timeline: string[] = [];
+    const outDir = path.join(dir, "out-budget");
+    const base = createDryRunBackend({
+      stepMs: 5,
+      downloadDelayMs: 50,
+      cuPerShot: 1,
+      ffmpeg: false,
+    });
+    const backend: ColabBackend = {
+      ...base,
+      async usage() {
+        timeline.push("usage");
+        return base.usage();
+      },
+      async download(session, fileName, localPath) {
+        timeline.push(`download_start:${fileName}`);
+        await base.download(session, fileName, localPath);
+        timeline.push(`download_end:${fileName}`);
+      },
+    };
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pipe",
+      job: makeJob(["g1", "g2"]),
+      baseDir: dir,
+      outDir,
+      backend,
+      sessionCuBefore: 100,
+      budgetCu: 1,
+    });
+
+    expect(summary.status).toBe("budget");
+    expect(summary.shots.g1.status).toBe("done");
+    expect(summary.shots.g2.status).toBe("skipped");
+    expect(existsSync(path.join(outDir, "g1.mp4"))).toBe(true);
+    expect(existsSync(path.join(outDir, "g2.mp4"))).toBe(false);
+    // Budget check (usage) runs before g1's download finishes.
+    const firstUsageAfterDlStart = timeline.indexOf(
+      "usage",
+      timeline.indexOf("download_start:g1.mp4")
+    );
+    expect(firstUsageAfterDlStart).toBeGreaterThan(-1);
+    expect(firstUsageAfterDlStart).toBeLessThan(
+      timeline.indexOf("download_end:g1.mp4")
+    );
+  });
+
+  test("local clip short-circuits and remote-existing clip overlaps its download with next render", async () => {
+    const outDir = path.join(dir, "out-cache");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(path.join(outDir, "g1.mp4"), "existing-local");
+
+    const state = createDryRunState({ balance: 50 });
+    state.rendered.add("g2.mp4");
+
+    const timeline: string[] = [];
+    const base = createDryRunBackend({
+      state,
+      stepMs: 10,
+      downloadDelayMs: 50,
+      ffmpeg: false,
+    });
+    const backend: ColabBackend = {
+      ...base,
+      async phase(session, action, shotId) {
+        if (action === "render" && shotId) timeline.push(`render_start:${shotId}`);
+        await base.phase(session, action, shotId);
+      },
+      async download(session, fileName, localPath) {
+        timeline.push(`download_start:${fileName}`);
+        await base.download(session, fileName, localPath);
+        timeline.push(`download_end:${fileName}`);
+      },
+    };
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pipe",
+      job: makeJob(["g1", "g2", "g3"]),
+      baseDir: dir,
+      outDir,
+      backend,
+    });
+
+    expect(summary.status).toBe("done");
+    expect(state.phases).toEqual(["render:g3"]);
+    expect(timeline).not.toContain("download_start:g1.mp4");
+    expect(timeline.indexOf("render_start:g3")).toBeLessThan(
+      timeline.indexOf("download_end:g2.mp4")
+    );
+  });
+});

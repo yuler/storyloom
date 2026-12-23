@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import path from "node:path";
+import { mkdirSync } from "node:fs";
 import type { RunnerEndStatus, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
 import { sleep } from "./exec";
 import { prepareRemoteJob } from "./prepareJob";
+import { runRenderPipeline } from "./renderPipeline";
 import {
   AbortedError,
   ColabAuthError,
@@ -175,46 +175,22 @@ export async function renderShotsOnSession(
     );
 
     await phase("render", async () => {
-      const remaining = [...job.shots];
-      while (remaining.length > 0) {
-        if (signal?.aborted) throw new AbortedError();
-        const preferredId = await opts.pickNextShot?.(remaining.map((s) => s.id));
-        const nextIdx = Math.max(0, remaining.findIndex((s) => s.id === preferredId));
-        const [shot] = remaining.splice(nextIdx, 1);
-        if (await opts.shouldSkip?.(shot.id)) {
-          log(`[skip] ${shot.id} 已从队列移除，跳过`);
-          continue;
-        }
-        const fileName = `${shot.id}.mp4`;
-        const localClip = path.join(outDir, fileName);
-        const tShot = Date.now();
-        emit({ type: "shot_start", shot_id: shot.id });
-        try {
-          const already = existsSync(localClip) && statSync(localClip).size > 0;
-          if (!already) {
-            if (!(await backend.remoteClipExists(session, fileName))) {
-              await backend.phase(session, "render", shot.id);
-            }
-            await backend.download(session, fileName, localClip);
-          }
-          const sec = elapsed(tShot);
-          shots[shot.id] = { status: "done", path: localClip, sec };
-          emit({ type: "shot_done", shot_id: shot.id, path: localClip, sec });
-        } catch (err) {
-          if (err instanceof AbortedError) throw err;
-          const message = (err as Error).message;
-          shots[shot.id] = { status: "failed", error: message };
-          emit({ type: "shot_error", shot_id: shot.id, error: message });
-        }
-
-        const used = await checkUsage();
-        const limit = opts.getBudgetCu ? opts.getBudgetCu() : budgetCu;
-        if (limit !== undefined && used !== null && used >= limit) {
-          status = "budget";
-          log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
-          return;
-        }
-      }
+      const { budgetExceeded } = await runRenderPipeline({
+        backend,
+        session,
+        shots: job.shots,
+        outDir,
+        signal,
+        cuBefore,
+        budgetCu,
+        getBudgetCu: opts.getBudgetCu,
+        pickNextShot: opts.pickNextShot,
+        shouldSkip: opts.shouldSkip,
+        onEvent: emit,
+        log,
+        results: shots,
+      });
+      if (budgetExceeded) status = "budget";
     });
   } catch (err) {
     if (err instanceof AbortedError) {
@@ -223,20 +199,6 @@ export async function renderShotsOnSession(
       status = "error";
       error = (err as Error).message;
       log(`[error] ${error}`);
-    }
-  }
-
-  async function checkUsage(): Promise<number | null> {
-    try {
-      const u = await backend.usage();
-      const used =
-        cuBefore !== null && u.balance !== null
-          ? round(cuBefore - u.balance, 4)
-          : null;
-      emit({ type: "cu", balance: u.balance, used });
-      return used;
-    } catch {
-      return null;
     }
   }
 

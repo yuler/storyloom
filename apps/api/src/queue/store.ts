@@ -249,20 +249,27 @@ export function newRunningRunRow(p: {
   };
 }
 
+type ActiveGenerationRef = string | null | ReadonlySet<string>;
+
+function isActiveGeneration(id: string, active: ActiveGenerationRef): boolean {
+  if (!active) return false;
+  return typeof active === "string" ? id === active : active.has(id);
+}
+
 /**
  * Delete a task that has not started rendering (via its generation): either still
- * queued, or claimed by the running batch but not the one currently rendering.
+ * queued, or claimed by the running batch and neither rendering nor downloading.
  * The batch loop skips shots whose task no longer exists.
  */
 export async function cancelPendingTask(
   db: AppDb,
   taskId: string,
-  currentGenerationId: string | null
+  activeGenerations: ActiveGenerationRef
 ): Promise<boolean> {
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId) });
   if (!task) return false;
   const waiting =
-    task.status === "running" && task.generationId !== currentGenerationId;
+    task.status === "running" && !isActiveGeneration(task.generationId, activeGenerations);
   if (task.status !== "queued" && !waiting) return false;
   await db.delete(generations).where(eq(generations.id, task.generationId));
   return true;
@@ -270,14 +277,14 @@ export async function cancelPendingTask(
 
 /**
  * Reorder tasks that have not started rendering (queued, or waiting in the running
- * batch). `orderedIds` is the desired order; pending tasks it omits keep their relative
- * order after it. Order is `createdAt`, so the pending tasks get fresh consecutive
- * timestamps starting just after the earliest one.
+ * batch and not currently rendering/downloading). `orderedIds` is the desired order;
+ * pending tasks it omits keep their relative order after it. Order is `createdAt`, so
+ * the pending tasks get fresh consecutive timestamps starting just after the earliest one.
  */
 export async function reorderPendingTasks(
   db: AppDb,
   orderedIds: string[],
-  currentGenerationId: string | null
+  activeGenerations: ActiveGenerationRef
 ): Promise<number> {
   const pending = (
     await db
@@ -285,7 +292,9 @@ export async function reorderPendingTasks(
       .from(tasks)
       .where(and(eq(tasks.dismissed, false), inArray(tasks.status, ["queued", "running"])))
       .orderBy(asc(tasks.createdAt))
-  ).filter((t) => t.status === "queued" || t.generationId !== currentGenerationId);
+  ).filter(
+    (t) => t.status === "queued" || !isActiveGeneration(t.generationId, activeGenerations)
+  );
   if (pending.length === 0) return 0;
 
   const byId = new Map(pending.map((t) => [t.id, t]));

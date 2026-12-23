@@ -55,6 +55,8 @@ export class Scheduler {
   private kickOp: Promise<void> | null = null;
   private renderOp: Promise<void> | null = null;
   private stopOp: Promise<void> | null = null;
+  /** Generations currently rendering or downloading in the active batch. */
+  private activeGenerationIds = new Set<string>();
   readonly defaultBudget: number;
   readonly defaultIdleTimeoutMin: number;
   private readonly idleMinuteMs: number;
@@ -199,12 +201,12 @@ export class Scheduler {
     return (await this.syncColab()).balance;
   }
 
-  /** Remove a queued task, or a waiting one in the running batch (not the current shot). */
+  /** Remove a queued task, or a waiting one in the running batch (not rendering/downloading). */
   async cancelQueued(taskId: string): Promise<boolean> {
     const cancelled = await cancelPendingTask(
       this.db,
       taskId,
-      this.session?.generationId ?? null
+      this.activeGenerationIds
     );
     if (cancelled) this.notify();
     return cancelled;
@@ -212,7 +214,7 @@ export class Scheduler {
 
   /** Drag-and-drop reorder of tasks that have not started rendering. */
   async reorderTasks(orderedIds: string[]): Promise<void> {
-    await reorderPendingTasks(this.db, orderedIds, this.session?.generationId ?? null);
+    await reorderPendingTasks(this.db, orderedIds, this.activeGenerationIds);
     this.notify();
   }
 
@@ -233,11 +235,16 @@ export class Scheduler {
     return n;
   }
 
-  /** Delete a generation version (including done/failed/queued) unless it is currently rendering. */
+  /** Delete a generation version (including done/failed/queued) unless it is currently rendering or downloading. */
   async deleteGeneration(
     generationId: string
   ): Promise<"deleted" | "not_found" | "rendering"> {
-    if (this.session?.generationId === generationId) return "rendering";
+    if (
+      this.session?.generationId === generationId ||
+      this.activeGenerationIds.has(generationId)
+    ) {
+      return "rendering";
+    }
     const row = await this.db.query.generations.findFirst({
       where: eq(generations.id, generationId),
     });
@@ -482,7 +489,11 @@ export class Scheduler {
           if (this.session) this.session.phase = phase;
         },
         onShotStart: (generationId) => {
+          this.activeGenerationIds.add(generationId);
           if (this.session) this.session.generationId = generationId;
+        },
+        onShotSettle: (generationId) => {
+          this.activeGenerationIds.delete(generationId);
         },
         onCu: (balance, used) => {
           if (balance !== null) this.balance = balance;
@@ -490,6 +501,7 @@ export class Scheduler {
         },
         notify: () => this.notify(),
       });
+      this.activeGenerationIds.clear();
       if (summary?.status === "budget") {
         budgetExceeded = true;
         break;

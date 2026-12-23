@@ -30,10 +30,14 @@ export interface DryRunOptions {
   signal?: AbortSignal;
   /** Delay per backend step; 0 in tests. */
   stepMs?: number;
+  /** Override delay for clip download (defaults to stepMs); useful for overlap tests. */
+  downloadDelayMs?: number;
   startBalance?: number;
   cuPerShot?: number;
   /** Shot ids whose render phase fails. */
   failShots?: string[];
+  /** Shot ids (or `<id>.mp4`) whose download fails. */
+  failDownloads?: string[];
   /** GPU names whose allocation fails (exercise the fallback chain). */
   failGpus?: string[];
   /** Generate a real playable mp4 with ffmpeg (falls back to placeholder bytes). */
@@ -51,9 +55,11 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
   const {
     signal,
     stepMs = 300,
+    downloadDelayMs,
     startBalance = 100,
     cuPerShot = 0.2,
     failShots = [],
+    failDownloads = [],
     failGpus = [],
     ffmpeg = true,
     log = () => {},
@@ -137,8 +143,15 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
     async remoteClipExists(_session, fileName) {
       return state.rendered.has(fileName);
     },
-    async download(_session, _fileName, localPath) {
-      await step(`download -> ${localPath}`);
+    async download(_session, fileName, localPath) {
+      // Like the real backend: in-flight download ignores abort so already-rendered
+      // clips still finish transferring.
+      log(`[dry-run] download ${fileName} -> ${localPath}`);
+      await sleep(downloadDelayMs ?? stepMs);
+      const shotId = fileName.replace(/\.mp4$/, "");
+      if (failDownloads.includes(fileName) || failDownloads.includes(shotId)) {
+        throw new Error(`download failed for ${fileName} (dry-run)`);
+      }
       copyFileSync(await makeSampleClip(), localPath);
     },
     async remoteMetrics() {

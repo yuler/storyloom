@@ -320,10 +320,15 @@ export function createColabBackend(
 
     async download(session, fileName, localPath) {
       log(`[download] Downloading ${fileName} from ${session}...`);
-      await run(
-        ["download", "-s", session, `${REMOTE_JOB_DIR}/out/${fileName}`, localPath],
-        undefined,
-        180_000
+      // No signal: an already-rendered clip should finish transferring even if
+      // the batch is aborted; `colab download` (Contents REST API) runs safely
+      // alongside `colab exec` (Kernel WebSocket) on the same session.
+      await execRetry(
+        [bin, "download", "-s", session, `${REMOTE_JOB_DIR}/out/${fileName}`, localPath],
+        {
+          onRetry: retryOpts.onRetry,
+          timeoutMs: 180_000,
+        }
       );
       log(`[download] Saved ${fileName}`);
     },

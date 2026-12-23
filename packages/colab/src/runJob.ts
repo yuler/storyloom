@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import path from "node:path";
+import { mkdirSync } from "node:fs";
 import type { RunnerEndStatus, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
 import { prepareRemoteJob } from "./prepareJob";
+import { runRenderPipeline } from "./renderPipeline";
 import {
   AbortedError,
   type RunJobOptions,
@@ -89,37 +89,19 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
     }
 
     await phase("render", async () => {
-      for (const shot of job.shots) {
-        if (signal?.aborted) throw new AbortedError();
-        const fileName = `${shot.id}.mp4`;
-        const localClip = path.join(outDir, fileName);
-        const tShot = Date.now();
-        emit({ type: "shot_start", shot_id: shot.id });
-        try {
-          const already = existsSync(localClip) && statSync(localClip).size > 0;
-          if (!already) {
-            if (!(await backend.remoteClipExists(session, fileName))) {
-              await backend.phase(session, "render", shot.id);
-            }
-            await backend.download(session, fileName, localClip);
-          }
-          const sec = elapsed(tShot);
-          shots[shot.id] = { status: "done", path: localClip, sec };
-          emit({ type: "shot_done", shot_id: shot.id, path: localClip, sec });
-        } catch (err) {
-          if (err instanceof AbortedError) throw err;
-          const message = (err as Error).message;
-          shots[shot.id] = { status: "failed", error: message };
-          emit({ type: "shot_error", shot_id: shot.id, error: message });
-        }
-
-        const used = await currentUsage();
-        if (budgetCu !== undefined && used !== null && used >= budgetCu) {
-          status = "budget";
-          log(`[budget] Spent ${used} CU >= budget ${budgetCu}, stopping.`);
-          return;
-        }
-      }
+      const { budgetExceeded } = await runRenderPipeline({
+        backend,
+        session,
+        shots: job.shots,
+        outDir,
+        signal,
+        cuBefore: usageBefore.balance,
+        budgetCu,
+        onEvent: emit,
+        log,
+        results: shots,
+      });
+      if (budgetExceeded) status = "budget";
     });
 
     remote = await backend.remoteMetrics(session).catch(() => undefined);
@@ -141,20 +123,6 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
         log(`[warn] colab stop failed after retries: ${(stopErr as Error).message}`);
       }
       emit({ type: "phase", name: "stop", state: "end", sec: elapsed(tStop) });
-    }
-  }
-
-  async function currentUsage(): Promise<number | null> {
-    try {
-      const u = await backend.usage();
-      const used =
-        usageBefore.balance !== null && u.balance !== null
-          ? round(usageBefore.balance - u.balance, 4)
-          : null;
-      emit({ type: "cu", balance: u.balance, used });
-      return used;
-    } catch {
-      return null;
     }
   }
 
