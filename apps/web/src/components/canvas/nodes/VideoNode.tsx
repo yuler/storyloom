@@ -7,13 +7,20 @@ import { generationStatusLabel, labelGenerations } from "@/lib/generations";
 import {
   isEditableEventTarget,
   isMediaFile,
-  uploadMediaFromClipboardEvent,
+  captureClipboardMedia,
 } from "@/lib/mediaClipboard";
+import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { VideoFlowNode } from "@/types/canvas";
 import { useCanvasContext } from "../CanvasContext";
 
-export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
-  const { updateNodeData, generationsByShotId, queue } = useCanvasContext();
+export function VideoNode({
+  id,
+  data,
+  selected: flowSelected,
+}: NodeProps<VideoFlowNode>) {
+  const { updateNodeData, generationsByShotId, queue, selectedNodeId } =
+    useCanvasContext();
+  const selected = flowSelected || selectedNodeId === id;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -75,22 +82,26 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
       if (uploading) return;
       if (isEditableEventTarget(e.target)) return;
       if (document.querySelector('[role="dialog"]')) return;
-      void (async () => {
-        setUploading(true);
-        try {
-          const asset = await uploadMediaFromClipboardEvent(
-            e.clipboardData,
-            "video"
-          );
-          if (asset) applyAsset(asset);
-        } finally {
-          setUploading(false);
-        }
-      })();
+      const captured = captureClipboardMedia(e.clipboardData, "video");
+      if (!captured) return;
+      deferPasteWithUndo({
+        key: `node:${id}`,
+        title: "即将粘贴视频到节点",
+        files: captured.file ? [captured.file] : [],
+        commit: async () => {
+          setUploading(true);
+          try {
+            const asset = await captured.upload();
+            if (asset) applyAsset(asset);
+          } finally {
+            setUploading(false);
+          }
+        },
+      });
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [selected, uploading, applyAsset]);
+  }, [id, selected, uploading, applyAsset]);
 
   const canDropFiles = (dt: DataTransfer) =>
     !uploading && Array.from(dt.types).includes("Files");
@@ -124,7 +135,7 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
         dragging
           ? "border-primary ring-2 ring-primary/40"
           : selected
-            ? "border-primary ring-2 ring-primary/25"
+            ? "border-primary ring-2 ring-primary/40"
             : "border-border"
       }`}
     >

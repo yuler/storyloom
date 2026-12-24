@@ -19,6 +19,7 @@ import {
   Upload,
   ZoomIn,
 } from "lucide-react";
+import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -173,12 +174,20 @@ export function CharacterProfileCard({
     }
   };
 
+  const deferAvatarPaste = (files: File[]) =>
+    deferPasteWithUndo({
+      key: `avatar:${character.id}`,
+      title: `即将替换「${character.name}」的头像`,
+      files: files.slice(0, 1),
+      commit: () => uploadAvatarFile(files),
+    });
+
   const handleAvatarPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (avatarBusy) return;
     const directFiles = extractClipboardImages(e.clipboardData);
     if (directFiles.length > 0) {
       e.preventDefault();
-      void uploadAvatarFile(directFiles);
+      deferAvatarPaste(directFiles);
       return;
     }
 
@@ -196,7 +205,7 @@ export function CharacterProfileCard({
           setAvatarError("剪贴板里没有图片");
           return;
         }
-        await uploadAvatarFile(files);
+        deferAvatarPaste(files);
       } catch (err) {
         setAvatarError(
           err instanceof Error

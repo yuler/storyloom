@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import type { CharacterImage } from "@storyloom/shared";
 import {
   ClipboardPaste,
@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,6 +108,7 @@ export function CharacterImageDropzone({
   onPreviewImage,
 }: CharacterImageDropzoneProps) {
   const [uploading, setUploading] = useState(false);
+  const pasteKey = useId();
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -160,6 +162,14 @@ export function CharacterImageDropzone({
     }
   };
 
+  const deferPastedFiles = (files: File[]) =>
+    deferPasteWithUndo({
+      key: `character-images:${pasteKey}`,
+      title: `即将粘贴 ${files.length} 张图片${title ? `到「${title}」` : ""}`,
+      files,
+      commit: () => handleFiles(files),
+    });
+
   const handleContainerPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (isFull || uploading) return;
     const target = e.target as HTMLElement | null;
@@ -169,14 +179,14 @@ export function CharacterImageDropzone({
     const directFiles = extractClipboardImages(e.clipboardData);
     if (directFiles.length > 1) {
       e.preventDefault();
-      void handleFiles(directFiles);
+      deferPastedFiles(directFiles);
       return;
     }
 
     if (isTextInput) {
       if (directFiles.length > 0) {
         e.preventDefault();
-        void handleFiles(directFiles);
+        deferPastedFiles(directFiles);
       }
       return;
     }
@@ -194,7 +204,7 @@ export function CharacterImageDropzone({
       const chosen =
         systemFiles.length > directFiles.length ? systemFiles : directFiles;
       if (chosen.length > 0) {
-        await handleFiles(chosen);
+        deferPastedFiles(chosen);
       }
     })();
   };

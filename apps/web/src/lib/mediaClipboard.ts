@@ -41,33 +41,34 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Try to upload a media asset from a ClipboardEvent (Ctrl+V).
- * Returns null if the clipboard does not contain a matching media file.
+ * Read a Ctrl+V paste synchronously (clipboardData is emptied after the event)
+ * and return a deferred uploader, or null when the paste is plain text.
+ * `file` is set when the browser exposed the file directly (usable as preview).
  */
-export async function uploadMediaFromClipboardEvent(
+export function captureClipboardMedia(
   clipboard: DataTransfer | null,
   kind: MediaKind
-): Promise<Asset | null> {
+): { file: File | null; upload: () => Promise<Asset | null> } | null {
   const direct = extractClipboardMedia(clipboard, kind);
   if (direct) {
-    return api.assets.upload(direct);
+    return { file: direct, upload: () => api.assets.upload(direct) };
   }
-
-  // If the user pasted plain text (and not a file URI list), leave it alone.
   const hasUriList = Boolean(
     clipboard && Array.from(clipboard.types).includes("text/uri-list")
   );
   const plainText = clipboard?.getData("text/plain")?.trim() ?? "";
-  if (!hasUriList && plainText.length > 0) {
-    return null;
-  }
-
-  try {
-    const { asset } = await api.assets.pasteFromClipboard(kind);
-    return asset;
-  } catch {
-    return null;
-  }
+  if (!hasUriList && plainText.length > 0) return null;
+  return {
+    file: null,
+    upload: async () => {
+      try {
+        const { asset } = await api.assets.pasteFromClipboard(kind);
+        return asset;
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 /**

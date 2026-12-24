@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   clampMiddleFramePosition,
   formatFrameAnchorLabel,
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
+import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardKeyframeSlotProps {
@@ -57,6 +58,7 @@ export function StoryboardKeyframeSlot({
   const [prompt, setPrompt] = useState(keyframe.prompt);
   const [posStr, setPosStr] = useState(String(keyframe.position ?? 50));
   const [isDragging, setIsDragging] = useState(false);
+  const pasteKey = useId();
 
   useEffect(() => {
     setPrompt(keyframe.prompt);
@@ -97,7 +99,12 @@ export function StoryboardKeyframeSlot({
     const file = extractFirstImageFileFromClipboard(e.clipboardData);
     if (!file) return;
     e.preventDefault();
-    void onUploadImage(file);
+    deferPasteWithUndo({
+      key: `keyframe:${pasteKey}`,
+      title: `即将粘贴到 镜 ${shotOrder} · ${roleLabel}`,
+      files: [file],
+      commit: () => onUploadImage(file),
+    });
   };
 
   const handleSlotDrop = (e: React.DragEvent) => {
