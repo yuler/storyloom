@@ -10,9 +10,11 @@ import { useCanvasContext } from "../CanvasContext";
 export function CharacterNode({
   id,
   data,
-  selected,
+  selected: flowSelected,
 }: NodeProps<CharacterFlowNode>) {
-  const { charactersById, highlightedNodeId } = useCanvasContext();
+  const { charactersById, highlightedNodeId, selectedNodeId } =
+    useCanvasContext();
+  const selected = flowSelected || selectedNodeId === id;
   const highlighted = highlightedNodeId === id;
   const character = charactersById.get(data.characterId);
   const chosen = resolveNodeImages(character, data);
@@ -24,7 +26,7 @@ export function CharacterNode({
         highlighted
           ? "border-amber-500 ring-4 ring-amber-400/50"
           : selected
-            ? "border-primary ring-2 ring-primary/25"
+            ? "border-primary ring-2 ring-primary/40"
             : "border-border"
       }`}
     >

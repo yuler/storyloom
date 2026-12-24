@@ -15,6 +15,11 @@ export interface CanvasContextValue {
   /** Queue a generation for these shots (does not start the run). */
   enqueueShots: (shotIds: string[]) => void;
   highlightedNodeId: string | null;
+  /**
+   * Node shown in the inspector. Nodes treat it as selected too, since React
+   * Flow selection is disabled while the canvas is locked.
+   */
+  selectedNodeId: string | null;
   /** Episode-resolved fps and default frame count, for shot durations. */
   videoDefaults: { fps: number; length: number };
 }

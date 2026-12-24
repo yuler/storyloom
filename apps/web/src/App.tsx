@@ -717,6 +717,7 @@ function WorkspaceView() {
       queue,
       enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
       highlightedNodeId,
+      selectedNodeId,
       videoDefaults,
     }),
     [
@@ -727,6 +728,7 @@ function WorkspaceView() {
       queue,
       handleEnqueue,
       highlightedNodeId,
+      selectedNodeId,
       videoDefaults,
     ]
   );

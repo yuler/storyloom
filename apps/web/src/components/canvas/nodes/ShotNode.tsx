@@ -11,8 +11,14 @@ const MODE_STYLE: Record<string, string> = {
   ref2va: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
 };
 
-export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
-  const { shotsById, enqueueShots, videoDefaults } = useCanvasContext();
+export function ShotNode({
+  id,
+  data,
+  selected: flowSelected,
+}: NodeProps<ShotFlowNode>) {
+  const { shotsById, enqueueShots, videoDefaults, selectedNodeId } =
+    useCanvasContext();
+  const selected = flowSelected || selectedNodeId === id;
   const shot = shotsById.get(data.shotId);
   // Planned duration = frames / fps (shot length falls back to episode default).
   const frames = shot ? (shot.length ?? videoDefaults.length) : 0;
@@ -24,7 +30,7 @@ export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
   return (
     <div
       className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        selected ? "border-primary ring-2 ring-primary/25" : "border-border"
+        selected ? "border-primary ring-2 ring-primary/40" : "border-border"
       }`}
     >
       <Handle
