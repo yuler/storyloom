@@ -100,6 +100,8 @@ export const ColabSessionRunItemSchema = z.object({
   cuBefore: z.number().nullable(),
   cuAfter: z.number().nullable(),
   cuUsed: z.number().nonnegative(),
+  /** Session CU apportioned to the selected project/episode; null when unscoped. */
+  attributedCu: z.number().nonnegative().nullable(),
   budget: z.number().nullable(),
   ratePerHour: z.number().nonnegative().nullable(),
   allocateSec: z.number().nonnegative().nullable(),
@@ -180,10 +182,23 @@ export type ColabUsageTimelineBucket = z.infer<
   typeof ColabUsageTimelineBucketSchema
 >;
 
+export const ColabUsageProjectOptionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  episodes: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type ColabUsageProjectOption = z.infer<
+  typeof ColabUsageProjectOptionSchema
+>;
+
 export const ColabUsageOptionsSchema = z.object({
   gpus: z.array(z.string()),
   modes: z.array(z.string()),
   accounts: z.array(z.string()),
+  /** Distinct projects/episodes seen in shot rows of the range (snapshot names). */
+  projects: z.array(ColabUsageProjectOptionSchema),
+  /** Some shot rows in the range have no project. */
+  hasUnassignedProject: z.boolean(),
 });
 export type ColabUsageOptions = z.infer<typeof ColabUsageOptionsSchema>;
 
@@ -196,6 +211,10 @@ export const ColabUsageResponseSchema = z.object({
     mode: z.string(),
     status: ColabShotStatusFilterSchema,
     account: z.string(),
+    /** "all", "none" (unassigned) or a project id. */
+    project: z.string(),
+    /** "all", "none" or an episode id; always "all" unless project is an id. */
+    episode: z.string(),
   }),
   options: ColabUsageOptionsSchema,
   summary: ColabUsageSummarySchema,

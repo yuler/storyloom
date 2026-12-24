@@ -538,6 +538,8 @@ export const api = {
       mode?: string;
       status?: ColabShotStatusFilter;
       account?: string;
+      project?: string;
+      episode?: string;
       page?: number;
       pageSize?: number;
     }) => {
@@ -551,6 +553,10 @@ export const api = {
         search.set("status", params.status);
       if (params?.account && params.account !== "all")
         search.set("account", params.account);
+      if (params?.project && params.project !== "all")
+        search.set("project", params.project);
+      if (params?.episode && params.episode !== "all")
+        search.set("episode", params.episode);
       if (params?.page) search.set("page", String(params.page));
       if (params?.pageSize) search.set("pageSize", String(params.pageSize));
       const qs = search.toString();

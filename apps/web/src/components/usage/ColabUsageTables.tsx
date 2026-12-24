@@ -192,6 +192,7 @@ export function ColabShotsTable({
 export function ColabSessionsTable({
   items,
   range,
+  scoped,
   loading,
   error,
 }: {
@@ -199,8 +200,11 @@ export function ColabSessionsTable({
   range: UsageRange;
   loading: boolean;
   error: boolean;
+  /** A project/episode filter is active: show the apportioned CU column. */
+  scoped: boolean;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const colCount = scoped ? 9 : 8;
 
   return (
     <div className="overflow-x-auto">
@@ -231,13 +235,18 @@ export function ColabSessionsTable({
             <th className="whitespace-nowrap px-4 py-2.5 text-right font-medium">
               实耗 CU
             </th>
+            {scoped && (
+              <th className="whitespace-nowrap px-4 py-2.5 text-right font-medium">
+                本项目分摊 CU
+              </th>
+            )}
           </tr>
         </thead>
         <tbody className="divide-y">
           {error ? (
             <tr>
               <td
-                colSpan={8}
+                colSpan={colCount}
                 className="px-4 py-10 text-center text-destructive"
               >
                 加载 Colab Session 记录失败，请点击右上角刷新重试
@@ -246,7 +255,7 @@ export function ColabSessionsTable({
           ) : loading ? (
             <tr>
               <td
-                colSpan={8}
+                colSpan={colCount}
                 className="px-4 py-10 text-center text-muted-foreground"
               >
                 加载中...
@@ -255,7 +264,7 @@ export function ColabSessionsTable({
           ) : items.length === 0 ? (
             <tr>
               <td
-                colSpan={8}
+                colSpan={colCount}
                 className="px-4 py-10 text-center text-muted-foreground"
               >
                 当前筛选条件下暂无 Session 记录
@@ -346,11 +355,18 @@ export function ColabSessionsTable({
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-medium tabular-nums text-primary">
                       {formatCuValue(sess.cuUsed)}
                     </td>
+                    {scoped && (
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-medium tabular-nums text-primary">
+                        {sess.attributedCu !== null
+                          ? formatCuValue(sess.attributedCu)
+                          : "—"}
+                      </td>
+                    )}
                   </tr>
                   {expanded && sess.error && (
                     <tr className="bg-destructive/5">
                       <td
-                        colSpan={8}
+                        colSpan={colCount}
                         className="px-4 py-2 font-mono text-[11px] text-destructive"
                       >
                         {sess.error}

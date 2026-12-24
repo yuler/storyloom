@@ -14,6 +14,7 @@ import {
   formatCuValue,
   formatSec,
 } from "./ColabBenchmarkTable";
+import { ColabScopeFilter, resolveStaleScope } from "./ColabScopeFilter";
 import { ColabSessionsTable, ColabShotsTable } from "./ColabUsageTables";
 
 const STATUS_OPTIONS: Array<{ value: ColabShotStatusFilter; label: string }> = [
@@ -35,6 +36,7 @@ export function ColabUsageSection({
   const [mode, setMode] = useState<string>("all");
   const [status, setStatus] = useState<ColabShotStatusFilter>("all");
   const [account, setAccount] = useState<string>("all");
+  const [scope, setScope] = useState({ project: "all", episode: "all" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -51,6 +53,8 @@ export function ColabUsageSection({
       mode,
       status,
       account,
+      scope.project,
+      scope.episode,
       page,
       pageSize,
       refreshToken,
@@ -63,6 +67,8 @@ export function ColabUsageSection({
         mode,
         status,
         account,
+        project: scope.project,
+        episode: scope.episode,
         page,
         pageSize,
       }),
@@ -72,6 +78,17 @@ export function ColabUsageSection({
   const data = query.data;
   const summary = data?.summary;
   const options = data?.options;
+  const scoped = scope.project !== "all";
+
+  // Drop a project/episode selection that no longer exists in the new range.
+  useEffect(() => {
+    if (!options || query.isPlaceholderData) return;
+    const next = resolveStaleScope(options, scope.project, scope.episode);
+    if (next) {
+      setScope(next);
+      setPage(1);
+    }
+  }, [options, query.isPlaceholderData, scope.project, scope.episode]);
 
   return (
     <section className="flex flex-col gap-4 border-t pt-6">
@@ -111,6 +128,16 @@ export function ColabUsageSection({
               </button>
             ))}
           </div>
+
+          <ColabScopeFilter
+            options={options}
+            project={scope.project}
+            episode={scope.episode}
+            onChange={(next) => {
+              setScope(next);
+              setPage(1);
+            }}
+          />
 
           <select
             aria-label="GPU 筛选"
@@ -199,13 +226,13 @@ export function ColabUsageSection({
           }
         />
         <KpiCard
-          label="Session 实耗 CU"
+          label={scoped ? "Session 分摊 CU" : "Session 实耗 CU"}
           value={
             summary ? `${formatCuValue(summary.totalSessionCuUsed)} CU` : "—"
           }
           sub={
             summary
-              ? `共 ${summary.totalSessions} 次开卡 · 估算镜头 ${formatCuValue(summary.totalEstimatedShotCu)} CU`
+              ? `${scoped ? "涉及" : "共"} ${summary.totalSessions} 次开卡 · 估算镜头 ${formatCuValue(summary.totalEstimatedShotCu)} CU`
               : "加载中..."
           }
           highlight
@@ -282,6 +309,7 @@ export function ColabUsageSection({
           <ColabSessionsTable
             items={data?.sessions ?? []}
             range={range}
+            scoped={scoped}
             loading={!data}
             error={query.isError}
           />

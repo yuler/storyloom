@@ -200,6 +200,89 @@ describe("colab usage API & telemetry", () => {
     }
   });
 
+  it("filters by project/episode and apportions shared session CU", async () => {
+    const { db, sqlite, app } = setupApp();
+    try {
+      const now = Date.now();
+      const iso = (ms: number) => new Date(now - ms).toISOString();
+      db.insert(runs)
+        .values([
+          {
+            id: "run_a",
+            sessionName: "storyloom-run_a",
+            gpu: "L4",
+            cuUsed: 1,
+            allocateSec: 10,
+            setupSec: 90,
+            idleSec: 40,
+            status: "completed",
+            createdAt: iso(900_000),
+            endedAt: iso(300_000),
+          },
+          {
+            id: "run_idle",
+            sessionName: "storyloom-run_idle",
+            gpu: "L4",
+            cuUsed: 0.5,
+            status: "completed",
+            createdAt: iso(800_000),
+            endedAt: iso(700_000),
+          },
+        ])
+        .run();
+      const base = {
+        runId: "run_a",
+        gpu: "L4",
+        mode: "i2v",
+        status: "done",
+        refImageCount: 0,
+        endedAt: iso(400_000),
+      };
+      db.insert(colabShotRuns)
+        .values([
+          { ...base, id: "s1", projectId: "p1", projectName: "甲", episodeId: "e1", episodeName: "EP1", shotName: "a", renderSec: 300, estimatedCu: 0.15 },
+          { ...base, id: "s2", projectId: "p1", projectName: "甲", episodeId: "e2", episodeName: "EP2", shotName: "b", renderSec: 100, estimatedCu: 0.05, status: "failed" },
+          { ...base, id: "s3", projectId: "p2", projectName: "乙", episodeId: "e3", episodeName: "EP1", shotName: "c", renderSec: 100, estimatedCu: 0.05 },
+          { ...base, id: "s4", runId: null, projectId: null, shotName: "orphan" },
+        ])
+        .run();
+
+      const get = async (qs: string) =>
+        (await (await app.request(`/api/usage/colab?range=today&${qs}`)).json()) as ColabUsageResponse;
+
+      const all = await get("view=sessions");
+      expect(all.summary.totalSessions).toBe(2);
+      expect(all.summary.totalSessionCuUsed).toBeCloseTo(1.5, 4);
+      expect(all.options.projects.map((p) => p.name)).toEqual(["甲", "乙"]);
+      expect(all.options.projects[0]?.episodes.map((e) => e.id)).toEqual(["e1", "e2"]);
+      expect(all.options.hasUnassignedProject).toBe(true);
+      expect(all.sessions.every((s) => s.attributedCu === null)).toBe(true);
+
+      // p1 has 400 of 500 active seconds in run_a; status filter must not change the share.
+      const p1 = await get("view=sessions&project=p1&status=done");
+      expect(p1.filters.project).toBe("p1");
+      expect(p1.summary.totalSessions).toBe(1);
+      expect(p1.summary.totalSessionCuUsed).toBeCloseTo(0.8, 4);
+      expect(p1.summary.overhead.renderSec).toBe(400);
+      expect(p1.summary.overhead.setupSec).toBe(80);
+      expect(p1.summary.overhead.idleSec).toBe(32);
+      expect(p1.sessions[0]?.attributedCu).toBeCloseTo(0.8, 4);
+      expect(p1.summary.totalShots).toBe(1);
+
+      const e2 = await get("view=shots&project=p1&episode=e2");
+      expect(e2.summary.totalShots).toBe(1);
+      expect(e2.shots[0]?.id).toBe("s2");
+      expect(e2.summary.totalSessionCuUsed).toBeCloseTo(0.2, 4);
+
+      const none = await get("view=shots&project=none&episode=e2");
+      expect(none.filters.episode).toBe("all");
+      expect(none.shots.map((s) => s.id)).toEqual(["s4"]);
+      expect(none.summary.totalSessions).toBe(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("idempotently backfills historical finished tasks into colab_shot_runs", () => {
     const { db, sqlite } = setupApp();
     try {

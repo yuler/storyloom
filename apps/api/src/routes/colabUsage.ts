@@ -10,43 +10,24 @@ import {
   type ColabShotRunItem,
   type ColabUsageResponse,
   type ColabUsageSummary,
-  type ColabUsageTimelineBucket,
   type UsageRange,
 } from "@storyloom/shared";
 import { desc, gte, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppDb } from "../db";
 import { colabShotRuns, runs } from "../db/schema";
-
-const round = (n: number, digits = 2) => Number(n.toFixed(digits));
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-function localDayKey(date: Date): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-}
-
-function localDayLabel(date: Date): string {
-  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-}
-
-function startOfLocalDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function addLocalDays(date: Date, delta: number): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + delta);
-}
-
-function resolveRangeStart(range: UsageRange, now: Date): Date | null {
-  const todayStart = startOfLocalDay(now);
-  if (range === "today") return todayStart;
-  if (range === "7d") return addLocalDays(todayStart, -6);
-  if (range === "30d") return addLocalDays(todayStart, -29);
-  return null;
-}
+import {
+  buildProjectOptions,
+  computeRunShares,
+  isScoped,
+  matchesScope,
+  parseScopeFilter,
+} from "../lib/colabUsageScope";
+import {
+  buildTimeline,
+  resolveRangeStart,
+  round,
+} from "../lib/colabUsageTimeline";
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
@@ -59,130 +40,6 @@ function average(values: number[], digits = 1): number | null {
   if (values.length === 0) return null;
   const sum = values.reduce((acc, v) => acc + v, 0);
   return round(sum / values.length, digits);
-}
-
-function createEmptyBucket(
-  bucket: string,
-  label: string
-): ColabUsageTimelineBucket {
-  return {
-    bucket,
-    label,
-    shots: 0,
-    doneShots: 0,
-    failedShots: 0,
-    sessions: 0,
-    estimatedShotCu: 0,
-    sessionCuUsed: 0,
-    totalRenderSec: 0,
-  };
-}
-
-function buildTimeline(
-  shotRows: Array<{
-    endedAt: string;
-    status: string;
-    estimatedCu: number | null;
-    renderSec: number | null;
-    totalSec: number | null;
-  }>,
-  sessionRows: Array<{ createdAt: string; cuUsed: number }>,
-  range: UsageRange,
-  now: Date
-): { granularity: "hour" | "day"; timeline: ColabUsageTimelineBucket[] } {
-  const granularity: "hour" | "day" = range === "today" ? "hour" : "day";
-  const bucketMap = new Map<string, ColabUsageTimelineBucket>();
-
-  if (granularity === "hour") {
-    const dayPrefix = localDayKey(now);
-    for (let h = 0; h < 24; h++) {
-      const hourStr = pad2(h);
-      const key = `${dayPrefix} ${hourStr}`;
-      bucketMap.set(key, createEmptyBucket(key, `${hourStr}:00`));
-    }
-  } else if (range === "7d" || range === "30d") {
-    const days = range === "7d" ? 7 : 30;
-    const start = addLocalDays(startOfLocalDay(now), -(days - 1));
-    for (let i = 0; i < days; i++) {
-      const d = addLocalDays(start, i);
-      const key = localDayKey(d);
-      bucketMap.set(key, createEmptyBucket(key, localDayLabel(d)));
-    }
-  } else {
-    const todayStart = startOfLocalDay(now);
-    let earliest = todayStart;
-    const dates = [
-      ...shotRows.map((r) => r.endedAt),
-      ...sessionRows.map((r) => r.createdAt),
-    ];
-    for (const iso of dates) {
-      const parsed = new Date(iso);
-      if (Number.isNaN(parsed.getTime())) continue;
-      const day = startOfLocalDay(parsed);
-      if (day.getTime() < earliest.getTime()) earliest = day;
-    }
-    const minStart = addLocalDays(todayStart, -89);
-    if (earliest.getTime() < minStart.getTime()) earliest = minStart;
-    for (
-      let cursor = earliest;
-      cursor.getTime() <= todayStart.getTime();
-      cursor = addLocalDays(cursor, 1)
-    ) {
-      const key = localDayKey(cursor);
-      bucketMap.set(key, createEmptyBucket(key, localDayLabel(cursor)));
-    }
-  }
-
-  const getBucket = (iso: string): ColabUsageTimelineBucket | null => {
-    const parsed = new Date(iso);
-    if (Number.isNaN(parsed.getTime())) return null;
-    const key =
-      granularity === "hour"
-        ? `${localDayKey(parsed)} ${pad2(parsed.getHours())}`
-        : localDayKey(parsed);
-    let bucket = bucketMap.get(key);
-    if (!bucket) {
-      const label =
-        granularity === "hour"
-          ? `${pad2(parsed.getHours())}:00`
-          : localDayLabel(parsed);
-      bucket = createEmptyBucket(key, label);
-      bucketMap.set(key, bucket);
-    }
-    return bucket;
-  };
-
-  for (const row of shotRows) {
-    const bucket = getBucket(row.endedAt);
-    if (!bucket) continue;
-    bucket.shots += 1;
-    if (row.status === "done") bucket.doneShots += 1;
-    if (row.status === "failed") bucket.failedShots += 1;
-    if (typeof row.estimatedCu === "number") {
-      bucket.estimatedShotCu = round(
-        bucket.estimatedShotCu + row.estimatedCu,
-        4
-      );
-    }
-    const sec = row.renderSec ?? row.totalSec;
-    if (typeof sec === "number" && sec > 0) {
-      bucket.totalRenderSec = round(bucket.totalRenderSec + sec, 1);
-    }
-  }
-
-  for (const row of sessionRows) {
-    const bucket = getBucket(row.createdAt);
-    if (!bucket) continue;
-    bucket.sessions += 1;
-    if (typeof row.cuUsed === "number" && row.cuUsed > 0) {
-      bucket.sessionCuUsed = round(bucket.sessionCuUsed + row.cuUsed, 4);
-    }
-  }
-
-  const timeline = Array.from(bucketMap.values()).sort((a, b) =>
-    a.bucket.localeCompare(b.bucket)
-  );
-  return { granularity, timeline };
 }
 
 function sessionWallSec(createdAt: string, endedAt: string | null): number | null {
@@ -212,6 +69,13 @@ export function createColabUsageRoutes(db: AppDb) {
     );
     const statusFilter = statusParsed.success ? statusParsed.data : "all";
     const accountFilter = (c.req.query("account") ?? "all").trim() || "all";
+    const projectFilter = parseScopeFilter(c.req.query("project"));
+    // Episode only narrows a concrete project.
+    const episodeFilter =
+      projectFilter === "all" || projectFilter === "none"
+        ? "all"
+        : parseScopeFilter(c.req.query("episode"));
+    const scoped = isScoped(projectFilter);
 
     const pageSize = Math.min(
       100,
@@ -250,6 +114,7 @@ export function createColabUsageRoutes(db: AppDb) {
       if (r.gpu) gpuSet.add(r.gpu);
       if (r.colabUser) accountSet.add(r.colabUser);
     }
+    const projectOptions = buildProjectOptions(allRangeShots);
 
     // Apply local filters
     const filteredShots = allRangeShots.filter((r) => {
@@ -258,13 +123,20 @@ export function createColabUsageRoutes(db: AppDb) {
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       if (accountFilter !== "all" && (r.colabUser ?? "") !== accountFilter)
         return false;
+      if (!matchesScope(r, projectFilter, episodeFilter)) return false;
       return true;
     });
+
+    // Session share of the selected project/episode (null when unscoped).
+    const runShares = scoped
+      ? computeRunShares(allRangeShots, projectFilter, episodeFilter)
+      : null;
 
     const filteredSessions = allRangeSessions.filter((r) => {
       if (gpuFilter !== "all" && (r.gpu ?? "") !== gpuFilter) return false;
       if (accountFilter !== "all" && (r.colabUser ?? "") !== accountFilter)
         return false;
+      if (runShares && !runShares.has(r.id)) return false;
       return true;
     });
 
@@ -333,19 +205,24 @@ export function createColabUsageRoutes(db: AppDb) {
     let ovEstimatedRenderCu = 0;
 
     for (const sess of filteredSessions) {
-      const cuUsed = Math.max(0, sess.cuUsed ?? 0);
-      totalSessionCuUsed += cuUsed;
       const runShots = shotsByRun.get(sess.id);
-      const rSec = runShots?.renderSec ?? 0;
-      const sSec = (sess.allocateSec ?? 0) + (sess.setupSec ?? 0);
-      const iSec = sess.idleSec ?? 0;
+      const runShare = runShares?.get(sess.id);
+      // Unscoped: whole session. Scoped: apportioned by the run share.
+      const share = runShare ? runShare.share : 1;
+      const cuUsed = Math.max(0, sess.cuUsed ?? 0) * share;
+      const rSec = runShare ? runShare.renderSec : (runShots?.renderSec ?? 0);
+      const sSec = ((sess.allocateSec ?? 0) + (sess.setupSec ?? 0)) * share;
+      const iSec = (sess.idleSec ?? 0) * share;
       const wall = sessionWallSec(sess.createdAt, sess.endedAt);
-      const effectiveWall = Math.max(wall ?? 0, rSec + sSec + iSec);
+      const effectiveWall = Math.max((wall ?? 0) * share, rSec + sSec + iSec);
+      totalSessionCuUsed += cuUsed;
       ovRenderSec += rSec;
       ovSetupSec += sSec;
       ovIdleSec += iSec;
       ovTotalWallSec += effectiveWall;
-      ovEstimatedRenderCu += runShots?.estimatedCu ?? 0;
+      ovEstimatedRenderCu += runShare
+        ? runShare.estimatedCu
+        : (runShots?.estimatedCu ?? 0);
     }
 
     const ovOtherSec = Math.max(
@@ -452,9 +329,21 @@ export function createColabUsageRoutes(db: AppDb) {
       })
       .sort((a, b) => b.totalShots - a.totalShots || a.gpu.localeCompare(b.gpu));
 
+    const attributedCu = (r: (typeof filteredSessions)[number]) => {
+      const runShare = runShares?.get(r.id);
+      return runShare
+        ? round(Math.max(0, r.cuUsed ?? 0) * runShare.share, 4)
+        : null;
+    };
+
     const { granularity, timeline } = buildTimeline(
       filteredShots,
-      filteredSessions,
+      runShares
+        ? filteredSessions.map((r) => ({
+            createdAt: r.createdAt,
+            cuUsed: attributedCu(r) ?? 0,
+          }))
+        : filteredSessions,
       range,
       now
     );
@@ -524,6 +413,7 @@ export function createColabUsageRoutes(db: AppDb) {
               cuBefore: r.cuBefore ?? null,
               cuAfter: r.cuAfter ?? null,
               cuUsed: round(Math.max(0, r.cuUsed ?? 0), 4),
+              attributedCu: attributedCu(r),
               budget: r.budget ?? null,
               ratePerHour: r.ratePerHour ?? null,
               allocateSec: r.allocateSec ?? null,
@@ -552,11 +442,15 @@ export function createColabUsageRoutes(db: AppDb) {
         mode: modeFilter,
         status: statusFilter,
         account: accountFilter,
+        project: projectFilter,
+        episode: episodeFilter,
       },
       options: {
         gpus: Array.from(gpuSet).sort(),
         modes: Array.from(modeSet).sort(),
         accounts: Array.from(accountSet).sort(),
+        projects: projectOptions.projects,
+        hasUnassignedProject: projectOptions.hasUnassignedProject,
       },
       summary,
       benchmarks,
