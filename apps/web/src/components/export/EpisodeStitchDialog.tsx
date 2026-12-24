@@ -27,7 +27,20 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+
+const TRANSITION_LABELS: Record<StitchTransition, string> = {
+  fade: "淡入淡出 (0.35s)",
+  none: "无转场直切",
+  fadeblack: "黑场过渡 (0.35s)",
+};
 import { api, type EpisodeDetail } from "@/lib/api";
 
 interface EpisodeStitchDialogProps {
@@ -205,16 +218,30 @@ export function EpisodeStitchDialog({
               <Label htmlFor="stitch-transition" className="text-xs text-muted-foreground">
                 镜头转场
               </Label>
-              <select
-                id="stitch-transition"
+              <Select
                 value={transition}
-                onChange={(e) => setTransition(e.target.value as StitchTransition)}
-                className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                onValueChange={(value) => {
+                  if (value) setTransition(value as StitchTransition);
+                }}
               >
-                <option value="fade">淡入淡出 (0.35s)</option>
-                <option value="none">无转场直切</option>
-                <option value="fadeblack">黑场过渡 (0.35s)</option>
-              </select>
+                <SelectTrigger
+                  id="stitch-transition"
+                  className="h-8 w-full bg-background text-xs"
+                >
+                  <SelectValue>{TRANSITION_LABELS[transition]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="fade" className="text-xs">
+                    {TRANSITION_LABELS.fade}
+                  </SelectItem>
+                  <SelectItem value="none" className="text-xs">
+                    {TRANSITION_LABELS.none}
+                  </SelectItem>
+                  <SelectItem value="fadeblack" className="text-xs">
+                    {TRANSITION_LABELS.fadeblack}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">

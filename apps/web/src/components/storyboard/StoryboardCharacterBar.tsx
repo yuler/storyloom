@@ -16,6 +16,15 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const INHERIT_PORTRAIT_VALUE = "__inherit__";
 
 export interface StoryboardPreviewImage {
   url: string;
@@ -177,30 +186,60 @@ export function StoryboardCharacterBar({
                   {ref.character.name}
                 </div>
 
-                {portraits.length > 0 ? (
-                  <select
-                    value={epStyling?.portraitImageId ?? ""}
-                    onChange={(e) =>
-                      onSelectStyling(ref.character.id, {
-                        portraitImageId: e.target.value || null,
-                      })
-                    }
-                    className="h-7 max-w-[176px] rounded border bg-background px-2 text-xs text-muted-foreground"
-                    title="切换本集定妆照"
-                  >
-                    <option value="">
-                      定妆：{inheritLabel}
-                      {inherited?.portraitImage?.label
-                        ? `（${inherited.portraitImage.label}）`
-                        : ""}
-                    </option>
-                    {portraits.map((img, idx) => (
-                      <option key={img.id} value={img.id}>
-                        定妆：{img.label || `定妆照 ${idx + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
+                {portraits.length > 0 ? (() => {
+                  const defaultLabel = `定妆：${inheritLabel}${
+                    inherited?.portraitImage?.label
+                      ? `（${inherited.portraitImage.label}）`
+                      : ""
+                  }`;
+                  const selectedIdx = epStyling?.portraitImageId
+                    ? portraits.findIndex(
+                        (img) => img.id === epStyling.portraitImageId
+                      )
+                    : -1;
+                  const selectedLabel =
+                    selectedIdx >= 0
+                      ? `定妆：${portraits[selectedIdx].label || `定妆照 ${selectedIdx + 1}`}`
+                      : defaultLabel;
+                  return (
+                    <Select
+                      value={epStyling?.portraitImageId ?? INHERIT_PORTRAIT_VALUE}
+                      onValueChange={(value) =>
+                        onSelectStyling(ref.character.id, {
+                          portraitImageId:
+                            !value || value === INHERIT_PORTRAIT_VALUE
+                              ? null
+                              : value,
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        title="切换本集定妆照"
+                        className="h-7 max-w-[176px] bg-background px-2 text-xs text-muted-foreground"
+                      >
+                        <SelectValue>{selectedLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem
+                          value={INHERIT_PORTRAIT_VALUE}
+                          className="text-xs"
+                        >
+                          {defaultLabel}
+                        </SelectItem>
+                        {portraits.map((img, idx) => (
+                          <SelectItem
+                            key={img.id}
+                            value={img.id}
+                            className="text-xs"
+                          >
+                            定妆：{img.label || `定妆照 ${idx + 1}`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  );
+                })() : (
                   <div className="text-[11px] text-muted-foreground">
                     暂无定妆照（按文字）
                   </div>

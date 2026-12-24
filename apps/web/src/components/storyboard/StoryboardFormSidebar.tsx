@@ -510,28 +510,63 @@ export function StoryboardFormSidebar({
                             <div className="truncate text-[11px] font-medium">
                               {ch.name}
                             </div>
-                            <select
-                              value={epStyling?.portraitImageId ?? ""}
-                              onChange={(e) =>
-                                onChangeCharacterStyling(charId, {
-                                  portraitImageId: e.target.value || null,
-                                })
-                              }
-                              title="本集定妆照"
-                              className="h-5 w-full rounded border bg-background px-1 text-[10px]"
-                            >
-                              <option value="">
-                                定妆：{inheritLabel}
-                                {inherited.portraitImage?.label
+                            {(() => {
+                              const INHERIT_VALUE = "__inherit__";
+                              const defaultLabel = `定妆：${inheritLabel}${
+                                inherited.portraitImage?.label
                                   ? `（${inherited.portraitImage.label}）`
-                                  : ""}
-                              </option>
-                              {portraits.map((img, idx) => (
-                                <option key={img.id} value={img.id}>
-                                  定妆：{img.label || `定妆照 ${idx + 1}`}
-                                </option>
-                              ))}
-                            </select>
+                                  : ""
+                              }`;
+                              const selectedIdx = epStyling?.portraitImageId
+                                ? portraits.findIndex(
+                                    (img) => img.id === epStyling.portraitImageId
+                                  )
+                                : -1;
+                              const selectedLabel =
+                                selectedIdx >= 0
+                                  ? `定妆：${portraits[selectedIdx].label || `定妆照 ${selectedIdx + 1}`}`
+                                  : defaultLabel;
+                              return (
+                                <Select
+                                  value={
+                                    epStyling?.portraitImageId ?? INHERIT_VALUE
+                                  }
+                                  onValueChange={(value) =>
+                                    onChangeCharacterStyling(charId, {
+                                      portraitImageId:
+                                        !value || value === INHERIT_VALUE
+                                          ? null
+                                          : value,
+                                    })
+                                  }
+                                >
+                                  <SelectTrigger
+                                    size="sm"
+                                    title="本集定妆照"
+                                    className="h-5 w-full bg-background px-1.5 text-[10px]"
+                                  >
+                                    <SelectValue>{selectedLabel}</SelectValue>
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem
+                                      value={INHERIT_VALUE}
+                                      className="text-xs"
+                                    >
+                                      {defaultLabel}
+                                    </SelectItem>
+                                    {portraits.map((img, idx) => (
+                                      <SelectItem
+                                        key={img.id}
+                                        value={img.id}
+                                        className="text-xs"
+                                      >
+                                        定妆：{img.label || `定妆照 ${idx + 1}`}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              );
+                            })()}
                           </div>
                         </div>
                       );

@@ -5,6 +5,15 @@ import {
   type ProjectCastMember,
 } from "@storyloom/shared";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const DEFAULT_PORTRAIT_VALUE = "__default__";
 
 interface CharacterCastEditorProps {
   characters: Character[];
@@ -116,27 +125,53 @@ export function CharacterCastEditor({
 
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="truncate text-xs font-medium">{ch.name}</div>
-                  {portraits.length > 0 ? (
-                    <select
-                      value={member.portraitImageId ?? ""}
-                      onChange={(e) =>
-                        updateMember(ch.id, {
-                          portraitImageId: e.target.value || null,
-                        })
-                      }
-                      className="h-6 w-full rounded border bg-background px-1 text-[11px]"
-                    >
-                      <option value="">
-                        定妆：角色默认
-                        {defPortrait?.label ? `（${defPortrait.label}）` : ""}
-                      </option>
-                      {portraits.map((img, idx) => (
-                        <option key={img.id} value={img.id}>
-                          定妆：{img.label || `定妆照 ${idx + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
+                  {portraits.length > 0 ? (() => {
+                    const defaultLabel = `定妆：角色默认${defPortrait?.label ? `（${defPortrait.label}）` : ""}`;
+                    const selectedIdx = member.portraitImageId
+                      ? portraits.findIndex((img) => img.id === member.portraitImageId)
+                      : -1;
+                    const selectedLabel =
+                      selectedIdx >= 0
+                        ? `定妆：${portraits[selectedIdx].label || `定妆照 ${selectedIdx + 1}`}`
+                        : defaultLabel;
+                    return (
+                      <Select
+                        value={member.portraitImageId ?? DEFAULT_PORTRAIT_VALUE}
+                        onValueChange={(value) =>
+                          updateMember(ch.id, {
+                            portraitImageId:
+                              !value || value === DEFAULT_PORTRAIT_VALUE
+                                ? null
+                                : value,
+                          })
+                        }
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-6 w-full bg-background px-1.5 text-[11px]"
+                        >
+                          <SelectValue>{selectedLabel}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem
+                            value={DEFAULT_PORTRAIT_VALUE}
+                            className="text-xs"
+                          >
+                            {defaultLabel}
+                          </SelectItem>
+                          {portraits.map((img, idx) => (
+                            <SelectItem
+                              key={img.id}
+                              value={img.id}
+                              className="text-xs"
+                            >
+                              定妆：{img.label || `定妆照 ${idx + 1}`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    );
+                  })() : (
                     <div className="text-[10px] text-muted-foreground/75">
                       暂无定妆照
                     </div>

@@ -20,6 +20,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ActiveSessionBanner } from "./ActiveSessionBanner";
 import { QueueTaskList } from "./QueueTaskList";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
@@ -34,9 +41,9 @@ const PHASE_LABEL: Record<string, string> = {
 };
 
 const GPU_OPTIONS = [
+  { value: "A100", label: "仅 A100" },
   { value: "A100,L4", label: "A100 ⇄ L4 轮询" },
   { value: "L4,A100", label: "L4 ⇄ A100 轮询" },
-  { value: "A100", label: "仅 A100" },
   { value: "L4", label: "仅 L4" },
 ];
 
@@ -63,7 +70,9 @@ export function QueuePanel({
   onEnqueueAll,
 }: QueuePanelProps) {
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
-  const [gpu, setGpu] = useState("A100,L4");
+  const [gpu, setGpu] = useState("A100");
+  const gpuLabel =
+    GPU_OPTIONS.find((opt) => opt.value === gpu)?.label ?? gpu;
   const [budget, setBudget] = useState("20");
   const [idleMin, setIdleMin] = useState(String(DEFAULT_IDLE_MIN));
   const [busy, setBusy] = useState(false);
@@ -330,19 +339,28 @@ export function QueuePanel({
         <div className="flex shrink-0 items-center gap-1.5">
           {!session ? (
             <>
-              <select
-                aria-label="选择 GPU"
+              <Select
                 value={gpu}
-                onChange={(e) => setGpu(e.target.value)}
+                onValueChange={(value) => {
+                  if (value) setGpu(value);
+                }}
                 disabled={busy}
-                className="h-7 rounded-md border bg-background px-1.5 text-xs text-foreground"
               >
-                {GPU_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="选择 GPU"
+                  className="h-7 bg-background px-2 text-xs"
+                >
+                  <SelectValue>{gpuLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {GPU_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 size="sm"
                 className="h-7 gap-1 px-2.5 text-xs"
@@ -442,21 +460,31 @@ export function QueuePanel({
         <div className="min-h-0 overflow-hidden" inert={!expanded}>
           <div className="max-h-[min(26rem,50vh)] space-y-3 overflow-y-auto border-t bg-muted/20 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               <span className="text-muted-foreground">GPU</span>
-              <select
+              <Select
                 value={gpu}
-                onChange={(e) => setGpu(e.target.value)}
+                onValueChange={(value) => {
+                  if (value) setGpu(value);
+                }}
                 disabled={Boolean(session) || busy}
-                className="h-7 rounded border bg-background px-2 text-xs"
               >
-                {GPU_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="选择 GPU"
+                  className="h-7 bg-background px-2 text-xs"
+                >
+                  <SelectValue>{gpuLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {GPU_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">Session 预算 (CU)</span>
