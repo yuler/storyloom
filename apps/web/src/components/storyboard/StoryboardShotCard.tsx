@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   MAX_SHOT_REF_IMAGES,
+  compareFrameAnchorRoles,
   durationSecToFrames,
+  resolveShotKeyframes,
   type Character,
+  type FrameAnchorRole,
   type ShotRefineTarget,
   type StoryboardShotMode,
   type StoryboardShotPlan,
@@ -15,15 +18,11 @@ import {
   ChevronRight,
   Copy,
   Image as ImageIcon,
-  ImagePlus,
   Loader2,
   Plus,
-  Sparkles,
   Trash2,
-  Upload,
   Users,
   X,
-  ZoomIn,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,16 +37,16 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
-import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
+import { StoryboardKeyframeSlot } from "./StoryboardKeyframeSlot";
 
 interface StoryboardShotCardProps {
   shot: StoryboardShotPlan;
   fps: number;
   allCharacters: Character[];
   charactersById: ReadonlyMap<string, Character>;
-  uploading: boolean;
-  copiedPrompt: boolean;
+  uploadingFrameKey: string | null;
+  copiedKey: string | null;
   copiedImages: boolean;
   copyingImages: boolean;
   hasCharacterImages: boolean;
@@ -59,9 +58,14 @@ interface StoryboardShotCardProps {
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
-  onCopyPrompt: () => void;
+  onCopyPrompt: (frameRole?: FrameAnchorRole) => void;
   onCopyImages: () => void;
-  onUploadImage: (file: File) => Promise<void>;
+  onUploadImage: (
+    file: File,
+    frameRole: FrameAnchorRole,
+    framePosition?: number
+  ) => Promise<void>;
+  onClearImage: (frameRole: FrameAnchorRole) => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
 }
 
@@ -70,8 +74,8 @@ export function StoryboardShotCard({
   fps,
   allCharacters,
   charactersById,
-  uploading,
-  copiedPrompt,
+  uploadingFrameKey,
+  copiedKey,
   copiedImages,
   copyingImages,
   hasCharacterImages,
@@ -86,32 +90,32 @@ export function StoryboardShotCard({
   onCopyPrompt,
   onCopyImages,
   onUploadImage,
+  onClearImage,
   onPreviewImage,
 }: StoryboardShotCardProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(shot.title);
   const [durationStr, setDurationStr] = useState(String(shot.durationSec));
-  const [imagePrompt, setImagePrompt] = useState(shot.imagePrompt);
   const [videoPrompt, setVideoPrompt] = useState(shot.videoPrompt);
   const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
   const [editingChars, setEditingChars] = useState(false);
   const [colabPromptOpen, setColabPromptOpen] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
 
   const shotMode: StoryboardShotMode = shot.mode ?? "i2v";
   const isRef2va = shotMode === "ref2va";
+  const keyframes = resolveShotKeyframes(shot);
+  const hasMiddleFrame = keyframes.some((k) => k.role === "middle");
+  const hasLastFrame = keyframes.some((k) => k.role === "last");
+  const copiedPrompt = copiedKey === shot.id;
 
   useEffect(() => {
     setTitle(shot.title);
     setDurationStr(String(shot.durationSec));
-    setImagePrompt(shot.imagePrompt);
     setVideoPrompt(shot.videoPrompt);
     setSubtitle(shot.subtitle ?? "");
   }, [
     shot.id,
     shot.title,
     shot.durationSec,
-    shot.imagePrompt,
     shot.videoPrompt,
     shot.subtitle,
   ]);
@@ -138,12 +142,6 @@ export function StoryboardShotCard({
     }
   };
 
-  const commitImagePrompt = () => {
-    if (imagePrompt !== shot.imagePrompt) {
-      onUpdate({ imagePrompt });
-    }
-  };
-
   const commitVideoPrompt = () => {
     if (videoPrompt !== shot.videoPrompt) {
       onUpdate({ videoPrompt });
@@ -156,39 +154,48 @@ export function StoryboardShotCard({
     }
   };
 
+  const handleUpdateKeyframePrompt = (
+    role: FrameAnchorRole,
+    nextPrompt: string
+  ) => {
+    const nextKeyframes = keyframes.map((kf) =>
+      kf.role === role ? { ...kf, prompt: nextPrompt } : kf
+    );
+    onUpdate({
+      keyframes: nextKeyframes,
+      ...(role === "first" ? { imagePrompt: nextPrompt } : {}),
+    });
+  };
+
+  const handleUpdateMiddlePosition = (position: number) => {
+    const nextKeyframes = keyframes.map((kf) =>
+      kf.role === "middle" ? { ...kf, position } : kf
+    );
+    onUpdate({ keyframes: nextKeyframes });
+  };
+
+  const handleAddKeyframe = (role: "middle" | "last") => {
+    if (keyframes.some((k) => k.role === role)) return;
+    const nextKeyframes = [
+      ...keyframes,
+      role === "middle"
+        ? { role: "middle" as const, position: 50, prompt: "" }
+        : { role: "last" as const, prompt: "" },
+    ].sort(compareFrameAnchorRoles);
+    onUpdate({ keyframes: nextKeyframes });
+  };
+
+  const handleRemoveKeyframe = (role: "middle" | "last") => {
+    const nextKeyframes = keyframes.filter((k) => k.role !== role);
+    onUpdate({ keyframes: nextKeyframes });
+  };
+
   const toggleCharacter = (characterId: string) => {
     const exists = shot.characterIds.includes(characterId);
     const nextIds = exists
       ? shot.characterIds.filter((id) => id !== characterId)
       : [...shot.characterIds, characterId];
     onUpdate({ characterIds: nextIds });
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    void onUploadImage(file);
-  };
-
-  const handleSlotPaste = (e: React.ClipboardEvent) => {
-    if (uploading) return;
-    const file = extractFirstImageFileFromClipboard(e.clipboardData);
-    if (!file) return;
-    e.preventDefault();
-    void onUploadImage(file);
-  };
-
-  const handleSlotDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (uploading) return;
-    const file = Array.from(e.dataTransfer.files).find((f) =>
-      f.type.startsWith("image/")
-    );
-    if (file) {
-      void onUploadImage(file);
-    }
   };
 
   return (
@@ -338,7 +345,7 @@ export function StoryboardShotCard({
               variant="outline"
               size="sm"
               className="h-6 gap-1 px-2 text-[10px]"
-              onClick={onCopyPrompt}
+              onClick={() => onCopyPrompt()}
             >
               {copiedPrompt ? (
                 <>
@@ -348,7 +355,9 @@ export function StoryboardShotCard({
               ) : (
                 <>
                   <Copy className="size-2.5" />
-                  Prompt
+                  {keyframes.length > 1
+                    ? `Prompt (${keyframes.length}帧)`
+                    : "Prompt"}
                 </>
               )}
             </Button>
@@ -435,120 +444,67 @@ export function StoryboardShotCard({
         </div>
       ) : (
         <div className="space-y-2">
-          <div className="grid gap-2 sm:grid-cols-[164px_1fr]">
-            {/* Keyframe image slot */}
-            <div className="space-y-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileChange}
-              />
-              <div
-                role="button"
-                tabIndex={uploading ? -1 : 0}
-                onClick={() => {
-                  if (uploading) return;
-                  if (shot.imageAssetUrl) {
-                    onPreviewImage({
-                      url: shot.imageAssetUrl,
-                      title: `镜 ${shot.order}：${shot.title}`,
-                      subtitle: "首帧图",
-                    });
-                  } else {
-                    fileInputRef.current?.click();
+          <div className="space-y-2">
+            {keyframes.map((kf) => {
+              const slotKey = `${shot.id}::${kf.role}`;
+              return (
+                <StoryboardKeyframeSlot
+                  key={kf.role}
+                  shotOrder={shot.order}
+                  shotTitle={shot.title}
+                  keyframe={kf}
+                  showCopySingle={keyframes.length > 1}
+                  copiedSingle={copiedKey === slotKey}
+                  uploading={uploadingFrameKey === slotKey}
+                  onChangePrompt={(p) => handleUpdateKeyframePrompt(kf.role, p)}
+                  onChangePosition={
+                    kf.role === "middle"
+                      ? handleUpdateMiddlePosition
+                      : undefined
                   }
-                }}
-                onKeyDown={(e) => {
-                  if ((e.key === "Enter" || e.key === " ") && !uploading) {
-                    e.preventDefault();
-                    if (shot.imageAssetUrl) {
-                      onPreviewImage({
-                        url: shot.imageAssetUrl,
-                        title: `镜 ${shot.order}：${shot.title}`,
-                        subtitle: "首帧图",
-                      });
-                    } else {
-                      fileInputRef.current?.click();
-                    }
+                  onRemoveFrame={
+                    kf.role === "middle" || kf.role === "last"
+                      ? () => handleRemoveKeyframe(kf.role as "middle" | "last")
+                      : undefined
                   }
-                }}
-                onPaste={handleSlotPaste}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (!uploading && !isDragging) setIsDragging(true);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                    setIsDragging(false);
+                  onCopySinglePrompt={() => onCopyPrompt(kf.role)}
+                  onUploadImage={(file) =>
+                    onUploadImage(file, kf.role, kf.position)
                   }
-                }}
-                onDrop={handleSlotDrop}
-                className={`group relative flex aspect-video w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
-                  isDragging
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
-                }`}
-              >
-                {uploading ? (
-                  <div className="flex flex-col items-center gap-1">
-                    <Loader2 className="size-4 animate-spin text-primary" />
-                    <span className="text-[10px]">上传中...</span>
-                  </div>
-                ) : shot.imageAssetUrl ? (
-                  <>
-                    <img
-                      src={shot.imageAssetUrl}
-                      alt={shot.title}
-                      className="h-full w-full object-cover"
-                    />
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
-                      <span className="flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                        <ZoomIn className="size-3" />
-                        放大
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex flex-col items-center gap-1 px-2 text-center">
-                    <ImagePlus className="size-4 opacity-60" />
-                    <span className="text-[10px]">点击/拖拽/粘贴首帧</span>
-                  </div>
+                  onClearImage={() => onClearImage(kf.role)}
+                  onPreviewImage={onPreviewImage}
+                />
+              );
+            })}
+
+            {(!hasMiddleFrame || !hasLastFrame) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!hasMiddleFrame && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+                    onClick={() => handleAddKeyframe("middle")}
+                  >
+                    <Plus className="size-2.5" />
+                    添加中间帧
+                  </Button>
+                )}
+                {!hasLastFrame && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+                    onClick={() => handleAddKeyframe("last")}
+                  >
+                    <Plus className="size-2.5" />
+                    添加尾帧
+                  </Button>
                 )}
               </div>
-
-              {shot.imageAssetUrl ? (
-                <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                  <span>Ctrl+V 可替换</span>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:text-primary"
-                  >
-                    <Upload className="size-2.5" />
-                    替换
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Gemini Image Prompt */}
-            <div className="flex min-w-0 flex-col space-y-1">
-              <Label className="flex items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300">
-                <Sparkles className="size-3" />
-                Gemini 首帧图 Prompt
-              </Label>
-              <Textarea
-                rows={4}
-                value={imagePrompt}
-                onChange={(e) => setImagePrompt(e.target.value)}
-                onBlur={commitImagePrompt}
-                className="min-h-[82px] flex-1 text-xs leading-snug"
-                placeholder="静态构图、角色外观、场景光线..."
-              />
-            </div>
+            )}
           </div>
 
           {/* Subtitle (supports multi-line [0.2-3.8] timestamps) */}

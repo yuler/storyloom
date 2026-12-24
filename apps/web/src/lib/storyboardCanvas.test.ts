@@ -12,6 +12,7 @@ function makeShot(id: string, name: string): Shot {
     sortOrder: 0,
     name,
     imagePrompt: "",
+    keyframePrompts: [],
     prompt: "motion",
     subtitle: "",
     mode: "t2v",

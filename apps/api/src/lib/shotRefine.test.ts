@@ -146,4 +146,53 @@ describe("refineShotContent", () => {
       "[0.3-4.2] 第一步先看配料表\n[4.6-8.8] 第二步再看碳水含量"
     );
   });
+
+  it("supports adding/updating multi-keyframe prompts during shot refine", async () => {
+    process.env.TEXT_MODEL_PROVIDER = "deepseek";
+    process.env.DEEPSEEK_API_KEY = "test-ds-key";
+
+    const res = await refineShotContent(
+      {
+        target: "all",
+        instruction: "给这个长镜头加一个 50% 中间帧和尾帧",
+        title: "推门回眸",
+        durationSec: 8,
+        mode: "i2v",
+        imagePrompt: "门外手握门把",
+        keyframePrompts: [{ role: "first", prompt: "门外手握门把" }],
+        videoPrompt: "推开门走进屋里回头笑",
+        subtitle: "",
+      },
+      (async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    imagePrompt: "门外手握门把，暖光中景",
+                    keyframePrompts: [
+                      { role: "first", prompt: "门外手握门把，暖光中景" },
+                      { role: "middle", position: 50, prompt: "推开木门迈步进屋" },
+                      { role: "last", prompt: "在玄关回头微笑近景" },
+                    ],
+                    videoPrompt: "镜头跟随推门进屋，最终停留在她回头微笑的近景，门轴轻响。",
+                    subtitle: "",
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )) as unknown as typeof fetch
+    );
+
+    expect(res.imagePrompt).toBe("门外手握门把，暖光中景");
+    expect(res.keyframePrompts).toEqual([
+      { role: "first", prompt: "门外手握门把，暖光中景" },
+      { role: "middle", position: 50, prompt: "推开木门迈步进屋" },
+      { role: "last", prompt: "在玄关回头微笑近景" },
+    ]);
+  });
 });

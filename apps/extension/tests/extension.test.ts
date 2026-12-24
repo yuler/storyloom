@@ -349,6 +349,57 @@ describe("episode shot and character mapping", () => {
     ]);
   });
 
+  test("expands multi-keyframe shots in chronological order and detects per-role existing images", () => {
+    const slots = extractEpisodeShotOptions({
+      id: "ep_2",
+      name: "Ep 2",
+      shots: [
+        {
+          id: "sht_1",
+          name: "镜 1：转身",
+          mode: "i2v",
+          keyframePrompts: [
+            { role: "first", prompt: "背影" },
+            { role: "middle", position: 45, prompt: "半转身" },
+            { role: "last", prompt: "正面笑" },
+          ],
+        },
+        {
+          id: "sht_2",
+          name: "镜 2：角色直出",
+          mode: "ref2va",
+          keyframePrompts: [],
+        },
+      ],
+      canvas: {
+        nodes: [
+          { id: "n_img_1", type: "image" },
+          { id: "n_sht_1", type: "shot", data: { shotId: "sht_1" } },
+        ],
+        edges: [
+          {
+            source: "n_img_1",
+            target: "n_sht_1",
+            data: { frameRole: "first" },
+          },
+        ],
+      },
+    });
+
+    expect(
+      slots.map((s) => ({
+        key: s.key,
+        frameRole: s.frameRole,
+        framePosition: s.framePosition,
+        hasImage: s.hasImage,
+      })),
+    ).toEqual([
+      { key: "sht:sht_1", frameRole: "first", framePosition: undefined, hasImage: true },
+      { key: "sht:sht_1::middle", frameRole: "middle", framePosition: 45, hasImage: false },
+      { key: "sht:sht_1::last", frameRole: "last", framePosition: undefined, hasImage: false },
+    ]);
+  });
+
   test("auto-assigns empty shots first, respects overrides, and overflows to canvas", () => {
     const shots = [
       { key: "sb:1", order: 1, label: "镜头 01", hasImage: true },

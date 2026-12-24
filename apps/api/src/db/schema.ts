@@ -92,6 +92,7 @@ export const shots = sqliteTable("shots", {
   sortOrder: integer("sort_order").notNull().default(0),
   name: text("name").notNull(),
   imagePrompt: text("image_prompt").notNull().default(""),
+  keyframePromptsJson: text("keyframe_prompts_json").notNull().default("[]"),
   prompt: text("prompt").notNull().default(""),
   subtitle: text("subtitle").notNull().default(""),
   mode: text("mode").notNull().default("t2v"),

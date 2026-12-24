@@ -2,14 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
+  flattenStoryboardKeyframeSlots,
   resolveDefaults,
   resolveEpisodeGeminiRefs,
+  resolveShotKeyframes,
   resolveStoryboardCharacterRefs,
   type Character,
   type CharacterStyling,
   type EpisodeStoryboard,
+  type FrameAnchorRole,
   type Project,
   type StoryboardCharacterImageSlot,
+  type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -62,6 +66,7 @@ interface StoryboardPlannerProps {
     durationSec?: number | null;
     shotCount?: number | null;
     modeStrategy: StoryboardModeStrategy;
+    keyframeStrategy?: StoryboardKeyframeStrategy;
     characterIds: string[];
     characterStylingMap?: Record<string, CharacterStyling>;
     styleHint: string;
@@ -74,7 +79,16 @@ interface StoryboardPlannerProps {
   onAddShot: () => Promise<void>;
   onDeleteShot: (shotId: string) => Promise<void>;
   onMoveShot: (shotId: string, direction: "up" | "down") => Promise<void>;
-  onUploadShotImage: (shotId: string, file: File) => Promise<void>;
+  onUploadShotImage: (
+    shotId: string,
+    file: File,
+    frameRole?: FrameAnchorRole,
+    framePosition?: number
+  ) => Promise<void>;
+  onClearShotImage: (
+    shotId: string,
+    frameRole?: FrameAnchorRole
+  ) => Promise<void>;
   onBatchUploadImages: (files: File[]) => Promise<void>;
   onEnqueueEpisode: () => void;
 }
@@ -97,6 +111,7 @@ export function StoryboardPlanner({
   onDeleteShot,
   onMoveShot,
   onUploadShotImage,
+  onClearShotImage,
   onBatchUploadImages,
   onEnqueueEpisode,
 }: StoryboardPlannerProps) {
@@ -113,6 +128,10 @@ export function StoryboardPlanner({
   const [modeStrategy, setModeStrategy] = useState<StoryboardModeStrategy>(
     storyboard?.modeStrategy ?? "i2v"
   );
+  const [keyframeStrategy, setKeyframeStrategy] =
+    useState<StoryboardKeyframeStrategy>(
+      storyboard?.keyframeStrategy ?? "rich"
+    );
   const [styleHint, setStyleHint] = useState(storyboard?.styleHint ?? "");
   const defaultCharIds = useMemo(() => {
     if (storyboard) return storyboard.characterIds;
@@ -150,6 +169,7 @@ export function StoryboardPlanner({
       storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
     );
     setModeStrategy(storyboard?.modeStrategy ?? "i2v");
+    setKeyframeStrategy(storyboard?.keyframeStrategy ?? "rich");
     setStyleHint(storyboard?.styleHint ?? "");
     setSelectedCharIds(defaultCharIds);
     setCharacterStylingMap(storyboard?.characterStylingMap ?? {});
@@ -171,7 +191,11 @@ export function StoryboardPlanner({
   const shots = shotPlans;
   const i2vShots = shots.filter((s) => (s.mode ?? "i2v") !== "ref2va");
   const ref2vaCount = shots.length - i2vShots.length;
-  const uploadedCount = i2vShots.filter((s) => Boolean(s.imageAssetUrl)).length;
+  const keyframeSlots = flattenStoryboardKeyframeSlots(i2vShots);
+  const uploadedCount = keyframeSlots.filter((s) =>
+    Boolean(s.keyframe.assetUrl)
+  ).length;
+  const totalKeyframeCount = keyframeSlots.length;
   const plannedTotalSec =
     Math.round(shots.reduce((sum, s) => sum + s.durationSec, 0) * 10) / 10;
 
@@ -198,6 +222,7 @@ export function StoryboardPlanner({
             ? parsedCount
             : null,
         modeStrategy,
+        keyframeStrategy,
         characterIds: selectedCharIds,
         characterImageMap: storyboard?.characterImageMap ?? {},
         characterStylingMap,
@@ -211,6 +236,7 @@ export function StoryboardPlanner({
       durationStr,
       shotCountStr,
       modeStrategy,
+      keyframeStrategy,
       selectedCharIds,
       storyboard?.characterImageMap,
       storyboard?.updatedAt,
@@ -289,6 +315,7 @@ export function StoryboardPlanner({
         durationSec: parsedDuration,
         shotCount: parsedCount,
         modeStrategy,
+        keyframeStrategy,
         characterIds: selectedCharIds,
         characterStylingMap,
         styleHint: styleHint.trim(),
@@ -463,13 +490,19 @@ export function StoryboardPlanner({
     await onDeleteShot(shot.id);
   };
 
-  const handleSingleUpload = async (shotId: string, file: File) => {
+  const handleSingleUpload = async (
+    shotId: string,
+    file: File,
+    frameRole: FrameAnchorRole = "first",
+    framePosition?: number
+  ) => {
+    const slotKey = `${shotId}::${frameRole}`;
     setError(null);
-    setUploadingShotId(shotId);
+    setUploadingShotId(slotKey);
     try {
-      await onUploadShotImage(shotId, file);
+      await onUploadShotImage(shotId, file, frameRole, framePosition);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上传首帧图失败");
+      setError(err instanceof Error ? err.message : "上传关键帧图失败");
     } finally {
       setUploadingShotId(null);
     }
@@ -524,7 +557,7 @@ export function StoryboardPlanner({
               <>
                 <span>·</span>
                 <span>
-                  首帧图 {uploadedCount}/{i2vShots.length}
+                  关键帧 {uploadedCount}/{totalKeyframeCount}
                 </span>
               </>
             )}
@@ -601,10 +634,12 @@ export function StoryboardPlanner({
                       <>
                         <Copy className="size-3.5" />
                         {i2vShots.length === 0
-                          ? "全为 ref2va（无需首帧图）"
-                          : ref2vaCount > 0
-                            ? `一键复制 ${i2vShots.length} 镜首帧 Prompt（跳过 ref2va）`
-                            : "一键复制完整 Prompt（发给 Gemini 逐镜生图）"}
+                          ? "全为 ref2va（无需关键帧图）"
+                          : totalKeyframeCount > i2vShots.length
+                            ? `一键复制 ${i2vShots.length} 镜 ${totalKeyframeCount} 张关键帧 Prompt`
+                            : ref2vaCount > 0
+                              ? `一键复制 ${i2vShots.length} 镜首帧 Prompt（跳过 ref2va）`
+                              : "一键复制完整 Prompt（发给 Gemini 逐镜生图）"}
                       </>
                     )}
                   </Button>
@@ -624,7 +659,7 @@ export function StoryboardPlanner({
                     )}
                     {batchUploading
                       ? "批量上传中..."
-                      : `批量回传首帧图（${uploadedCount}/${i2vShots.length}）`}
+                      : `批量回传关键帧（${uploadedCount}/${totalKeyframeCount}）`}
                   </Button>
                 </div>
 
@@ -720,8 +755,8 @@ export function StoryboardPlanner({
                         fps={resolved.fps}
                         allCharacters={characters}
                         charactersById={charactersById}
-                        uploading={uploadingShotId === shot.id}
-                        copiedPrompt={copiedKey === shot.id}
+                        uploadingFrameKey={uploadingShotId}
+                        copiedKey={copiedKey}
                         copiedImages={copiedKey === shotImgKey}
                         copyingImages={busyCopyKey === shotImgKey}
                         hasCharacterImages={hasCharImages}
@@ -729,6 +764,7 @@ export function StoryboardPlanner({
                         canMoveDown={idx < shots.length - 1}
                         textModelConfigured={textModelConfigured}
                         onRefine={async (target, instruction) => {
+                          const currentKeyframes = resolveShotKeyframes(shot);
                           const res = await api.episodes.refineStoryboardShot(
                             episode.id,
                             {
@@ -738,15 +774,40 @@ export function StoryboardPlanner({
                               mode: shot.mode ?? "i2v",
                               characterIds: shot.characterIds,
                               imagePrompt: shot.imagePrompt,
+                              keyframePrompts: currentKeyframes.map((kf) => ({
+                                role: kf.role,
+                                ...(kf.role === "middle"
+                                  ? { position: kf.position }
+                                  : {}),
+                                prompt: kf.prompt,
+                              })),
                               videoPrompt: shot.videoPrompt,
                               subtitle: shot.subtitle ?? "",
                               target,
                               instruction,
+                              keyframeStrategy,
                             }
                           );
                           await handleUpdateShotPlan(shot.id, {
                             ...(res.refined.imagePrompt !== undefined
                               ? { imagePrompt: res.refined.imagePrompt }
+                              : {}),
+                            ...(res.refined.keyframePrompts !== undefined
+                              ? {
+                                  keyframes: res.refined.keyframePrompts.map(
+                                    (kp) => {
+                                      const existing = currentKeyframes.find(
+                                        (k) => k.role === kp.role
+                                      );
+                                      return {
+                                        ...kp,
+                                        assetId: existing?.assetId ?? null,
+                                        assetUrl: existing?.assetUrl ?? null,
+                                        edgeId: existing?.edgeId ?? null,
+                                      };
+                                    }
+                                  ),
+                                }
                               : {}),
                             ...(res.refined.videoPrompt !== undefined
                               ? { videoPrompt: res.refined.videoPrompt }
@@ -762,9 +823,9 @@ export function StoryboardPlanner({
                         onMoveUp={() => void onMoveShot(shot.id, "up")}
                         onMoveDown={() => void onMoveShot(shot.id, "down")}
                         onDelete={() => void handleDeleteShot(shot)}
-                        onCopyPrompt={() =>
+                        onCopyPrompt={(frameRole) =>
                           void copyText(
-                            shot.id,
+                            frameRole ? `${shot.id}::${frameRole}` : shot.id,
                             buildGeminiShotCopy(
                               shot,
                               charactersById,
@@ -774,6 +835,7 @@ export function StoryboardPlanner({
                               {
                                 projectCast: project.cast,
                                 characterStylingMap,
+                                ...(frameRole ? { frameRole } : {}),
                               }
                             )
                           )
@@ -781,8 +843,24 @@ export function StoryboardPlanner({
                         onCopyImages={() =>
                           void handleCopyCharacterFiles(shotSlots, shotImgKey)
                         }
-                        onUploadImage={(file) =>
-                          handleSingleUpload(shot.id, file)
+                        onUploadImage={(file, frameRole, framePosition) =>
+                          handleSingleUpload(
+                            shot.id,
+                            file,
+                            frameRole,
+                            framePosition
+                          )
+                        }
+                        onClearImage={(frameRole) =>
+                          void onClearShotImage(shot.id, frameRole).catch(
+                            (err) => {
+                              setError(
+                                err instanceof Error
+                                  ? err.message
+                                  : "清除关键帧图失败"
+                              );
+                            }
+                          )
                         }
                         onPreviewImage={setPreviewImage}
                       />
@@ -802,6 +880,7 @@ export function StoryboardPlanner({
           durationStr={durationStr}
           shotCountStr={shotCountStr}
           modeStrategy={modeStrategy}
+          keyframeStrategy={keyframeStrategy}
           styleHint={styleHint}
           selectedCharIds={selectedCharIds}
           characterStylingMap={characterStylingMap}
@@ -814,6 +893,7 @@ export function StoryboardPlanner({
           onDurationChange={setDurationStr}
           onShotCountChange={setShotCountStr}
           onModeStrategyChange={setModeStrategy}
+          onKeyframeStrategyChange={setKeyframeStrategy}
           onStyleHintChange={setStyleHint}
           onToggleCharacter={toggleCharacter}
           onChangeCharacterStyling={handleChangeCharacterStyling}
@@ -829,10 +909,9 @@ export function StoryboardPlanner({
         shots={i2vShots}
         batchUploading={batchUploading}
         onUploadShotImage={handleSingleUpload}
-        onClearShotImage={(shotId) =>
-          handleUpdateShotPlan(shotId, {
-            imageAssetId: null,
-            imageAssetUrl: null,
+        onClearShotImage={(shotId, frameRole) =>
+          void onClearShotImage(shotId, frameRole).catch((err) => {
+            setError(err instanceof Error ? err.message : "清除关键帧图失败");
           })
         }
         onBatchUploadImages={handleBatchUploadFiles}

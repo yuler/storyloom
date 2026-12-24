@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  ShotKeyframePromptSchema,
+  StoryboardKeyframeStrategySchema,
+} from "./schemas";
 
 export const RelativeSubtitleCueSchema = z.object({
   startSec: z.number().nonnegative(),
@@ -172,6 +176,7 @@ export type ShotRefineTarget = z.infer<typeof ShotRefineTargetSchema>;
 export const ShotRefineRequestSchema = z.object({
   target: ShotRefineTargetSchema,
   instruction: z.string().max(1000).optional().default(""),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
 });
 export type ShotRefineRequest = z.infer<typeof ShotRefineRequestSchema>;
 
@@ -182,10 +187,12 @@ export const StoryboardShotRefineRequestSchema = z.object({
   mode: z.enum(["i2v", "ref2va", "t2v"]).optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
   imagePrompt: z.string().optional().default(""),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
   videoPrompt: z.string().optional().default(""),
   subtitle: z.string().optional().default(""),
   target: ShotRefineTargetSchema,
   instruction: z.string().max(1000).optional().default(""),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
 });
 export type StoryboardShotRefineRequest = z.infer<
   typeof StoryboardShotRefineRequestSchema
@@ -193,6 +200,7 @@ export type StoryboardShotRefineRequest = z.infer<
 
 export const ShotRefineResultSchema = z.object({
   imagePrompt: z.string().optional(),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
   videoPrompt: z.string().optional(),
   subtitle: z.string().optional(),
 });

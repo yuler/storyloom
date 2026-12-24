@@ -30,6 +30,8 @@ export interface FetchBlobResponse {
 
 export type CharacterImageKind = "portrait" | "avatar";
 
+export type FrameAnchorRole = "first" | "middle" | "last";
+
 export type EpisodeFillStrategy = "skip_filled" | "overwrite_from";
 
 export interface StoryloomCharacter {
@@ -63,6 +65,7 @@ export interface StoryloomEpisodeDetail {
     edges?: Array<{
       source: string;
       target: string;
+      data?: Record<string, unknown>;
     }>;
   };
   storyboard?: {
@@ -70,24 +73,38 @@ export interface StoryloomEpisodeDetail {
       id: string;
       order: number;
       title: string;
+      mode?: string;
       imageAssetId?: string | null;
+      keyframes?: Array<{
+        role: FrameAnchorRole;
+        position?: number;
+        assetId?: string | null;
+      }>;
       syncedShotId?: string | null;
     }>;
   } | null;
   shots?: Array<{
     id: string;
     name: string;
+    mode?: string;
+    keyframePrompts?: Array<{
+      role: FrameAnchorRole;
+      position?: number;
+      prompt?: string;
+    }>;
     sortOrder?: number;
   }>;
 }
 
 export interface EpisodeShotOption {
-  /** Stable key for dropdown value (`sb:<id>` or `sht:<id>`) */
+  /** Stable key for dropdown value (`sb:<id>`, `sht:<id>`, or with `::<role>`) */
   key: string;
   order: number;
   label: string;
   storyboardShotId?: string;
   shotId?: string;
+  frameRole?: FrameAnchorRole;
+  framePosition?: number;
   hasImage: boolean;
 }
 
@@ -102,6 +119,8 @@ export type UploadItemTarget =
       episodeId: string;
       storyboardShotId?: string;
       shotId?: string;
+      frameRole?: FrameAnchorRole;
+      framePosition?: number;
     };
 
 export type TargetMode = "project" | "character";

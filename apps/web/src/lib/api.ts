@@ -16,10 +16,12 @@ import type {
   ProjectCastMember,
   QueueSnapshot,
   Shot,
+  ShotKeyframePrompt,
   ShotMode,
   ShotRefineRequest,
   ShotRefineResult,
   StitchEpisodeRequest,
+  StoryboardKeyframeStrategy,
   StoryboardModeStrategy,
   StoryboardShotRefineRequest,
   UsageProviderFilter,
@@ -135,6 +137,7 @@ export const api = {
         durationSec?: number | null;
         shotCount?: number | null;
         modeStrategy?: StoryboardModeStrategy;
+        keyframeStrategy?: StoryboardKeyframeStrategy;
         characterIds?: string[];
         characterStylingMap?: Record<string, CharacterStyling>;
         styleHint?: string;
@@ -209,6 +212,7 @@ export const api = {
       sortOrder?: number;
       name?: string;
       imagePrompt?: string;
+      keyframePrompts?: ShotKeyframePrompt[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;
@@ -223,6 +227,7 @@ export const api = {
         sortOrder?: number;
         name?: string;
         imagePrompt?: string;
+        keyframePrompts?: ShotKeyframePrompt[];
         prompt?: string;
         subtitle?: string;
         mode?: ShotMode;

@@ -1,7 +1,11 @@
 import {
+  FrameAnchorRoleSchema,
   MAX_SHOT_REF_IMAGES,
   StoryboardShotModeSchema,
   formatH3SpokenDialogue,
+  getFirstKeyframePrompt,
+  normalizeShotKeyframePrompts,
+  type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotMode,
   type StoryboardShotPlan,
@@ -23,11 +27,18 @@ export interface GenerateStoryboardInput {
   durationSec?: number | null;
   shotCount?: number | null;
   modeStrategy?: StoryboardModeStrategy;
+  keyframeStrategy?: StoryboardKeyframeStrategy;
   stylePrefix?: string;
   styleSuffix?: string;
   styleHint?: string;
   characters: StoryboardCharacterBrief[];
 }
+
+const RawKeyframeSchema = z.object({
+  role: FrameAnchorRoleSchema,
+  position: z.coerce.number().optional(),
+  prompt: z.string().optional().default(""),
+});
 
 const RawShotSchema = z.object({
   title: z.string().trim().min(1),
@@ -36,6 +47,7 @@ const RawShotSchema = z.object({
   characterIds: z.array(z.string()).optional().default([]),
   characterNames: z.array(z.string()).optional().default([]),
   imagePrompt: z.string().optional().default(""),
+  keyframes: z.array(RawKeyframeSchema).optional(),
   videoPrompt: z.string().trim().min(1),
   subtitle: z.string().optional().default(""),
 });
@@ -49,6 +61,8 @@ export async function generateEpisodeStoryboard(
   fetchImpl: typeof fetch = fetch
 ): Promise<StoryboardShotPlan[]> {
   const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
+  const keyframeStrategy: StoryboardKeyframeStrategy =
+    input.keyframeStrategy ?? "rich";
   const hasCharacters = input.characters.length > 0;
   const hasDuration = input.durationSec != null && input.durationSec > 0;
   const hasShotCount = input.shotCount != null && input.shotCount > 0;
@@ -73,17 +87,37 @@ export async function generateEpisodeStoryboard(
           ? `生成模式策略（自动混排）：请按镜头需要混排 mode="i2v" 与 mode="ref2va"：\n  - mode="i2v"（首帧图生视频）：所有带中文对白的镜头默认优先设为 mode="i2v"（用干净的首帧图锚定画幅，显著降低 H3 自行烧录底部字幕的概率）；同时也适合开场/转场、场景建立、多人复杂构图、需要精确道具/手机屏幕/空间布局的镜头，以及无角色空镜；\n  - mode="ref2va"（角色参考直接生视频，无需首帧图）：适合无对白的单人或双人中近景/特写、纯表情反应与肢体动作表演镜头（本镜出场角色必须为 1~${MAX_SHOT_REF_IMAGES} 人，不可为空镜）。`
           : "生成模式策略：当前未提供出场角色，所有镜头均设为 mode=\"i2v\"。";
 
+  const keyframeStrategyRule =
+    keyframeStrategy === "first_only"
+      ? "   - 当 mode=\"i2v\" 时（关键帧策略：仅首帧）：每个 i2v 镜头只规划 1 张首帧（keyframes 仅包含 1 项 role=\"first\"），不要额外添加 middle 或 last。"
+      : keyframeStrategy === "balanced"
+        ? [
+            "   - 当 mode=\"i2v\" 时（关键帧策略：适度多帧），支持为单镜规划 1~3 张关键帧（必有首帧 role=\"first\"，可选 1 张中间帧 role=\"middle\" 带 position 1~99，可选 1 张尾帧 role=\"last\"），目标让整集约 30%~50% 的 i2v 镜头使用多帧：",
+            "     * 仅首帧（1 帧）：适用于 3~5 秒常规镜头、单一连续动作或轻微表情变化；",
+            "     * 首帧 + 尾帧（2 帧）：适用于画面构图、人物位置、姿态或情绪有明显起止反差、需要精准落点的镜头；",
+            "     * 首帧 + 中间帧 + 尾帧（3 帧）：适用于 ≥6 秒且包含 2 个以上连续动作/转折/高潮节点的镜头（中间帧标明大致时间百分比 position 如 40~60），整集 ≥6 镜时至少为 1~2 个高潮或长镜头配备 3 帧。",
+          ].join("\n")
+        : [
+            "   - 当 mode=\"i2v\" 时（关键帧策略：丰富多帧，积极锚定画面演进），每个 i2v 镜头可规划 1~3 张关键帧（必有首帧 role=\"first\"，可选 1 张中间帧 role=\"middle\" 带 position 1~99，可选 1 张尾帧 role=\"last\"）。请积极利用多关键帧提升 MiniMax H3 视频的动作可控性与剧情张力，目标让整集约 60%~75% 的 i2v 镜头使用 2~3 张关键帧：",
+            "     * 首帧 + 中间帧 + 尾帧（3 帧，高潮与长镜积极使用）：凡是 ≥6 秒且包含 2 个以上连续动作、情绪/剧情转折或高潮爆发节点的镜头（例如「起势动作 → 中段爆发/转折名场面 → 结果定格/反应」），应积极配齐 3 帧并标明中间帧 position（如 40~60）。当整集 i2v 镜头数 ≥6 镜时，请确保至少约 20%~30%（例如 10~15 镜中至少 2~4 镜）的高潮或长镜头配备 3 帧，严禁整集 0 个 3 帧镜头；",
+            "     * 首帧 + 尾帧（2 帧，约占 40%~50%）：凡是有明显动作位移、表情/情绪反转、道具状态变化、机位景别推拉切换或需要精准收尾落点的镜头，默认配备首帧 + 尾帧；",
+            "     * 仅首帧（1 帧，仅占约 25%~40%）：仅留给 3~4 秒短镜、纯静态氛围、单一轻微动作或简单空镜。",
+          ].join("\n");
+
   const systemPrompt = [
     "你是一位资深的动画/影视分镜导演、喜剧编剧与 AI 音视频提示词专家（目标视频模型为 MiniMax H3，会同步生成画面与原生人声/音效）。",
     "用户会提供故事概要、可选的目标总时长（秒）与分镜数、出场角色设定与画风要求。",
     targetCountText,
     modeStrategyRule,
-    "请为每个分镜输出 mode、imagePrompt、videoPrompt 与 subtitle：",
-    "1. imagePrompt：",
-    "   - 当 mode=\"i2v\" 时必填（给 Gemini 生成 16:9 静态首帧图）：按「电影/动画成片单帧截帧（满画幅无边框）」的镜头思维来写，严禁写成带纸边/花边/白底的插画说明。每镜必须写清：①景别与机位角度（如侧面微俯中景、过肩近景、低角度微仰等）与镜头景深/前中后景层次（如前景虚化遮挡物体、清晰主体、柔和虚化背景）；②完整饱满的场景环境与光线氛围；③各角色处于动作进行中的自然抓拍姿态、站位（如三分法构图，为后续视频运动与视线方向留出呼吸空间，避免正面呆板摆拍）与表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现任何文字、标签、箭头、色卡或水印。",
-    "   - 当 mode=\"ref2va\" 时留空字符串 \"\"（该模式直接用角色参考图生成视频，无需首帧图）。",
+    "请为每个分镜输出 mode、imagePrompt、keyframes、videoPrompt 与 subtitle：",
+    "1. 关键帧规划（imagePrompt 与 keyframes）：",
+    keyframeStrategyRule,
+    "   - 每张关键帧 prompt（给 Gemini 生成 16:9 静态成片截帧）：按「电影/动画成片单帧截帧（满画幅无边框）」的镜头思维来写，严禁写成带纸边/花边/白底的插画说明。首帧必须写清：①景别与机位角度（如侧面微俯中景、过肩近景、低角度微仰等）与镜头景深/前中后景层次（如前景虚化遮挡物体、清晰主体、柔和虚化背景）；②完整饱满的场景环境与光线氛围；③各角色处于动作进行中的自然抓拍姿态、站位（如三分法构图，为后续视频运动与视线方向留出呼吸空间，避免正面呆板摆拍）与表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现任何文字、标签、箭头、色卡或水印。",
+    "   - 中间帧 / 尾帧 prompt 写法：显式承接本镜首帧的同一场景、光线氛围与角色发型服装，重点描写该时间节点变化后的景别/机位、角色站位、动作姿态、表情与关键道具状态，保证与首帧视觉高度连贯。",
+    "   - imagePrompt 始终与首帧（role=\"first\"）的 prompt 保持一致；keyframes 数组按 first -> middle -> last 顺序输出本镜所有关键帧。",
+    "   - 当 mode=\"ref2va\" 时：imagePrompt 留空字符串 \"\"，keyframes 填 []（该模式直接用角色参考图生成视频，无需关键帧图）。",
     "2. videoPrompt（给 MiniMax H3 同步生成画面与原生声音，极其重要）：",
-    "   - 当 mode=\"i2v\" 时：紧接首帧画面，写运镜（推进/横摇/拉远等）、角色连续动作与表情变化，以及明确的声音设计（不要重复大段静态服装介绍）。",
+    "   - 当 mode=\"i2v\" 时：紧接首帧画面，写运镜（推进/横摇/拉远等）、角色连续动作与表情变化，以及明确的声音设计（不要重复大段静态服装介绍）。若本镜规划了中间帧和/或尾帧，videoPrompt 必须紧扣「首帧起势 → 经过中间帧动作节点 → 自然落到尾帧定格」的连续过渡轨迹，避免写出与尾帧构图或落点矛盾的结局。",
     "   - 当 mode=\"ref2va\" 时：因没有首帧图，必须先交代清楚场景环境、时间（白天/夜晚/清晨等）、镜头景别与角色站位，再写运镜、连续动作、表情变化以及明确的声音设计（角色外貌会由参考图提供，无需冗长重复穿搭）。",
     "   - videoPrompt 不要写色温、灯光颜色或光线色调。严禁出现「冷蓝环境光」「冷蓝光线」「冷蓝色环境光」「屏幕冷光」「冷光」「暖黄灯光」「自然光」「晨光」这类布光词。时间用白天/夜晚/清晨交代即可；光线氛围只写在 imagePrompt。",
     "   - 【声音与台词硬性规范】每个分镜都必须有适当的声音：有人开口就写清原话，没人开口就写清现场音效和环境底噪。对白按镜头需要安排，不要整集都无对白，也不要每个分镜都强行开口。",
@@ -101,7 +135,7 @@ export async function generateEpisodeStoryboard(
     "【单镜时长规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时再按 10 秒上限处理或拆镜）；若脚本未标注单镜时长，自由规划时常规动作镜头建议控制在 4~6 秒，需要完整口播、复杂动作、慢镜头或氛围长镜时可按需拉长至 7~10 秒，并在 videoPrompt 中搭配相应节奏的连续动作或运镜描述。超过 10 秒的长叙事请拆成相邻的多个镜头。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
-    '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "...", "videoPrompt": "...", "subtitle": "..."}]}。不要输出 markdown 代码块或任何多余解释。',
+    '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []）。不要输出 markdown 代码块或任何多余解释。',
   ].join("\n");
 
   const characterLines =
@@ -172,6 +206,17 @@ export async function generateEpisodeStoryboard(
       resolvedMode = "ref2va";
     }
 
+    const rawKeyframes =
+      keyframeStrategy === "first_only"
+        ? shot.keyframes?.filter((k) => k.role === "first")
+        : shot.keyframes;
+    const normalizedKeyframes = normalizeShotKeyframePrompts({
+      imagePrompt: shot.imagePrompt,
+      keyframePrompts: rawKeyframes,
+      mode: resolvedMode,
+    });
+    const firstPrompt = getFirstKeyframePrompt(normalizedKeyframes, "");
+
     return {
       id: newId("sb"),
       order: idx + 1,
@@ -180,7 +225,13 @@ export async function generateEpisodeStoryboard(
       mode: resolvedMode,
       characterIds,
       characterOutfitOverrides: {},
-      imagePrompt: resolvedMode === "ref2va" ? "" : shot.imagePrompt.trim(),
+      imagePrompt: resolvedMode === "ref2va" ? "" : firstPrompt,
+      keyframes: normalizedKeyframes.map((kf) => ({
+        ...kf,
+        assetId: null,
+        assetUrl: null,
+        edgeId: null,
+      })),
       videoPrompt: formatH3SpokenDialogue(shot.videoPrompt),
       subtitle: shot.subtitle.trim(),
       imageAssetId: null,

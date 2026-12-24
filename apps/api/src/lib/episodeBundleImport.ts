@@ -21,6 +21,7 @@ import {
 } from "../db/schema";
 import { BUNDLE_MIME_TO_EXT, BundleError } from "./episodeBundle";
 import { newId, nowIso } from "./ids";
+import { toShotDto } from "./storyboardSync";
 
 function uniqueEpisodeName(baseName: string, existingNames: string[]): string {
   const taken = new Set(existingNames.map((n) => n.trim()));
@@ -257,6 +258,7 @@ export async function importEpisodeBundle(
       sortOrder: bShot.sortOrder ?? idx,
       name: bShot.name,
       imagePrompt: bShot.imagePrompt ?? "",
+      keyframePromptsJson: "[]",
       prompt: bShot.prompt,
       subtitle: bShot.subtitle,
       mode: bShot.mode,
@@ -444,7 +446,7 @@ export async function importEpisodeBundle(
         : remappedStoryboard,
       lastExport: null,
       shots: finalShots.map((s) => ({
-        ...s,
+        ...toShotDto(s),
         mode: s.mode as ShotMode,
       })),
       createdAt: now,

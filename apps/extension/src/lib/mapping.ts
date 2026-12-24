@@ -2,6 +2,7 @@ import type {
   EpisodeFillStrategy,
   EpisodeShotOption,
   ExtractedImage,
+  FrameAnchorRole,
   StoryloomEpisodeDetail,
 } from "./types.ts";
 
@@ -17,9 +18,32 @@ export const CHARACTER_SLOT_LABELS: Record<CharacterSlotRole, string> = {
   overflow: "超出",
 };
 
+const ROLE_ORDER: Record<FrameAnchorRole, number> = {
+  first: 0,
+  middle: 1,
+  last: 2,
+};
+
+function readEdgeRole(data?: Record<string, unknown>): FrameAnchorRole {
+  const raw = data?.frameRole;
+  return raw === "first" || raw === "middle" || raw === "last" ? raw : "first";
+}
+
+function formatRoleLabel(role: FrameAnchorRole, position?: number): string {
+  if (role === "first") return "首帧";
+  if (role === "last") return "尾帧";
+  const pos =
+    typeof position === "number" && Number.isFinite(position)
+      ? Math.max(1, Math.min(99, Math.round(position)))
+      : 50;
+  return `中间帧 ${pos}%`;
+}
+
 /**
- * Extracts ordered shot targets for an episode from its storyboard and/or synced shots,
- * detecting whether each shot already has a keyframe image.
+ * Extracts ordered shot/keyframe targets for an episode from its storyboard and/or synced shots,
+ * detecting whether each keyframe slot already has an image.
+ * Multi-keyframe shots expand in strict chronological order (first -> middle -> last) matching
+ * Gemini prompt export order.
  */
 export function extractEpisodeShotOptions(
   episode: StoryloomEpisodeDetail,
@@ -30,16 +54,19 @@ export function extractEpisodeShotOptions(
   const imageNodeIds = new Set(
     nodes.filter((n) => n.type === "image").map((n) => n.id),
   );
-  const canvasShotHasImage = new Set<string>();
+  const canvasShotRoles = new Map<string, Set<FrameAnchorRole>>();
   for (const node of nodes) {
     if (node.type !== "shot") continue;
     const shotId = typeof node.data?.shotId === "string" ? node.data.shotId : "";
     if (!shotId) continue;
-    const hasIncoming = edges.some(
-      (e) => e.target === node.id && imageNodeIds.has(e.source),
-    );
-    if (hasIncoming) {
-      canvasShotHasImage.add(shotId);
+    for (const e of edges) {
+      if (e.target !== node.id || !imageNodeIds.has(e.source)) continue;
+      let roles = canvasShotRoles.get(shotId);
+      if (!roles) {
+        roles = new Set<FrameAnchorRole>();
+        canvasShotRoles.set(shotId, roles);
+      }
+      roles.add(readEdgeRole(e.data));
     }
   }
 
@@ -53,21 +80,35 @@ export function extractEpisodeShotOptions(
     if (s.syncedShotId) {
       coveredShotIds.add(s.syncedShotId);
     }
+    if (s.mode === "ref2va") continue;
     const seq = String(s.order).padStart(2, "0");
     const shortTitle = s.title?.trim();
-    const label = shortTitle
-      ? `镜头 ${seq} · ${shortTitle}`
-      : `镜头 ${seq}`;
-    options.push({
-      key: `sb:${s.id}`,
-      order: s.order,
-      label,
-      storyboardShotId: s.id,
-      shotId: s.syncedShotId ?? undefined,
-      hasImage: Boolean(
-        s.imageAssetId || (s.syncedShotId && canvasShotHasImage.has(s.syncedShotId)),
-      ),
-    });
+    const baseLabel = shortTitle ? `镜头 ${seq} · ${shortTitle}` : `镜头 ${seq}`;
+    const boundRoles = s.syncedShotId ? canvasShotRoles.get(s.syncedShotId) : undefined;
+    const keyframes =
+      s.keyframes && s.keyframes.length > 0
+        ? [...s.keyframes].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])
+        : [{ role: "first" as const, assetId: s.imageAssetId ?? null }];
+
+    const isMulti = keyframes.length > 1;
+    for (const kf of keyframes) {
+      const roleLabel = formatRoleLabel(kf.role, kf.position);
+      const key = kf.role === "first" ? `sb:${s.id}` : `sb:${s.id}::${kf.role}`;
+      options.push({
+        key,
+        order: s.order,
+        label: isMulti ? `${baseLabel}（${roleLabel}）` : baseLabel,
+        storyboardShotId: s.id,
+        shotId: s.syncedShotId ?? undefined,
+        frameRole: kf.role,
+        ...(kf.role === "middle" ? { framePosition: kf.position ?? 50 } : {}),
+        hasImage: Boolean(
+          kf.assetId ||
+            (kf.role === "first" && s.imageAssetId) ||
+            boundRoles?.has(kf.role),
+        ),
+      });
+    }
   }
 
   const orderedShots = [...(episode.shots ?? [])].sort(
@@ -76,14 +117,32 @@ export function extractEpisodeShotOptions(
   let nextOrder = options.length + 1;
   for (const shot of orderedShots) {
     if (coveredShotIds.has(shot.id)) continue;
+    if (shot.mode === "ref2va") continue;
     const seq = String(nextOrder).padStart(2, "0");
-    options.push({
-      key: `sht:${shot.id}`,
-      order: nextOrder,
-      label: shot.name?.trim() || `镜头 ${seq}`,
-      shotId: shot.id,
-      hasImage: canvasShotHasImage.has(shot.id),
-    });
+    const baseLabel = shot.name?.trim() || `镜头 ${seq}`;
+    const boundRoles = canvasShotRoles.get(shot.id);
+    const keyframes =
+      shot.keyframePrompts && shot.keyframePrompts.length > 0
+        ? [...shot.keyframePrompts].sort(
+            (a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role],
+          )
+        : [{ role: "first" as const }];
+
+    const isMulti = keyframes.length > 1;
+    for (const kf of keyframes) {
+      const roleLabel = formatRoleLabel(kf.role, kf.position);
+      const key =
+        kf.role === "first" ? `sht:${shot.id}` : `sht:${shot.id}::${kf.role}`;
+      options.push({
+        key,
+        order: nextOrder,
+        label: isMulti ? `${baseLabel}（${roleLabel}）` : baseLabel,
+        shotId: shot.id,
+        frameRole: kf.role,
+        ...(kf.role === "middle" ? { framePosition: kf.position ?? 50 } : {}),
+        hasImage: Boolean(boundRoles?.has(kf.role)),
+      });
+    }
     nextOrder += 1;
   }
 

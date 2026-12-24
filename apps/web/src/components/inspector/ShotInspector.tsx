@@ -8,6 +8,7 @@ import {
   type Project,
   MAX_SHOT_REF_IMAGES,
   type Shot,
+  type ShotKeyframePrompt,
   type ShotMode,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
@@ -54,6 +55,7 @@ interface ShotInspectorProps {
     patch: {
       name?: string;
       imagePrompt?: string;
+      keyframePrompts?: ShotKeyframePrompt[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;
@@ -306,6 +308,9 @@ export function ShotInspector({
           onUpdateShot(shot.id, {
             ...(res.refined.imagePrompt !== undefined
               ? { imagePrompt: res.refined.imagePrompt }
+              : {}),
+            ...(res.refined.keyframePrompts !== undefined
+              ? { keyframePrompts: res.refined.keyframePrompts }
               : {}),
             ...(res.refined.videoPrompt !== undefined
               ? { prompt: res.refined.videoPrompt }

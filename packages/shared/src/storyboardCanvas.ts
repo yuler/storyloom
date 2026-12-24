@@ -1,12 +1,22 @@
 import { z } from "zod";
 import { resolveCharacterStyling } from "./character";
-import type {
-  CanvasEdge,
-  CanvasNode,
-  EpisodeStoryboard,
-  ProjectCastMember,
-  Shot,
-  StoryboardShotPlan,
+import {
+  compareFrameAnchorRoles,
+  normalizeShotKeyframePrompts,
+  resolveShotKeyframes,
+} from "./keyframes";
+import {
+  clampMiddleFramePosition,
+  formatFrameAnchorLabel,
+  readImageEdgeAnchor,
+  type CanvasEdge,
+  type CanvasNode,
+  type EpisodeStoryboard,
+  type FrameAnchorRole,
+  type ProjectCastMember,
+  type Shot,
+  type StoryboardShotKeyframe,
+  type StoryboardShotPlan,
 } from "./schemas";
 import {
   framesToDurationSec,
@@ -226,26 +236,35 @@ export function buildStoryboardCanvasSync<
       data: { shotId: shot.id },
     });
 
-    if (
-      (plan.mode ?? "i2v") !== "ref2va" &&
-      plan.imageAssetId &&
-      plan.imageAssetUrl
-    ) {
-      const imageNodeId = makeId("n_img");
-      baseNodes.push({
-        id: imageNodeId,
-        type: "image",
-        position: { x: IMAGE_X, y },
-        data: {
-          assetId: plan.imageAssetId,
-          assetUrl: plan.imageAssetUrl,
-          label: `镜 ${plan.order} 首帧：${plan.title}`,
-        },
-      });
-      baseEdges.push({
-        id: makeId("e"),
-        source: imageNodeId,
-        target: shotNodeId,
+    if ((plan.mode ?? "i2v") !== "ref2va") {
+      const boundFrames = resolveShotKeyframes(plan).filter(
+        (kf) => Boolean(kf.assetId && kf.assetUrl)
+      );
+      boundFrames.forEach((kf, kfIdx) => {
+        const imageNodeId = makeId("n_img");
+        const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
+        baseNodes.push({
+          id: imageNodeId,
+          type: "image",
+          position: { x: IMAGE_X, y: y + kfIdx * 140 },
+          data: {
+            assetId: kf.assetId!,
+            assetUrl: kf.assetUrl!,
+            label: `镜 ${plan.order} ${roleLabel}：${plan.title}`,
+          },
+        });
+        baseEdges.push({
+          id: makeId("e"),
+          source: imageNodeId,
+          target: shotNodeId,
+          data:
+            kf.role === "middle"
+              ? {
+                  frameRole: "middle",
+                  framePosition: clampMiddleFramePosition(kf.position, 50),
+                }
+              : { frameRole: kf.role },
+        });
       });
     }
 
@@ -353,7 +372,8 @@ export function removeShotsFromCanvas<
 
 /**
  * When a storyboard shot's keyframe image is uploaded/replaced after syncing to canvas,
- * update the connected ImageNode or create one and wire ImageNode -> ShotNode.
+ * update the connected ImageNode for that `frameRole` (default `"first"`) or create one
+ * and wire ImageNode -> ShotNode with the appropriate frame anchor metadata.
  */
 export function upsertShotImageOnCanvas<
   TNode extends CanvasNode = CanvasNode,
@@ -363,10 +383,21 @@ export function upsertShotImageOnCanvas<
   label: string;
   assetId: string;
   assetUrl: string;
+  frameRole?: FrameAnchorRole;
+  framePosition?: number;
   nodes: TNode[];
   edges: TEdge[];
 }): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
-  const { shotId, label, assetId, assetUrl, nodes, edges } = args;
+  const {
+    shotId,
+    label,
+    assetId,
+    assetUrl,
+    frameRole = "first",
+    framePosition,
+    nodes,
+    edges,
+  } = args;
   const shotNode = nodes.find(
     (n) => n.type === "shot" && n.data.shotId === shotId
   );
@@ -374,11 +405,22 @@ export function upsertShotImageOnCanvas<
     return { nodes, edges, updated: false };
   }
 
-  const existingImageEdge = edges.find((e) => {
+  const imageEdges = edges.filter((e) => {
     if (e.target !== shotNode.id) return false;
     const src = nodes.find((n) => n.id === e.source);
     return src?.type === "image";
   });
+
+  const existingImageEdge = imageEdges.find(
+    (e) => readImageEdgeAnchor(e.data).role === frameRole
+  );
+  const nextEdgeData: Record<string, unknown> =
+    frameRole === "middle"
+      ? {
+          frameRole: "middle",
+          framePosition: clampMiddleFramePosition(framePosition, 50),
+        }
+      : { frameRole };
 
   if (existingImageEdge) {
     const nextNodes = nodes.map((n) =>
@@ -389,16 +431,22 @@ export function upsertShotImageOnCanvas<
           } as TNode)
         : n
     );
-    return { nodes: nextNodes, edges, updated: true };
+    const nextEdges = edges.map((e) =>
+      e.id === existingImageEdge.id
+        ? ({ ...e, data: { ...(e.data ?? {}), ...nextEdgeData } } as TEdge)
+        : e
+    );
+    return { nodes: nextNodes, edges: nextEdges, updated: true };
   }
 
   const imageNodeId = makeId("n_img");
+  const yOffset = imageEdges.length * 140;
   const newImageNode: CanvasNode = {
     id: imageNodeId,
     type: "image",
     position: {
       x: Math.round(shotNode.position.x - 320),
-      y: Math.round(shotNode.position.y),
+      y: Math.round(shotNode.position.y + yOffset),
     },
     data: { assetId, assetUrl, label },
   };
@@ -406,6 +454,7 @@ export function upsertShotImageOnCanvas<
     id: makeId("e"),
     source: imageNodeId,
     target: shotNode.id,
+    data: nextEdgeData,
   };
 
   return {
@@ -416,17 +465,19 @@ export function upsertShotImageOnCanvas<
 }
 
 /**
- * Disconnect the keyframe image from a shot node and drop the image node if no other shot uses it.
+ * Disconnect keyframe image(s) from a shot node and drop image nodes if no other shot uses them.
+ * When `frameRole` is specified, only disconnects edges matching that role.
  */
 export function removeShotImageFromCanvas<
   TNode extends CanvasNode = CanvasNode,
   TEdge extends CanvasEdge = CanvasEdge,
 >(args: {
   shotId: string;
+  frameRole?: FrameAnchorRole;
   nodes: TNode[];
   edges: TEdge[];
 }): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
-  const { shotId, nodes, edges } = args;
+  const { shotId, frameRole, nodes, edges } = args;
   const shotNode = nodes.find(
     (n) => n.type === "shot" && n.data.shotId === shotId
   );
@@ -436,7 +487,10 @@ export function removeShotImageFromCanvas<
     nodes.filter((n) => n.type === "image").map((n) => n.id)
   );
   const removedEdges = edges.filter(
-    (e) => e.target === shotNode.id && imageNodeIds.has(e.source)
+    (e) =>
+      e.target === shotNode.id &&
+      imageNodeIds.has(e.source) &&
+      (!frameRole || readImageEdgeAnchor(e.data).role === frameRole)
   );
   if (removedEdges.length === 0) return { nodes, edges, updated: false };
 
@@ -744,16 +798,25 @@ export function deriveShotPlansFromEpisode(args: {
 
   return sortedShots.map((shot, idx) => {
     const shotNode = shotNodeByShotId.get(shot.id);
-    let imageAssetId: string | null = null;
-    let imageAssetUrl: string | null = null;
+    const mode = shot.mode === "ref2va" ? "ref2va" : "i2v";
     const characterIds: string[] = [];
+    const canvasImageByRole = new Map<
+      FrameAnchorRole,
+      {
+        role: FrameAnchorRole;
+        position?: number;
+        assetId: string | null;
+        assetUrl: string | null;
+        edgeId: string;
+      }
+    >();
 
     if (shotNode) {
       for (const e of edges) {
         if (e.target !== shotNode.id) continue;
         const src = nodeById.get(e.source);
         if (!src) continue;
-        if (src.type === "image" && !imageAssetId) {
+        if (src.type === "image") {
           const aid =
             typeof src.data.assetId === "string" ? src.data.assetId : null;
           const aurl =
@@ -763,8 +826,16 @@ export function deriveShotPlansFromEpisode(args: {
                 ? `/api/assets/${aid}/file`
                 : null;
           if (aid || aurl) {
-            imageAssetId = aid;
-            imageAssetUrl = aurl;
+            const anchor = readImageEdgeAnchor(e.data);
+            if (!canvasImageByRole.has(anchor.role)) {
+              canvasImageByRole.set(anchor.role, {
+                role: anchor.role,
+                ...(anchor.role === "middle" ? { position: anchor.position } : {}),
+                assetId: aid,
+                assetUrl: aurl,
+                edgeId: e.id,
+              });
+            }
           }
         } else if (
           src.type === "character" &&
@@ -778,14 +849,56 @@ export function deriveShotPlansFromEpisode(args: {
       }
     }
 
+    const promptKeyframes = normalizeShotKeyframePrompts({
+      imagePrompt: shot.imagePrompt ?? "",
+      keyframePrompts: shot.keyframePrompts,
+      mode,
+    });
+    const mergedByRole = new Map<FrameAnchorRole, StoryboardShotKeyframe>();
+    for (const kp of promptKeyframes) {
+      const bound = canvasImageByRole.get(kp.role);
+      mergedByRole.set(kp.role, {
+        role: kp.role,
+        ...(kp.role === "middle"
+          ? { position: bound?.position ?? kp.position ?? 50 }
+          : {}),
+        prompt: kp.prompt,
+        assetId: bound?.assetId ?? null,
+        assetUrl: bound?.assetUrl ?? null,
+        edgeId: bound?.edgeId ?? null,
+      });
+    }
+    if (mode !== "ref2va") {
+      for (const [role, bound] of canvasImageByRole) {
+        if (mergedByRole.has(role)) continue;
+        mergedByRole.set(role, {
+          role,
+          ...(role === "middle" ? { position: bound.position ?? 50 } : {}),
+          prompt: "",
+          assetId: bound.assetId,
+          assetUrl: bound.assetUrl,
+          edgeId: bound.edgeId,
+        });
+      }
+    }
+
+    const keyframes = Array.from(mergedByRole.values()).sort(
+      compareFrameAnchorRoles
+    );
+    const firstFrame =
+      keyframes.find((k) => k.role === "first") ?? keyframes[0] ?? null;
+    const imageAssetId = firstFrame?.assetId ?? null;
+    const imageAssetUrl = firstFrame?.assetUrl ?? null;
+
     return {
       id: shot.id,
       order: idx + 1,
       title: stripShotOrderPrefix(shot.name),
       durationSec: framesToDurationSec(shot.length, fps),
-      mode: shot.mode === "ref2va" ? "ref2va" : "i2v",
+      mode,
       characterIds,
-      imagePrompt: shot.imagePrompt ?? "",
+      imagePrompt: firstFrame?.prompt ?? shot.imagePrompt ?? "",
+      keyframes,
       videoPrompt: shot.prompt ?? "",
       subtitle: shot.subtitle ?? "",
       imageAssetId,

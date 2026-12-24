@@ -7,6 +7,7 @@ import type {
   ProjectCastMember,
   QueueSnapshot,
   Shot,
+  ShotKeyframePrompt,
   ShotMode,
   VideoDefaults,
 } from "@storyloom/shared";
@@ -61,6 +62,7 @@ interface InspectorPanelProps {
     patch: {
       name?: string;
       imagePrompt?: string;
+      keyframePrompts?: ShotKeyframePrompt[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;

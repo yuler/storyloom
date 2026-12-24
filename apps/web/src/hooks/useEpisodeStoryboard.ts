@@ -1,12 +1,19 @@
 import { useCallback, useMemo } from "react";
 import {
   addShotToCanvas,
+  clampMiddleFramePosition,
   deriveShotPlansFromEpisode,
   durationSecToFrames,
+  flattenStoryboardKeyframeSlots,
+  formatFrameAnchorLabel,
+  getFirstKeyframePrompt,
+  normalizeShotKeyframePrompts,
+  readImageEdgeAnchor,
   removeShotImageFromCanvas,
   removeShotsFromCanvas,
   resolveCharacterStyling,
   resolveDefaults,
+  resolveShotKeyframes,
   setShotCharactersOnCanvas,
   syncCharacterStylingOnCanvas,
   upsertShotImageOnCanvas,
@@ -15,9 +22,12 @@ import {
   type Character,
   type CharacterStyling,
   type EpisodeStoryboard,
+  type FrameAnchorRole,
   type Project,
   type Shot,
+  type ShotKeyframePrompt,
   type ShotMode,
+  type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -41,6 +51,7 @@ interface UseEpisodeStoryboardArgs {
       sortOrder?: number;
       name?: string;
       imagePrompt?: string;
+      keyframePrompts?: ShotKeyframePrompt[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;
@@ -96,6 +107,7 @@ export function useEpisodeStoryboard({
       durationSec?: number | null;
       shotCount?: number | null;
       modeStrategy: StoryboardModeStrategy;
+      keyframeStrategy?: StoryboardKeyframeStrategy;
       characterIds: string[];
       characterStylingMap?: Record<string, CharacterStyling>;
       styleHint: string;
@@ -178,6 +190,7 @@ export function useEpisodeStoryboard({
       const shotPatch: {
         name?: string;
         imagePrompt?: string;
+        keyframePrompts?: ShotKeyframePrompt[];
         prompt?: string;
         subtitle?: string;
         length?: number | null;
@@ -189,7 +202,20 @@ export function useEpisodeStoryboard({
         const order = currentPlan?.order ?? 1;
         shotPatch.name = `镜 ${order}：${patch.title}`;
       }
-      if (patch.imagePrompt !== undefined) {
+      if (patch.keyframes !== undefined) {
+        const nextMode = patch.mode ?? currentPlan?.mode ?? "i2v";
+        const normalized = normalizeShotKeyframePrompts({
+          imagePrompt: patch.imagePrompt ?? currentPlan?.imagePrompt ?? "",
+          keyframePrompts: patch.keyframes.map((k) => ({
+            role: k.role,
+            ...(k.role === "middle" ? { position: k.position } : {}),
+            prompt: k.prompt,
+          })),
+          mode: nextMode,
+        });
+        shotPatch.keyframePrompts = normalized;
+        shotPatch.imagePrompt = getFirstKeyframePrompt(normalized, "");
+      } else if (patch.imagePrompt !== undefined) {
         shotPatch.imagePrompt = patch.imagePrompt;
       }
       if (patch.videoPrompt !== undefined) {
@@ -210,17 +236,70 @@ export function useEpisodeStoryboard({
         onUpdateShot(shotId, shotPatch);
       }
 
+      let curNodes = nodes as unknown as CanvasNode[];
+      let curEdges = edges as unknown as CanvasEdge[];
+      let canvasDirty = false;
+
+      if (patch.keyframes !== undefined && currentPlan) {
+        const prevRoles = new Set(
+          resolveShotKeyframes(currentPlan).map((k) => k.role)
+        );
+        const nextRoles = new Set(patch.keyframes.map((k) => k.role));
+        for (const role of prevRoles) {
+          if (role !== "first" && !nextRoles.has(role)) {
+            const cleared = removeShotImageFromCanvas({
+              shotId,
+              frameRole: role,
+              nodes: curNodes,
+              edges: curEdges,
+            });
+            if (cleared.updated) {
+              curNodes = cleared.nodes;
+              curEdges = cleared.edges;
+              canvasDirty = true;
+            }
+          }
+        }
+
+        const nextMiddle = patch.keyframes.find((k) => k.role === "middle");
+        if (nextMiddle) {
+          const nextPos = clampMiddleFramePosition(nextMiddle.position, 50);
+          const shotNode = curNodes.find(
+            (n) => n.type === "shot" && n.data.shotId === shotId
+          );
+          if (shotNode) {
+            let posUpdated = false;
+            const updatedEdges = curEdges.map((e) => {
+              if (e.target !== shotNode.id) return e;
+              const anchor = readImageEdgeAnchor(e.data);
+              if (anchor.role !== "middle" || anchor.position === nextPos) {
+                return e;
+              }
+              posUpdated = true;
+              return {
+                ...e,
+                data: { ...(e.data ?? {}), frameRole: "middle", framePosition: nextPos },
+              };
+            });
+            if (posUpdated) {
+              curEdges = updatedEdges;
+              canvasDirty = true;
+            }
+          }
+        }
+      }
+
       if (patch.imageAssetId === null) {
         const cleared = removeShotImageFromCanvas({
           shotId,
-          nodes: nodes as unknown as CanvasNode[],
-          edges: edges as unknown as CanvasEdge[],
+          frameRole: "first",
+          nodes: curNodes,
+          edges: curEdges,
         });
         if (cleared.updated) {
-          await replaceCanvas(
-            cleared.nodes as unknown as StoryFlowNode[],
-            cleared.edges as unknown as Edge[]
-          );
+          curNodes = cleared.nodes;
+          curEdges = cleared.edges;
+          canvasDirty = true;
         }
       }
 
@@ -238,19 +317,25 @@ export function useEpisodeStoryboard({
           shotId,
           characterIds: nextCharIds,
           portraitOverrides: nextOverrides,
-          nodes: nodes as unknown as CanvasNode[],
-          edges: edges as unknown as CanvasEdge[],
+          nodes: curNodes,
+          edges: curEdges,
           charactersById,
           projectCast: project?.cast,
           characterStylingMap: episode.storyboard?.characterStylingMap,
           characterImageMap: episode.storyboard?.characterImageMap,
         });
         if (rewired.updated) {
-          await replaceCanvas(
-            rewired.nodes as unknown as StoryFlowNode[],
-            rewired.edges as unknown as Edge[]
-          );
+          curNodes = rewired.nodes;
+          curEdges = rewired.edges;
+          canvasDirty = true;
         }
+      }
+
+      if (canvasDirty) {
+        await replaceCanvas(
+          curNodes as unknown as StoryFlowNode[],
+          curEdges as unknown as Edge[]
+        );
       }
     },
     [
@@ -335,12 +420,18 @@ export function useEpisodeStoryboard({
   );
 
   const uploadShotImage = useCallback(
-    async (shotId: string, file: File) => {
+    async (
+      shotId: string,
+      file: File,
+      frameRole: FrameAnchorRole = "first",
+      framePosition?: number
+    ) => {
       if (!episode) return;
       const targetPlan = shotPlans.find((s) => s.id === shotId);
       const asset = await api.assets.upload(file);
+      const roleLabel = formatFrameAnchorLabel(frameRole, framePosition);
       const label = targetPlan
-        ? `镜 ${targetPlan.order} 首帧：${targetPlan.title}`
+        ? `镜 ${targetPlan.order} ${roleLabel}：${targetPlan.title}`
         : asset.filename;
 
       const res = upsertShotImageOnCanvas({
@@ -348,6 +439,8 @@ export function useEpisodeStoryboard({
         label,
         assetId: asset.id,
         assetUrl: asset.url,
+        frameRole,
+        framePosition,
         nodes: nodes as unknown as CanvasNode[],
         edges: edges as unknown as CanvasEdge[],
       });
@@ -365,25 +458,46 @@ export function useEpisodeStoryboard({
     [episode, shotPlans, nodes, edges, shotsById, replaceCanvas, onUpdateShot]
   );
 
+  const clearShotImage = useCallback(
+    async (shotId: string, frameRole?: FrameAnchorRole) => {
+      if (!episode) return;
+      const cleared = removeShotImageFromCanvas({
+        shotId,
+        frameRole,
+        nodes: nodes as unknown as CanvasNode[],
+        edges: edges as unknown as CanvasEdge[],
+      });
+      if (cleared.updated) {
+        await replaceCanvas(
+          cleared.nodes as unknown as StoryFlowNode[],
+          cleared.edges as unknown as Edge[]
+        );
+      }
+    },
+    [episode, nodes, edges, replaceCanvas]
+  );
+
   const batchUploadImages = useCallback(
     async (files: File[]) => {
       if (!episode || files.length === 0) return;
-      const i2vPlans = shotPlans.filter((s) => (s.mode ?? "i2v") !== "ref2va");
-      const count = Math.min(files.length, i2vPlans.length);
+      const slots = flattenStoryboardKeyframeSlots(shotPlans);
+      const count = Math.min(files.length, slots.length);
 
       let curNodes = nodes as unknown as CanvasNode[];
       let curEdges = edges as unknown as CanvasEdge[];
       let canvasChanged = false;
-      const shotsToSwitchI2v: string[] = [];
+      const shotsToSwitchI2v = new Set<string>();
 
       for (let i = 0; i < count; i++) {
-        const plan = i2vPlans[i];
+        const slot = slots[i];
         const asset = await api.assets.upload(files[i]);
         const res = upsertShotImageOnCanvas({
-          shotId: plan.id,
-          label: `镜 ${plan.order} 首帧：${plan.title}`,
+          shotId: slot.shot.id,
+          label: slot.label,
           assetId: asset.id,
           assetUrl: asset.url,
+          frameRole: slot.keyframe.role,
+          framePosition: slot.keyframe.position,
           nodes: curNodes,
           edges: curEdges,
         });
@@ -391,9 +505,9 @@ export function useEpisodeStoryboard({
           curNodes = res.nodes;
           curEdges = res.edges;
           canvasChanged = true;
-          const shot = shotsById.get(plan.id);
+          const shot = shotsById.get(slot.shot.id);
           if (shot && !shot.modeManual && shot.mode !== "i2v") {
-            shotsToSwitchI2v.push(shot.id);
+            shotsToSwitchI2v.add(shot.id);
           }
         }
       }
@@ -420,6 +534,7 @@ export function useEpisodeStoryboard({
     deleteShot,
     moveShot,
     uploadShotImage,
+    clearShotImage,
     batchUploadImages,
   };
 }

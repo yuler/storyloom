@@ -1,4 +1,7 @@
 import {
+  getFirstKeyframePrompt,
+  normalizeShotKeyframePrompts,
+  ShotKeyframePromptSchema,
   ShotModeSchema,
   ShotRefineRequestSchema,
   type EpisodeStoryboard,
@@ -10,6 +13,7 @@ import type { AppDb } from "../db";
 import { characters, episodes, projects, shots } from "../db/schema";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { refineShotContent } from "../lib/shotRefine";
+import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
 import { TextModelConfigError } from "../lib/textModel";
 
 const createShotSchema = z.object({
@@ -18,6 +22,7 @@ const createShotSchema = z.object({
   sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional().default(""),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
   prompt: z.string().optional().default(""),
   subtitle: z.string().optional().default(""),
   mode: ShotModeSchema.optional().default("t2v"),
@@ -31,6 +36,7 @@ const updateShotSchema = z.object({
   sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional(),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
   prompt: z.string().optional(),
   subtitle: z.string().optional(),
   mode: ShotModeSchema.optional(),
@@ -61,7 +67,7 @@ export function createShotsRoutes(
       .from(shots)
       .where(eq(shots.episodeId, episodeId))
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
-    return c.json(rows);
+    return c.json(rows.map(toShotDto));
   });
 
   app.put("/order", async (c) => {
@@ -81,7 +87,7 @@ export function createShotsRoutes(
       .from(shots)
       .where(eq(shots.episodeId, episodeId))
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
-    return c.json(rows);
+    return c.json(rows.map(toShotDto));
   });
 
   app.post("/", async (c) => {
@@ -112,12 +118,21 @@ export function createShotsRoutes(
         ? Math.max(...existingShots.map((s) => s.sortOrder)) + 1
         : 0);
 
+    const normalizedKeyframes = normalizeShotKeyframePrompts({
+      imagePrompt: parsed.data.imagePrompt,
+      keyframePrompts: parsed.data.keyframePrompts,
+      mode: parsed.data.mode,
+    });
     const row = {
       id,
       episodeId: parsed.data.episodeId,
       sortOrder: nextSortOrder,
       name,
-      imagePrompt: parsed.data.imagePrompt,
+      imagePrompt: getFirstKeyframePrompt(
+        normalizedKeyframes,
+        parsed.data.imagePrompt
+      ),
+      keyframePromptsJson: JSON.stringify(normalizedKeyframes),
       prompt: parsed.data.prompt,
       subtitle: parsed.data.subtitle,
       mode: parsed.data.mode,
@@ -130,7 +145,7 @@ export function createShotsRoutes(
     };
 
     await db.insert(shots).values(row);
-    return c.json(row, 201);
+    return c.json(toShotDto(row), 201);
   });
 
   app.patch("/:id", async (c) => {
@@ -143,13 +158,39 @@ export function createShotsRoutes(
     const parsed = updateShotSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-    const updated = {
-      ...parsed.data,
+    const { keyframePrompts, ...restData } = parsed.data;
+    const nextMode = parsed.data.mode ?? existing.mode;
+    const updated: Partial<typeof shots.$inferInsert> = {
+      ...restData,
       updatedAt: nowIso(),
     };
+
+    if (keyframePrompts !== undefined) {
+      const normalized = normalizeShotKeyframePrompts({
+        imagePrompt: parsed.data.imagePrompt ?? existing.imagePrompt,
+        keyframePrompts,
+        mode: nextMode,
+      });
+      updated.keyframePromptsJson = JSON.stringify(normalized);
+      updated.imagePrompt = getFirstKeyframePrompt(
+        normalized,
+        parsed.data.imagePrompt ?? ""
+      );
+    } else if (parsed.data.imagePrompt !== undefined) {
+      const currentKeyframes = parseShotKeyframePrompts(existing);
+      const nextKeyframes = normalizeShotKeyframePrompts({
+        imagePrompt: parsed.data.imagePrompt,
+        keyframePrompts: currentKeyframes.map((kf) =>
+          kf.role === "first" ? { ...kf, prompt: parsed.data.imagePrompt! } : kf
+        ),
+        mode: nextMode,
+      });
+      updated.keyframePromptsJson = JSON.stringify(nextKeyframes);
+    }
+
     await db.update(shots).set(updated).where(eq(shots.id, id));
     const row = await db.query.shots.findFirst({ where: eq(shots.id, id) });
-    return c.json(row);
+    return c.json(row ? toShotDto(row) : null);
   });
 
   app.post("/:id/refine", async (c) => {
@@ -201,10 +242,12 @@ export function createShotsRoutes(
         {
           target: parsed.data.target,
           instruction: parsed.data.instruction,
+          keyframeStrategy: storyboard?.keyframeStrategy ?? "rich",
           title: existing.name,
           durationSec,
           mode: existing.mode as "i2v" | "ref2va" | "t2v",
           imagePrompt: existing.imagePrompt,
+          keyframePrompts: parseShotKeyframePrompts(existing),
           videoPrompt: existing.prompt,
           subtitle: existing.subtitle,
           story: storyboard?.story,
@@ -221,8 +264,28 @@ export function createShotsRoutes(
 
       const now = nowIso();
       const patch: Partial<typeof shots.$inferInsert> = { updatedAt: now };
-      if (refined.imagePrompt !== undefined) {
+      if (refined.keyframePrompts !== undefined) {
+        const normalized = normalizeShotKeyframePrompts({
+          imagePrompt: refined.imagePrompt ?? existing.imagePrompt,
+          keyframePrompts: refined.keyframePrompts,
+          mode: existing.mode,
+        });
+        patch.keyframePromptsJson = JSON.stringify(normalized);
+        patch.imagePrompt = getFirstKeyframePrompt(
+          normalized,
+          refined.imagePrompt ?? ""
+        );
+      } else if (refined.imagePrompt !== undefined) {
         patch.imagePrompt = refined.imagePrompt;
+        const currentKeyframes = parseShotKeyframePrompts(existing);
+        const nextKeyframes = normalizeShotKeyframePrompts({
+          imagePrompt: refined.imagePrompt,
+          keyframePrompts: currentKeyframes.map((kf) =>
+            kf.role === "first" ? { ...kf, prompt: refined.imagePrompt! } : kf
+          ),
+          mode: existing.mode,
+        });
+        patch.keyframePromptsJson = JSON.stringify(nextKeyframes);
       }
       if (refined.videoPrompt !== undefined) {
         patch.prompt = refined.videoPrompt;
@@ -255,7 +318,7 @@ export function createShotsRoutes(
       }
 
       const row = await db.query.shots.findFirst({ where: eq(shots.id, id) });
-      return c.json({ shot: row, refined });
+      return c.json({ shot: row ? toShotDto(row) : null, refined });
     } catch (err) {
       if (err instanceof TextModelConfigError) {
         return c.json({ error: err.message }, 503);

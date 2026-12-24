@@ -6,6 +6,7 @@ import type {
   GenerationView,
   Project,
   Shot,
+  ShotKeyframePrompt,
   ShotMode,
   VideoDefaults,
 } from "@storyloom/shared";
@@ -210,6 +211,7 @@ function WorkspaceView() {
         sortOrder?: number;
         name?: string;
         imagePrompt?: string;
+        keyframePrompts?: ShotKeyframePrompt[];
         prompt?: string;
         subtitle?: string;
         mode?: ShotMode;
@@ -800,6 +802,7 @@ function WorkspaceView() {
                 onDeleteShot={storyboard.deleteShot}
                 onMoveShot={storyboard.moveShot}
                 onUploadShotImage={storyboard.uploadShotImage}
+                onClearShotImage={storyboard.clearShotImage}
                 onBatchUploadImages={storyboard.batchUploadImages}
                 onEnqueueEpisode={() =>
                   void handleEnqueue({ episodeId: activeEpisode.id })

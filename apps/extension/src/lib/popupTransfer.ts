@@ -65,6 +65,8 @@ export function buildUploadPlan(params: {
         episodeId: prefs.episodeId,
         storyboardShotId: shot?.storyboardShotId,
         shotId: shot?.shotId,
+        frameRole: shot?.frameRole,
+        framePosition: shot?.framePosition,
       },
     };
   });

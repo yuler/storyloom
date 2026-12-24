@@ -7,6 +7,7 @@ import {
   type Character,
   type CharacterStyling,
   type Project,
+  type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
 } from "@storyloom/shared";
 import {
@@ -40,6 +41,7 @@ interface StoryboardFormSidebarProps {
   durationStr: string;
   shotCountStr: string;
   modeStrategy: StoryboardModeStrategy;
+  keyframeStrategy: StoryboardKeyframeStrategy;
   styleHint: string;
   selectedCharIds: string[];
   characterStylingMap: Record<string, CharacterStyling>;
@@ -52,6 +54,7 @@ interface StoryboardFormSidebarProps {
   onDurationChange: (v: string) => void;
   onShotCountChange: (v: string) => void;
   onModeStrategyChange: (v: StoryboardModeStrategy) => void;
+  onKeyframeStrategyChange: (v: StoryboardKeyframeStrategy) => void;
   onStyleHintChange: (v: string) => void;
   onToggleCharacter: (id: string) => void;
   onChangeCharacterStyling: (
@@ -67,6 +70,12 @@ const MODE_LABELS: Record<StoryboardModeStrategy, string> = {
   auto: "自动混排",
   i2v: "全部 i2v",
   ref2va: "全部 ref2va",
+};
+
+const KEYFRAME_LABELS: Record<StoryboardKeyframeStrategy, string> = {
+  rich: "丰富多帧",
+  balanced: "适度多帧",
+  first_only: "仅首帧",
 };
 
 const STYLE_HINT_NONE = "不补充";
@@ -99,6 +108,7 @@ export function StoryboardFormSidebar({
   durationStr,
   shotCountStr,
   modeStrategy,
+  keyframeStrategy,
   styleHint,
   selectedCharIds,
   characterStylingMap,
@@ -111,6 +121,7 @@ export function StoryboardFormSidebar({
   onDurationChange,
   onShotCountChange,
   onModeStrategyChange,
+  onKeyframeStrategyChange,
   onStyleHintChange,
   onToggleCharacter,
   onChangeCharacterStyling,
@@ -152,6 +163,9 @@ export function StoryboardFormSidebar({
             )}
             <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
               {MODE_LABELS[modeStrategy]}
+            </Badge>
+            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+              {KEYFRAME_LABELS[keyframeStrategy]}
             </Badge>
             <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
               角色 {selectedCharIds.length}
@@ -273,31 +287,64 @@ export function StoryboardFormSidebar({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-xs">视频生成模式策略</Label>
-                <Select
-                  value={modeStrategy}
-                  onValueChange={(value) => {
-                    if (value) {
-                      onModeStrategyChange(value as StoryboardModeStrategy);
-                    }
-                  }}
-                >
-                  <SelectTrigger className="h-8 w-full text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="i2v">
-                      全部 i2v（每镜均出首帧图）
-                    </SelectItem>
-                    <SelectItem value="auto">
-                      自动混排（场景用 i2v，特写/对白用 ref2va）
-                    </SelectItem>
-                    <SelectItem value="ref2va">
-                      全部 ref2va（有角色镜直接用角色参考图）
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">视频生成模式策略</Label>
+                  <Select
+                    value={modeStrategy}
+                    onValueChange={(value) => {
+                      if (value) {
+                        onModeStrategyChange(value as StoryboardModeStrategy);
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue>{MODE_LABELS[modeStrategy]}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="i2v">
+                        全部 i2v（每镜均出关键帧）
+                      </SelectItem>
+                      <SelectItem value="auto">
+                        自动混排（场景 i2v / 反应 ref2va）
+                      </SelectItem>
+                      <SelectItem value="ref2va">
+                        全部 ref2va（角色参考直出）
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs">关键帧策略</Label>
+                  <Select
+                    value={keyframeStrategy}
+                    onValueChange={(value) => {
+                      if (value) {
+                        onKeyframeStrategyChange(
+                          value as StoryboardKeyframeStrategy
+                        );
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue>
+                        {KEYFRAME_LABELS[keyframeStrategy]}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="rich">
+                        丰富多帧（积极首尾/三帧）
+                      </SelectItem>
+                      <SelectItem value="balanced">
+                        适度多帧（30%~50% 多帧）
+                      </SelectItem>
+                      <SelectItem value="first_only">
+                        仅首帧（每镜 1 张）
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               <div className="space-y-1.5">

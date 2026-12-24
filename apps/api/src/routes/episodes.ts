@@ -2,12 +2,15 @@ import {
   buildStoryboardCanvasSync,
   CanvasDataSchema,
   CharacterStylingSchema,
+  clampMiddleFramePosition,
   collectStoryboardCharacterIds,
   EpisodeStoryboardSchema,
   findShotIdsWithManualVideo,
+  FrameAnchorRoleSchema,
   removeShotsFromCanvas,
   resolveDefaults,
   StitchEpisodeRequestSchema,
+  StoryboardKeyframeStrategySchema,
   StoryboardModeStrategySchema,
   StoryboardShotRefineRequestSchema,
   upsertShotImageOnCanvas,
@@ -37,7 +40,7 @@ import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
 import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { refineShotContent } from "../lib/shotRefine";
-import { shotFieldsFromPlan } from "../lib/storyboardSync";
+import { shotFieldsFromPlan, toShotDto } from "../lib/storyboardSync";
 import { orderEpisodeShots, stitchEpisode } from "../lib/stitch";
 import { TextModelConfigError } from "../lib/textModel";
 
@@ -53,6 +56,7 @@ const generateStoryboardSchema = z.object({
   durationSec: z.coerce.number().positive().max(600).nullable().optional(),
   shotCount: z.coerce.number().int().positive().max(50).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("rich"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
   styleHint: z.string().optional().default(""),
@@ -76,7 +80,7 @@ function toEpisodeDto(
       ? parseJson<EpisodeExport | null>(row.lastExportJson, null)
       : null,
     archivedAt: row.archivedAt,
-    ...(shotRows ? { shots: shotRows } : {}),
+    ...(shotRows ? { shots: shotRows.map(toShotDto) } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -210,6 +214,14 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       typeof body.storyboardShotId === "string" && body.storyboardShotId.trim()
         ? body.storyboardShotId.trim()
         : null;
+    const parsedRole = FrameAnchorRoleSchema.safeParse(
+      typeof body.frameRole === "string" ? body.frameRole.trim() : undefined
+    );
+    const frameRole = parsedRole.success ? parsedRole.data : "first";
+    const framePosition =
+      frameRole === "middle"
+        ? clampMiddleFramePosition(body.framePosition, 50)
+        : undefined;
 
     const currentCanvas = CanvasDataSchema.parse(
       parseJson<CanvasData>(existing.canvasJson, { nodes: [], edges: [] })
@@ -231,6 +243,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         label: shotLabel,
         assetId: asset.id,
         assetUrl: asset.url,
+        frameRole,
+        framePosition,
         nodes: currentCanvas.nodes,
         edges: currentCanvas.edges,
       });
@@ -359,6 +373,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           durationSec: parsed.data.durationSec ?? null,
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: parsed.data.modeStrategy,
+          keyframeStrategy: parsed.data.keyframeStrategy,
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
@@ -378,6 +393,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         durationSec: parsed.data.durationSec ?? null,
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: parsed.data.modeStrategy,
+        keyframeStrategy: parsed.data.keyframeStrategy,
         characterIds: charRows.map((ch) => ch.id),
         characterImageMap: prevImageMap,
         characterStylingMap: effectiveStylingMap,
@@ -554,7 +570,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
 
       return c.json({
-        createdShots,
+        createdShots: createdShots.map(toShotDto),
         keptShotIds: [...keptShotIds],
         removedShotIds: [...removedShotIds],
         episode: toEpisodeDto(
@@ -618,10 +634,15 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         {
           target: parsed.data.target,
           instruction: parsed.data.instruction,
+          keyframeStrategy:
+            parsed.data.keyframeStrategy ??
+            storyboard?.keyframeStrategy ??
+            "rich",
           title: parsed.data.title,
           durationSec: parsed.data.durationSec,
           mode: parsed.data.mode,
           imagePrompt: parsed.data.imagePrompt,
+          keyframePrompts: parsed.data.keyframePrompts,
           videoPrompt: parsed.data.videoPrompt,
           subtitle: parsed.data.subtitle,
           story: storyboard?.story,

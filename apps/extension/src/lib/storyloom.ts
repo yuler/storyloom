@@ -151,6 +151,8 @@ export class StoryloomClient {
     filename: string;
     storyboardShotId?: string;
     shotId?: string;
+    frameRole?: string;
+    framePosition?: number;
   }): Promise<void> {
     const form = new FormData();
     const mime = params.contentType?.split(";")[0]?.trim() || "image/png";
@@ -163,6 +165,12 @@ export class StoryloomClient {
     }
     if (params.shotId) {
       form.append("shotId", params.shotId);
+    }
+    if (params.frameRole) {
+      form.append("frameRole", params.frameRole);
+    }
+    if (params.framePosition !== undefined) {
+      form.append("framePosition", String(params.framePosition));
     }
 
     const res = await this.fetchImpl(
@@ -236,6 +244,8 @@ export async function uploadImagesBatch(options: {
           filename,
           storyboardShotId: target.storyboardShotId,
           shotId: target.shotId,
+          frameRole: target.frameRole,
+          framePosition: target.framePosition,
         });
       }
       succeeded += 1;

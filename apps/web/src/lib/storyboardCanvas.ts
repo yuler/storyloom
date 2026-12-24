@@ -4,6 +4,7 @@ import {
   type CanvasEdge,
   type CanvasNode,
   type EpisodeStoryboard,
+  type FrameAnchorRole,
   type Shot,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -49,6 +50,8 @@ export function upsertShotImageOnCanvas(args: {
   label: string;
   assetId: string;
   assetUrl: string;
+  frameRole?: FrameAnchorRole;
+  framePosition?: number;
   nodes: StoryFlowNode[];
   edges: Edge[];
 }): { nodes: StoryFlowNode[]; edges: Edge[]; updated: boolean } {
@@ -57,6 +60,8 @@ export function upsertShotImageOnCanvas(args: {
     label: args.label,
     assetId: args.assetId,
     assetUrl: args.assetUrl,
+    frameRole: args.frameRole,
+    framePosition: args.framePosition,
     nodes: args.nodes as unknown as CanvasNode[],
     edges: args.edges as unknown as CanvasEdge[],
   });

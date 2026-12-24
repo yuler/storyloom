@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import {
+  flattenStoryboardKeyframeSlots,
   sortNamedItemsNaturally,
+  type FlattenedKeyframeSlot,
+  type FrameAnchorRole,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import {
@@ -31,26 +34,32 @@ interface StoryboardBackfillDialogProps {
   onOpenChange: (open: boolean) => void;
   shots: StoryboardShotPlan[];
   batchUploading: boolean;
-  onUploadShotImage: (planShotId: string, file: File) => Promise<void>;
-  onClearShotImage: (planShotId: string) => void;
+  onUploadShotImage: (
+    planShotId: string,
+    file: File,
+    frameRole: FrameAnchorRole,
+    framePosition?: number
+  ) => Promise<void>;
+  onClearShotImage: (planShotId: string, frameRole: FrameAnchorRole) => void;
   onBatchUploadImages: (files: File[]) => Promise<void>;
 }
 
 interface ShotBackfillSlotProps {
-  shot: StoryboardShotPlan;
+  slot: FlattenedKeyframeSlot;
   disabled: boolean;
   onUploadFile: (file: File) => Promise<void>;
   onClearImage: () => void;
-  onPreview: (shot: StoryboardShotPlan) => void;
+  onPreview: (slot: FlattenedKeyframeSlot) => void;
 }
 
 function ShotBackfillSlot({
-  shot,
+  slot,
   disabled,
   onUploadFile,
   onClearImage,
   onPreview,
 }: ShotBackfillSlotProps) {
+  const { shot, keyframe, roleLabel } = slot;
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,10 +140,10 @@ function ShotBackfillSlot({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[10px]">
-            镜 {shot.order}
+            镜 {shot.order} · {roleLabel}
           </Badge>
           <span className="truncate text-xs font-semibold">{shot.title}</span>
-          {shot.imageAssetUrl ? (
+          {keyframe.assetUrl ? (
             <Badge
               variant="secondary"
               className="h-4 shrink-0 gap-0.5 bg-emerald-500/15 px-1.5 text-[10px] font-normal text-emerald-700 dark:text-emerald-300"
@@ -189,45 +198,45 @@ function ShotBackfillSlot({
         </div>
       </div>
 
-      {shot.imageAssetUrl ? (
+      {keyframe.assetUrl ? (
         <div className="flex items-start gap-3">
           <div className="group relative aspect-video w-36 shrink-0 overflow-hidden rounded-lg border bg-muted">
             <button
               type="button"
-              onClick={() => onPreview(shot)}
+              onClick={() => onPreview(slot)}
               className="block size-full"
-              title={`预览：镜 ${shot.order} ${shot.title}`}
+              title={`预览：${slot.label}`}
             >
               <img
-                src={shot.imageAssetUrl}
-                alt={shot.title}
+                src={keyframe.assetUrl}
+                alt={slot.label}
                 className="size-full object-cover"
               />
             </button>
             <button
               type="button"
               onClick={onClearImage}
-              title="清除首帧图"
+              title={`清除${roleLabel}图`}
               className="absolute right-1 top-1 rounded bg-black/65 p-0.5 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
             >
               <Trash2 className="size-3" />
             </button>
           </div>
-          {shot.imagePrompt.trim() && (
+          {keyframe.prompt.trim() && (
             <p className="line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
-              {shot.imagePrompt.trim()}
+              {keyframe.prompt.trim()}
             </p>
           )}
         </div>
       ) : (
         <div className="space-y-1 rounded-lg border border-dashed px-3 py-2.5 text-center">
-          {shot.imagePrompt.trim() && (
+          {keyframe.prompt.trim() && (
             <p className="line-clamp-2 text-[11px] text-muted-foreground/85">
-              {shot.imagePrompt.trim()}
+              {keyframe.prompt.trim()}
             </p>
           )}
           <p className="text-[11px] text-muted-foreground">
-            点击「粘贴」/ 拖入图片 / 点击此区域后按 Ctrl+V 回填首帧图
+            点击「粘贴」/ 拖入图片 / 点击此区域后按 Ctrl+V 回填{roleLabel}图
           </p>
         </div>
       )}
@@ -252,11 +261,12 @@ export function StoryboardBackfillDialog({
 }: StoryboardBackfillDialogProps) {
   const batchInputRef = useRef<HTMLInputElement>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
-  const [previewShot, setPreviewShot] = useState<StoryboardShotPlan | null>(
+  const [previewSlot, setPreviewSlot] = useState<FlattenedKeyframeSlot | null>(
     null
   );
 
-  const uploadedCount = shots.filter((s) => Boolean(s.imageAssetUrl)).length;
+  const slots = flattenStoryboardKeyframeSlots(shots);
+  const uploadedCount = slots.filter((s) => Boolean(s.keyframe.assetUrl)).length;
 
   const handleBatchFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -271,7 +281,7 @@ export function StoryboardBackfillDialog({
       await onBatchUploadImages(sorted);
     } catch (err) {
       setBatchError(
-        err instanceof Error ? err.message : "按顺序批量上传首帧图失败"
+        err instanceof Error ? err.message : "按顺序批量上传关键帧图失败"
       );
     }
   };
@@ -284,12 +294,12 @@ export function StoryboardBackfillDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
               <div className="flex items-center gap-2">
                 <ImageIcon className="size-4 text-primary" />
-                <DialogTitle className="text-sm">批量回传首帧图</DialogTitle>
+                <DialogTitle className="text-sm">批量回传关键帧图</DialogTitle>
                 <Badge
                   variant="secondary"
                   className="h-5 px-1.5 text-[10px] font-normal"
                 >
-                  已回传 {uploadedCount}/{shots.length} 镜
+                  已回传 {uploadedCount}/{slots.length} 张
                 </Badge>
               </div>
 
@@ -306,7 +316,7 @@ export function StoryboardBackfillDialog({
                   type="button"
                   variant="outline"
                   size="xs"
-                  disabled={batchUploading || shots.length === 0}
+                  disabled={batchUploading || slots.length === 0}
                   onClick={() => batchInputRef.current?.click()}
                   className="h-7 gap-1 px-2 text-[11px]"
                 >
@@ -320,8 +330,8 @@ export function StoryboardBackfillDialog({
               </div>
             </div>
             <DialogDescription className="text-xs">
-              仅列出需要首帧图的镜头（已跳过 ref2va）。在 Gemini
-              生成图片后，直接复制图片并点击对应镜头的「粘贴」或拖拽上传，即可快速回填。
+              按「镜号 → 首帧 / 中间帧 / 尾帧」顺序展开（与 Gemini
+              整集提示词出图顺序一一对应，已跳过 ref2va）。支持按顺序批量选图或逐张粘贴回填。
             </DialogDescription>
           </DialogHeader>
 
@@ -332,14 +342,23 @@ export function StoryboardBackfillDialog({
           )}
 
           <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
-            {shots.map((shot) => (
+            {slots.map((slot) => (
               <ShotBackfillSlot
-                key={shot.id}
-                shot={shot}
+                key={slot.key}
+                slot={slot}
                 disabled={batchUploading}
-                onUploadFile={(file) => onUploadShotImage(shot.id, file)}
-                onClearImage={() => onClearShotImage(shot.id)}
-                onPreview={setPreviewShot}
+                onUploadFile={(file) =>
+                  onUploadShotImage(
+                    slot.shot.id,
+                    file,
+                    slot.keyframe.role,
+                    slot.keyframe.position
+                  )
+                }
+                onClearImage={() =>
+                  onClearShotImage(slot.shot.id, slot.keyframe.role)
+                }
+                onPreview={setPreviewSlot}
               />
             ))}
           </div>
@@ -347,23 +366,21 @@ export function StoryboardBackfillDialog({
       </Dialog>
 
       <Dialog
-        open={Boolean(previewShot?.imageAssetUrl)}
+        open={Boolean(previewSlot?.keyframe.assetUrl)}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPreviewShot(null);
+          if (!nextOpen) setPreviewSlot(null);
         }}
       >
         <DialogContent className="sm:max-w-3xl">
-          {previewShot?.imageAssetUrl && (
+          {previewSlot?.keyframe.assetUrl && (
             <>
               <DialogHeader>
-                <DialogTitle className="text-sm">
-                  镜 {previewShot.order} · {previewShot.title}
-                </DialogTitle>
+                <DialogTitle className="text-sm">{previewSlot.label}</DialogTitle>
               </DialogHeader>
               <div className="overflow-hidden rounded-lg border bg-muted">
                 <img
-                  src={previewShot.imageAssetUrl}
-                  alt={previewShot.title}
+                  src={previewSlot.keyframe.assetUrl}
+                  alt={previewSlot.label}
                   className="max-h-[70vh] w-full object-contain"
                 />
               </div>

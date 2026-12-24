@@ -1,7 +1,13 @@
 import {
+  FrameAnchorRoleSchema,
+  formatFrameAnchorLabel,
   formatH3SpokenDialogue,
+  getFirstKeyframePrompt,
+  normalizeShotKeyframePrompts,
+  type ShotKeyframePrompt,
   type ShotRefineResult,
   type ShotRefineTarget,
+  type StoryboardKeyframeStrategy,
 } from "@storyloom/shared";
 import { z } from "zod";
 import type { StoryboardCharacterBrief } from "./deepseekStoryboard";
@@ -10,10 +16,12 @@ import { requestTextJson } from "./textModel";
 export interface RefineShotInput {
   target: ShotRefineTarget;
   instruction?: string;
+  keyframeStrategy?: StoryboardKeyframeStrategy;
   title: string;
   durationSec: number;
   mode: "i2v" | "ref2va" | "t2v";
   imagePrompt: string;
+  keyframePrompts?: ShotKeyframePrompt[];
   videoPrompt: string;
   subtitle: string;
   story?: string;
@@ -21,23 +29,45 @@ export interface RefineShotInput {
   characters?: StoryboardCharacterBrief[];
 }
 
+const RawKeyframeSchema = z.object({
+  role: FrameAnchorRoleSchema,
+  position: z.coerce.number().optional(),
+  prompt: z.string().optional().default(""),
+});
+
 const RefineResponseSchema = z.object({
   imagePrompt: z.string().optional(),
+  keyframePrompts: z.array(RawKeyframeSchema).optional(),
   videoPrompt: z.string().optional(),
   subtitle: z.string().optional(),
 });
 
-const GEMINI_IMAGE_RULES = [
-  "【目标模型：Google Gemini 首帧图生成（16:9 满画幅静态成片截帧）】",
-  "- 按电影/动画成片单帧截帧思维描写，严禁写成带纸边/花边/白底的插画说明。",
-  "- 必须写清：①景别与机位角度与前中后景景深层次；②完整饱满的场景环境与光线氛围；③各角色自然抓拍姿态、站位（三分法构图，留出后续运动空间）与表情，并沿用角色设定中的发型、服装与配饰。",
-  "- 不要写运镜过程、不要写声音/对白，严禁在画面中出现任何文字、标签、箭头、色卡或水印。",
-].join("\n");
+function buildGeminiImageRules(
+  keyframeStrategy: StoryboardKeyframeStrategy
+): string {
+  const strategyLine =
+    keyframeStrategy === "first_only"
+      ? "- 当前分集关键帧策略为「仅首帧」：除非用户修改指令明确要求添加尾帧或中间帧，否则保持仅输出 1 项 role=\"first\"。"
+      : keyframeStrategy === "balanced"
+        ? "- 当前分集关键帧策略为「适度多帧」：3~5s 单一微动作保持仅首帧；有明显起止反差/机位变化/精准落点时配「首帧 + 尾帧」；≥6s 且含多段转折/高潮的镜头配「首帧 + 中间帧（position 40~60）+ 尾帧」。若用户指令明确要求增删帧（如「只要首帧」「加个尾帧」「加个中间帧」），始终以用户指令为最高优先。"
+        : "- 当前分集关键帧策略为「丰富多帧」：请积极评估本镜是否需要多关键帧——凡是 ≥6 秒且包含 2 个以上动作/剧情转折/高潮爆发的镜头，主动补齐 3 帧「首帧 + 中间帧（position 40~60）+ 尾帧」；凡是有明显动作位移、表情/情绪反转、道具状态变化或景别推拉的镜头，主动补齐 2 帧「首帧 + 尾帧」；仅 3~4s 静态微动作或简单空镜保持单首帧。若用户指令明确要求（如「只要首帧」「加个尾帧」「去掉中间帧」），始终以用户指令为最高优先。";
+
+  return [
+    "【目标模型：Google Gemini 首帧图生成 / 关键帧图生成（16:9 满画幅静态成片截帧）】",
+    "- 支持为单个 i2v 镜头输出 1~3 张关键帧 keyframePrompts（必有 role=\"first\"，可选最多 1 张 role=\"middle\" 带 position 1~99，可选 1 张 role=\"last\"）。",
+    strategyLine,
+    "- 按电影/动画成片单帧截帧思维描写，严禁写成带纸边/花边/白底的插画说明。",
+    "- 首帧必须写清：①景别与机位角度与前中后景景深层次；②完整饱满的场景环境与光线氛围；③各角色自然抓拍姿态、站位（三分法构图，留出后续运动空间）与表情，并沿用角色设定中的发型、服装与配饰。",
+    "- 中间帧/尾帧必须显式承接首帧的同一场景、光影与角色服装，重点描写该时间节点变化后的姿态、表情、人物位置或机位。",
+    "- 不要写运镜过程、不要写声音/对白，严禁在画面中出现任何文字、标签、箭头、色卡或水印。",
+    "- imagePrompt 字段必须与 keyframePrompts 中 role=\"first\" 的 prompt 保持一致。",
+  ].join("\n");
+}
 
 const H3_VIDEO_RULES = [
   "【目标模型：MiniMax H3（Colab 同步生成画面与原生人声/音效）】",
   "- 紧扣运镜（推进/横摇/拉远等）、角色连续动作与表情变化，以及明确的声音设计。",
-  "- i2v 模式紧接首帧画面，不要大段重复静态服装描写；ref2va 模式先简要交代场景、时间（白天/夜晚/清晨）、景别与站位，再写运镜与动作。",
+  "- i2v 模式紧接首帧画面，不要大段重复静态服装描写；若本镜包含中间帧和/或尾帧，videoPrompt 必须紧扣「首帧 → 中间帧 → 尾帧」的连续过渡轨迹，避免与尾帧落点冲突；ref2va 模式先简要交代场景、时间（白天/夜晚/清晨）、景别与站位，再写运镜与动作。",
   "- 严禁出现色温/灯光色调词（如「冷蓝环境光」「冷光」「暖黄灯光」「自然光」「晨光」），时间仅用白天/夜晚/清晨交代。",
   "- 有对白时：明确写出说话人与稳定编号 (S1)/(S2)、语气情绪，原话放进 <d>[Chinese] ...</d>，严禁把对白放进任何引号；台词字数匹配本镜 durationSec（约 3~4.5 字/秒），并补充现场音效。",
   "- 无对白时：纯视觉描写角色动作与表情，另起一句只写客观环境底噪与细微物理音效（不要写「无对白」「无背景音」等否定词，也不要把肢体动作写成口语拟声词，防止模型读成人声）。",
@@ -61,9 +91,15 @@ export async function refineShotContent(
 
   const outputShape: string[] = [];
 
+  const keyframeStrategy: StoryboardKeyframeStrategy =
+    input.keyframeStrategy ?? "rich";
+
   if (input.target === "imagePrompt" || input.target === "all") {
-    sections.push(GEMINI_IMAGE_RULES);
-    outputShape.push('"imagePrompt": "..."');
+    sections.push(buildGeminiImageRules(keyframeStrategy));
+    outputShape.push(
+      '"imagePrompt": "..."',
+      '"keyframePrompts": [{"role": "first", "prompt": "..."}, {"role": "middle", "position": 50, "prompt": "..."}, {"role": "last", "prompt": "..."}]'
+    );
   }
   if (input.target === "videoPrompt" || input.target === "all") {
     sections.push(H3_VIDEO_RULES);
@@ -76,7 +112,7 @@ export async function refineShotContent(
 
   if (input.mode === "ref2va" && input.target === "all") {
     sections.push(
-      '注意：当前镜头为 mode="ref2va"（无需首帧图），请保持 imagePrompt 为空字符串 ""。'
+      '注意：当前镜头为 mode="ref2va"（无需关键帧图），请保持 imagePrompt 为空字符串 "" 且 keyframePrompts 为 []。'
     );
   }
 
@@ -92,6 +128,21 @@ export async function refineShotContent(
     return `- ${c.name}${detail ? `（${detail}）` : ""}`;
   });
 
+  const currentKeyframes = normalizeShotKeyframePrompts({
+    imagePrompt: input.imagePrompt,
+    keyframePrompts: input.keyframePrompts,
+    mode: input.mode,
+  });
+  const keyframeSection =
+    currentKeyframes.length > 0
+      ? currentKeyframes
+          .map(
+            (kf) =>
+              `- [${formatFrameAnchorLabel(kf.role, kf.position)}]：${kf.prompt || "（空）"}`
+          )
+          .join("\n")
+      : "（无关键帧）";
+
   const userLines = [
     `优化目标：${input.target}`,
     input.instruction?.trim()
@@ -103,7 +154,7 @@ export async function refineShotContent(
     input.story?.trim() ? `所属故事概要：\n${input.story.trim()}` : null,
     input.styleHint?.trim() ? `画风要求：${input.styleHint.trim()}` : null,
     charLines.length > 0 ? `本镜/本集角色：\n${charLines.join("\n")}` : null,
-    `当前首帧图提示词 (imagePrompt)：\n${input.imagePrompt.trim() || "（空）"}`,
+    `当前关键帧提示词 (keyframePrompts)：\n${keyframeSection}`,
     `当前视频提示词 (videoPrompt)：\n${input.videoPrompt.trim() || "（空）"}`,
     `当前字幕 (subtitle)：\n${input.subtitle.trim() || "（空）"}`,
   ].filter(Boolean);
@@ -125,8 +176,29 @@ export async function refineShotContent(
   if (input.target === "imagePrompt" || input.target === "all") {
     if (input.mode === "ref2va" && input.target === "all") {
       out.imagePrompt = "";
+      out.keyframePrompts = [];
+    } else if (
+      validated.data.keyframePrompts &&
+      validated.data.keyframePrompts.length > 0
+    ) {
+      const normalized = normalizeShotKeyframePrompts({
+        imagePrompt: validated.data.imagePrompt ?? input.imagePrompt,
+        keyframePrompts: validated.data.keyframePrompts,
+        mode: input.mode,
+      });
+      out.keyframePrompts = normalized;
+      out.imagePrompt = getFirstKeyframePrompt(normalized, "");
     } else if (typeof validated.data.imagePrompt === "string") {
       out.imagePrompt = validated.data.imagePrompt.trim();
+      if (currentKeyframes.length > 1) {
+        out.keyframePrompts = normalizeShotKeyframePrompts({
+          imagePrompt: out.imagePrompt,
+          keyframePrompts: currentKeyframes.map((kf) =>
+            kf.role === "first" ? { ...kf, prompt: out.imagePrompt! } : kf
+          ),
+          mode: input.mode,
+        });
+      }
     }
   }
   if (input.target === "videoPrompt" || input.target === "all") {

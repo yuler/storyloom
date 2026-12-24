@@ -238,8 +238,33 @@ export type StoryboardModeStrategy = z.infer<
   typeof StoryboardModeStrategySchema
 >;
 
+export const StoryboardKeyframeStrategySchema = z.enum([
+  "rich",
+  "balanced",
+  "first_only",
+]);
+export type StoryboardKeyframeStrategy = z.infer<
+  typeof StoryboardKeyframeStrategySchema
+>;
+
 export const StoryboardShotModeSchema = z.enum(["i2v", "ref2va"]);
 export type StoryboardShotMode = z.infer<typeof StoryboardShotModeSchema>;
+
+export const ShotKeyframePromptSchema = z.object({
+  role: FrameAnchorRoleSchema,
+  position: z.number().int().min(1).max(99).optional(),
+  prompt: z.string().default(""),
+});
+export type ShotKeyframePrompt = z.infer<typeof ShotKeyframePromptSchema>;
+
+export const StoryboardShotKeyframeSchema = ShotKeyframePromptSchema.extend({
+  assetId: z.string().nullable().optional(),
+  assetUrl: z.string().nullable().optional(),
+  edgeId: z.string().nullable().optional(),
+});
+export type StoryboardShotKeyframe = z.infer<
+  typeof StoryboardShotKeyframeSchema
+>;
 
 export const StoryboardShotPlanSchema = z.object({
   id: z.string(),
@@ -252,6 +277,7 @@ export const StoryboardShotPlanSchema = z.object({
   /** @deprecated legacy field kept for backwards-compatible reading */
   characterOutfitOverrides: z.record(z.string()).optional(),
   imagePrompt: z.string().default(""),
+  keyframes: z.array(StoryboardShotKeyframeSchema).optional(),
   videoPrompt: z.string(),
   subtitle: z.string().optional().default(""),
   imageAssetId: z.string().nullable().optional(),
@@ -265,6 +291,7 @@ export const EpisodeStoryboardSchema = z.object({
   durationSec: z.number().positive().nullable().optional(),
   shotCount: z.number().int().positive().nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
@@ -295,6 +322,7 @@ export const ShotSchema = z.object({
   sortOrder: z.number().int().default(0),
   name: z.string(),
   imagePrompt: z.string().default(""),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional().default([]),
   prompt: z.string(),
   subtitle: z.string().default(""),
   mode: ShotModeSchema,

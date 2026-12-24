@@ -334,4 +334,99 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("约 3~4.5 个汉字/秒");
     expect(shots.map((s) => s.durationSec)).toEqual([7, 8, 10]);
   });
+
+  it("defaults to rich multi-keyframe strategy and enforces first_only when requested", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let richSystem = "";
+    let firstOnlySystem = "";
+
+    const richShots = await generateEpisodeStoryboard(
+      {
+        story: "三人深夜斗地主连环炸弹高潮",
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        richSystem = body.messages[0]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "连环炸弹秀",
+                        durationSec: 8,
+                        imagePrompt: "余乐手握王炸起势",
+                        keyframes: [
+                          { role: "first", prompt: "余乐手握王炸起势" },
+                          { role: "middle", position: 50, prompt: "桌面爆炸特效" },
+                          { role: "last", prompt: "对手眼神呆滞定格" },
+                        ],
+                        videoPrompt: "余乐急速甩牌，桌面炸裂，对手瞬间呆滞。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(richSystem).toContain("丰富多帧");
+    expect(richSystem).toContain("严禁整集 0 个 3 帧镜头");
+    expect(richShots[0].keyframes?.map((k) => k.role)).toEqual([
+      "first",
+      "middle",
+      "last",
+    ]);
+
+    const firstOnlyShots = await generateEpisodeStoryboard(
+      {
+        story: "三人深夜斗地主",
+        keyframeStrategy: "first_only",
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        firstOnlySystem = body.messages[0]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "开局",
+                        durationSec: 5,
+                        imagePrompt: "洗牌首帧",
+                        keyframes: [
+                          { role: "first", prompt: "洗牌首帧" },
+                          { role: "last", prompt: "应该被过滤的尾帧" },
+                        ],
+                        videoPrompt: "洗牌声清脆。",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(firstOnlySystem).toContain("仅首帧");
+    expect(firstOnlyShots[0].keyframes?.map((k) => k.role)).toEqual(["first"]);
+  });
 });
