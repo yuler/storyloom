@@ -95,6 +95,8 @@ export interface QueueSnapshot {
   balance: number | null;
   /** Last known Colab CU burn rate per hour. */
   ratePerHour: number | null;
+  /** Active Colab account email/username from `colab whoami`. */
+  colabUser?: string | null;
   /** Last Colab CLI error (e.g. OAuth not authorized or expired). */
   colabError: string | null;
   defaultBudget: number;

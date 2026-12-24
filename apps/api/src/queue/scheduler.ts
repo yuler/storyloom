@@ -49,6 +49,7 @@ export class Scheduler {
   private externalSessions: ExternalColabSession[] = [];
   private balance: number | null = null;
   private ratePerHour: number | null = null;
+  private colabUser: string | null = null;
   private colabError: string | null = null;
   private autoStopWhenDone = false;
   private readonly logBuffer = new QueueLogBuffer();
@@ -123,6 +124,7 @@ export class Scheduler {
       externalSessions: this.externalSessions,
       balance: this.balance,
       ratePerHour: this.ratePerHour,
+      colabUser: this.colabUser,
       colabError: this.colabError,
       defaultBudget: this.defaultBudget,
       defaultIdleTimeoutMin: this.defaultIdleTimeoutMin,
@@ -139,12 +141,14 @@ export class Scheduler {
       log: this.log,
     });
     try {
-      const [usage, liveSessions] = await Promise.all([
+      const [usage, liveSessions, whoami] = await Promise.all([
         backend.usage(),
         backend.listSessions(),
+        backend.whoami ? backend.whoami().catch(() => null) : Promise.resolve(null),
       ]);
       this.balance = usage.balance;
       this.ratePerHour = usage.ratePerHour;
+      if (whoami) this.colabUser = whoami;
       this.colabError = null;
 
       if (this.session && this.session.status === "ready") {

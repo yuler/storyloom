@@ -30,5 +30,6 @@ export {
   assertUsageAuthorized,
   parseSessions,
   parseUsage,
+  parseWhoami,
   pickRecoveredSession,
 } from "./usage";

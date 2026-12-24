@@ -58,6 +58,7 @@ export async function buildQueueSnapshot(
     externalSessions: ExternalColabSession[];
     balance: number | null;
     ratePerHour: number | null;
+    colabUser: string | null;
     colabError: string | null;
     defaultBudget: number;
     defaultIdleTimeoutMin: number;
@@ -108,6 +109,7 @@ export async function buildQueueSnapshot(
     logs: state.logs,
     balance: state.balance,
     ratePerHour: state.ratePerHour,
+    colabUser: state.colabUser,
     colabError: state.colabError,
     defaultBudget: state.defaultBudget,
     defaultIdleTimeoutMin: state.defaultIdleTimeoutMin,

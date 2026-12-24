@@ -15,6 +15,15 @@ export function parseUsage(text: string): ColabUsage {
   };
 }
 
+/** Parse the active Google account email printed by `colab whoami`. */
+export function parseWhoami(text: string): string | null {
+  const m = text.match(/^\s*Email:\s*(\S+)/im);
+  if (!m) return null;
+  const email = m[1].trim();
+  if (!email || email.startsWith("<")) return null;
+  return email;
+}
+
 const AUTH_ERROR_RE =
   /authorize colab-cli|authorization code|failed to fetch compute-unit|EOF when reading a line/i;
 

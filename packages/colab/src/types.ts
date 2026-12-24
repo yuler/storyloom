@@ -40,6 +40,8 @@ export type RemoteAction = "setup" | "render";
 /** Everything the runner needs from a Colab session; real CLI or dry-run fake. */
 export interface ColabBackend {
   usage(): Promise<ColabUsage>;
+  /** Active Colab Google account email from `colab whoami` (best-effort). */
+  whoami?(): Promise<string | null>;
   listSessions(): Promise<ColabSessionInfo[]>;
   /** Bind an existing server-side assignment (e.g. `[?]`) to a local session name. */
   registerSession(name: string, info: ColabSessionInfo): Promise<void>;

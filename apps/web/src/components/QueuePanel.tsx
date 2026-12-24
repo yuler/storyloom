@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Square,
   Terminal,
+  User,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -289,6 +290,16 @@ export function QueuePanel({
               >
                 +{externalSessions.length} 外部会话
               </Badge>
+            )}
+
+            {queue?.colabUser && (
+              <span
+                className="hidden max-w-44 shrink-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground sm:inline-flex"
+                title={`当前 Colab 账号：${queue.colabUser}`}
+              >
+                <User className="size-3 shrink-0" />
+                <span className="truncate">{queue.colabUser}</span>
+              </span>
             )}
 
             <span className="hidden shrink-0 items-center gap-1 text-muted-foreground lg:inline-flex">

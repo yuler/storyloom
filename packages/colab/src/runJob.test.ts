@@ -10,6 +10,7 @@ import {
   assertUsageAuthorized,
   parseSessions,
   parseUsage,
+  parseWhoami,
   pickRecoveredSession,
 } from "./usage";
 
@@ -153,6 +154,15 @@ describe("parseUsage", () => {
       )
     ).toThrow("未授权");
     expect(() => assertUsageAuthorized("Current balance: 200.00 compute units")).not.toThrow();
+  });
+
+  test("parses colab whoami email output and ignores unavailable placeholder", () => {
+    expect(parseWhoami("Auth provider: oauth2\nEmail:         yule@example.com\n")).toBe(
+      "yule@example.com"
+    );
+    expect(
+      parseWhoami("Email:         <unavailable: token has no userinfo.email scope>")
+    ).toBeNull();
   });
 });
 

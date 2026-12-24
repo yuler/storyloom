@@ -8,6 +8,7 @@ import {
   assertUsageAuthorized,
   parseSessions,
   parseUsage,
+  parseWhoami,
   pickRecoveredSession,
 } from "./usage";
 import {
@@ -374,6 +375,18 @@ export function createColabBackend(
       });
       assertUsageAuthorized(`${stdout}\n${stderr}`);
       return parseUsage(stdout);
+    },
+
+    async whoami() {
+      try {
+        const { stdout } = await exec([bin, "whoami"], {
+          signal,
+          timeoutMs: 15_000,
+        });
+        return parseWhoami(stdout);
+      } catch {
+        return null;
+      }
     },
 
     async listSessions() {
