@@ -31,6 +31,10 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     attempt: z.number().int().positive(),
     ok: z.boolean(),
     error: z.string().optional(),
+    recovered: z.boolean().optional(),
+    endpoint: z.string().optional(),
+    shape: z.string().optional(),
+    variant: z.string().optional(),
   }),
   z.object({
     type: z.literal("phase"),

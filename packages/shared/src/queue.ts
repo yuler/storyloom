@@ -44,6 +44,8 @@ export interface AllocProgressView {
   retries: number;
   /** Live allocation stage: trying `colab new`, waiting before next GPU, or allocated. */
   state: "trying" | "waiting" | "allocated";
+  /** True when the GPU was recovered/reused from an existing server-side assignment. */
+  recovered?: boolean;
   lastError?: string;
 }
 

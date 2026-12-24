@@ -181,8 +181,19 @@ export function QueuePanel({
   const countdown = formatCountdown(session?.idleDeadlineAt ?? null, nowMs);
 
   const sessionSpec = session
-    ? [session.variant || "GPU", session.gpu, session.shape].filter(Boolean).join(" · ")
+    ? [session.variant || "GPU", session.gpu ?? session.alloc?.gpu, session.shape]
+        .filter(Boolean)
+        .join(" · ")
     : null;
+  const isAllocatedCreating =
+    session?.status === "creating" && session.alloc?.state === "allocated";
+  const showGpuBadge = Boolean(
+    session &&
+      sessionSpec &&
+      (session.status === "ready" ||
+        session.status === "rendering" ||
+        isAllocatedCreating)
+  );
 
   const sessionSummary = (() => {
     if (!session) return "Colab 未连接";
@@ -195,7 +206,8 @@ export function QueuePanel({
         return `未申到 · ${alloc.gpu} 失败（已重试 ${alloc.retries} 次），即将切换重试...`;
       }
       if (alloc?.state === "allocated") {
-        return `已申到 ${alloc.gpu}（第 ${alloc.attempt} 次）· ${PHASE_LABEL[session.phase ?? "setup"] ?? "预热中"}`;
+        const tag = alloc.recovered ? "（已复用）" : `（第 ${alloc.attempt} 次）`;
+        return `已申到 ${session.gpu ?? alloc.gpu}${tag} · ${PHASE_LABEL[session.phase ?? "setup"] ?? "预热中"}`;
       }
       return `创建中 · ${PHASE_LABEL[session.phase ?? "allocate"] ?? "准备中"}`;
     }
@@ -252,13 +264,14 @@ export function QueuePanel({
             </Badge>
 
             <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
-            {session && sessionSpec && (session.status === "ready" || session.status === "rendering") && (
+            {showGpuBadge && sessionSpec && (
               <Badge
                 variant="outline"
                 className="h-5 shrink-0 gap-1 border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
               >
                 <Cpu className="size-3" />
                 {sessionSpec}
+                {session?.alloc?.recovered ? " · 已复用" : ""}
               </Badge>
             )}
 
@@ -572,21 +585,53 @@ export function QueuePanel({
           )}
 
           {session?.alloc && session.status === "creating" && (
-            <div className="flex flex-wrap items-center gap-2 rounded border bg-card px-2.5 py-1.5">
-              <Badge
-                variant={session.alloc.state === "allocated" ? "secondary" : "outline"}
-                className="h-5 text-[10px]"
-              >
-                {session.alloc.state === "allocated" ? "已申请到卡" : "尚未申请到卡"}
-              </Badge>
-              <span>
-                {session.alloc.state === "allocated"
-                  ? `GPU：${session.alloc.gpu}`
-                  : `当前申请：${session.alloc.gpu}`}
-              </span>
-              <span className="text-muted-foreground">
-                尝试 {session.alloc.attempt} 次 · 重试 {session.alloc.retries} 次
-              </span>
+            <div
+              className={
+                session.alloc.state === "allocated"
+                  ? "flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-emerald-800 dark:text-emerald-300"
+                  : "flex flex-wrap items-center gap-2 rounded border bg-card px-2.5 py-1.5"
+              }
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={session.alloc.state === "allocated" ? "secondary" : "outline"}
+                  className={
+                    session.alloc.state === "allocated"
+                      ? "h-5 bg-emerald-500/20 text-[10px] text-emerald-900 dark:text-emerald-200"
+                      : "h-5 text-[10px]"
+                  }
+                >
+                  {session.alloc.state === "allocated"
+                    ? session.alloc.recovered
+                      ? "已申请到卡（已复用）"
+                      : "已申请到卡"
+                    : "尚未申请到卡"}
+                </Badge>
+                {session.alloc.state === "allocated" ? (
+                  <>
+                    <span className="font-medium">
+                      类型：{session.variant ?? "GPU"} · 显卡：
+                      {session.gpu ?? session.alloc.gpu}
+                      {session.shape ? ` · 规格：${session.shape}` : ""}
+                    </span>
+                    {session.endpoint && (
+                      <span className="text-[11px] opacity-80">({session.endpoint})</span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span>当前申请：{session.alloc.gpu}</span>
+                    <span className="text-muted-foreground">
+                      尝试 {session.alloc.attempt} 次 · 重试 {session.alloc.retries} 次
+                    </span>
+                  </>
+                )}
+              </div>
+              {session.alloc.state === "allocated" && (
+                <span className="text-[11px]">
+                  正在{PHASE_LABEL[session.phase ?? "setup"] ?? "预热环境"}，就绪后自动开始渲染
+                </span>
+              )}
               {session.alloc.lastError && session.alloc.state !== "allocated" && (
                 <span
                   className="max-w-md truncate text-amber-700 dark:text-amber-300"

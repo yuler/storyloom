@@ -27,11 +27,15 @@ export function applyCreateEvent(session: ManagedSession, e: RunnerEvent): Creat
     case "alloc":
       if (e.ok) {
         session.gpu = e.gpu;
+        if (e.endpoint) session.endpoint = e.endpoint;
+        if (e.shape) session.shape = e.shape;
+        if (e.variant) session.variant = e.variant;
         session.alloc = {
           gpu: e.gpu,
           attempt: e.attempt,
           retries: e.attempt - 1,
           state: "allocated",
+          recovered: e.recovered,
         };
         return { runPatch: { gpu: e.gpu } };
       }

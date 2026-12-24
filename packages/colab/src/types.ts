@@ -37,6 +37,13 @@ export interface RemoteInventory {
 
 export type RemoteAction = "setup" | "render";
 
+export interface AllocateResult {
+  /** True when an existing server-side assignment was recovered/reused. */
+  recovered?: boolean;
+  /** Server-side assignment metadata if already known at allocation time. */
+  sessionInfo?: ColabSessionInfo;
+}
+
 /** Everything the runner needs from a Colab session; real CLI or dry-run fake. */
 export interface ColabBackend {
   usage(): Promise<ColabUsage>;
@@ -45,7 +52,7 @@ export interface ColabBackend {
   listSessions(): Promise<ColabSessionInfo[]>;
   /** Bind an existing server-side assignment (e.g. `[?]`) to a local session name. */
   registerSession(name: string, info: ColabSessionInfo): Promise<void>;
-  allocate(session: string, gpu: string): Promise<void>;
+  allocate(session: string, gpu: string): Promise<AllocateResult | void>;
   /** Create remote dirs and upload the remote worker files (for session pre-warming). */
   uploadWorker(session: string): Promise<void>;
   /** Create remote dirs, sync worker files, upload job.json, and optionally upload refs. */

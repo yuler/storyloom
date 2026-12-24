@@ -112,10 +112,14 @@ export class Scheduler {
 
   notify(): void {
     if (this.listeners.size === 0) return;
-    this.broadcastChain = this.broadcastChain.then(async () => {
-      const snapshot = await this.snapshot();
-      for (const l of this.listeners) l(snapshot);
-    });
+    this.broadcastChain = this.broadcastChain
+      .then(async () => {
+        const snapshot = await this.snapshot();
+        for (const l of this.listeners) l(snapshot);
+      })
+      .catch((err) => {
+        console.error("[queue] broadcast snapshot failed:", err);
+      });
   }
 
   async snapshot(): Promise<QueueSnapshot> {
@@ -358,11 +362,37 @@ export class Scheduler {
       this.db.update(runs).set(patch).where(eq(runs.id, runId));
     const pending: Promise<unknown>[] = [];
 
+    const backend = this.options.createBackend({ signal: abort.signal, log: this.log });
+
+    const pruneExternal = (endpoint?: string | null) => {
+      if (this.externalSessions.length === 0) return;
+      this.externalSessions = this.externalSessions.filter(
+        (s) => s.name !== sessionName && (!endpoint || s.endpoint !== endpoint)
+      );
+    };
+
     const onEvent = (e: RunnerEvent) => {
       const job = async () => {
         if (!this.session || this.session.runId !== runId) return;
         const { balance, runPatch } = applyCreateEvent(this.session, e);
         if (balance != null) this.balance = balance;
+        if (e.type === "alloc" && e.ok) {
+          pruneExternal(e.endpoint);
+          if (!e.endpoint) {
+            // Best-effort non-blocking lookup so shape/endpoint appear during setup.
+            void backend
+              .listSessions()
+              .then((live) => {
+                if (!this.session || this.session.runId !== runId) return;
+                const info = live.find((s) => s.name === sessionName);
+                if (!info) return;
+                applyLiveInfo(this.session, info, false);
+                pruneExternal(info.endpoint);
+                this.notify();
+              })
+              .catch(() => {});
+          }
+        }
         if (runPatch) await patchRun(runPatch);
         this.notify();
       };
@@ -370,7 +400,6 @@ export class Scheduler {
     };
 
     try {
-      const backend = this.options.createBackend({ signal: abort.signal, log: this.log });
       const res = await createColabSession({
         session: sessionName,
         gpu: requestedGpu,

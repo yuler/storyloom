@@ -574,4 +574,83 @@ describe("persistent session & queue", () => {
 
     await app.request(`/api/queue/tasks/${retried.data.queued[0].taskId}`, json("DELETE"));
   });
+
+  it("pushes recovered GPU details immediately over SSE while setup is still running", async () => {
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const recoveredInfo = {
+      name: "?",
+      endpoint: "gpu-a100-s-reused",
+      gpu: "A100",
+      shape: "High-RAM",
+      variant: "GPU",
+      stoppable: false,
+    };
+    const localDry = createDryRunState({ balance: 300 });
+    const localScheduler = new Scheduler(ctx.db, {
+      defaultBudget: 10,
+      defaultIdleTimeoutMin: 30,
+      idleMinuteMs: 50,
+      log: () => {},
+      createBackend: ({ signal }) => {
+        const base = createDryRunBackend({
+          signal,
+          stepMs: 0,
+          ffmpeg: false,
+          state: localDry,
+        });
+        return {
+          ...base,
+          async allocate(session, gpu) {
+            await base.allocate(session, gpu);
+            return { recovered: true, sessionInfo: recoveredInfo };
+          },
+          async phase(session, action, shotId) {
+            if (action === "setup") await setupGate;
+            await base.phase(session, action, shotId);
+          },
+        };
+      },
+    });
+
+    const snapshots: QueueSnapshot[] = [];
+    const unsubscribe = localScheduler.subscribe((s) => snapshots.push(s));
+    try {
+      await localScheduler.createSession({ gpu: "A100" });
+
+      // Wait until the live snapshot reflects the recovered GPU before setup completes.
+      let allocatedSnap: QueueSnapshot | undefined;
+      for (let i = 0; i < 40; i++) {
+        allocatedSnap = snapshots.find(
+          (s) => s.session?.status === "creating" && s.session.alloc?.state === "allocated"
+        );
+        if (allocatedSnap) break;
+        await Bun.sleep(10);
+      }
+
+      expect(allocatedSnap?.session).toMatchObject({
+        status: "creating",
+        gpu: "A100",
+        shape: "High-RAM",
+        variant: "GPU",
+        endpoint: "gpu-a100-s-reused",
+        alloc: {
+          gpu: "A100",
+          state: "allocated",
+          recovered: true,
+        },
+      });
+
+      releaseSetup();
+      await localScheduler.idle();
+      const readySnap = await localScheduler.snapshot();
+      expect(readySnap.session?.status).toBe("ready");
+      await localScheduler.stopSession();
+    } finally {
+      unsubscribe();
+      localScheduler.dispose();
+    }
+  });
 });

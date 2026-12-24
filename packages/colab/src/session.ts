@@ -68,9 +68,20 @@ export async function createColabSession(
           attempt += 1;
           emit({ type: "alloc_start", gpu: candidate, attempt });
           try {
-            await backend.allocate(session, candidate);
-            emit({ type: "alloc", gpu: candidate, attempt, ok: true });
-            gpu = candidate;
+            const allocResult = await backend.allocate(session, candidate);
+            const info = allocResult?.sessionInfo;
+            const resolvedGpu = info?.gpu || candidate;
+            emit({
+              type: "alloc",
+              gpu: resolvedGpu,
+              attempt,
+              ok: true,
+              recovered: allocResult?.recovered,
+              endpoint: info?.endpoint,
+              shape: info?.shape,
+              variant: info?.variant,
+            });
+            gpu = resolvedGpu;
             allocated = true;
             return;
           } catch (err) {

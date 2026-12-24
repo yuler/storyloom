@@ -48,7 +48,14 @@ exit 1
       sessionStorePath: storePath,
       log: (line) => logs.push(line),
     });
-    await backend.allocate("storyloom-run_x", "A100");
+    const res = await backend.allocate("storyloom-run_x", "A100");
+    expect(res?.recovered).toBe(true);
+    expect(res?.sessionInfo).toMatchObject({
+      endpoint: "gpu-a100-s-orphan",
+      gpu: "A100",
+      shape: "STANDARD",
+      variant: "GPU",
+    });
     const stored = JSON.parse(readFileSync(storePath, "utf-8"));
     expect(stored["storyloom-run_x"].endpoint).toBe("gpu-a100-s-orphan");
     expect(logs.some((l) => l.includes("Recovered assignment"))).toBe(true);

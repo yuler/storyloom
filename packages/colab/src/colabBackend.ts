@@ -346,22 +346,25 @@ export function createColabBackend(
   }
 
   /** If `colab new` died after the backend assigned a VM, adopt it instead of retrying. */
-  async function recoverAllocated(session: string, gpu: string): Promise<boolean> {
+  async function recoverAllocated(
+    session: string,
+    gpu: string
+  ): Promise<ColabSessionInfo | null> {
     try {
       const live = await fetchSessions(false);
       const found = pickRecoveredSession(live, session, gpu);
-      if (!found) return false;
+      if (!found) return null;
       if (found.name !== session) {
         await bindSession(session, found, false);
       }
       log(
         `[colab] Recovered assignment ${found.endpoint} (${found.gpu}) as session ${session}`
       );
-      return true;
+      return found;
     } catch (err) {
       if (err instanceof ColabAuthError) throw err;
       log(`[warn] session reconcile after allocate failed: ${(err as Error).message}`);
-      return false;
+      return null;
     }
   }
 
@@ -425,7 +428,7 @@ export function createColabBackend(
         }
         if (recovered) {
           log(`[colab] Session ${session} is active after allocate error; continuing`);
-          return;
+          return { recovered: true, sessionInfo: recovered };
         }
         throw err;
       }
