@@ -11,6 +11,7 @@ import { formatLogLines } from "../lib/log";
 import { generations, runs, tasks } from "../db/schema";
 import { enqueueShots } from "./enqueue";
 import { newId, nowIso } from "../lib/ids";
+import { applyRemoteMetricsToRun } from "./colabMetrics";
 import { executeRenderBatch } from "./renderBatch";
 import {
   buildQueueSnapshot,
@@ -160,11 +161,17 @@ export class Scheduler {
         if (!matched) {
           this.log(`[session] Managed session ${this.session.name} no longer active on Colab.`);
           const runId = this.session.runId;
+          const idleSec = this.flushIdleSec(this.session);
           this.disarmIdleTimer();
           this.session = null;
           await this.db
             .update(runs)
-            .set({ status: "stopped", endedAt: nowIso() })
+            .set({
+              status: "stopped",
+              stopReason: "vanished",
+              idleSec,
+              endedAt: nowIso(),
+            })
             .where(eq(runs.id, runId));
         } else {
           applyLiveInfo(this.session, matched);
@@ -423,12 +430,32 @@ export class Scheduler {
       const liveAfterCreate = await backend.listSessions().catch(() => []);
       const createdInfo = liveAfterCreate.find((s) => s.name === sessionName);
       if (createdInfo) applyLiveInfo(this.session, createdInfo, false);
+      if (!this.colabUser && backend.whoami) {
+        const whoami = await backend.whoami().catch(() => null);
+        if (whoami) this.colabUser = whoami;
+      }
+      const remoteMetrics = res.remote
+        ? await applyRemoteMetricsToRun(
+            this.db,
+            runId,
+            res.remote,
+            this.ratePerHour
+          ).catch(() => null)
+        : null;
+      if (remoteMetrics?.gpuName) {
+        this.session.gpuName = remoteMetrics.gpuName;
+      }
       await patchRun({
         gpu: res.gpu,
+        colabUser: this.colabUser,
         cuBefore: res.cuBefore,
         cuUsed: this.session.cuUsed,
+        ratePerHour: this.ratePerHour,
+        allocateSec: res.allocateSec ?? null,
+        setupSec: res.setupSec ?? remoteMetrics?.totalSetupSec ?? null,
         status: "idle",
       });
+      this.session.idleSinceMs = Date.now();
       this.armIdleTimer();
       this.notify();
       await this.kickRender();
@@ -440,7 +467,13 @@ export class Scheduler {
         this.colabError = message;
         this.log(`[session] createSession failed: ${message}`);
       }
-      await patchRun({ status: aborted ? "stopped" : "failed", endedAt: nowIso() });
+      await patchRun({
+        colabUser: this.colabUser,
+        status: aborted ? "stopped" : "failed",
+        stopReason: aborted ? "user" : "error",
+        error: aborted ? null : message,
+        endedAt: nowIso(),
+      });
       if (this.session?.runId === runId) {
         this.disarmIdleTimer();
         this.session = null;
@@ -497,6 +530,7 @@ export class Scheduler {
       .limit(1);
     if (queued.length === 0) return;
 
+    const idleSec = this.flushIdleSec(this.session);
     this.disarmIdleTimer();
     const renderAbort = new AbortController();
     this.session.status = "rendering";
@@ -504,7 +538,7 @@ export class Scheduler {
     this.session.renderAbort = renderAbort;
     await this.db
       .update(runs)
-      .set({ status: "running" })
+      .set({ status: "running", idleSec })
       .where(eq(runs.id, this.session.runId));
     this.notify();
 
@@ -540,6 +574,9 @@ export class Scheduler {
         runId,
         sessionName: this.session.name,
         gpu: this.session.gpu,
+        gpuName: this.session.gpuName,
+        colabUser: this.colabUser,
+        ratePerHour: this.ratePerHour,
         cuBefore: this.session.cuBefore,
         budget: this.session.budget,
         getBudget: () => this.session?.budget ?? null,
@@ -613,6 +650,7 @@ export class Scheduler {
 
       this.session.status = "ready";
       this.session.phase = null;
+      this.session.idleSinceMs = Date.now();
       await this.db.update(runs).set({ status: "idle" }).where(eq(runs.id, runId));
       this.armIdleTimer();
       this.notify();
@@ -645,6 +683,7 @@ export class Scheduler {
   private async stopSessionInternal(reason: "user" | "idle" | "budget" | "auto_done"): Promise<void> {
     const sess = this.session;
     if (!sess) return;
+    const idleSec = this.flushIdleSec(sess);
     this.disarmIdleTimer();
     sess.status = "stopping";
     sess.phase = "stop";
@@ -683,6 +722,10 @@ export class Scheduler {
       .update(runs)
       .set({
         status: reason === "user" || reason === "auto_done" ? "completed" : "stopped",
+        stopReason: reason,
+        colabUser: this.colabUser,
+        ratePerHour: this.ratePerHour,
+        idleSec,
         cuAfter,
         cuUsed,
         endedAt: nowIso(),
@@ -691,6 +734,15 @@ export class Scheduler {
 
     if (this.session?.runId === sess.runId) this.session = null;
     this.notify();
+  }
+
+  private flushIdleSec(sess: ManagedSession): number {
+    if (sess.idleSinceMs !== null) {
+      const delta = Math.max(0, (Date.now() - sess.idleSinceMs) / 1000);
+      sess.accumulatedIdleSec = Number((sess.accumulatedIdleSec + delta).toFixed(1));
+      sess.idleSinceMs = null;
+    }
+    return sess.accumulatedIdleSec;
   }
 
   async stopExternalSession(name: string): Promise<void> {

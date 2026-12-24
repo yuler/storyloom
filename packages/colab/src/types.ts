@@ -110,6 +110,9 @@ export interface CreatedSessionResult {
   cuUsed: number | null;
   ratePerHour: number | null;
   wallSec: number;
+  allocateSec?: number;
+  setupSec?: number;
+  remote?: unknown;
 }
 
 export interface RenderOnSessionOptions {
@@ -142,6 +145,11 @@ export interface ShotResult {
   path?: string;
   error?: string;
   sec?: number;
+  uploadWaitSec?: number;
+  renderSec?: number;
+  downloadSec?: number;
+  outputBytes?: number;
+  failureStage?: "upload" | "render" | "download" | "unknown";
 }
 
 export interface RunSummary {

@@ -57,8 +57,11 @@ export async function createColabSession(
 
   let gpu: string | null = null;
   let allocated = false;
+  let allocateSec: number | undefined;
+  let setupSec: number | undefined;
 
   try {
+    const tAlloc = Date.now();
     await phase("allocate", async () => {
       let lastErr: Error | null = null;
       let attempt = 0;
@@ -107,11 +110,17 @@ export async function createColabSession(
       }
       throw lastErr ?? new Error("No GPU candidates");
     });
+    allocateSec = elapsed(tAlloc);
 
     await phase("upload", () => backend.uploadWorker(session));
+    const tSetup = Date.now();
     await phase("setup", () => backend.phase(session, "setup"));
+    setupSec = elapsed(tSetup);
 
-    const usageAfter = await backend.usage().catch(() => null);
+    const [usageAfter, remote] = await Promise.all([
+      backend.usage().catch(() => null),
+      backend.remoteMetrics(session).catch(() => undefined),
+    ]);
     const cuAfter = usageAfter?.balance ?? null;
     const cuUsed =
       usageBefore.balance !== null && cuAfter !== null
@@ -129,6 +138,9 @@ export async function createColabSession(
       cuUsed,
       ratePerHour: usageAfter?.ratePerHour ?? usageBefore.ratePerHour,
       wallSec: elapsed(t0),
+      allocateSec,
+      setupSec,
+      remote,
     };
   } catch (err) {
     if (allocated) {
@@ -242,7 +254,12 @@ export async function renderShotsOnSession(
     await uploadQueue?.stop();
   }
 
-  const usageAfter = await backend.usage().catch(() => null);
+  const [usageAfter, remote] = await Promise.all([
+    backend.usage().catch(() => null),
+    status === "aborted"
+      ? Promise.resolve(undefined)
+      : backend.remoteMetrics(session).catch(() => undefined),
+  ]);
   const cuAfter = usageAfter?.balance ?? null;
   const cuUsed =
     cuBefore !== null && cuAfter !== null ? round(cuBefore - cuAfter, 4) : null;
@@ -256,5 +273,6 @@ export async function renderShotsOnSession(
     wallSec: elapsed(t0),
     error,
     shots,
+    remote,
   };
 }

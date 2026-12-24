@@ -7,6 +7,7 @@ import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
 import { runs, tasks } from "../db/schema";
 import { gpuChain, writeRunFiles } from "./jobFiles";
+import { applyRemoteMetricsToRun, recordColabShotRun } from "./colabMetrics";
 import {
   failShotTask,
   finishShotTask,
@@ -20,6 +21,9 @@ export interface RenderBatchParams {
   runId: string;
   sessionName: string;
   gpu: string | null;
+  gpuName?: string | null;
+  colabUser?: string | null;
+  ratePerHour?: number | null;
   cuBefore: number | null;
   budget: number | null;
   /** Live budget lookup so "+5 CU" takes effect mid-batch; falls back to `budget`. */
@@ -66,13 +70,56 @@ export async function executeRenderBatch(
         }
         case "shot_done": {
           const row = taskByGeneration.get(e.shot_id);
-          if (row) await finishShotTask(p.db, row, e.path);
+          if (row) {
+            await finishShotTask(p.db, row, e.path);
+            await recordColabShotRun(p.db, {
+              runId: p.runId,
+              taskId: row.task.id,
+              generationId: row.generation.id,
+              shotId: row.generation.shotId,
+              params: row.params,
+              colabUser: p.colabUser ?? null,
+              gpu: p.gpu,
+              gpuName: p.gpuName ?? null,
+              ratePerHour: p.ratePerHour ?? null,
+              status: "done",
+              startedAt: e.started_at ?? null,
+              endedAt: e.ended_at ?? null,
+              uploadWaitSec: e.upload_wait_sec ?? null,
+              renderSec: e.render_sec ?? null,
+              downloadSec: e.download_sec ?? null,
+              totalSec: e.sec,
+              outputBytes: e.output_bytes ?? null,
+            });
+          }
           p.onShotSettle?.(e.shot_id);
           break;
         }
         case "shot_error": {
           const row = taskByGeneration.get(e.shot_id);
-          if (row) await failShotTask(p.db, row.task.id, row.generation.id, e.error);
+          if (row) {
+            await failShotTask(p.db, row.task.id, row.generation.id, e.error);
+            await recordColabShotRun(p.db, {
+              runId: p.runId,
+              taskId: row.task.id,
+              generationId: row.generation.id,
+              shotId: row.generation.shotId,
+              params: row.params,
+              colabUser: p.colabUser ?? null,
+              gpu: p.gpu,
+              gpuName: p.gpuName ?? null,
+              ratePerHour: p.ratePerHour ?? null,
+              status: "failed",
+              failureStage: e.failure_stage ?? "unknown",
+              error: e.error,
+              startedAt: e.started_at ?? null,
+              endedAt: e.ended_at ?? null,
+              uploadWaitSec: e.upload_wait_sec ?? null,
+              renderSec: e.render_sec ?? null,
+              downloadSec: e.download_sec ?? null,
+              totalSec: e.sec ?? null,
+            });
+          }
           p.onShotSettle?.(e.shot_id);
           break;
         }
@@ -131,6 +178,14 @@ export async function executeRenderBatch(
   const requeue = summary?.status === "aborted" || summary?.status === "budget";
   await settleUnfinishedTasks(p.db, p.rows, requeue, fatal ?? summary?.error ?? "未完成");
 
+  if (summary?.remote) {
+    await applyRemoteMetricsToRun(
+      p.db,
+      p.runId,
+      summary.remote,
+      p.ratePerHour ?? null
+    ).catch(() => {});
+  }
   if (summary?.cuAfter != null || summary?.cuUsed != null) {
     p.onCu(summary.cuAfter, summary.cuUsed);
     if (summary.cuUsed != null) await patchRun({ cuUsed: summary.cuUsed });

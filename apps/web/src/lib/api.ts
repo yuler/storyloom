@@ -27,6 +27,9 @@ import type {
   UsageProviderFilter,
   UsageRange,
   UsageResponse,
+  ColabShotStatusFilter,
+  ColabUsageResponse,
+  ColabUsageView,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -437,6 +440,33 @@ export const api = {
       if (params?.pageSize) search.set("pageSize", String(params.pageSize));
       const qs = search.toString();
       return request<UsageResponse>(`/api/usage${qs ? `?${qs}` : ""}`);
+    },
+    colab: (params?: {
+      range?: UsageRange;
+      view?: ColabUsageView;
+      gpu?: string;
+      mode?: string;
+      status?: ColabShotStatusFilter;
+      account?: string;
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.range) search.set("range", params.range);
+      if (params?.view) search.set("view", params.view);
+      if (params?.gpu && params.gpu !== "all") search.set("gpu", params.gpu);
+      if (params?.mode && params.mode !== "all")
+        search.set("mode", params.mode);
+      if (params?.status && params.status !== "all")
+        search.set("status", params.status);
+      if (params?.account && params.account !== "all")
+        search.set("account", params.account);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.pageSize) search.set("pageSize", String(params.pageSize));
+      const qs = search.toString();
+      return request<ColabUsageResponse>(
+        `/api/usage/colab${qs ? `?${qs}` : ""}`
+      );
     },
   },
 };

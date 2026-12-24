@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ColabUsageSection } from "@/components/usage/ColabUsageSection";
 import { UsageTimelineChart } from "@/components/usage/UsageTimelineChart";
 import { api } from "@/lib/api";
 
@@ -72,6 +73,7 @@ export function UsageDashboard() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
 
   const usageQuery = useQuery({
     queryKey: ["usage", range, provider, page, pageSize],
@@ -114,14 +116,12 @@ export function UsageDashboard() {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/20">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
-        {/* Header & Filters */}
+        {/* Shared Page Header & Time Range */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">
-              文本模型用量统计
-            </h1>
+            <h1 className="text-lg font-semibold tracking-tight">用量统计</h1>
             <p className="text-xs text-muted-foreground">
-              统计 DeepSeek / Google 文本模型的调用次数、时间线、Token 与预估费用（¥）
+              统一查看文本模型 Token/费用（¥）与 Colab GPU 渲染耗时/CU 消耗
             </p>
           </div>
 
@@ -143,27 +143,13 @@ export function UsageDashboard() {
               ))}
             </div>
 
-            <div className="inline-flex rounded-lg border bg-card p-0.5">
-              {PROVIDER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => handleProviderChange(opt.value)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    provider === opt.value
-                      ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void usageQuery.refetch()}
+              onClick={() => {
+                void usageQuery.refetch();
+                setRefreshToken((n) => n + 1);
+              }}
               disabled={usageQuery.isFetching}
               className="gap-1.5 text-xs"
             >
@@ -174,6 +160,34 @@ export function UsageDashboard() {
             </Button>
           </div>
         </header>
+
+        {/* Text Model Section Header & Provider Filter */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight">
+              文本模型用量
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              DeepSeek / Google 文本模型调用次数、时间线、Token 与预估费用（¥）
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border bg-card p-0.5">
+            {PROVIDER_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleProviderChange(opt.value)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  provider === opt.value
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* Summary KPI Cards */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -383,6 +397,9 @@ export function UsageDashboard() {
             </div>
           )}
         </section>
+
+        {/* Colab Render Usage Section */}
+        <ColabUsageSection range={range} refreshToken={refreshToken} />
       </div>
     </div>
   );

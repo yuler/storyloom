@@ -15,6 +15,7 @@ import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppDb } from "../db";
 import { textModelCalls } from "../db/schema";
+import { createColabUsageRoutes } from "./colabUsage";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -153,6 +154,7 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 
 export function createUsageRoutes(db: AppDb) {
   const app = new Hono();
+  app.route("/colab", createColabUsageRoutes(db));
 
   app.get("/", (c) => {
     const rangeParsed = UsageRangeSchema.safeParse(c.req.query("range") ?? "7d");

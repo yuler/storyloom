@@ -76,27 +76,75 @@ export async function runRenderPipeline(
     shotId: string,
     fileName: string,
     localClip: string,
-    tShot: number
+    tShot: number,
+    startedAt: string,
+    uploadWaitSec: number,
+    renderSec: number
   ): Promise<void> => {
     const partPath = `${localClip}.part`;
+    const tDownload = Date.now();
     return (async () => {
       try {
         rmSync(partPath, { force: true });
         await backend.download(session, fileName, partPath);
-        if (!existsSync(partPath) || statSync(partPath).size === 0) {
+        const size = existsSync(partPath) ? statSync(partPath).size : 0;
+        if (size === 0) {
           throw new Error(`Downloaded clip is empty: ${fileName}`);
         }
         renameSync(partPath, localClip);
+        const downloadSec = elapsed(tDownload);
         const sec = elapsed(tShot);
-        results[shotId] = { status: "done", path: localClip, sec };
+        const endedAt = new Date().toISOString();
+        results[shotId] = {
+          status: "done",
+          path: localClip,
+          sec,
+          uploadWaitSec,
+          renderSec,
+          downloadSec,
+          outputBytes: size,
+        };
         log(`[download] Ready ${shotId} (${fileName}, ${sec}s)`);
-        onEvent({ type: "shot_done", shot_id: shotId, path: localClip, sec });
+        onEvent({
+          type: "shot_done",
+          shot_id: shotId,
+          path: localClip,
+          sec,
+          upload_wait_sec: uploadWaitSec,
+          render_sec: renderSec,
+          download_sec: downloadSec,
+          output_bytes: size,
+          started_at: startedAt,
+          ended_at: endedAt,
+        });
       } catch (err) {
         rmSync(partPath, { force: true });
         const message = (err as Error).message;
-        results[shotId] = { status: "failed", error: message };
+        const downloadSec = elapsed(tDownload);
+        const sec = elapsed(tShot);
+        const endedAt = new Date().toISOString();
+        results[shotId] = {
+          status: "failed",
+          error: message,
+          sec,
+          uploadWaitSec,
+          renderSec,
+          downloadSec,
+          failureStage: "download",
+        };
         log(`[download] Failed ${shotId} (${fileName}): ${message}`);
-        onEvent({ type: "shot_error", shot_id: shotId, error: message });
+        onEvent({
+          type: "shot_error",
+          shot_id: shotId,
+          error: message,
+          failure_stage: "download",
+          upload_wait_sec: uploadWaitSec,
+          render_sec: renderSec,
+          download_sec: downloadSec,
+          sec,
+          started_at: startedAt,
+          ended_at: endedAt,
+        });
       }
     })();
   };
@@ -139,29 +187,87 @@ export async function runRenderPipeline(
       const fileName = `${shot.id}.mp4`;
       const localClip = path.join(outDir, fileName);
       const tShot = Date.now();
+      const startedAt = new Date(tShot).toISOString();
       onEvent({ type: "shot_start", shot_id: shot.id });
 
+      let stage: "upload" | "render" | "download" | "unknown" = "unknown";
+      let uploadWaitSec = 0;
+      let renderSec = 0;
       try {
         const already = existsSync(localClip) && statSync(localClip).size > 0;
         if (already) {
+          const size = statSync(localClip).size;
           const sec = elapsed(tShot);
-          results[shot.id] = { status: "done", path: localClip, sec };
-          onEvent({ type: "shot_done", shot_id: shot.id, path: localClip, sec });
+          const endedAt = new Date().toISOString();
+          results[shot.id] = {
+            status: "done",
+            path: localClip,
+            sec,
+            uploadWaitSec: 0,
+            renderSec: 0,
+            downloadSec: 0,
+            outputBytes: size,
+          };
+          onEvent({
+            type: "shot_done",
+            shot_id: shot.id,
+            path: localClip,
+            sec,
+            upload_wait_sec: 0,
+            render_sec: 0,
+            download_sec: 0,
+            output_bytes: size,
+            started_at: startedAt,
+            ended_at: endedAt,
+          });
         } else {
           if (!(await backend.remoteClipExists(session, fileName))) {
+            stage = "upload";
+            const tUpload = Date.now();
             await opts.waitForShotUploads?.(shot.id);
+            uploadWaitSec = elapsed(tUpload);
             if (signal?.aborted) throw new AbortedError();
+            stage = "render";
+            const tRender = Date.now();
             await backend.phase(session, "render", shot.id);
+            renderSec = elapsed(tRender);
           }
           // Ensure at most 1 in-flight download before starting this shot's download.
           await drainInFlightDownload();
-          inFlightDownload = startDownload(shot.id, fileName, localClip, tShot);
+          inFlightDownload = startDownload(
+            shot.id,
+            fileName,
+            localClip,
+            tShot,
+            startedAt,
+            uploadWaitSec,
+            renderSec
+          );
         }
       } catch (err) {
         if (err instanceof AbortedError) throw err;
         const message = (err as Error).message;
-        results[shot.id] = { status: "failed", error: message };
-        onEvent({ type: "shot_error", shot_id: shot.id, error: message });
+        const sec = elapsed(tShot);
+        const endedAt = new Date().toISOString();
+        results[shot.id] = {
+          status: "failed",
+          error: message,
+          sec,
+          uploadWaitSec,
+          renderSec,
+          failureStage: stage,
+        };
+        onEvent({
+          type: "shot_error",
+          shot_id: shot.id,
+          error: message,
+          failure_stage: stage,
+          upload_wait_sec: uploadWaitSec,
+          render_sec: renderSec,
+          sec,
+          started_at: startedAt,
+          ended_at: endedAt,
+        });
       }
 
       if (signal?.aborted) throw new AbortedError();

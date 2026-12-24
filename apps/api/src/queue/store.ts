@@ -47,7 +47,7 @@ export async function recoverStaleTasks(db: AppDb): Promise<void> {
   }
   await db
     .update(runs)
-    .set({ status: "stopped", endedAt: nowIso() })
+    .set({ status: "stopped", stopReason: "recovered", endedAt: nowIso() })
     .where(or(eq(runs.status, "running"), eq(runs.status, "idle")));
 }
 
@@ -238,15 +238,27 @@ export function newRunningRunRow(p: {
   sessionName: string;
   budget: number | null;
   createdAt: string;
-}) {
+}): RunRow {
   return {
     id: p.id,
     sessionName: p.sessionName,
     gpu: null,
+    gpuName: null,
+    vramGb: null,
+    colabUser: null,
     cuBefore: null,
     cuAfter: null,
     cuUsed: 0,
     budget: p.budget,
+    ratePerHour: null,
+    allocateSec: null,
+    setupSec: null,
+    setupComfyuiSec: null,
+    downloadWeightsSec: null,
+    startServerSec: null,
+    idleSec: null,
+    stopReason: null,
+    error: null,
     status: "running",
     createdAt: p.createdAt,
     endedAt: null,

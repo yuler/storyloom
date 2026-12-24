@@ -32,6 +32,7 @@ export interface ManagedSession {
   runId: string;
   name: string;
   gpu: string | null;
+  gpuName: string | null;
   shape: string | null;
   variant: string | null;
   endpoint: string | null;
@@ -46,6 +47,8 @@ export interface ManagedSession {
   idleTimeoutMin: number;
   idleDeadlineAt: number | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
+  idleSinceMs: number | null;
+  accumulatedIdleSec: number;
   adopted: boolean;
   createAbort: AbortController | null;
   renderAbort: AbortController | null;
