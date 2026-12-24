@@ -30,11 +30,17 @@ export const NO_SUBTITLES_PROMPT =
 export const H3_I2VA_ALIGNMENT =
   "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
 
+export const H3_I2VA_LAST_FRAME_ALIGNMENT =
+  "At the end of the target video, <Picture 2> (from [Shot 1]) is fully referenced.";
+
 export const H3_CLEAN_FRAME_CUE =
   "Clean full-bleed picture from edge to edge.";
 
 export const H3_DEFAULT_SOUNDSCAPE =
   "Natural room tone and the physical sounds of the visible action continue throughout.";
+
+export const H3_SILENT_SOUNDSCAPE =
+  "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";
 
 const CJK_TRAILING_PUNCT = /[，。！？；：、”」』）\s]$/;
 const CJK_LEADING_PUNCT = /^[，。！？；：、\s]/;
@@ -44,6 +50,8 @@ const OFFICIAL_PROMPT_RE = /integrated_multimodal_description\s*:/i;
 const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/;
 const SUBTITLE_BAN_RE =
   /(?:画面中)?严禁出现任何字幕[^。]*。?|\(?\s*no subtitles[^)\n]*\)?\.?/gi;
+const NO_DIALOGUE_PREFIX_RE =
+  /(?:无对白|没有对白|无人声|无旁白|无背景音(?:乐)?|没有背景音(?:乐)?)[，,。、；;\s]*/g;
 
 export function defaultStepsForMode(mode: ShotMode): number {
   return mode === "ref2va" ? 4 : DEFAULT_VIDEO_PARAMS.steps;
@@ -119,6 +127,7 @@ function stripLegacyGuards(prompt: string): string {
     .replaceAll(NO_SUBTITLES_PROMPT, "")
     .replace(SUBTITLE_BAN_RE, "")
     .replaceAll(NO_BGM_PROMPT, "")
+    .replace(NO_DIALOGUE_PREFIX_RE, "")
     .replace(/[^\S\n]{2,}/g, " ")
     .trim();
 }
@@ -138,7 +147,11 @@ export function formatH3Ref2vaAlignment(refCount = 1): string {
   return `Use ${refs} solely as the characters' appearance and outfit references; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grids, color swatches, or labels from the references.`;
 }
 
-function officialFields(description: string, music: string): string {
+function officialFields(
+  description: string,
+  soundscape: string,
+  music: string
+): string {
   const shotBody = /^\[Shot\s*1\]/i.test(description)
     ? description
     : `[Shot 1] ${description}`;
@@ -147,7 +160,7 @@ function officialFields(description: string, music: string): string {
     : `${shotBody} ${H3_CLEAN_FRAME_CUE}`;
   return [
     `integrated_multimodal_description: ${framedBody}`,
-    `overall_soundscape: ${H3_DEFAULT_SOUNDSCAPE}`,
+    `overall_soundscape: ${soundscape}`,
     `non_diegetic_music: ${music}`,
   ].join("\n\n");
 }
@@ -156,12 +169,14 @@ function officialFields(description: string, music: string): string {
 export function formatH3OfficialPrompt(
   mode: ShotMode,
   prompt: string,
-  opts?: { refCount?: number }
+  opts?: { refCount?: number; hasLastFrame?: boolean }
 ): string {
   const spoken = formatH3SpokenDialogue(prompt);
   const cleaned = stripLegacyGuards(spoken);
   if (!cleaned) return "";
 
+  const hasDialogue = /<d>/i.test(cleaned);
+  const soundscape = hasDialogue ? H3_DEFAULT_SOUNDSCAPE : H3_SILENT_SOUNDSCAPE;
   const music = BGM_MENTION_RE.test(cleaned)
     ? "The background music described in the shot."
     : "N/A";
@@ -178,11 +193,14 @@ export function formatH3OfficialPrompt(
       mode === "ref2va" && !/<Picture\s*\d+>/i.test(withSpeaker)
         ? `${formatH3Ref2vaAlignment(opts?.refCount)} ${withSpeaker}`
         : withSpeaker;
-    body = officialFields(withRef, music);
+    body = officialFields(withRef, soundscape, music);
   }
 
   if (mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)) {
-    return `${H3_I2VA_ALIGNMENT}\n\n${body}`;
+    const alignment = opts?.hasLastFrame
+      ? `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}`
+      : H3_I2VA_ALIGNMENT;
+    return `${alignment}\n\n${body}`;
   }
   return body;
 }
@@ -213,6 +231,7 @@ export function resolveShot(
   episode: Pick<Episode, "defaults">,
   shot: Pick<Shot, "id" | "name" | "prompt" | "mode" | "seed" | "length"> & {
     refCount?: number;
+    hasLastFrame?: boolean;
   }
 ): ResolvedShot {
   const merged = resolveDefaults(project, episode);
@@ -226,7 +245,7 @@ export function resolveShot(
       shot.prompt ?? "",
       project.styleSuffix ?? ""
     ),
-    { refCount: shot.refCount }
+    { refCount: shot.refCount, hasLastFrame: shot.hasLastFrame }
   );
 
   return {

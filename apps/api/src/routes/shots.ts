@@ -23,6 +23,7 @@ const createShotSchema = z.object({
   mode: ShotModeSchema.optional().default("t2v"),
   modeManual: z.boolean().optional().default(false),
   seed: z.number().int().optional(),
+  seedLocked: z.boolean().optional().default(false),
   length: z.number().int().positive().nullable().optional(),
 });
 
@@ -35,6 +36,7 @@ const updateShotSchema = z.object({
   mode: ShotModeSchema.optional(),
   modeManual: z.boolean().optional(),
   seed: z.number().int().optional(),
+  seedLocked: z.boolean().optional(),
   length: z.number().int().positive().nullable().optional(),
 });
 
@@ -121,6 +123,7 @@ export function createShotsRoutes(
       mode: parsed.data.mode,
       modeManual: parsed.data.modeManual,
       seed,
+      seedLocked: parsed.data.seedLocked,
       length: parsed.data.length ?? null,
       createdAt: now,
       updatedAt: now,

@@ -213,6 +213,7 @@ function WorkspaceView() {
         mode?: ShotMode;
         modeManual?: boolean;
         seed?: number;
+        seedLocked?: boolean;
         length?: number | null;
       }
     ) => {
@@ -917,6 +918,7 @@ function WorkspaceView() {
               onUpdateShot={handleUpdateShot}
               onOpenCharacter={handleSelectCharacter}
               onUpdateNodeData={canvas.updateNodeData}
+              onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
               onDeleteGeneration={async (generationId) => {
                 await api.generations.delete(generationId);
                 void queryClient.invalidateQueries({

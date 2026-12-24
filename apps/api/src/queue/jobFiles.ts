@@ -25,6 +25,8 @@ export async function writeRunFiles(
     ...new Set(
       rows.flatMap(({ params }) => [
         ...(params.refImageAssetId ? [params.refImageAssetId] : []),
+        ...(params.lastFrameAssetId ? [params.lastFrameAssetId] : []),
+        ...(params.middleFrames?.map((m) => m.assetId) ?? []),
         ...(params.refImageAssetIds ?? []),
       ])
     ),
@@ -49,6 +51,15 @@ export async function writeRunFiles(
     id,
     params,
     ...(params.refImageAssetId ? { refImage: refPath(params.refImageAssetId) } : {}),
+    ...(params.lastFrameAssetId ? { lastFrame: refPath(params.lastFrameAssetId) } : {}),
+    ...(params.middleFrames?.length
+      ? {
+          middleFrames: params.middleFrames.map((m) => ({
+            image: refPath(m.assetId),
+            position: m.position,
+          })),
+        }
+      : {}),
     ...(params.refImageAssetIds ? { refImages: params.refImageAssetIds.map(refPath) } : {}),
   }));
   const built = buildJob({ ...job, items });

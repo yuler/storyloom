@@ -1,19 +1,31 @@
-import type { Character } from "@storyloom/shared";
+import {
+  readImageEdgeAnchor,
+  type Character,
+  type FrameAnchorRole,
+} from "@storyloom/shared";
 import type { StoryFlowNode } from "@/types/canvas";
 import { resolveNodeImages } from "./characterRefs";
 
 export interface ShotLinkedImage {
   nodeId: string;
+  edgeId?: string;
   role: "firstFrame" | "characterRef";
+  frameRole?: FrameAnchorRole;
+  framePosition?: number;
   label: string;
   assetUrl?: string;
 }
 
-/** Images wired into a shot: first-frame image nodes, then character refs. */
+/** Images wired into a shot: frame images (first -> middle -> last), then character refs. */
 export function listShotLinkedImages(
   shotNodeId: string,
   nodes: ReadonlyArray<StoryFlowNode>,
-  edges: ReadonlyArray<{ source: string; target: string }>,
+  edges: ReadonlyArray<{
+    id?: string;
+    source: string;
+    target: string;
+    data?: Record<string, unknown>;
+  }>,
   charactersById: ReadonlyMap<string, Character>
 ): ShotLinkedImage[] {
   const frames: ShotLinkedImage[] = [];
@@ -23,10 +35,14 @@ export function listShotLinkedImages(
     if (edge.target !== shotNodeId) continue;
     const src = nodes.find((n) => n.id === edge.source);
     if (src?.type === "image") {
+      const anchor = readImageEdgeAnchor(edge.data);
       frames.push({
         nodeId: src.id,
+        edgeId: edge.id,
         role: "firstFrame",
-        label: src.data.label || src.data.filename || "首帧图",
+        frameRole: anchor.role,
+        framePosition: anchor.position,
+        label: src.data.label || src.data.filename || "关键帧",
         assetUrl: src.data.assetUrl,
       });
       continue;
@@ -52,5 +68,6 @@ export function listShotLinkedImages(
     }
   }
 
+  frames.sort((a, b) => (a.framePosition ?? 0) - (b.framePosition ?? 0));
   return [...frames, ...refs];
 }

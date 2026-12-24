@@ -17,6 +17,7 @@ function makeShot(id: string, name: string): Shot {
     mode: "t2v",
     modeManual: false,
     seed: 1001,
+    seedLocked: false,
     length: 120,
     createdAt: "2026-12-21T00:00:00.000Z",
     updatedAt: "2026-12-21T00:00:00.000Z",

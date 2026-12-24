@@ -2,6 +2,12 @@ import { z } from "zod";
 import { JobSchema, type Job, type JobShot } from "./job";
 import { ShotModeSchema } from "./schemas";
 
+export const GenerationMiddleFrameSchema = z.object({
+  assetId: z.string().min(1),
+  position: z.number().min(1).max(99),
+});
+export type GenerationMiddleFrame = z.infer<typeof GenerationMiddleFrameSchema>;
+
 /** Frozen at enqueue time so a Generation can be re-run or audited later. */
 export const GenerationParamsSchema = z.object({
   shotName: z.string().default(""),
@@ -17,6 +23,10 @@ export const GenerationParamsSchema = z.object({
   ref_image_size: z.string().optional(),
   /** i2v first frame. */
   refImageAssetId: z.string().optional(),
+  /** i2v optional last frame (FL2VA). */
+  lastFrameAssetId: z.string().optional(),
+  /** i2v optional middle keyframes anchored via MiniMaxH3AddGuide. */
+  middleFrames: z.array(GenerationMiddleFrameSchema).optional(),
   /** ref2va character images, in order. */
   refImageAssetIds: z.array(z.string()).optional(),
 });
@@ -28,6 +38,10 @@ export interface JobItem {
   params: GenerationParams;
   /** Job-relative path of the i2v first frame. */
   refImage?: string;
+  /** Job-relative path of the i2v last frame. */
+  lastFrame?: string;
+  /** Job-relative paths and percentage positions of i2v middle frames. */
+  middleFrames?: Array<{ image: string; position: number }>;
   /** Job-relative paths of the ref2va images. */
   refImages?: string[];
 }
@@ -42,30 +56,34 @@ export function buildJob({ session, gpu, items }: BuildJobInput): Job {
   if (items.length === 0) throw new Error("Cannot build a job with no shots");
   const first = items[0].params;
 
-  const shots: JobShot[] = items.map(({ id, params, refImage, refImages }) => {
-    const shot: JobShot = {
-      id,
-      mode: params.mode,
-      prompt: params.prompt,
-      seed: params.seed,
-      length: params.length,
-      width: params.width,
-      height: params.height,
-      steps: params.steps,
-      fps: params.fps,
-    };
-    if (params.ref_image_size) shot.ref_image_size = params.ref_image_size;
-    if (params.mode === "i2v") {
-      if (!refImage) throw new Error(`Shot ${params.shotName || id}: i2v 需要首帧图`);
-      shot.ref_image = refImage;
-    } else if (params.mode === "ref2va") {
-      if (!refImages?.length) {
-        throw new Error(`Shot ${params.shotName || id}: ref2va 需要角色参考图`);
+  const shots: JobShot[] = items.map(
+    ({ id, params, refImage, lastFrame, middleFrames, refImages }) => {
+      const shot: JobShot = {
+        id,
+        mode: params.mode,
+        prompt: params.prompt,
+        seed: params.seed,
+        length: params.length,
+        width: params.width,
+        height: params.height,
+        steps: params.steps,
+        fps: params.fps,
+      };
+      if (params.ref_image_size) shot.ref_image_size = params.ref_image_size;
+      if (params.mode === "i2v") {
+        if (!refImage) throw new Error(`Shot ${params.shotName || id}: i2v 需要首帧图`);
+        shot.ref_image = refImage;
+        if (lastFrame) shot.last_frame = lastFrame;
+        if (middleFrames?.length) shot.middle_frames = middleFrames;
+      } else if (params.mode === "ref2va") {
+        if (!refImages?.length) {
+          throw new Error(`Shot ${params.shotName || id}: ref2va 需要角色参考图`);
+        }
+        shot.ref_images = refImages;
       }
-      shot.ref_images = refImages;
+      return shot;
     }
-    return shot;
-  });
+  );
 
   return JobSchema.parse({
     gpu,

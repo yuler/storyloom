@@ -4,6 +4,38 @@ import { EpisodeExportSchema } from "./stitch";
 export const ShotModeSchema = z.enum(["t2v", "i2v", "ref2va"]);
 export type ShotMode = z.infer<typeof ShotModeSchema>;
 
+export const FrameAnchorRoleSchema = z.enum(["first", "middle", "last"]);
+export type FrameAnchorRole = z.infer<typeof FrameAnchorRoleSchema>;
+
+export function clampMiddleFramePosition(value: unknown, fallback = 50): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(99, Math.round(num)));
+}
+
+export function readImageEdgeAnchor(data?: Record<string, unknown>): {
+  role: FrameAnchorRole;
+  position: number;
+} {
+  const rawRole = data?.frameRole;
+  const role: FrameAnchorRole =
+    rawRole === "first" || rawRole === "middle" || rawRole === "last"
+      ? rawRole
+      : "first";
+  if (role === "first") return { role, position: 0 };
+  if (role === "last") return { role, position: 100 };
+  return { role, position: clampMiddleFramePosition(data?.framePosition, 50) };
+}
+
+export function formatFrameAnchorLabel(
+  role: FrameAnchorRole,
+  position?: number
+): string {
+  if (role === "first") return "首帧";
+  if (role === "last") return "尾帧";
+  return `中间帧 ${clampMiddleFramePosition(position, 50)}%`;
+}
+
 export const VideoDefaultsSchema = z.object({
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
@@ -268,6 +300,7 @@ export const ShotSchema = z.object({
   mode: ShotModeSchema,
   modeManual: z.boolean().default(false),
   seed: z.number().int(),
+  seedLocked: z.boolean().default(false),
   length: z.number().int().positive().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

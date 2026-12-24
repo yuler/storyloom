@@ -97,6 +97,7 @@ export const shots = sqliteTable("shots", {
   mode: text("mode").notNull().default("t2v"),
   modeManual: integer("mode_manual", { mode: "boolean" }).notNull().default(false),
   seed: integer("seed").notNull().default(42),
+  seedLocked: integer("seed_locked", { mode: "boolean" }).notNull().default(false),
   length: integer("length"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),

@@ -262,6 +262,7 @@ export async function importEpisodeBundle(
       mode: bShot.mode,
       modeManual: bShot.modeManual,
       seed: bShot.seed,
+      seedLocked: false,
       length: bShot.length ?? null,
       createdAt: now,
       updatedAt: now,

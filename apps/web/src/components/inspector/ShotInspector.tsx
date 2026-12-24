@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import {
+  readImageEdgeAnchor,
   resolveShot,
   type Character,
   type Episode,
+  type FrameAnchorRole,
   type Project,
   MAX_SHOT_REF_IMAGES,
   type Shot,
   type ShotMode,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { Dices, Play, RotateCcw, Trash2 } from "lucide-react";
+import { Dices, Lock, LockOpen, Play, RotateCcw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +44,11 @@ interface ShotInspectorProps {
   highlightedNodeId: string | null;
   textModelConfigured: boolean;
   onHighlightNode: (nodeId: string) => void;
+  onUpdateEdgeFrameAnchor?: (
+    edgeId: string,
+    role: FrameAnchorRole,
+    position?: number
+  ) => void;
   onUpdateShot: (
     shotId: string,
     patch: {
@@ -52,6 +59,7 @@ interface ShotInspectorProps {
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
+      seedLocked?: boolean;
       length?: number | null;
     }
   ) => void;
@@ -72,6 +80,7 @@ export function ShotInspector({
   highlightedNodeId,
   textModelConfigured,
   onHighlightNode,
+  onUpdateEdgeFrameAnchor,
   onUpdateShot,
   onDeleteNode,
   onEnqueue,
@@ -99,7 +108,25 @@ export function ShotInspector({
     seed: Number.isFinite(Number(seedStr)) ? Number(seedStr) : shot.seed,
     length: lengthStr.trim() ? Number(lengthStr) || null : null,
   };
-  const resolved = resolveShot(project, episode, draftShot);
+  const hasLastFrame =
+    shot.mode === "i2v" &&
+    edges.some((edge) => {
+      if (edge.target !== shotNodeId) return false;
+      const src = nodes.find((n) => n.id === edge.source);
+      if (src?.type !== "image") return false;
+      return (
+        readImageEdgeAnchor(edge.data as Record<string, unknown> | undefined)
+          .role === "last"
+      );
+    });
+
+  const resolved = resolveShot(project, episode, {
+    ...draftShot,
+    ...(shot.mode === "i2v" && hasLastFrame ? { hasLastFrame: true } : {}),
+    ...(shot.mode === "ref2va" && refImageCount > 0
+      ? { refCount: refImageCount }
+      : {}),
+  });
 
   const commitName = () => {
     const trimmed = name.trim();
@@ -237,6 +264,7 @@ export function ShotInspector({
         charactersById={charactersById}
         highlightedNodeId={highlightedNodeId}
         onHighlightNode={onHighlightNode}
+        onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}
       />
 
       <div className="space-y-1.5">
@@ -291,7 +319,12 @@ export function ShotInspector({
 
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1.5">
-          <Label className="text-xs">Seed</Label>
+          <div className="flex items-center justify-between">
+            <Label className="text-xs">Seed</Label>
+            <span className="text-[10px] text-muted-foreground">
+              {shot.seedLocked ? "已锁定" : "重渲自动换新"}
+            </span>
+          </div>
           <div className="flex gap-1">
             <Input
               type="number"
@@ -300,6 +333,26 @@ export function ShotInspector({
               onBlur={commitSeed}
               className="h-8 font-mono text-xs"
             />
+            <Button
+              type="button"
+              variant={shot.seedLocked ? "secondary" : "outline"}
+              size="icon"
+              className="size-8 shrink-0"
+              title={
+                shot.seedLocked
+                  ? "已锁定 Seed：重渲保留当前 Seed（方便调 Prompt 对照），点击解锁"
+                  : "未锁定 Seed：重渲自动换新 Seed（防重复抽卡），点击锁定"
+              }
+              onClick={() =>
+                onUpdateShot(shot.id, { seedLocked: !shot.seedLocked })
+              }
+            >
+              {shot.seedLocked ? (
+                <Lock className="size-3.5" />
+              ) : (
+                <LockOpen className="size-3.5" />
+              )}
+            </Button>
             <Button
               type="button"
               variant="outline"

@@ -67,6 +67,18 @@ export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
       const u = register(shot.ref_image);
       out.remote_ref_name = u.name;
       addDep(u);
+      if (shot.last_frame) {
+        const lastUpload = register(shot.last_frame);
+        out.remote_last_frame_name = lastUpload.name;
+        addDep(lastUpload);
+      }
+      if (shot.middle_frames?.length) {
+        out.remote_middle_frames = shot.middle_frames.map((mf) => {
+          const midUpload = register(mf.image);
+          addDep(midUpload);
+          return { name: midUpload.name, position: mf.position };
+        });
+      }
     } else if (shot.mode === "ref2va") {
       if (!shot.ref_images?.length) {
         throw new Error(`Shot '${shot.id}' has mode=ref2va but no 'ref_images'.`);

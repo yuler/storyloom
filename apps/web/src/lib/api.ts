@@ -211,6 +211,7 @@ export const api = {
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
+      seedLocked?: boolean;
       length?: number | null;
     }) => request<Shot>("/api/shots", jsonInit("POST", data)),
     update: (
@@ -224,6 +225,7 @@ export const api = {
         mode?: ShotMode;
         modeManual?: boolean;
         seed?: number;
+        seedLocked?: boolean;
         length?: number | null;
       }
     ) => request<Shot>(`/api/shots/${id}`, jsonInit("PATCH", data)),

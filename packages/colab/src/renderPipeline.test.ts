@@ -343,6 +343,42 @@ describe("concurrent + pipelined ref upload", () => {
     expect(prepared.shotUploads.s2).toHaveLength(2);
   });
 
+  test("prepareRemoteJob registers last_frame and middle_frames for multi-frame i2v", () => {
+    writeFileSync(path.join(dir, "refs/first.png"), "first-frame");
+    writeFileSync(path.join(dir, "refs/mid.png"), "mid-frame");
+    writeFileSync(path.join(dir, "refs/last.png"), "last-frame");
+
+    const job: Job = {
+      gpu: "L4",
+      session: "storyloom-fl2v",
+      defaults: { width: 960, height: 544, steps: 8, fps: 24 },
+      shots: [
+        {
+          id: "s1",
+          mode: "i2v",
+          prompt: "p",
+          seed: 1,
+          ref_image: "refs/first.png",
+          last_frame: "refs/last.png",
+          middle_frames: [{ image: "refs/mid.png", position: 45 }],
+        },
+      ],
+    };
+
+    const prepared = prepareRemoteJob(job, dir);
+    expect(prepared.uploads).toHaveLength(3);
+    expect(prepared.shotUploads.s1).toHaveLength(3);
+    const s1 = prepared.job.shots[0] as unknown as {
+      remote_ref_name: string;
+      remote_last_frame_name: string;
+      remote_middle_frames: Array<{ name: string; position: number }>;
+    };
+    expect(s1.remote_ref_name).toMatch(/^[0-9a-f]{16}\.png$/);
+    expect(s1.remote_last_frame_name).toMatch(/^[0-9a-f]{16}\.png$/);
+    expect(s1.remote_middle_frames).toHaveLength(1);
+    expect(s1.remote_middle_frames[0].position).toBe(45);
+  });
+
   test("starts shot 1 render while remaining shots upload concurrently (capped at 3) and skips on 2nd batch", async () => {
     for (const name of ["r1.png", "r2.png", "r3.png", "r4.png", "r5.png"]) {
       writeFileSync(path.join(dir, "refs", name), `bytes-${name}`);

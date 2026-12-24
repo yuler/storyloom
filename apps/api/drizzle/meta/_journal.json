@@ -92,6 +92,13 @@
       "when": 1797998849167,
       "tag": "0012_material_eternals",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798085000000,
+      "tag": "0013_shot_seed_locked",
+      "breakpoints": true
     }
   ]
 }

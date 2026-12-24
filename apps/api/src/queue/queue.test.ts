@@ -471,6 +471,13 @@ describe("persistent session & queue", () => {
     await post("/api/queue/enqueue", { shotIds: [shotId] });
     const afterThird = await listSeeds();
     expect(afterThird).toContain(67890);
+    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+
+    // Locking the seed preserves it even when it was already used in a prior generation.
+    await app.request(`/api/shots/${shotId}`, json("PATCH", { seedLocked: true }));
+    await post("/api/queue/enqueue", { shotIds: [shotId] });
+    const afterFourth = await listSeeds();
+    expect(afterFourth.filter((s) => s === 67890)).toHaveLength(2);
   });
 
   it("reorders queued tasks and renders them in the new order", async () => {

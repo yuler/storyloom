@@ -9,25 +9,36 @@ import {
 
 const I2VA_ALIGNMENT =
   "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
+const I2VA_LAST_ALIGNMENT =
+  "At the end of the target video, <Picture 2> (from [Shot 1]) is fully referenced.";
 const REF2VA_ALIGNMENT =
   "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
 const CLEAN_FRAME_CUE = "Clean full-bleed picture from edge to edge.";
 const DEFAULT_SOUNDSCAPE =
   "Natural room tone and the physical sounds of the visible action continue throughout.";
+const SILENT_SOUNDSCAPE =
+  "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";
 
 function officialPrompt(opts: {
   body: string;
   i2v?: boolean;
+  hasLastFrame?: boolean;
   ref2va?: boolean;
+  hasDialogue?: boolean;
   music?: string;
 }): string {
   const inner = opts.ref2va ? `${REF2VA_ALIGNMENT} ${opts.body}` : opts.body;
+  const soundscape = opts.hasDialogue ? DEFAULT_SOUNDSCAPE : SILENT_SOUNDSCAPE;
   const fields = [
     `integrated_multimodal_description: [Shot 1] ${inner} ${CLEAN_FRAME_CUE}`,
-    `overall_soundscape: ${DEFAULT_SOUNDSCAPE}`,
+    `overall_soundscape: ${soundscape}`,
     `non_diegetic_music: ${opts.music ?? "N/A"}`,
   ].join("\n\n");
-  return opts.i2v ? `${I2VA_ALIGNMENT}\n\n${fields}` : fields;
+  if (!opts.i2v) return fields;
+  const alignment = opts.hasLastFrame
+    ? `${I2VA_ALIGNMENT} ${I2VA_LAST_ALIGNMENT}`
+    : I2VA_ALIGNMENT;
+  return `${alignment}\n\n${fields}`;
 }
 
 describe("joinPromptParts", () => {
@@ -119,6 +130,7 @@ describe("resolveShot", () => {
     expect(silent.prompt).toBe(
       officialPrompt({
         i2v: true,
+        hasDialogue: true,
         body: "原野笑着说：(S1) <d>[Chinese] 恭喜！</d>",
       })
     );
@@ -214,6 +226,51 @@ describe("resolveShot", () => {
     expect(resolved.prompt).toContain("integrated_multimodal_description:");
     expect(resolved.prompt).not.toMatch(/字幕|subtitle|caption/i);
   });
+
+  it("strips Chinese no-dialogue prefixes and uses silent soundscape when no <d> tag is present", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_silent",
+        name: "Silent",
+        prompt: "无对白，无背景音，主角挠挠头看了看表，房间里只有挂钟滴答声。",
+        mode: "i2v",
+        seed: 21,
+        length: 124,
+      }
+    );
+    expect(resolved.prompt).toBe(
+      officialPrompt({
+        i2v: true,
+        hasDialogue: false,
+        body: "主角挠挠头看了看表，房间里只有挂钟滴答声。",
+      })
+    );
+  });
+
+  it("adds last-frame alignment when hasLastFrame is true", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_fl2v",
+        name: "FL2V",
+        prompt: "镜头缓慢推近，主角微笑转身。",
+        mode: "i2v",
+        seed: 22,
+        length: 124,
+        hasLastFrame: true,
+      }
+    );
+    expect(resolved.prompt).toBe(
+      officialPrompt({
+        i2v: true,
+        hasLastFrame: true,
+        body: "镜头缓慢推近，主角微笑转身。",
+      })
+    );
+  });
 });
 
 describe("formatH3SpokenDialogue", () => {
@@ -303,6 +360,8 @@ describe("JobSchema", () => {
           id: "shot02",
           mode: "i2v",
           ref_image: "refs/shot02.png",
+          last_frame: "refs/shot02_end.png",
+          middle_frames: [{ image: "refs/shot02_mid.png", position: 50 }],
           seed: 5102,
           prompt: "world",
           length: 73,

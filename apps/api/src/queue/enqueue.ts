@@ -1,7 +1,9 @@
 import {
   MAX_SHOT_REF_IMAGES,
+  readImageEdgeAnchor,
   resolveShot,
   type CanvasData,
+  type GenerationMiddleFrame,
   type GenerationParams,
   type ShotMode,
 } from "@storyloom/shared";
@@ -116,17 +118,44 @@ export async function enqueueShots(
     const shotNode = canvas.nodes.find(
       (n) => n.type === "shot" && n.data.shotId === shot.id
     );
-    const sources = shotNode
+    const incomingPairs = shotNode
       ? canvas.edges
           .filter((e) => e.target === shotNode.id)
-          .map((e) => canvas.nodes.find((n) => n.id === e.source))
-          .filter((n): n is NonNullable<typeof n> => Boolean(n))
+          .map((edge) => ({
+            edge,
+            node: canvas.nodes.find((n) => n.id === edge.source),
+          }))
+          .filter(
+            (pair): pair is { edge: CanvasData["edges"][number]; node: CanvasData["nodes"][number] } =>
+              Boolean(pair.node)
+          )
       : [];
 
-    const imageNode = sources.find(
-      (n) => n.type === "image" && typeof n.data.assetId === "string"
+    const imagePairs = incomingPairs.filter(
+      ({ node }) => node.type === "image" && typeof node.data.assetId === "string"
     );
-    const charNodes = sources.filter((n) => n.type === "character");
+    let firstFrameAssetId: string | undefined;
+    let lastFrameAssetId: string | undefined;
+    const middleFrames: GenerationMiddleFrame[] = [];
+    for (const { edge, node } of imagePairs) {
+      const assetId = node.data.assetId as string;
+      const anchor = readImageEdgeAnchor(edge.data);
+      if (anchor.role === "first") {
+        if (!firstFrameAssetId) firstFrameAssetId = assetId;
+      } else if (anchor.role === "last") {
+        if (!lastFrameAssetId) lastFrameAssetId = assetId;
+      } else {
+        middleFrames.push({ assetId, position: anchor.position });
+      }
+    }
+    if (!firstFrameAssetId && imagePairs.length > 0) {
+      firstFrameAssetId = imagePairs[0].node.data.assetId as string;
+    }
+    middleFrames.sort((a, b) => a.position - b.position);
+
+    const charNodes = incomingPairs
+      .map(({ node }) => node)
+      .filter((n) => n.type === "character");
     const allImages = charNodes.length
       ? await db
           .select()
@@ -142,7 +171,7 @@ export async function enqueueShots(
       ...new Set(charNodes.flatMap((n) => characterNodeAssetIds(n.data, allImages))),
     ].slice(0, MAX_SHOT_REF_IMAGES);
 
-    if (shot.mode === "i2v" && !imageNode) {
+    if (shot.mode === "i2v" && !firstFrameAssetId) {
       skip("缺少首帧图（i2v 需要图片节点连到分镜）");
       continue;
     }
@@ -167,7 +196,7 @@ export async function enqueueShots(
     }
 
     let seed = shot.seed;
-    if (usedSeeds.has(seed)) {
+    if (!shot.seedLocked && usedSeeds.has(seed)) {
       seed = nextUnusedSeed(usedSeeds);
       await db
         .update(shots)
@@ -187,6 +216,7 @@ export async function enqueueShots(
         ...shot,
         mode,
         seed,
+        ...(mode === "i2v" && lastFrameAssetId ? { hasLastFrame: true } : {}),
         ...(mode === "ref2va" ? { refCount: refImageAssetIds.length } : {}),
       }
     );
@@ -202,7 +232,13 @@ export async function enqueueShots(
       fps: resolved.fps,
       gpu: resolved.gpu,
       ...(resolved.ref_image_size ? { ref_image_size: resolved.ref_image_size } : {}),
-      ...(mode === "i2v" ? { refImageAssetId: imageNode!.data.assetId as string } : {}),
+      ...(mode === "i2v"
+        ? {
+            refImageAssetId: firstFrameAssetId!,
+            ...(lastFrameAssetId ? { lastFrameAssetId } : {}),
+            ...(middleFrames.length > 0 ? { middleFrames } : {}),
+          }
+        : {}),
       ...(mode === "ref2va" ? { refImageAssetIds } : {}),
     };
 

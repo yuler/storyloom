@@ -467,6 +467,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           sortOrder: orderOffset + idx,
           modeManual: false,
           seed: Math.floor(Math.random() * 2_000_000_000) + 1,
+          seedLocked: false,
           createdAt: now,
           updatedAt: now,
         };

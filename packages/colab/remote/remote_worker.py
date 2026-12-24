@@ -315,6 +315,48 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             "class_type": "LoadImage",
         }
         wf["6"]["inputs"]["first_frame"] = ["20", 0]
+
+        last_name = shot.get("remote_last_frame_name")
+        if last_name:
+            last_src = JOB_DIR / "refs" / last_name
+            last_dst = COMFY_ROOT / "input" / last_name
+            last_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(last_src, last_dst)
+            wf["21"] = {
+                "inputs": {"image": last_name, "upload": "image"},
+                "class_type": "LoadImage",
+            }
+            wf["6"]["inputs"]["last_frame"] = ["21", 0]
+
+        middle_frames = shot.get("remote_middle_frames") or []
+        if middle_frames:
+            cond_ref: list[Any] = ["6", 0]
+            for idx, mf in enumerate(middle_frames):
+                mid_name = mf["name"]
+                mid_pos = float(mf.get("position", 50))
+                mid_src = JOB_DIR / "refs" / mid_name
+                mid_dst = COMFY_ROOT / "input" / mid_name
+                mid_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(mid_src, mid_dst)
+                img_node_id = str(30 + idx * 2)
+                guide_node_id = str(31 + idx * 2)
+                frame_idx = max(1, min(length - 2, round((mid_pos / 100.0) * (length - 1))))
+                wf[img_node_id] = {
+                    "inputs": {"image": mid_name, "upload": "image"},
+                    "class_type": "LoadImage",
+                }
+                wf[guide_node_id] = {
+                    "inputs": {
+                        "positive": cond_ref,
+                        "vae": ["4", 0],
+                        "latent": ["6", 1],
+                        "image": [img_node_id, 0],
+                        "frame_idx": frame_idx,
+                    },
+                    "class_type": "MiniMaxH3AddGuide",
+                }
+                cond_ref = [guide_node_id, 0]
+            wf["7"]["inputs"]["conditioning"] = cond_ref
     elif mode == "ref2va":
         ref_names = shot.get("remote_ref_names", [])
         if not ref_names:

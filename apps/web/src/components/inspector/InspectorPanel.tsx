@@ -1,6 +1,7 @@
 import type {
   Character,
   Episode,
+  FrameAnchorRole,
   GenerationView,
   Project,
   ProjectCastMember,
@@ -65,11 +66,17 @@ interface InspectorPanelProps {
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
+      seedLocked?: boolean;
       length?: number | null;
     }
   ) => void;
   onOpenCharacter: (characterId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onUpdateEdgeFrameAnchor?: (
+    edgeId: string,
+    role: FrameAnchorRole,
+    position?: number
+  ) => void;
   onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
@@ -97,6 +104,7 @@ export function InspectorPanel({
   onUpdateShot,
   onOpenCharacter,
   onUpdateNodeData,
+  onUpdateEdgeFrameAnchor,
   onDeleteGeneration,
   onDeleteNode,
   highlightedNodeId,
@@ -192,6 +200,7 @@ export function InspectorPanel({
             highlightedNodeId={highlightedNodeId}
             textModelConfigured={textModelConfigured}
             onHighlightNode={onHighlightNode}
+            onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
             onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}

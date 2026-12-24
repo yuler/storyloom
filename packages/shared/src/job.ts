@@ -11,12 +11,20 @@ export const JobDefaultsSchema = z.object({
 });
 export type JobDefaults = z.infer<typeof JobDefaultsSchema>;
 
+export const JobMiddleFrameSchema = z.object({
+  image: z.string().min(1),
+  position: z.number().min(1).max(99),
+});
+export type JobMiddleFrame = z.infer<typeof JobMiddleFrameSchema>;
+
 export const JobShotSchema = z.object({
   id: z.string().min(1),
   mode: ShotModeSchema,
   prompt: z.string(),
   seed: z.number().int(),
   ref_image: z.string().optional(),
+  last_frame: z.string().optional(),
+  middle_frames: z.array(JobMiddleFrameSchema).optional(),
   ref_images: z.array(z.string()).optional(),
   length: z.number().int().positive().optional(),
   width: z.number().int().positive().optional(),

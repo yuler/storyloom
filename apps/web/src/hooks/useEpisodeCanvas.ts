@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanvasData, Shot, ShotMode } from "@storyloom/shared";
+import {
+  clampMiddleFramePosition,
+  formatFrameAnchorLabel,
+  readImageEdgeAnchor,
+  type CanvasData,
+  type FrameAnchorRole,
+  type Shot,
+  type ShotMode,
+} from "@storyloom/shared";
 import {
   addEdge,
   applyEdgeChanges,
@@ -27,6 +35,25 @@ interface UseEpisodeCanvasArgs {
 
 function makeNodeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function decorateEdges(edges: Edge[], nodes: StoryFlowNode[]): Edge[] {
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  return edges.map((edge) => {
+    const src = nodeById.get(edge.source);
+    const dst = nodeById.get(edge.target);
+    if (src?.type === "image" && dst?.type === "shot") {
+      const anchor = readImageEdgeAnchor(edge.data as Record<string, unknown> | undefined);
+      return {
+        ...edge,
+        label: formatFrameAnchorLabel(anchor.role, anchor.position),
+        labelStyle: { fontSize: 10, fontWeight: 500 },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
+      };
+    }
+    return edge;
+  });
 }
 
 function toCanvasPayload(
@@ -112,23 +139,25 @@ export function useEpisodeCanvas({
 
     hydratedIdRef.current = episode.id;
     viewportRef.current = episode.canvas.viewport;
-    setNodes(
-      episode.canvas.nodes.map((n) => ({
-        id: n.id,
-        type: n.type,
-        position: n.position,
-        data: n.data,
-      })) as StoryFlowNode[]
-    );
+    const hydratedNodes = episode.canvas.nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    })) as StoryFlowNode[];
+    setNodes(hydratedNodes);
     setEdges(
-      episode.canvas.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle ?? undefined,
-        targetHandle: e.targetHandle ?? undefined,
-        data: e.data,
-      }))
+      decorateEdges(
+        episode.canvas.edges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          sourceHandle: e.sourceHandle ?? undefined,
+          targetHandle: e.targetHandle ?? undefined,
+          data: e.data,
+        })),
+        hydratedNodes
+      )
     );
     setSaveStatus("saved");
   }, [episode]);
@@ -211,12 +240,83 @@ export function useEpisodeCanvas({
     (connection: Connection) => {
       const { nodes: curNodes, edges: curEdges } = latestStateRef.current;
       if (!isValidStoryloomConnection(connection, curNodes, curEdges)) return;
-      const nextEdges = addEdge({ ...connection, animated: false }, curEdges);
+      const src = curNodes.find((n) => n.id === connection.source);
+      const dst = curNodes.find((n) => n.id === connection.target);
+      let data: Record<string, unknown> | undefined;
+      if (src?.type === "image" && dst?.type === "shot") {
+        const existingRoles = new Set(
+          curEdges
+            .filter((e) => {
+              if (e.target !== dst.id) return false;
+              const s = curNodes.find((n) => n.id === e.source);
+              return s?.type === "image";
+            })
+            .map((e) => readImageEdgeAnchor(e.data as Record<string, unknown> | undefined).role)
+        );
+        if (!existingRoles.has("first")) {
+          data = { frameRole: "first" };
+        } else if (!existingRoles.has("last")) {
+          data = { frameRole: "last" };
+        } else {
+          data = { frameRole: "middle", framePosition: 50 };
+        }
+      }
+      const nextEdges = decorateEdges(
+        addEdge({ ...connection, animated: false, ...(data ? { data } : {}) }, curEdges),
+        curNodes
+      );
       setEdges(nextEdges);
       scheduleSave(curNodes, nextEdges);
       syncInferredModes(curNodes, nextEdges);
     },
     [scheduleSave, syncInferredModes]
+  );
+
+  const updateEdgeFrameAnchor = useCallback(
+    (edgeId: string, role: FrameAnchorRole, position?: number) => {
+      const { nodes: curNodes, edges: curEdges } = latestStateRef.current;
+      const targetEdge = curEdges.find((e) => e.id === edgeId);
+      if (!targetEdge) return;
+      const nextData =
+        role === "middle"
+          ? {
+              ...(targetEdge.data ?? {}),
+              frameRole: role,
+              framePosition: clampMiddleFramePosition(position, 50),
+            }
+          : { ...(targetEdge.data ?? {}), frameRole: role, framePosition: undefined };
+      const nextEdges = decorateEdges(
+        curEdges.map((edge) => {
+          if (edge.id === edgeId) {
+            return { ...edge, data: nextData };
+          }
+          if (
+            (role === "first" || role === "last") &&
+            edge.target === targetEdge.target
+          ) {
+            const src = curNodes.find((n) => n.id === edge.source);
+            const anchor = readImageEdgeAnchor(
+              edge.data as Record<string, unknown> | undefined
+            );
+            if (src?.type === "image" && anchor.role === role) {
+              return {
+                ...edge,
+                data: {
+                  ...(edge.data ?? {}),
+                  frameRole: "middle",
+                  framePosition: 50,
+                },
+              };
+            }
+          }
+          return edge;
+        }),
+        curNodes
+      );
+      setEdges(nextEdges);
+      scheduleSave(curNodes, nextEdges);
+    },
+    [scheduleSave]
   );
 
   const onNodesDelete = useCallback(
@@ -368,9 +468,10 @@ export function useEpisodeCanvas({
     async (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {
       const epId = hydratedIdRef.current ?? episode?.id;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      latestStateRef.current = { nodes: nextNodes, edges: nextEdges };
+      const decoratedEdges = decorateEdges(nextEdges, nextNodes);
+      latestStateRef.current = { nodes: nextNodes, edges: decoratedEdges };
       setNodes(nextNodes);
-      setEdges(nextEdges);
+      setEdges(decoratedEdges);
       if (!epId) return;
       setSaveStatus("saving");
       try {
@@ -412,6 +513,7 @@ export function useEpisodeCanvas({
     onEdgesDelete,
     onViewportChange,
     updateNodeData,
+    updateEdgeFrameAnchor,
     deleteNodeById,
     addShotNode,
     addImageNode,
