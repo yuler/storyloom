@@ -1,6 +1,7 @@
 import {
   type CharacterPromptItem,
   type CharacterPromptTarget,
+  type TextModelCallAction,
 } from "@storyloom/shared";
 import { z } from "zod";
 import {
@@ -30,6 +31,7 @@ export const DEEPSEEK_JSON_MAX_TOKENS = TEXT_MODEL_JSON_MAX_TOKENS;
 export async function requestDeepSeekJson(input: {
   systemPrompt: string;
   userPrompt: string;
+  action?: TextModelCallAction;
   fetchImpl?: typeof fetch;
   invalidJsonError?: string;
 }): Promise<unknown> {
@@ -39,9 +41,10 @@ export async function requestDeepSeekJson(input: {
 async function callDeepSeekJson(
   systemPrompt: string,
   userPrompt: string,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  action: TextModelCallAction
 ): Promise<unknown> {
-  return requestDeepSeekJson({ systemPrompt, userPrompt, fetchImpl });
+  return requestDeepSeekJson({ systemPrompt, userPrompt, fetchImpl, action });
 }
 
 export async function generateCharacterGeminiPrompt(
@@ -88,7 +91,8 @@ export async function generateCharacterGeminiPrompt(
   const parsedJson = await callDeepSeekJson(
     systemPrompt,
     userLines.join("\n"),
-    fetchImpl
+    fetchImpl,
+    "character_prompt"
   );
   const validated = SinglePromptResponseSchema.safeParse(parsedJson);
   if (!validated.success) {
@@ -130,7 +134,8 @@ export async function refineAvatarHint(
   const parsedJson = await callDeepSeekJson(
     systemPrompt,
     userLines.join("\n"),
-    fetchImpl
+    fetchImpl,
+    "avatar_hint"
   );
   const validated = RefineHintResponseSchema.safeParse(parsedJson);
   if (!validated.success) {

@@ -4,6 +4,7 @@ import { getCharacterAvatarImage, type Character } from "@storyloom/shared";
 import {
   Archive,
   ArchiveRestore,
+  BarChart3,
   ChevronDown,
   ChevronRight,
   Download,
@@ -34,6 +35,8 @@ import { CHARACTER_DND_MIME, type SelectionTarget } from "@/types/canvas";
 interface SidebarProps {
   activeTab: "projects" | "characters";
   onTabChange: (tab: "projects" | "characters") => void;
+  isUsageActive: boolean;
+  onOpenUsage: () => void;
   projects: ProjectWithEpisodes[];
   characters: Character[];
   activeEpisodeId: string | null;
@@ -59,6 +62,8 @@ interface SidebarProps {
 export function Sidebar({
   activeTab,
   onTabChange,
+  isUsageActive,
+  onOpenUsage,
   projects,
   characters,
   activeEpisodeId,
@@ -531,6 +536,21 @@ export function Sidebar({
           />
         </TabsContent>
       </Tabs>
+
+      <div className="shrink-0 border-t p-2">
+        <button
+          type="button"
+          onClick={onOpenUsage}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
+            isUsageActive
+              ? "bg-accent text-primary"
+              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+          }`}
+        >
+          <BarChart3 className="size-3.5 shrink-0" />
+          <span>用量统计</span>
+        </button>
+      </div>
 
       <CreateProjectDialog
         open={projectDialogOpen}

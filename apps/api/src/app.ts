@@ -4,6 +4,10 @@ import { getTextModelConfig } from "./config";
 import type { AppDb } from "./db";
 import { createDataEventBus, resolveMutationResources } from "./lib/events";
 import { formatLogPrefix } from "./lib/log";
+import {
+  createDbTextModelUsageRecorder,
+  setTextModelUsageRecorder,
+} from "./lib/textModelUsage";
 import { createAssetsRoutes } from "./routes/assets";
 import { createCharactersRoutes } from "./routes/characters";
 import { createEpisodesRoutes } from "./routes/episodes";
@@ -14,6 +18,7 @@ import {
   createQueueRoutes,
 } from "./routes/queue";
 import { createShotsRoutes } from "./routes/shots";
+import { createUsageRoutes } from "./routes/usage";
 import { createScheduler, type Scheduler } from "./queue";
 
 export interface AppOptions {
@@ -31,6 +36,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   const app = new Hono();
   const scheduler = options?.scheduler ?? createScheduler(db);
   const dataEvents = createDataEventBus();
+  setTextModelUsageRecorder(createDbTextModelUsageRecorder(db));
 
   app.use(
     "/api/*",
@@ -80,6 +86,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.route("/api/queue", createQueueRoutes(db, scheduler));
   app.route("/api/events", createEventsRoutes(scheduler, dataEvents));
   app.route("/api/generations", createGenerationsRoutes(db, scheduler));
+  app.route("/api/usage", createUsageRoutes(db));
 
   app.onError((err, c) => {
     console.error(formatLogPrefix("storyloom-api"), err);

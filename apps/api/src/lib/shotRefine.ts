@@ -40,8 +40,8 @@ const H3_VIDEO_RULES = [
   "- i2v 模式紧接首帧画面，不要大段重复静态服装描写；ref2va 模式先简要交代场景、时间（白天/夜晚/清晨）、景别与站位，再写运镜与动作。",
   "- 严禁出现色温/灯光色调词（如「冷蓝环境光」「冷光」「暖黄灯光」「自然光」「晨光」），时间仅用白天/夜晚/清晨交代。",
   "- 有对白时：明确写出说话人与稳定编号 (S1)/(S2)、语气情绪，原话放进 <d>[Chinese] ...</d>，严禁把对白放进任何引号；台词字数匹配本镜 durationSec（约 3~4.5 字/秒），并补充现场音效。",
-  "- 无对白时：明确写「无对白，」并交代具体环境音或动作音效。",
-  "- 只写看得见、听得见的内容；不要写字幕、caption、水印，也不要写「不要字幕」这类禁令。",
+  "- 无对白时：纯视觉描写角色动作与表情，另起一句只写客观环境底噪与细微物理音效（不要写「无对白」「无背景音」等否定词，也不要把肢体动作写成口语拟声词，防止模型读成人声）。",
+  "- 只写看得见、听得见的内容；不要写字幕、caption、水印，不要写「不要字幕」这类禁令，非对白镜头避免「讲解/解说/口播/旁白」等强字幕触发词。",
 ].join("\n");
 
 const SUBTITLE_RULES = [
@@ -111,6 +111,7 @@ export async function refineShotContent(
   const parsedJson = await requestTextJson({
     systemPrompt: sections.join("\n\n"),
     userPrompt: userLines.join("\n\n"),
+    action: "shot_refine",
     fetchImpl,
     invalidJsonError: "AI 返回的单镜优化结果不是合法 JSON，请重试",
   });

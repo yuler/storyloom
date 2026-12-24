@@ -60,6 +60,7 @@ export async function generateEpisodeSubtitles(
   const parsedJson = await requestTextJson({
     systemPrompt,
     userPrompt: userLines.join("\n\n"),
+    action: "subtitle_generate",
     fetchImpl,
     invalidJsonError: "AI 返回的字幕不是合法 JSON，请重试",
   });

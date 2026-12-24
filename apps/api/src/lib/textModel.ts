@@ -1,4 +1,6 @@
+import type { TextModelCallAction } from "@storyloom/shared";
 import { getTextModelConfig, type TextModelConfig } from "../config";
+import { recordTextModelUsage } from "./textModelUsage";
 
 export class TextModelConfigError extends Error {
   constructor(message: string) {
@@ -14,8 +16,29 @@ export interface RequestTextJsonInput {
   systemPrompt: string;
   userPrompt: string;
   temperature?: number;
+  action?: TextModelCallAction;
   fetchImpl?: typeof fetch;
   invalidJsonError?: string;
+}
+
+interface ExtractedUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  hasUsage: boolean;
+}
+
+const EMPTY_USAGE: ExtractedUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedTokens: 0,
+  hasUsage: false,
+};
+
+function toNonNegInt(value: unknown): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num);
 }
 
 function providerLabel(config: TextModelConfig): string {
@@ -41,10 +64,48 @@ function parseJsonResponse(
   }
 }
 
+function extractDeepSeekUsage(usage?: {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_cache_hit_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+}): ExtractedUsage {
+  if (!usage) return EMPTY_USAGE;
+  const inputTokens = toNonNegInt(usage.prompt_tokens);
+  const outputTokens = toNonNegInt(usage.completion_tokens);
+  const cachedTokens = toNonNegInt(
+    usage.prompt_cache_hit_tokens ?? usage.prompt_tokens_details?.cached_tokens
+  );
+  const hasUsage =
+    usage.prompt_tokens !== undefined || usage.completion_tokens !== undefined;
+  return { inputTokens, outputTokens, cachedTokens, hasUsage };
+}
+
+function extractGoogleUsage(usageMetadata?: {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  cachedContentTokenCount?: number;
+}): ExtractedUsage {
+  if (!usageMetadata) return EMPTY_USAGE;
+  const inputTokens = toNonNegInt(usageMetadata.promptTokenCount);
+  // Gemini bills thoughtsTokenCount at the output token rate.
+  const outputTokens =
+    toNonNegInt(usageMetadata.candidatesTokenCount) +
+    toNonNegInt(usageMetadata.thoughtsTokenCount);
+  const cachedTokens = toNonNegInt(usageMetadata.cachedContentTokenCount);
+  const hasUsage =
+    usageMetadata.promptTokenCount !== undefined ||
+    usageMetadata.candidatesTokenCount !== undefined ||
+    usageMetadata.thoughtsTokenCount !== undefined;
+  return { inputTokens, outputTokens, cachedTokens, hasUsage };
+}
+
 async function requestDeepSeekProvider(
   config: TextModelConfig,
   input: RequestTextJsonInput,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  onUsage: (usage: ExtractedUsage) => void
 ): Promise<unknown> {
   const response = await fetchImpl(`${config.baseUrl}/chat/completions`, {
     method: "POST",
@@ -74,7 +135,15 @@ async function requestDeepSeekProvider(
       finish_reason?: string;
       message?: { content?: string };
     }>;
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      prompt_cache_hit_tokens?: number;
+      prompt_tokens_details?: { cached_tokens?: number };
+    };
   };
+  onUsage(extractDeepSeekUsage(payload.usage));
+
   const choice = payload.choices?.[0];
   const rawContent = choice?.message?.content?.trim();
   if (choice?.finish_reason === "length") {
@@ -90,7 +159,8 @@ async function requestDeepSeekProvider(
 async function requestGoogleProvider(
   config: TextModelConfig,
   input: RequestTextJsonInput,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  onUsage: (usage: ExtractedUsage) => void
 ): Promise<unknown> {
   const modelPath = config.model.startsWith("models/")
     ? config.model
@@ -136,7 +206,14 @@ async function requestGoogleProvider(
       };
     }>;
     promptFeedback?: { blockReason?: string };
+    usageMetadata?: {
+      promptTokenCount?: number;
+      candidatesTokenCount?: number;
+      thoughtsTokenCount?: number;
+      cachedContentTokenCount?: number;
+    };
   };
+  onUsage(extractGoogleUsage(payload.usageMetadata));
 
   const candidate = payload.candidates?.[0];
   if (candidate?.finishReason === "MAX_TOKENS") {
@@ -172,9 +249,47 @@ export async function requestTextJson(
     );
   }
 
+  const action: TextModelCallAction = input.action ?? "unknown";
   const fetchImpl = input.fetchImpl ?? fetch;
-  if (config.provider === "google") {
-    return requestGoogleProvider(config, input, fetchImpl);
+  const startedAt = performance.now();
+  let capturedUsage: ExtractedUsage = EMPTY_USAGE;
+
+  try {
+    const result =
+      config.provider === "google"
+        ? await requestGoogleProvider(config, input, fetchImpl, (u) => {
+            capturedUsage = u;
+          })
+        : await requestDeepSeekProvider(config, input, fetchImpl, (u) => {
+            capturedUsage = u;
+          });
+
+    recordTextModelUsage({
+      provider: config.provider,
+      model: config.model,
+      action,
+      status: "success",
+      inputTokens: capturedUsage.inputTokens,
+      outputTokens: capturedUsage.outputTokens,
+      cachedTokens: capturedUsage.cachedTokens,
+      hasUsage: capturedUsage.hasUsage,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+
+    return result;
+  } catch (err) {
+    recordTextModelUsage({
+      provider: config.provider,
+      model: config.model,
+      action,
+      status: "error",
+      error: err instanceof Error ? err.message : String(err),
+      inputTokens: capturedUsage.inputTokens,
+      outputTokens: capturedUsage.outputTokens,
+      cachedTokens: capturedUsage.cachedTokens,
+      hasUsage: capturedUsage.hasUsage,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+    throw err;
   }
-  return requestDeepSeekProvider(config, input, fetchImpl);
 }

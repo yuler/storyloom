@@ -28,6 +28,7 @@ import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar } from "@/components/Sidebar";
 import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
+import { UsageDashboard } from "@/components/usage/UsageDashboard";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
@@ -60,6 +61,7 @@ function WorkspaceView() {
     characterId?: string;
   }>();
 
+  const isUsagePage = location.pathname.startsWith("/usage");
   const activeTab: "projects" | "characters" = location.pathname.startsWith(
     "/characters"
   )
@@ -719,6 +721,11 @@ function WorkspaceView() {
           <Sidebar
             activeTab={activeTab}
             onTabChange={handleTabChange}
+            isUsageActive={isUsagePage}
+            onOpenUsage={() => {
+              setSelectedNodeId(null);
+              navigate("/usage");
+            }}
             projects={projects}
             characters={characters}
             activeEpisodeId={activeEpisodeId}
@@ -743,7 +750,9 @@ function WorkspaceView() {
         </CollapsiblePane>
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {activeTab === "characters" ? (
+          {isUsagePage ? (
+            <UsageDashboard />
+          ) : activeTab === "characters" ? (
             <CharacterWorkspace
               characters={characters}
               selectedCharacter={
@@ -888,7 +897,7 @@ function WorkspaceView() {
           )}
         </main>
 
-        {activeTab !== "characters" && !storyboardOpen && (
+        {!isUsagePage && activeTab !== "characters" && !storyboardOpen && (
           <CollapsiblePane
             side="right"
             storageKey="storyloom:inspectorCollapsed"
@@ -998,6 +1007,7 @@ export function App() {
       />
       <Route path="/characters" element={<WorkspaceView />} />
       <Route path="/characters/:characterId" element={<WorkspaceView />} />
+      <Route path="/usage" element={<WorkspaceView />} />
       <Route path="*" element={<Navigate to="/projects" replace />} />
     </Routes>
   );

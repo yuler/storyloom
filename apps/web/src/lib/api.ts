@@ -22,6 +22,9 @@ import type {
   StitchEpisodeRequest,
   StoryboardModeStrategy,
   StoryboardShotRefineRequest,
+  UsageProviderFilter,
+  UsageRange,
+  UsageResponse,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -411,5 +414,21 @@ export const api = {
       request<GenerationView[]>(`/api/generations?episodeId=${episodeId}`),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/generations/${id}`, { method: "DELETE" }),
+  },
+  usage: {
+    list: (params?: {
+      range?: UsageRange;
+      provider?: UsageProviderFilter;
+      page?: number;
+      pageSize?: number;
+    }) => {
+      const search = new URLSearchParams();
+      if (params?.range) search.set("range", params.range);
+      if (params?.provider) search.set("provider", params.provider);
+      if (params?.page) search.set("page", String(params.page));
+      if (params?.pageSize) search.set("pageSize", String(params.pageSize));
+      const qs = search.toString();
+      return request<UsageResponse>(`/api/usage${qs ? `?${qs}` : ""}`);
+    },
   },
 };
