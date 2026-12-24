@@ -11,6 +11,13 @@ import {
 } from "./lib/mapping.ts";
 import { buildArchiveFilename } from "./lib/naming.ts";
 import {
+  characterHasAvatar,
+  createConfirmBar,
+  findOverwrittenShotLabels,
+  isExtensionStorageAvailable,
+  shotStateChanged,
+} from "./lib/popupConfirm.ts";
+import {
   getPopupElements,
   populateSelect,
   populateThumbSelectOptions,
@@ -53,6 +60,7 @@ import type {
 } from "./lib/types.ts";
 
 const els = getPopupElements();
+const confirmBar = createConfirmBar();
 
 let activeTabId: number | null = null;
 let lastScan: ScanResult | null = null;
@@ -590,6 +598,51 @@ function setBusy(busy: boolean): void {
   updateActionButtons();
 }
 
+/**
+ * Re-fetch the target right before sending and ask before overwriting existing
+ * content. Stays busy while asking so the selection cannot change underneath.
+ */
+async function confirmOverwriteIfNeeded(selected: ExtractedImage[]): Promise<boolean> {
+  const client = new StoryloomClient(prefs.apiUrl);
+  setBusy(true);
+  setStatus("正在检查目标是否已有内容...");
+  let message = "";
+  try {
+    if (prefs.targetMode === "project") {
+      const fresh = extractEpisodeShotOptions(await client.getEpisode(prefs.episodeId));
+      if (shotStateChanged(episodeShots, fresh)) {
+        setBusy(false);
+        await loadEpisodeShots(prefs.episodeId);
+        setStatus("镜头状态已变化，请检查分配后再发送。", "error");
+        return false;
+      }
+      const labels = findOverwrittenShotLabels({
+        orderedSelectedIndices: selected.map((img) => img.index),
+        assignments: getEffectiveEpisodeMap(),
+        shots: fresh,
+      });
+      if (labels.length > 0) {
+        message = `将覆盖 ${labels.length} 个已有图的镜头：${labels.join("、")}。确认覆盖？`;
+      }
+    } else {
+      const character = await client.getCharacter(prefs.characterId);
+      if (characterHasAvatar(character)) {
+        message = `角色「${character.name}」已有头像，将被替换（定妆照为追加）。确认覆盖？`;
+      }
+    }
+  } catch (err) {
+    setBusy(false);
+    setStatus(`检查目标失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    return false;
+  }
+
+  setStatus("");
+  const ok = message ? await confirmBar.ask(message) : true;
+  setBusy(false);
+  if (!ok) setStatus("已取消发送。");
+  return ok;
+}
+
 async function handleSendToStoryloom(): Promise<void> {
   const selected = getSelectedImages();
   if (isBusy || !lastScan || !activeTabId || !apiOnline || selected.length === 0) return;
@@ -603,6 +656,7 @@ async function handleSendToStoryloom(): Promise<void> {
     episodeShots,
     episodeMap: getEffectiveEpisodeMap(),
   });
+  if (!(await confirmOverwriteIfNeeded(selected))) return;
 
   setBusy(true);
   renderFailureList(els, []);
@@ -834,6 +888,7 @@ function bindEvents(): void {
 }
 
 async function init(): Promise<void> {
+  els.storageWarn.hidden = isExtensionStorageAvailable();
   bindEvents();
   prefs = await loadPreferences();
   els.apiUrlInput.value = prefs.apiUrl;

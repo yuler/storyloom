@@ -77,6 +77,10 @@
         </div>
       </section>
 
+      <p id="storage-warn" class="inline-banner storage-warn" hidden>
+        扩展缺少存储权限，选择项无法保存。请到 chrome://extensions 点击本扩展的「重新加载」。
+      </p>
+
       <div id="notice-box" class="notice-wrap" hidden>
         <div id="notice-text" class="notice"></div>
       </div>
@@ -188,6 +192,16 @@
           </div>
 
           <p id="status-text" class="status" hidden></p>
+
+          <div id="confirm-bar" class="smart-banner confirm-bar" role="alertdialog" hidden>
+            <span id="confirm-text" class="confirm-text"></span>
+            <div class="confirm-actions">
+              <button id="confirm-cancel-btn" class="smart-banner-btn" type="button">取消</button>
+              <button id="confirm-ok-btn" class="smart-banner-btn confirm-ok-btn" type="button">
+                确认覆盖
+              </button>
+            </div>
+          </div>
 
           <div class="footer-actions">
             <button id="send-btn" class="primary-btn" type="button" disabled>

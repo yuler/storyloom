@@ -96,6 +96,14 @@ export class StoryloomClient {
     return (await res.json()) as StoryloomCharacter[];
   }
 
+  async getCharacter(characterId: string): Promise<StoryloomCharacter> {
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/characters/${encodeURIComponent(characterId)}`,
+    );
+    if (!res.ok) throw new Error(await readErrorMessage(res));
+    return (await res.json()) as StoryloomCharacter;
+  }
+
   async listProjects(): Promise<StoryloomProject[]> {
     const res = await this.fetchImpl(`${this.baseUrl}/api/projects`);
     if (!res.ok) throw new Error(await readErrorMessage(res));

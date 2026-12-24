@@ -442,6 +442,31 @@ body {
   word-break: break-word;
 }
 
+.storage-warn {
+  margin: 6px 12px 0;
+}
+
+.confirm-bar {
+  align-items: flex-start;
+}
+
+.confirm-text {
+  min-width: 0;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.confirm-ok-btn {
+  background: var(--warn);
+  color: var(--surface);
+}
+
 /* Gallery Section */
 .gallery-section {
   flex: 1;
