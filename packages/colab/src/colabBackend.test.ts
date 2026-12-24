@@ -140,6 +140,7 @@ describe("createColabBackend remote inventory & dedupe", () => {
         "trunc.png": 4,
       },
       worker: workerInventory,
+      out: ["already.mp4"],
     });
 
     const bin = writeFakeColab(`#!/usr/bin/env bash
@@ -202,7 +203,12 @@ exit 1
       })
     ).toBe(false);
 
+    // remoteClipExists uses hydrated inventory without invoking `colab ls`.
+    expect(await backend2.remoteClipExists("s-cache", "already.mp4")).toBe(true);
+    expect(await backend2.remoteClipExists("s-cache", "missing.mp4")).toBe(false);
+
     const calls = readFileSync(callsFile, "utf-8").trim().split("\n");
+    expect(calls.some((c) => c.startsWith("ls "))).toBe(false);
     // Only 1 exec call across both batches (inventory hydrated once).
     expect(calls.filter((c) => c.startsWith("exec "))).toHaveLength(1);
     // remote_worker.py was skipped; weights.py uploaded once; job.json uploaded twice.

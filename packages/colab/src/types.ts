@@ -31,6 +31,8 @@ export interface RemoteInventory {
   refs: Record<string, number>;
   /** Remote worker filename -> sha256 hex inside `${REMOTE_JOB_DIR}/`. */
   worker: Record<string, string>;
+  /** Remote clip filenames present inside `${REMOTE_JOB_DIR}/out/`. */
+  out?: Set<string>;
 }
 
 export type RemoteAction = "setup" | "render";

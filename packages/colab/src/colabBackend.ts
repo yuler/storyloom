@@ -96,16 +96,18 @@ export function createColabBackend(
     const promise = (async (): Promise<RemoteInventory> => {
       const py = [
         "import hashlib, json, pathlib",
-        `job_dir = pathlib.Path(${JSON.stringify(REMOTE_JOB_DIR)})`,
+        "job_dir = pathlib.Path(" + JSON.stringify(REMOTE_JOB_DIR) + ")",
         "refs_dir = job_dir / 'refs'",
+        "out_dir = job_dir / 'out'",
         "refs_dir.mkdir(parents=True, exist_ok=True)",
         "refs = {p.name: p.stat().st_size for p in refs_dir.iterdir() if p.is_file()}",
+        "out = [p.name for p in out_dir.iterdir() if p.is_file()] if out_dir.is_dir() else []",
         "worker = {}",
         "for name in ('remote_worker.py', 'weights.py', 'hf.env'):",
         "    p = job_dir / name",
         "    if p.is_file():",
         "        worker[name] = hashlib.sha256(p.read_bytes()).hexdigest()",
-        "print(json.dumps({'refs': refs, 'worker': worker}))",
+        "print(json.dumps({'refs': refs, 'worker': worker, 'out': out}))",
       ].join("\n");
       const { stdout } = await run(["exec", "-s", session], py, 30_000);
       let inv: RemoteInventory = { refs: {}, worker: {} };
@@ -122,6 +124,9 @@ export function createColabBackend(
               parsed.worker && typeof parsed.worker === "object"
                 ? (parsed.worker as Record<string, string>)
                 : {},
+            out: Array.isArray(parsed.out)
+              ? new Set(parsed.out.filter((x: unknown): x is string => typeof x === "string"))
+              : new Set<string>(),
           };
         }
       } catch {
@@ -235,18 +240,21 @@ export function createColabBackend(
       `storyloom-poll-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`
     );
     let offset = 0;
+    let retrySoon = false;
     try {
       for (;;) {
-        await sleep(pollSec * 1000, signal);
+        const waitMs = retrySoon ? Math.min(pollSec * 1000, 2_000) : pollSec * 1000;
+        await sleep(waitMs, signal);
         let data: Buffer;
         try {
           // Poll via Contents REST (`colab download`) instead of `colab exec`
           // to avoid reconnecting the unstable Colab kernel WebSocket.
           await exec([bin, "download", "-s", session, logFile, tmpLog], {
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: 10_000,
           });
           data = readFileSync(tmpLog);
+          retrySoon = false;
         } catch (err) {
           if (
             err instanceof AbortedError ||
@@ -255,6 +263,7 @@ export function createColabBackend(
           ) {
             throw err;
           }
+          retrySoon = true;
           log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
           continue;
         }
@@ -273,6 +282,9 @@ export function createColabBackend(
         if (rc !== null) {
           if (rc !== 0) {
             throw new Error(`Remote phase '${tag}' exited with status ${rc}`);
+          }
+          if (action === "render" && shotId) {
+            inventoryCache.get(session)?.out?.add(`${shotId}.mp4`);
           }
           return;
         }
@@ -438,6 +450,10 @@ export function createColabBackend(
     phase: runRemotePhase,
 
     async remoteClipExists(session, fileName) {
+      const cached = inventoryCache.get(session);
+      if (cached?.out) {
+        return cached.out.has(fileName);
+      }
       const outDir = `${REMOTE_JOB_DIR}/out`;
       let lastErr: Error = new Error("unreachable");
       for (let attempt = 1; attempt <= 3; attempt++) {

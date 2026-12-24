@@ -270,6 +270,44 @@ describe("async render + download pipeline", () => {
       timeline.indexOf("download_end:g2.mp4")
     );
   });
+
+  test("overlaps slow usage() check with next shot render when budget is unset", async () => {
+    const timeline: string[] = [];
+    const base = createDryRunBackend({
+      stepMs: 10,
+      downloadDelayMs: 5,
+      ffmpeg: false,
+    });
+    const backend: ColabBackend = {
+      ...base,
+      async usage() {
+        timeline.push("usage_start");
+        await new Promise((r) => setTimeout(r, 60));
+        const res = await base.usage();
+        timeline.push("usage_end");
+        return res;
+      },
+      async phase(session, action, shotId) {
+        if (action === "render" && shotId) timeline.push(`render_start:${shotId}`);
+        await base.phase(session, action, shotId);
+      },
+    };
+
+    const summary = await renderShotsOnSession({
+      session: "storyloom-pipe",
+      job: makeJob(["g1", "g2"]),
+      baseDir: dir,
+      outDir: path.join(dir, "out-usage-overlap"),
+      backend,
+      sessionCuBefore: 100,
+    });
+
+    expect(summary.status).toBe("done");
+    // Shot 2 starts rendering before the post-shot-1 usage() call finishes.
+    expect(timeline.indexOf("render_start:g2")).toBeLessThan(
+      timeline.indexOf("usage_end")
+    );
+  });
 });
 
 describe("concurrent + pipelined ref upload", () => {

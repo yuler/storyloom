@@ -46,12 +46,24 @@ export async function runRenderPipeline(
   const elapsed = (since: number) => round((Date.now() - since) / 1000);
 
   let inFlightDownload: Promise<void> | null = null;
+  let inFlightUsage: Promise<void> | null = null;
+  let lastKnownUsed: number | null = null;
   let budgetExceeded = false;
+  // When remaining budget exceeds this margin, run `usage()` in the background
+  // so it overlaps with the next shot's render instead of blocking between shots.
+  const USAGE_SYNC_MARGIN_CU = 2;
 
   const drainInFlightDownload = async () => {
     if (!inFlightDownload) return;
     const current = inFlightDownload;
     inFlightDownload = null;
+    await current;
+  };
+
+  const drainInFlightUsage = async () => {
+    if (!inFlightUsage) return;
+    const current = inFlightUsage;
+    inFlightUsage = null;
     await current;
   };
 
@@ -96,6 +108,7 @@ export async function runRenderPipeline(
         cuBefore !== null && u.balance !== null
           ? round(cuBefore - u.balance, 4)
           : null;
+      if (used !== null) lastKnownUsed = used;
       onEvent({ type: "cu", balance: u.balance, used });
       return used;
     } catch {
@@ -154,16 +167,32 @@ export async function runRenderPipeline(
       if (signal?.aborted) throw new AbortedError();
 
       // Check CU right after remote render finishes without waiting for download.
-      const used = await checkUsage();
+      // When no budget is set or plenty of budget remains, run usage() in the
+      // background so it overlaps with the next shot's render.
       const limit = opts.getBudgetCu ? opts.getBudgetCu() : opts.budgetCu;
-      if (limit !== undefined && used !== null && used >= limit) {
-        budgetExceeded = true;
-        log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
-        break;
+      const mustCheckSync =
+        limit !== undefined &&
+        (lastKnownUsed === null || limit - lastKnownUsed <= USAGE_SYNC_MARGIN_CU);
+
+      if (mustCheckSync) {
+        await drainInFlightUsage();
+        const used = await checkUsage();
+        if (used !== null && used >= limit) {
+          budgetExceeded = true;
+          log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
+          break;
+        }
+      } else if (!inFlightUsage) {
+        const p: Promise<void> = checkUsage()
+          .then(() => {})
+          .finally(() => {
+            if (inFlightUsage === p) inFlightUsage = null;
+          });
+        inFlightUsage = p;
       }
     }
   } finally {
-    await drainInFlightDownload();
+    await Promise.all([drainInFlightDownload(), drainInFlightUsage()]);
   }
 
   return { budgetExceeded };

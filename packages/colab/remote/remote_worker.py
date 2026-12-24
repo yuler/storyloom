@@ -137,7 +137,16 @@ def wait_comfyui(timeout: int = 120) -> bool:
     return False
 
 
-def ensure_comfyui_server() -> float:
+def comfyui_vram_args(vram_gb: float | None) -> list[str]:
+    """Pick ComfyUI VRAM flags by GPU memory to avoid PCIe thrashing on A100."""
+    if vram_gb is not None and vram_gb >= 70:
+        return ["--highvram"]
+    if vram_gb is not None and vram_gb >= 36:
+        return []
+    return ["--lowvram"]
+
+
+def ensure_comfyui_server(vram_gb: float | None = None) -> float:
     t0 = time.time()
     if wait_comfyui(timeout=3):
         print("[comfyui] Server already running on 127.0.0.1:8188", flush=True)
@@ -145,9 +154,12 @@ def ensure_comfyui_server() -> float:
 
     log_path = Path("/content/comfyui.log")
     log_file = open(log_path, "w", encoding="utf-8")
-    print("[comfyui] Starting headless ComfyUI (--lowvram)...", flush=True)
+    vram_args = comfyui_vram_args(vram_gb)
+    vram_label = " ".join(vram_args) if vram_args else "default/normalvram"
+    vram_info = f", VRAM {vram_gb} GiB" if vram_gb is not None else ""
+    print(f"[comfyui] Starting headless ComfyUI ({vram_label}{vram_info})...", flush=True)
     proc = subprocess.Popen(
-        [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", "--lowvram"],
+        [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", *vram_args],
         cwd=str(COMFY_ROOT),
         stdout=log_file,
         stderr=subprocess.STDOUT,
@@ -398,7 +410,7 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
         if time.time() - last_log >= 20:
             print(f"[render] 渲染中 {shot_id} ... 已用 {int(time.time() - t0)}s", flush=True)
             last_log = time.time()
-        time.sleep(3)
+        time.sleep(1.5)
 
     raise TimeoutError(f"Shot {shot_id} timed out after {timeout_sec}s.")
 
@@ -431,7 +443,7 @@ def cmd_setup() -> None:
     gpu_info = check_gpu()
     setup_sec = ensure_comfyui()
     weights, download_sec = download_weights(gpu_info["cuda_version"], modes)
-    server_sec = ensure_comfyui_server()
+    server_sec = ensure_comfyui_server(gpu_info.get("vram_gb"))
 
     state = {
         "gpu": gpu_info,
@@ -474,7 +486,7 @@ def cmd_render(shot_id: str) -> None:
     mode = shot.get("mode", "t2v").lower()
     weights, _ = download_weights(state["gpu"]["cuda_version"], {mode}, quiet_if_cached=True)
     state["weights"] = weights
-    ensure_comfyui_server()
+    ensure_comfyui_server(state.get("gpu", {}).get("vram_gb"))
     result = run_shot(shot, defaults, state["weights"])
     state.setdefault("shots", []).append(result)
     METRICS_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
