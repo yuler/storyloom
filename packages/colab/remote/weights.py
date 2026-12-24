@@ -88,15 +88,34 @@ def _is_cached_unlocked(models_root: Path, subdir: str, filename: str) -> bool:
         return True
 
 
-def download_weights(
+@contextmanager
+def try_acquire_prefetch_lock(lock_path: Path) -> Iterator[bool]:
+    """Try to acquire an exclusive non-blocking lock for background prefetch."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def is_prefetch_active(lock_path: Path) -> bool:
+    """Return True if another background prefetch process currently holds the lock."""
+    if not lock_path.is_file():
+        return False
+    with try_acquire_prefetch_lock(lock_path) as acquired:
+        return not acquired
+
+
+def _resolve_weight_plan(
     cuda_version: str,
     modes: set[str],
-    *,
-    quiet_if_cached: bool = False,
-) -> tuple[dict[str, str], float]:
-    """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
-    t0 = time.time()
-
+) -> tuple[str, list[tuple[str, str]], dict[str, str]]:
     use_int8 = cuda_version.startswith("13.")
     variant = "int8_convrot" if use_int8 else "fp8_scaled"
     vae_file = "minimax_h3_video_vae_int8_convrot.safetensors" if use_int8 else "minimax_h3_video_vae_fp16.safetensors"
@@ -131,6 +150,25 @@ def download_weights(
         "video_vae": vae_file,
         "audio_vae": audio_vae_file,
     }
+    return variant, files, active
+
+
+def has_cached_weights(cuda_version: str, modes: set[str]) -> bool:
+    """Return True if all weights required for the given modes are cached and unlocked."""
+    _, files, _ = _resolve_weight_plan(cuda_version, modes)
+    models_root = COMFY_ROOT / "models"
+    return all(_is_cached_unlocked(models_root, sd, fn) for sd, fn in files)
+
+
+def download_weights(
+    cuda_version: str,
+    modes: set[str],
+    *,
+    quiet_if_cached: bool = False,
+) -> tuple[dict[str, str], float]:
+    """Download official Comfy-Org/MiniMax-H3 quantized weights needed by job modes."""
+    t0 = time.time()
+    variant, files, active = _resolve_weight_plan(cuda_version, modes)
 
     models_root = COMFY_ROOT / "models"
     if all(_is_cached_unlocked(models_root, sd, fn) for sd, fn in files):

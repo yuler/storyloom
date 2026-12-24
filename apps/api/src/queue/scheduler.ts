@@ -38,7 +38,7 @@ import { toSessionView } from "./sessionView";
 
 /**
  * Persistent Colab session + serial render queue:
- * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights, then background-prefetch ref2va).
+ * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights; ref2va weights are lazily prefetched only when a batch includes ref2va shots).
  * - While session is ready, enqueued shots render immediately in serial order.
  * - Idle timer (default 10 min) auto-stops the session when idle; extend adds time to the remaining countdown.
  * - Optional `autoStopWhenDone` flag stops the session immediately once all queued/running tasks finish, then resets to false.

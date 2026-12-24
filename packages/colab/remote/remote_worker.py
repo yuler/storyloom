@@ -20,12 +20,20 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from weights import COMFY_ROOT, download_weights, heartbeat
+from weights import (
+    COMFY_ROOT,
+    download_weights,
+    has_cached_weights,
+    heartbeat,
+    is_prefetch_active,
+    try_acquire_prefetch_lock,
+)
 
 JOB_DIR = Path("/content/h3_job")
 JOB_FILE = JOB_DIR / "job.json"
 OUT_DIR = JOB_DIR / "out"
 METRICS_FILE = JOB_DIR / "remote_metrics.json"
+PREFETCH_LOCK_FILE = JOB_DIR / "prefetch.lock"
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_REPO = "https://github.com/comfyanonymous/ComfyUI.git"
 HF_ENV_FILE = JOB_DIR / "hf.env"
@@ -457,8 +465,10 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
     raise TimeoutError(f"Shot {shot_id} timed out after {timeout_sec}s.")
 
 
-def _spawn_background_prefetch() -> None:
-    """Start a detached remote worker process to prefetch ref2va weights after setup."""
+def _maybe_spawn_ref2va_prefetch(cuda_version: str, tag: str) -> bool:
+    """Lazily start a detached background process to prefetch ref2va weights if needed."""
+    if has_cached_weights(cuda_version, {"ref2va"}) or is_prefetch_active(PREFETCH_LOCK_FILE):
+        return False
     log_path = JOB_DIR / "prefetch.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONUNBUFFERED": "1", "H3_ACTION": "prefetch"}
@@ -470,18 +480,25 @@ def _spawn_background_prefetch() -> None:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    print(f"[setup] Started background ref2va prefetch (log: {log_path})", flush=True)
+    print(f"[{tag}] Started background ref2va prefetch (log: {log_path})", flush=True)
+    return True
 
 
 def cmd_setup() -> None:
     t0 = time.time()
     has_job = JOB_FILE.is_file()
     modes = {"i2v"}
+    prefetch_ref2va = False
     if has_job:
         job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
         job_modes = {s.get("mode", "t2v").lower() for s in job.get("shots", [])}
         if job_modes:
-            modes = job_modes
+            non_ref2va = job_modes - {"ref2va"}
+            if "ref2va" in job_modes and non_ref2va:
+                modes = non_ref2va
+                prefetch_ref2va = True
+            else:
+                modes = job_modes
     gpu_info = check_gpu()
     setup_sec = ensure_comfyui()
     weights, download_sec = download_weights(gpu_info["cuda_version"], modes)
@@ -499,19 +516,23 @@ def cmd_setup() -> None:
         "shots": [],
     }
     METRICS_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    if not has_job:
-        _spawn_background_prefetch()
+    if prefetch_ref2va:
+        _maybe_spawn_ref2va_prefetch(gpu_info["cuda_version"], "setup")
     print(f"\n[setup] Ready for shots (total {state['timings_sec']['total_setup']}s).", flush=True)
 
 
 def cmd_prefetch() -> None:
-    """Download ref2va weights in the background after session setup (idempotent)."""
-    if not METRICS_FILE.is_file() or not (COMFY_ROOT / "main.py").exists():
-        print("[prefetch] Setup not complete yet; skipping background prefetch.", flush=True)
-        return
-    cuda_version = json.loads(METRICS_FILE.read_text(encoding="utf-8"))["gpu"]["cuda_version"]
-    download_weights(cuda_version, {"ref2va"})
-    print("[prefetch] Weights ready.", flush=True)
+    """Download ref2va weights in the background when lazily triggered (idempotent)."""
+    with try_acquire_prefetch_lock(PREFETCH_LOCK_FILE) as acquired:
+        if not acquired:
+            print("[prefetch] Already running; skipping duplicate prefetch.", flush=True)
+            return
+        if not METRICS_FILE.is_file() or not (COMFY_ROOT / "main.py").exists():
+            print("[prefetch] Setup not complete yet; skipping background prefetch.", flush=True)
+            return
+        cuda_version = json.loads(METRICS_FILE.read_text(encoding="utf-8"))["gpu"]["cuda_version"]
+        download_weights(cuda_version, {"ref2va"})
+        print("[prefetch] Weights ready.", flush=True)
 
 
 def cmd_render(shot_id: str) -> None:
@@ -520,12 +541,16 @@ def cmd_render(shot_id: str) -> None:
         cmd_setup()
     state = json.loads(METRICS_FILE.read_text(encoding="utf-8"))
     defaults = job.get("defaults", {})
-    shots = {s["id"]: s for s in job.get("shots", [])}
+    job_shots = job.get("shots", [])
+    shots = {s["id"]: s for s in job_shots}
     if shot_id not in shots:
         raise ValueError(f"Unknown shot_id '{shot_id}'. Available: {list(shots)}")
 
     shot = shots[shot_id]
     mode = shot.get("mode", "t2v").lower()
+    job_modes = {s.get("mode", "t2v").lower() for s in job_shots}
+    if mode != "ref2va" and "ref2va" in job_modes:
+        _maybe_spawn_ref2va_prefetch(state["gpu"]["cuda_version"], "render")
     weights, _ = download_weights(state["gpu"]["cuda_version"], {mode}, quiet_if_cached=True)
     state["weights"] = weights
     ensure_comfyui_server(state.get("gpu", {}).get("vram_gb"))

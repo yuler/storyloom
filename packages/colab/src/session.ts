@@ -18,10 +18,10 @@ const round = (n: number, digits = 1) => Number(n.toFixed(digits));
 
 /**
  * Allocate a Colab GPU (with round-robin retry pool, e.g. A100 <-> L4), upload
- * `remote_worker.py`, and run `setup` (ComfyUI + default fl2va weights + server,
- * plus detached remote background prefetch of ref2va weights) so the session is
- * ready for instant rendering. If setup fails or is aborted, stops the session
- * before throwing.
+ * `remote_worker.py`, and run `setup` (ComfyUI + default fl2va weights + server;
+ * `ref2va` weights are lazily prefetched in the background only when a batch
+ * actually contains `ref2va` shots) so the session is ready for instant rendering.
+ * If setup fails or is aborted, stops the session before throwing.
  */
 export async function createColabSession(
   opts: CreateSessionOptions
