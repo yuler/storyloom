@@ -28,7 +28,7 @@ export interface FetchBlobResponse {
   error?: string;
 }
 
-export type CharacterImageKind = "portrait" | "avatar" | "real";
+export type CharacterImageKind = "portrait" | "avatar";
 
 export type EpisodeFillStrategy = "skip_filled" | "overwrite_from";
 
@@ -110,7 +110,6 @@ export interface PopupPreferences {
   apiUrl: string;
   targetMode: TargetMode;
   characterId: string;
-  characterKind: CharacterImageKind;
   projectId: string;
   episodeId: string;
   fillStrategy: EpisodeFillStrategy;

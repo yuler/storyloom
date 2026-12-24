@@ -1,5 +1,4 @@
 import type {
-  CharacterImageKind,
   EpisodeFillStrategy,
   EpisodeShotOption,
   ExtractedImage,
@@ -8,10 +7,14 @@ import type {
 
 export const CANVAS_ONLY_KEY = "__canvas__";
 
-export const CHARACTER_KIND_LABELS: Record<CharacterImageKind, string> = {
-  portrait: "人物定妆照",
+export const CHARACTER_FIXED_IMAGE_COUNT = 5;
+
+export type CharacterSlotRole = "avatar" | "portrait" | "overflow";
+
+export const CHARACTER_SLOT_LABELS: Record<CharacterSlotRole, string> = {
   avatar: "头像",
-  real: "真实照片",
+  portrait: "定妆照",
+  overflow: "超出",
 };
 
 /**
@@ -152,14 +155,27 @@ export function computeEpisodeAssignments(params: {
   return result;
 }
 
-export function computeCharacterKinds(params: {
-  images: ExtractedImage[];
-  defaultKind: CharacterImageKind;
-  overrides: ReadonlyMap<number, CharacterImageKind>;
-}): Map<number, CharacterImageKind> {
-  const result = new Map<number, CharacterImageKind>();
+/**
+ * Assigns fixed character roles to selected images in DOM order:
+ * 1st selected -> avatar, 2nd..5th selected -> portrait, 6th+ selected -> overflow.
+ * Unselected images are omitted from the map.
+ */
+export function computeCharacterAssignments(params: {
+  images: readonly ExtractedImage[];
+  selectedIndices: ReadonlySet<number>;
+}): Map<number, CharacterSlotRole> {
+  const result = new Map<number, CharacterSlotRole>();
+  let slot = 0;
   for (const img of params.images) {
-    result.set(img.index, params.overrides.get(img.index) ?? params.defaultKind);
+    if (!params.selectedIndices.has(img.index)) continue;
+    slot += 1;
+    if (slot === 1) {
+      result.set(img.index, "avatar");
+    } else if (slot <= CHARACTER_FIXED_IMAGE_COUNT) {
+      result.set(img.index, "portrait");
+    } else {
+      result.set(img.index, "overflow");
+    }
   }
   return result;
 }

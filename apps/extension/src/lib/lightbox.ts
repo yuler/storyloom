@@ -1,4 +1,5 @@
-import type { ExtractedImage } from "./types.ts";
+import { CHARACTER_SLOT_LABELS, type CharacterSlotRole } from "./mapping.ts";
+import type { ExtractedImage, TargetMode } from "./types.ts";
 
 export interface LightboxController {
   open(imageIndex: number): void;
@@ -15,13 +16,17 @@ export interface LightboxDeps {
   prevBtn: HTMLButtonElement;
   nextBtn: HTMLButtonElement;
   imgEl: HTMLImageElement;
+  assignWrap: HTMLElement;
   assignSelect: HTMLSelectElement;
+  roleBadge: HTMLElement;
+  getMode: () => TargetMode;
   getImages: () => ExtractedImage[];
   isSelected: (imageIndex: number) => boolean;
   isBusy: () => boolean;
   resolvePreviewUrl: (image: ExtractedImage) => Promise<string>;
   getTargetOptions: () => Array<{ value: string; label: string }>;
   getCurrentTargetValue: (imageIndex: number) => string;
+  getCharacterRole: (imageIndex: number) => CharacterSlotRole | undefined;
   onToggleSelect: (imageIndex: number) => void;
   onChangeTarget: (imageIndex: number, value: string) => void;
 }
@@ -56,27 +61,45 @@ export function createLightboxController(deps: LightboxDeps): LightboxController
     deps.prevBtn.disabled = currentPos <= 0;
     deps.nextBtn.disabled = currentPos >= total - 1;
 
-    const options = deps.getTargetOptions();
-    const currentVal = deps.getCurrentTargetValue(img.index);
-    const sameOptions =
-      deps.assignSelect.options.length === options.length &&
-      options.every((opt, i) => {
-        const el = deps.assignSelect.options[i];
-        return el?.value === opt.value && el?.textContent === opt.label;
-      });
-    if (!sameOptions) {
-      deps.assignSelect.innerHTML = "";
-      for (const opt of options) {
-        const el = document.createElement("option");
-        el.value = opt.value;
-        el.textContent = opt.label;
-        deps.assignSelect.appendChild(el);
+    if (deps.getMode() === "character") {
+      deps.assignSelect.hidden = true;
+      const role = deps.getCharacterRole(img.index);
+      if (role) {
+        deps.assignWrap.hidden = false;
+        deps.roleBadge.hidden = false;
+        deps.roleBadge.textContent = CHARACTER_SLOT_LABELS[role];
+        deps.roleBadge.dataset.role = role;
+      } else {
+        deps.assignWrap.hidden = true;
+        deps.roleBadge.hidden = true;
       }
+    } else {
+      deps.assignWrap.hidden = false;
+      deps.assignSelect.hidden = false;
+      deps.roleBadge.hidden = true;
+
+      const options = deps.getTargetOptions();
+      const currentVal = deps.getCurrentTargetValue(img.index);
+      const sameOptions =
+        deps.assignSelect.options.length === options.length &&
+        options.every((opt, i) => {
+          const el = deps.assignSelect.options[i];
+          return el?.value === opt.value && el?.textContent === opt.label;
+        });
+      if (!sameOptions) {
+        deps.assignSelect.innerHTML = "";
+        for (const opt of options) {
+          const el = document.createElement("option");
+          el.value = opt.value;
+          el.textContent = opt.label;
+          deps.assignSelect.appendChild(el);
+        }
+      }
+      if (deps.assignSelect.value !== currentVal) {
+        deps.assignSelect.value = currentVal;
+      }
+      deps.assignSelect.disabled = deps.isBusy() || !selected;
     }
-    if (deps.assignSelect.value !== currentVal) {
-      deps.assignSelect.value = currentVal;
-    }
-    deps.assignSelect.disabled = deps.isBusy() || !selected;
 
     const token = ++loadToken;
     deps.imgEl.alt = `#${seq}`;

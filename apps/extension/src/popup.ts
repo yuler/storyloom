@@ -2,9 +2,12 @@ import { fetchSingleImage, type FetchBinaryResult } from "./lib/downloader.ts";
 import { createLightboxController } from "./lib/lightbox.ts";
 import {
   CANVAS_ONLY_KEY,
-  computeCharacterKinds,
+  CHARACTER_FIXED_IMAGE_COUNT,
+  CHARACTER_SLOT_LABELS,
+  computeCharacterAssignments,
   computeEpisodeAssignments,
   extractEpisodeShotOptions,
+  type CharacterSlotRole,
 } from "./lib/mapping.ts";
 import { buildArchiveFilename } from "./lib/naming.ts";
 import {
@@ -23,6 +26,7 @@ import {
 import {
   buildThumbTargetOptions,
   invertSelection,
+  selectLastIndices,
   toggleSelectionWithRange,
 } from "./lib/selection.ts";
 import {
@@ -38,7 +42,6 @@ import {
   StoryloomClient,
 } from "./lib/storyloom.ts";
 import type {
-  CharacterImageKind,
   EpisodeFillStrategy,
   EpisodeShotOption,
   ExtractedImage,
@@ -66,7 +69,6 @@ let episodes: StoryloomEpisodeSummary[] = [];
 let episodeShots: EpisodeShotOption[] = [];
 
 const shotOverrides = new Map<number, string>();
-const kindOverrides = new Map<number, CharacterImageKind>();
 
 const binaryCache = new Map<string, FetchBinaryResult>();
 const previewUrlCache = new Map<string, string>();
@@ -143,27 +145,20 @@ function getEffectiveEpisodeMap(): Map<number, string> {
   });
 }
 
-function getEffectiveCharacterMap(): Map<number, CharacterImageKind> {
-  return computeCharacterKinds({
+function getEffectiveCharacterMap(): Map<number, CharacterSlotRole> {
+  return computeCharacterAssignments({
     images: lastScan?.images ?? [],
-    defaultKind: prefs.characterKind,
-    overrides: kindOverrides,
+    selectedIndices,
   });
 }
 
 function getTargetValueForImage(imageIndex: number): string {
-  if (prefs.targetMode === "character") {
-    return getEffectiveCharacterMap().get(imageIndex) ?? prefs.characterKind;
-  }
   return getEffectiveEpisodeMap().get(imageIndex) ?? CANVAS_ONLY_KEY;
 }
 
 function applyImageTargetOverride(imageIndex: number, value: string): void {
-  if (prefs.targetMode === "character") {
-    kindOverrides.set(imageIndex, value as CharacterImageKind);
-  } else {
-    shotOverrides.set(imageIndex, value);
-  }
+  if (prefs.targetMode !== "project") return;
+  shotOverrides.set(imageIndex, value);
   updateActionButtons();
 }
 
@@ -175,14 +170,17 @@ const lightbox = createLightboxController({
   prevBtn: document.getElementById("lightbox-prev-btn") as HTMLButtonElement,
   nextBtn: document.getElementById("lightbox-next-btn") as HTMLButtonElement,
   imgEl: document.getElementById("lightbox-img") as HTMLImageElement,
+  assignWrap: document.getElementById("lightbox-assign") as HTMLElement,
   assignSelect: document.getElementById("lightbox-select") as HTMLSelectElement,
+  roleBadge: document.getElementById("lightbox-role-badge") as HTMLElement,
+  getMode: () => prefs.targetMode,
   getImages: () => lastScan?.images ?? [],
   isSelected: (idx) => selectedIndices.has(idx),
   isBusy: () => isBusy,
   resolvePreviewUrl,
-  getTargetOptions: () =>
-    buildThumbTargetOptions({ mode: prefs.targetMode, shots: episodeShots }),
+  getTargetOptions: () => buildThumbTargetOptions({ shots: episodeShots }),
   getCurrentTargetValue: getTargetValueForImage,
+  getCharacterRole: (idx) => getEffectiveCharacterMap().get(idx),
   onToggleSelect: (idx) => {
     if (selectedIndices.has(idx)) {
       selectedIndices.delete(idx);
@@ -196,8 +194,9 @@ const lightbox = createLightboxController({
 });
 
 function syncThumbnailControls(): void {
-  const epMap = prefs.targetMode === "project" ? getEffectiveEpisodeMap() : null;
-  const charMap = prefs.targetMode === "character" ? getEffectiveCharacterMap() : null;
+  const isCharacter = prefs.targetMode === "character";
+  const epMap = isCharacter ? null : getEffectiveEpisodeMap();
+  const charMap = isCharacter ? getEffectiveCharacterMap() : null;
 
   for (const card of els.thumbGrid.querySelectorAll<HTMLElement>(".thumb-card")) {
     const idx = Number(card.dataset.index);
@@ -207,19 +206,33 @@ function syncThumbnailControls(): void {
     if (check) check.textContent = checked ? "✓" : "";
 
     const select = card.querySelector<HTMLSelectElement>(".thumb-select");
-    if (select) {
-      const currentValue =
-        prefs.targetMode === "character"
-          ? (charMap?.get(idx) ?? prefs.characterKind)
-          : (epMap?.get(idx) ?? CANVAS_ONLY_KEY);
-      populateThumbSelectOptions({
-        select,
-        mode: prefs.targetMode,
-        shots: episodeShots,
-        currentValue,
-        selected: checked,
-        isBusy,
-      });
+    const roleBadge = card.querySelector<HTMLElement>(".thumb-role-badge");
+
+    if (isCharacter) {
+      if (select) select.hidden = true;
+      if (roleBadge) {
+        const role = charMap?.get(idx);
+        if (role) {
+          roleBadge.hidden = false;
+          roleBadge.textContent = CHARACTER_SLOT_LABELS[role];
+          roleBadge.dataset.role = role;
+        } else {
+          roleBadge.hidden = true;
+        }
+      }
+    } else {
+      if (roleBadge) roleBadge.hidden = true;
+      if (select) {
+        select.hidden = false;
+        const currentValue = epMap?.get(idx) ?? CANVAS_ONLY_KEY;
+        populateThumbSelectOptions({
+          select,
+          shots: episodeShots,
+          currentValue,
+          selected: checked,
+          isBusy,
+        });
+      }
     }
   }
 
@@ -236,8 +249,7 @@ function updateActionButtons(): void {
   els.clearSelBtn.disabled = isBusy || selectedCount === 0;
   els.invertSelBtn.disabled = isBusy || totalCount === 0;
 
-  const hasOverrides =
-    prefs.targetMode === "project" ? shotOverrides.size > 0 : kindOverrides.size > 0;
+  const hasOverrides = prefs.targetMode === "project" && shotOverrides.size > 0;
   els.resetMapBtn.hidden = !hasOverrides;
 
   const canZip = !isBusy && selectedCount > 0;
@@ -284,15 +296,9 @@ function updateActionButtons(): void {
   if (!isProject) {
     if (!prefs.characterId) {
       canSend = false;
-    } else {
-      const kindMap = getEffectiveCharacterMap();
-      const avatarCount = getSelectedImages().filter(
-        (img) => kindMap.get(img.index) === "avatar",
-      ).length;
-      if (avatarCount > 1) {
-        canSend = false;
-        warnMessage = `「头像」仅支持单张，当前有 ${avatarCount} 张设为头像，请调整缩略图下方分类。`;
-      }
+    } else if (totalCount > 0 && selectedCount !== CHARACTER_FIXED_IMAGE_COUNT) {
+      canSend = false;
+      warnMessage = `角色模式需选择 ${CHARACTER_FIXED_IMAGE_COUNT} 张图片（第 1 张头像 + 后 4 张定妆照），当前已选 ${selectedCount} 张。`;
     }
   } else if (!prefs.episodeId) {
     canSend = false;
@@ -541,18 +547,18 @@ async function runScan(): Promise<void> {
     const sameChat = Boolean(prevChatId && prevChatId === result.chatId);
     if (!sameChat) {
       shotOverrides.clear();
-      kindOverrides.clear();
     } else {
       const validIndices = new Set(result.images.map((i) => i.index));
       for (const k of shotOverrides.keys()) {
         if (!validIndices.has(k)) shotOverrides.delete(k);
       }
-      for (const k of kindOverrides.keys()) {
-        if (!validIndices.has(k)) kindOverrides.delete(k);
-      }
     }
     lastScan = result;
-    selectedIndices = new Set(result.images.map((img) => img.index));
+    const allIndices = result.images.map((img) => img.index);
+    selectedIndices =
+      prefs.targetMode === "character"
+        ? selectLastIndices(allIndices, CHARACTER_FIXED_IMAGE_COUNT)
+        : new Set(allIndices);
     const chatLabel = result.chatTitle || result.chatId || "Gemini 对话";
     els.subtitleEl.textContent = chatLabel;
     els.subtitleEl.title = chatLabel;
@@ -577,7 +583,6 @@ function setBusy(busy: boolean): void {
   els.refreshBtn.disabled = busy;
   els.filenameInput.disabled = busy;
   els.characterSelect.disabled = busy || characters.length === 0;
-  els.kindSelect.disabled = busy;
   els.projectSelect.disabled = busy || projects.length === 0;
   els.episodeSelect.disabled = busy || episodes.length === 0;
   els.strategySelect.disabled = busy;
@@ -588,13 +593,15 @@ function setBusy(busy: boolean): void {
 async function handleSendToStoryloom(): Promise<void> {
   const selected = getSelectedImages();
   if (isBusy || !lastScan || !activeTabId || !apiOnline || selected.length === 0) return;
+  if (prefs.targetMode === "character" && selected.length !== CHARACTER_FIXED_IMAGE_COUNT) {
+    return;
+  }
 
   const plan = buildUploadPlan({
     selected,
     prefs,
     episodeShots,
     episodeMap: getEffectiveEpisodeMap(),
-    characterMap: getEffectiveCharacterMap(),
   });
 
   setBusy(true);
@@ -710,6 +717,12 @@ function bindEvents(): void {
   els.modeCharBtn.addEventListener("click", () => {
     if (isBusy) return;
     prefs.targetMode = "character";
+    if (lastScan && selectedIndices.size > CHARACTER_FIXED_IMAGE_COUNT) {
+      const orderedSelected = lastScan.images
+        .map((img) => img.index)
+        .filter((idx) => selectedIndices.has(idx));
+      selectedIndices = selectLastIndices(orderedSelected, CHARACTER_FIXED_IMAGE_COUNT);
+    }
     void savePreferences(prefs);
     updateActionButtons();
   });
@@ -758,20 +771,9 @@ function bindEvents(): void {
     updateActionButtons();
   });
 
-  els.kindSelect.addEventListener("change", () => {
-    prefs.characterKind = els.kindSelect.value as CharacterImageKind;
-    kindOverrides.clear();
-    void savePreferences(prefs);
-    updateActionButtons();
-  });
-
   els.resetMapBtn.addEventListener("click", () => {
     if (isBusy) return;
-    if (prefs.targetMode === "project") {
-      shotOverrides.clear();
-    } else {
-      kindOverrides.clear();
-    }
+    shotOverrides.clear();
     updateActionButtons();
   });
 
@@ -835,7 +837,6 @@ async function init(): Promise<void> {
   bindEvents();
   prefs = await loadPreferences();
   els.apiUrlInput.value = prefs.apiUrl;
-  els.kindSelect.value = prefs.characterKind;
   els.strategySelect.value = prefs.fillStrategy;
 
   const cached = await loadFormCache(prefs.apiUrl);

@@ -660,6 +660,34 @@ body {
   background: var(--accent);
 }
 
+.thumb-role-badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.thumb-role-badge[data-role="avatar"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.thumb-role-badge[data-role="portrait"] {
+  background: rgba(15, 16, 24, 0.78);
+  color: #f0f1f8;
+}
+
+.thumb-role-badge[data-role="overflow"] {
+  background: var(--danger);
+  color: #ffffff;
+}
+
 .thumb-select {
   flex-shrink: 0;
   width: 100%;
@@ -1056,6 +1084,31 @@ body {
 .lightbox-select option {
   color: #15181e;
   background: #ffffff;
+}
+
+.lightbox-role-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.lightbox-role-badge[data-role="avatar"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.lightbox-role-badge[data-role="portrait"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.lightbox-role-badge[data-role="overflow"] {
+  background: var(--danger);
+  color: #ffffff;
 }
 
 .lightbox-keys {

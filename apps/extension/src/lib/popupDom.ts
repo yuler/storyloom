@@ -1,6 +1,6 @@
 import type { DownloadFailure } from "./downloader.ts";
 import { buildThumbTargetOptions, getAssignmentTone } from "./selection.ts";
-import type { EpisodeShotOption, ExtractedImage, TargetMode } from "./types.ts";
+import type { EpisodeShotOption, ExtractedImage } from "./types.ts";
 
 export function getPopupElements() {
   return {
@@ -30,7 +30,6 @@ export function getPopupElements() {
     zeroEmptyBanner: document.getElementById("zero-empty-banner") as HTMLElement,
     switchOverwriteBtn: document.getElementById("switch-overwrite-btn") as HTMLButtonElement,
     characterSelect: document.getElementById("character-select") as HTMLSelectElement,
-    kindSelect: document.getElementById("kind-select") as HTMLSelectElement,
     targetWarn: document.getElementById("target-warn") as HTMLElement,
     resetMapBtn: document.getElementById("reset-map-btn") as HTMLButtonElement,
     invertSelBtn: document.getElementById("invert-sel-btn") as HTMLButtonElement,
@@ -122,14 +121,13 @@ export function renderFailureList(
 
 export function populateThumbSelectOptions(params: {
   select: HTMLSelectElement;
-  mode: TargetMode;
   shots: readonly EpisodeShotOption[];
   currentValue: string;
   selected: boolean;
   isBusy: boolean;
 }): void {
-  const { select, mode, shots, currentValue, selected, isBusy } = params;
-  const nextOptions = buildThumbTargetOptions({ mode, shots });
+  const { select, shots, currentValue, selected, isBusy } = params;
+  const nextOptions = buildThumbTargetOptions({ shots });
 
   const sameOptions =
     select.options.length === nextOptions.length &&
@@ -152,7 +150,7 @@ export function populateThumbSelectOptions(params: {
     select.value = currentValue;
   }
   select.disabled = isBusy || !selected;
-  select.dataset.tone = getAssignmentTone({ mode, value: currentValue, shots });
+  select.dataset.tone = getAssignmentTone({ value: currentValue, shots });
 }
 
 function createZoomIcon(): SVGSVGElement {
@@ -246,7 +244,11 @@ export function renderThumbnailGrid(params: {
       onZoomClick(img.index);
     });
 
-    media.append(btn, zoomBtn);
+    const roleBadge = document.createElement("span");
+    roleBadge.className = "thumb-role-badge";
+    roleBadge.hidden = true;
+
+    media.append(btn, roleBadge, zoomBtn);
 
     const select = document.createElement("select");
     select.className = "thumb-select";

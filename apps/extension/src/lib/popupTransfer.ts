@@ -4,11 +4,10 @@ import {
   type FetchBinaryResult,
 } from "./downloader.ts";
 import { EXTRACTOR_VERSION } from "./extractor.ts";
-import { CANVAS_ONLY_KEY } from "./mapping.ts";
+import { CANVAS_ONLY_KEY, CHARACTER_FIXED_IMAGE_COUNT } from "./mapping.ts";
 import { normalizeArchiveFilename } from "./naming.ts";
 import { StoryloomClient, uploadImagesBatch, type UploadPlanItem } from "./storyloom.ts";
 import type {
-  CharacterImageKind,
   EpisodeShotOption,
   ExtractedImage,
   PopupPreferences,
@@ -42,16 +41,15 @@ export function buildUploadPlan(params: {
   prefs: PopupPreferences;
   episodeShots: readonly EpisodeShotOption[];
   episodeMap: ReadonlyMap<number, string>;
-  characterMap: ReadonlyMap<number, CharacterImageKind>;
 }): UploadPlanItem[] {
-  const { selected, prefs, episodeShots, episodeMap, characterMap } = params;
+  const { selected, prefs, episodeShots, episodeMap } = params;
   if (prefs.targetMode === "character") {
-    return selected.map((image) => ({
+    return selected.slice(0, CHARACTER_FIXED_IMAGE_COUNT).map((image, idx) => ({
       image,
       target: {
         mode: "character",
         characterId: prefs.characterId,
-        kind: characterMap.get(image.index) ?? prefs.characterKind,
+        kind: idx === 0 ? "avatar" : "portrait",
       },
     }));
   }

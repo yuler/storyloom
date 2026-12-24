@@ -122,18 +122,13 @@
 
           <div id="character-fields" class="target-fields" hidden>
             <div class="target-row">
-              <div class="select-field flex-15">
+              <div class="select-field flex-1">
                 <span class="select-prefix">角色</span>
                 <select id="character-select" class="select" aria-label="目标角色"></select>
               </div>
-              <div class="select-field flex-1">
-                <span class="select-prefix">分类</span>
-                <select id="kind-select" class="select" aria-label="默认分类">
-                  <option value="avatar">头像</option>
-                  <option value="portrait" selected>人物定妆照</option>
-                  <option value="real">真实照片</option>
-                </select>
-              </div>
+              <span class="shot-badge" title="固定上传 5 张：第 1 张头像 + 后 4 张定妆照">
+                1 头像 + 4 定妆照
+              </span>
             </div>
           </div>
 
@@ -258,9 +253,10 @@
       </div>
 
       <div class="lightbox-bottom">
-        <div class="lightbox-assign">
+        <div id="lightbox-assign" class="lightbox-assign">
           <span class="lightbox-assign-label">去向</span>
           <select id="lightbox-select" class="lightbox-select" aria-label="调整当前图片去向"></select>
+          <span id="lightbox-role-badge" class="lightbox-role-badge" hidden></span>
         </div>
         <span class="lightbox-keys">← → 切图 · Space 勾选 · Esc 关闭</span>
       </div>

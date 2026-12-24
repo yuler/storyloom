@@ -1,6 +1,5 @@
 import { DEFAULT_STORYLOOM_API_URL, normalizeApiUrl } from "./storyloom.ts";
 import type {
-  CharacterImageKind,
   EpisodeShotOption,
   PopupPreferences,
   StoryloomCharacter,
@@ -23,16 +22,11 @@ export const DEFAULT_PREFERENCES: PopupPreferences = {
   apiUrl: DEFAULT_STORYLOOM_API_URL,
   targetMode: "project",
   characterId: "",
-  characterKind: "portrait",
   projectId: "",
   episodeId: "",
   fillStrategy: "overwrite_from",
   startShotKey: "",
 };
-
-function isValidKind(v: unknown): v is CharacterImageKind {
-  return v === "portrait" || v === "avatar" || v === "real";
-}
 
 export async function loadPreferences(): Promise<PopupPreferences> {
   try {
@@ -45,7 +39,6 @@ export async function loadPreferences(): Promise<PopupPreferences> {
       apiUrl: normalizeApiUrl(raw.apiUrl, DEFAULT_STORYLOOM_API_URL),
       targetMode: raw.targetMode === "character" ? "character" : "project",
       characterId: typeof raw.characterId === "string" ? raw.characterId : "",
-      characterKind: isValidKind(raw.characterKind) ? raw.characterKind : "portrait",
       projectId: typeof raw.projectId === "string" ? raw.projectId : "",
       episodeId: typeof raw.episodeId === "string" ? raw.episodeId : "",
       fillStrategy:

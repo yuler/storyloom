@@ -21,14 +21,17 @@ import {
 } from "../src/lib/url.ts";
 import {
   CANVAS_ONLY_KEY,
-  computeCharacterKinds,
+  CHARACTER_FIXED_IMAGE_COUNT,
+  computeCharacterAssignments,
   computeEpisodeAssignments,
   extractEpisodeShotOptions,
 } from "../src/lib/mapping.ts";
+import { buildUploadPlan } from "../src/lib/popupTransfer.ts";
 import {
   buildThumbTargetOptions,
   getAssignmentTone,
   invertSelection,
+  selectLastIndices,
   toggleSelectionWithRange,
 } from "../src/lib/selection.ts";
 import {
@@ -377,15 +380,55 @@ describe("episode shot and character mapping", () => {
     expect(overwriteFrom.get(3)).toBe("sb:2");
   });
 
-  test("computes per-image character kind with overrides", () => {
-    const kinds = computeCharacterKinds({
-      images: sampleImages,
-      defaultKind: "portrait",
-      overrides: new Map([[1, "avatar"]]),
+  test("assigns fixed character slots in DOM order (1st avatar, 2nd-5th portrait, 6th+ overflow)", () => {
+    const sevenImages = [1, 2, 3, 4, 5, 6, 7].map((index) => ({
+      index,
+      originalUrl: `https://example.com/${index}.png`,
+      fullResUrl: `https://example.com/${index}.png`,
+      alt: "",
+    }));
+    const roles = computeCharacterAssignments({
+      images: sevenImages,
+      selectedIndices: new Set([2, 3, 4, 5, 6, 7]),
     });
-    expect(kinds.get(1)).toBe("avatar");
-    expect(kinds.get(2)).toBe("portrait");
-    expect(kinds.get(3)).toBe("portrait");
+    expect(roles.get(1)).toBeUndefined();
+    expect(roles.get(2)).toBe("avatar");
+    expect(roles.get(3)).toBe("portrait");
+    expect(roles.get(4)).toBe("portrait");
+    expect(roles.get(5)).toBe("portrait");
+    expect(roles.get(6)).toBe("portrait");
+    expect(roles.get(7)).toBe("overflow");
+  });
+
+  test("buildUploadPlan maps 5 selected images in character mode to 1 avatar + 4 portraits", () => {
+    const fiveImages = [2, 3, 4, 5, 6].map((index) => ({
+      index,
+      originalUrl: `https://example.com/${index}.png`,
+      fullResUrl: `https://example.com/${index}.png`,
+      alt: "",
+    }));
+    const plan = buildUploadPlan({
+      selected: fiveImages,
+      prefs: {
+        apiUrl: DEFAULT_STORYLOOM_API_URL,
+        targetMode: "character",
+        characterId: "chr_1",
+        projectId: "",
+        episodeId: "",
+        fillStrategy: "overwrite_from",
+        startShotKey: "",
+      },
+      episodeShots: [],
+      episodeMap: new Map(),
+    });
+    expect(plan).toHaveLength(CHARACTER_FIXED_IMAGE_COUNT);
+    expect(plan.map((p) => (p.target.mode === "character" ? p.target.kind : ""))).toEqual([
+      "avatar",
+      "portrait",
+      "portrait",
+      "portrait",
+      "portrait",
+    ]);
   });
 });
 
@@ -525,15 +568,20 @@ describe("selection & assignment UI helpers", () => {
     expect([...inverted]).toEqual([2, 4]);
   });
 
+  test("selectLastIndices keeps all when <= limit and trims to last N when > limit", () => {
+    expect([...selectLastIndices([1, 2, 3], 5)]).toEqual([1, 2, 3]);
+    expect([...selectLastIndices([1, 2, 3, 4, 5], 5)]).toEqual([1, 2, 3, 4, 5]);
+    expect([...selectLastIndices([1, 2, 3, 4, 5, 6, 7], 5)]).toEqual([3, 4, 5, 6, 7]);
+  });
+
   test("getAssignmentTone distinguishes empty shot, overwrite shot, and canvas-only", () => {
     const shots = [
       { key: "sb:1", order: 1, label: "镜头 01", hasImage: false },
       { key: "sb:2", order: 2, label: "镜头 02", hasImage: true },
     ];
-    expect(getAssignmentTone({ mode: "project", value: "sb:1", shots })).toBe("shot");
-    expect(getAssignmentTone({ mode: "project", value: "sb:2", shots })).toBe("overwrite");
-    expect(getAssignmentTone({ mode: "project", value: CANVAS_ONLY_KEY, shots })).toBe("canvas");
-    expect(getAssignmentTone({ mode: "character", value: "portrait", shots })).toBe("shot");
+    expect(getAssignmentTone({ value: "sb:1", shots })).toBe("shot");
+    expect(getAssignmentTone({ value: "sb:2", shots })).toBe("overwrite");
+    expect(getAssignmentTone({ value: CANVAS_ONLY_KEY, shots })).toBe("canvas");
   });
 
   test("buildThumbTargetOptions builds compact labels for 4-column grid", () => {
@@ -541,15 +589,10 @@ describe("selection & assignment UI helpers", () => {
       { key: "sb:1", order: 1, label: "镜头 01", hasImage: false },
       { key: "sb:2", order: 2, label: "镜头 02", hasImage: true },
     ];
-    expect(buildThumbTargetOptions({ mode: "project", shots })).toEqual([
+    expect(buildThumbTargetOptions({ shots })).toEqual([
       { value: "sb:1", label: "镜 01" },
       { value: "sb:2", label: "镜 02 · 覆盖" },
       { value: CANVAS_ONLY_KEY, label: "仅画布" },
-    ]);
-    expect(buildThumbTargetOptions({ mode: "character", shots })).toEqual([
-      { value: "avatar", label: "头像" },
-      { value: "portrait", label: "定妆照" },
-      { value: "real", label: "真实照" },
     ]);
   });
 });

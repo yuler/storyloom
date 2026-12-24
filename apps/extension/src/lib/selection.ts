@@ -1,13 +1,22 @@
 import { CANVAS_ONLY_KEY } from "./mapping.ts";
-import type { CharacterImageKind, EpisodeShotOption, TargetMode } from "./types.ts";
+import type { EpisodeShotOption } from "./types.ts";
 
 export type AssignmentTone = "shot" | "overwrite" | "canvas";
 
-export const COMPACT_CHARACTER_KIND_LABELS: Record<CharacterImageKind, string> = {
-  portrait: "定妆照",
-  avatar: "头像",
-  real: "真实照",
-};
+/**
+ * Returns the last `limit` indices when `orderedIndices.length > limit`,
+ * otherwise returns all indices.
+ */
+export function selectLastIndices(
+  orderedIndices: readonly number[],
+  limit: number,
+): Set<number> {
+  if (limit <= 0) return new Set();
+  if (orderedIndices.length <= limit) {
+    return new Set(orderedIndices);
+  }
+  return new Set(orderedIndices.slice(-limit));
+}
 
 /**
  * Toggles an item in `selected`, or applies a contiguous range toggle when
@@ -63,13 +72,9 @@ export function invertSelection(
 }
 
 export function getAssignmentTone(params: {
-  mode: TargetMode;
   value: string;
   shots: readonly EpisodeShotOption[];
 }): AssignmentTone {
-  if (params.mode === "character") {
-    return "shot";
-  }
   if (!params.value || params.value === CANVAS_ONLY_KEY) {
     return "canvas";
   }
@@ -78,16 +83,8 @@ export function getAssignmentTone(params: {
 }
 
 export function buildThumbTargetOptions(params: {
-  mode: TargetMode;
   shots: readonly EpisodeShotOption[];
 }): Array<{ value: string; label: string }> {
-  if (params.mode === "character") {
-    return (["avatar", "portrait", "real"] as const).map((kind) => ({
-      value: kind,
-      label: COMPACT_CHARACTER_KIND_LABELS[kind],
-    }));
-  }
-
   return [
     ...params.shots.map((shot) => {
       const seq = String(shot.order).padStart(2, "0");
