@@ -140,11 +140,6 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
           <span className="truncate">{data.label || "视频输出"}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
-          {durationLabel && (
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-              {durationLabel}
-            </span>
-          )}
           {!showUploaded && active && (
             <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
               {active.label} · {generationStatusLabel(active, queue).slice(0, 12)}
@@ -173,6 +168,11 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
 
       <div className="space-y-2 p-2.5">
         <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-zinc-950">
+          {durationLabel && (
+            <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white tabular-nums">
+              {durationLabel}
+            </span>
+          )}
           {displayUrl ? (
             <video
               key={displayUrl}

@@ -10,6 +10,7 @@ import type {
   ShotMode,
   VideoDefaults,
 } from "@storyloom/shared";
+import { resolveDefaults } from "@storyloom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ReactFlowProvider } from "@xyflow/react";
 import {
@@ -691,6 +692,13 @@ function WorkspaceView() {
     [queryClient]
   );
 
+  const videoDefaults = useMemo(() => {
+    const resolved = activeProject
+      ? resolveDefaults(activeProject, activeEpisode)
+      : null;
+    return { fps: resolved?.fps ?? 24, length: resolved?.length ?? 0 };
+  }, [activeProject, activeEpisode]);
+
   const canvasContextValue = useMemo(
     () => ({
       charactersById,
@@ -700,6 +708,7 @@ function WorkspaceView() {
       queue,
       enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
       highlightedNodeId,
+      videoDefaults,
     }),
     [
       charactersById,
@@ -709,6 +718,7 @@ function WorkspaceView() {
       queue,
       handleEnqueue,
       highlightedNodeId,
+      videoDefaults,
     ]
   );
 

@@ -12,8 +12,14 @@ const MODE_STYLE: Record<string, string> = {
 };
 
 export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
-  const { shotsById, enqueueShots } = useCanvasContext();
+  const { shotsById, enqueueShots, videoDefaults } = useCanvasContext();
   const shot = shotsById.get(data.shotId);
+  // Planned duration = frames / fps (shot length falls back to episode default).
+  const frames = shot ? (shot.length ?? videoDefaults.length) : 0;
+  const durationLabel =
+    frames > 0 && videoDefaults.fps > 0
+      ? `${String(Math.round(frames / videoDefaults.fps)).padStart(2, "0")}s`
+      : undefined;
 
   return (
     <div
@@ -55,7 +61,14 @@ export function ShotNode({ data, selected }: NodeProps<ShotFlowNode>) {
         </p>
 
         <div className="flex items-center justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
-          <span>seed: {shot?.seed ?? "-"}</span>
+          <span className="flex items-center gap-1.5">
+            {durationLabel && (
+              <span className="rounded bg-muted px-1 py-px text-foreground/80 tabular-nums">
+                {durationLabel}
+              </span>
+            )}
+            <span>seed: {shot?.seed ?? "-"}</span>
+          </span>
           <span>{shot?.length ? `${shot.length}f` : "默认帧数"}</span>
           <Button
             variant="secondary"

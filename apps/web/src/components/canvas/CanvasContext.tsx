@@ -15,6 +15,8 @@ export interface CanvasContextValue {
   /** Queue a generation for these shots (does not start the run). */
   enqueueShots: (shotIds: string[]) => void;
   highlightedNodeId: string | null;
+  /** Episode-resolved fps and default frame count, for shot durations. */
+  videoDefaults: { fps: number; length: number };
 }
 
 const CanvasContext = createContext<CanvasContextValue | null>(null);
