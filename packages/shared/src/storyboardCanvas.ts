@@ -90,11 +90,21 @@ export interface StoryboardCanvasSyncResult<
 
 const CHAR_X = 60;
 const IMAGE_X = 380;
-const SHOT_X = 700;
-const VIDEO_X = 1040;
+const IMAGE_COL_STEP = 220;
+const IMAGE_TO_SHOT_OFFSET = 320;
+const SHOT_TO_VIDEO_OFFSET = 340;
+const SHOT_X = IMAGE_X + IMAGE_TO_SHOT_OFFSET;
+const VIDEO_X = SHOT_X + SHOT_TO_VIDEO_OFFSET;
 const ROW_HEIGHT = 270;
-const IMAGE_ROW_STEP = 185;
 const START_Y = 80;
+
+function keyframeImageX(shotX: number, index: number, total: number): number {
+  return Math.round(
+    shotX -
+      IMAGE_TO_SHOT_OFFSET -
+      (Math.max(1, total) - 1 - index) * IMAGE_COL_STEP
+  );
+}
 
 /**
  * Lay out character, keyframe image, shot, and video nodes for a storyboard sync.
@@ -216,19 +226,34 @@ export function buildStoryboardCanvasSync<
         (n.type === "shot" || n.type === "video") &&
         Math.abs(n.position.y - y) < ROW_HEIGHT / 2
     );
+  const maxKeyframes = pairs.reduce((max, { plan }) => {
+    const count =
+      (plan.mode ?? "i2v") !== "ref2va" ? resolveShotKeyframes(plan).length : 0;
+    return Math.max(max, count);
+  }, 1);
+  const maxExistingShotX =
+    mode === "append"
+      ? baseNodes
+          .filter((n) => n.type === "shot")
+          .reduce((max, n) => Math.max(max, n.position.x), SHOT_X)
+      : SHOT_X;
+  const shotX = Math.max(
+    maxExistingShotX,
+    IMAGE_X + (maxKeyframes - 1) * IMAGE_COL_STEP + IMAGE_TO_SHOT_OFFSET
+  );
+  const videoX = shotX + SHOT_TO_VIDEO_OFFSET;
   let fallbackY = startRowY;
 
   pairs.forEach(({ plan, shot }) => {
     const keyframes =
       (plan.mode ?? "i2v") !== "ref2va" ? resolveShotKeyframes(plan) : [];
-    const rowSpan = Math.max(ROW_HEIGHT, keyframes.length * IMAGE_ROW_STEP);
     const slotY = START_Y + (plan.order - 1) * ROW_HEIGHT;
     let y: number;
     if (placeByOrder && !rowTaken(slotY)) {
       y = slotY;
     } else {
       y = fallbackY;
-      fallbackY += rowSpan;
+      fallbackY += ROW_HEIGHT;
     }
     const shotNodeId = makeId("n_shot");
     const videoNodeId = makeId("n_vid");
@@ -236,7 +261,7 @@ export function buildStoryboardCanvasSync<
     baseNodes.push({
       id: shotNodeId,
       type: "shot",
-      position: { x: SHOT_X, y },
+      position: { x: shotX, y },
       data: { shotId: shot.id },
     });
 
@@ -247,7 +272,10 @@ export function buildStoryboardCanvasSync<
       baseNodes.push({
         id: imageNodeId,
         type: "image",
-        position: { x: IMAGE_X, y: y + kfIdx * IMAGE_ROW_STEP },
+        position: {
+          x: keyframeImageX(shotX, kfIdx, keyframes.length),
+          y,
+        },
         data: {
           ...(hasAsset ? { assetId: kf.assetId!, assetUrl: kf.assetUrl! } : {}),
           label: `镜 ${plan.order} ${roleLabel}：${plan.title}`,
@@ -282,7 +310,7 @@ export function buildStoryboardCanvasSync<
     baseNodes.push({
       id: videoNodeId,
       type: "video",
-      position: { x: VIDEO_X, y },
+      position: { x: videoX, y },
       data: {
         label: `镜 ${plan.order}：${plan.title}`,
       },
@@ -439,25 +467,44 @@ export function upsertShotImageOnCanvas<
   }
 
   const imageNodeId = makeId("n_img");
-  const yOffset = imageEdges.length * IMAGE_ROW_STEP;
-  const newImageNode: CanvasNode = {
-    id: imageNodeId,
-    type: "image",
-    position: {
-      x: Math.round(shotNode.position.x - 320),
-      y: Math.round(shotNode.position.y + yOffset),
-    },
-    data: { assetId, assetUrl, label },
-  };
   const newEdge: CanvasEdge = {
     id: makeId("e"),
     source: imageNodeId,
     target: shotNode.id,
     data: nextEdgeData,
   };
+  const orderedEdges = [...imageEdges, newEdge].sort((a, b) =>
+    compareFrameAnchorRoles(
+      readImageEdgeAnchor(a.data),
+      readImageEdgeAnchor(b.data)
+    )
+  );
+  const posByImageId = new Map<string, { x: number; y: number }>();
+  const rowY = Math.round(shotNode.position.y);
+  orderedEdges.forEach((edge, idx) => {
+    posByImageId.set(edge.source, {
+      x: keyframeImageX(shotNode.position.x, idx, orderedEdges.length),
+      y: rowY,
+    });
+  });
+
+  const newImageNode: CanvasNode = {
+    id: imageNodeId,
+    type: "image",
+    position: posByImageId.get(imageNodeId) ?? {
+      x: keyframeImageX(shotNode.position.x, 0, 1),
+      y: rowY,
+    },
+    data: { assetId, assetUrl, label },
+  };
+
+  const nextNodes = nodes.map((n) => {
+    const pos = n.type === "image" ? posByImageId.get(n.id) : undefined;
+    return pos ? ({ ...n, position: pos } as TNode) : n;
+  });
 
   return {
-    nodes: [...nodes, newImageNode as TNode],
+    nodes: [...nextNodes, newImageNode as TNode],
     edges: [...edges, newEdge as TEdge],
     updated: true,
   };
@@ -520,8 +567,9 @@ export function ensureShotKeyframePlaceholders<
       existingImageEdges.map((e) => readImageEdgeAnchor(e.data).role)
     );
 
-    let offsetCount = existingImageEdges.length;
+    const shotImageEdges: CanvasEdge[] = [...existingImageEdges];
     const title = stripShotOrderPrefix(meta.shot.name);
+    let shotAdded = false;
 
     for (const kf of expectedKeyframes) {
       if (existingRoles.has(kf.role)) continue;
@@ -540,8 +588,8 @@ export function ensureShotKeyframePlaceholders<
         id: imageNodeId,
         type: "image",
         position: {
-          x: Math.round(shotNode.position.x - 320),
-          y: Math.round(shotNode.position.y + offsetCount * IMAGE_ROW_STEP),
+          x: keyframeImageX(shotNode.position.x, 0, 1),
+          y: Math.round(shotNode.position.y),
         },
         data: {
           label: `镜 ${meta.order} ${roleLabel}：${title}`,
@@ -563,9 +611,34 @@ export function ensureShotKeyframePlaceholders<
       nextNodes.push(placeholderNode);
       nodeById.set(imageNodeId, placeholderNode);
       nextEdges.push(edge);
+      shotImageEdges.push(edge);
       existingRoles.add(kf.role);
-      offsetCount += 1;
+      shotAdded = true;
       updated = true;
+    }
+
+    if (shotAdded) {
+      const orderedEdges = [...shotImageEdges].sort((a, b) =>
+        compareFrameAnchorRoles(
+          readImageEdgeAnchor(a.data),
+          readImageEdgeAnchor(b.data)
+        )
+      );
+      const rowY = Math.round(shotNode.position.y);
+      orderedEdges.forEach((edge, idx) => {
+        const imgNode = nodeById.get(edge.source);
+        if (!imgNode || imgNode.type !== "image") return;
+        const pos = {
+          x: keyframeImageX(shotNode.position.x, idx, orderedEdges.length),
+          y: rowY,
+        };
+        const nodeIdx = nextNodes.findIndex((n) => n.id === imgNode.id);
+        if (nodeIdx >= 0) {
+          const moved = { ...nextNodes[nodeIdx], position: pos };
+          nextNodes[nodeIdx] = moved;
+          nodeById.set(imgNode.id, moved);
+        }
+      });
     }
   }
 

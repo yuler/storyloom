@@ -45,4 +45,43 @@ describe("arrangeCanvasNodes", () => {
     expect(pos.s3).toEqual({ x: 700, y: 620 });
     expect(pos.v3).toEqual({ x: 1040, y: 620 });
   });
+
+  it("arranges multiple keyframe images of a shot horizontally in first -> middle -> last order", () => {
+    const nodes: StoryFlowNode[] = [
+      { id: "c1", type: "character", position: { x: 60, y: 80 }, data: { characterId: "chr_1" } },
+      { id: "i1_first", type: "image", position: { x: 380, y: 80 }, data: {} },
+      { id: "i1_mid", type: "image", position: { x: 380, y: 265 }, data: {} },
+      { id: "i1_last", type: "image", position: { x: 380, y: 450 }, data: {} },
+      { id: "s1", type: "shot", position: { x: 700, y: 80 }, data: { shotId: "sht_1" } },
+      { id: "v1", type: "video", position: { x: 1040, y: 80 }, data: {} },
+      { id: "i2_first", type: "image", position: { x: 380, y: 620 }, data: {} },
+      { id: "s2", type: "shot", position: { x: 700, y: 620 }, data: { shotId: "sht_2" } },
+      { id: "v2", type: "video", position: { x: 1040, y: 620 }, data: {} },
+    ];
+    const edges: Edge[] = [
+      { id: "e_last", source: "i1_last", target: "s1", data: { frameRole: "last" } },
+      { id: "e_first", source: "i1_first", target: "s1", data: { frameRole: "first" } },
+      { id: "e_mid", source: "i1_mid", target: "s1", data: { frameRole: "middle", framePosition: 50 } },
+      { id: "e_v1", source: "s1", target: "v1" },
+      { id: "e_2f", source: "i2_first", target: "s2", data: { frameRole: "first" } },
+      { id: "e_v2", source: "s2", target: "v2" },
+    ];
+
+    const arranged = arrangeCanvasNodes(nodes, edges, [
+      { id: "sht_1", sortOrder: 0 },
+      { id: "sht_2", sortOrder: 1 },
+    ]);
+    const pos = Object.fromEntries(arranged.map((n) => [n.id, n.position]));
+
+    expect(pos.c1).toEqual({ x: 60, y: 80 });
+    expect(pos.i1_first).toEqual({ x: 380, y: 80 });
+    expect(pos.i1_mid).toEqual({ x: 600, y: 80 });
+    expect(pos.i1_last).toEqual({ x: 820, y: 80 });
+    expect(pos.s1).toEqual({ x: 1140, y: 80 });
+    expect(pos.v1).toEqual({ x: 1480, y: 80 });
+
+    expect(pos.i2_first).toEqual({ x: 820, y: 350 });
+    expect(pos.s2).toEqual({ x: 1140, y: 350 });
+    expect(pos.v2).toEqual({ x: 1480, y: 350 });
+  });
 });

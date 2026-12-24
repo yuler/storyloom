@@ -9,10 +9,10 @@ import type { StoryFlowNode } from "@/types/canvas";
 
 const CHAR_X = 60;
 const IMAGE_X = 380;
-const SHOT_X = 700;
-const VIDEO_X = 1040;
+const IMAGE_COL_STEP = 220;
+const IMAGE_TO_SHOT_OFFSET = 320;
+const SHOT_TO_VIDEO_OFFSET = 340;
 const ROW_HEIGHT = 270;
-const IMAGE_ROW_STEP = 185;
 const CHAR_ROW_HEIGHT = 240;
 const START_Y = 80;
 
@@ -65,11 +65,9 @@ export function arrangeCanvasNodes(
   const placedImages = new Set<string>();
   const placedVideos = new Set<string>();
 
-  let nextRowY = START_Y;
+  const linkedImagesByShot = new Map<string, StoryFlowNode[]>();
+  let maxKeyframes = 1;
   shotNodes.forEach((shotNode) => {
-    const y = nextRowY;
-    positions.set(shotNode.id, { x: SHOT_X, y });
-
     const linkedImages = edges
       .filter((e) => e.target === shotNode.id)
       .map((e) => ({
@@ -80,11 +78,35 @@ export function arrangeCanvasNodes(
         (item): item is { node: StoryFlowNode; anchor: ReturnType<typeof readImageEdgeAnchor> } =>
           item.node?.type === "image"
       )
-      .sort((a, b) => compareFrameAnchorRoles(a.anchor, b.anchor));
-    linkedImages.forEach(({ node: img }, imgIdx) => {
-      if (placedImages.has(img.id)) return;
-      placedImages.add(img.id);
-      positions.set(img.id, { x: IMAGE_X, y: y + imgIdx * IMAGE_ROW_STEP });
+      .sort((a, b) => compareFrameAnchorRoles(a.anchor, b.anchor))
+      .map((item) => item.node)
+      .filter((img) => {
+        if (placedImages.has(img.id)) return false;
+        placedImages.add(img.id);
+        return true;
+      });
+    linkedImagesByShot.set(shotNode.id, linkedImages);
+    if (linkedImages.length > maxKeyframes) {
+      maxKeyframes = linkedImages.length;
+    }
+  });
+
+  const shotX =
+    IMAGE_X + (maxKeyframes - 1) * IMAGE_COL_STEP + IMAGE_TO_SHOT_OFFSET;
+  const videoX = shotX + SHOT_TO_VIDEO_OFFSET;
+
+  let nextRowY = START_Y;
+  shotNodes.forEach((shotNode) => {
+    const y = nextRowY;
+    positions.set(shotNode.id, { x: shotX, y });
+
+    const linkedImages = linkedImagesByShot.get(shotNode.id) ?? [];
+    linkedImages.forEach((img, imgIdx) => {
+      const x =
+        shotX -
+        IMAGE_TO_SHOT_OFFSET -
+        (linkedImages.length - 1 - imgIdx) * IMAGE_COL_STEP;
+      positions.set(img.id, { x, y });
     });
 
     const linkedVideos = edges
@@ -94,17 +116,17 @@ export function arrangeCanvasNodes(
     linkedVideos.forEach((vid, vidIdx) => {
       if (placedVideos.has(vid.id)) return;
       placedVideos.add(vid.id);
-      positions.set(vid.id, { x: VIDEO_X, y: y + vidIdx * 24 });
+      positions.set(vid.id, { x: videoX, y: y + vidIdx * 24 });
     });
 
-    nextRowY += Math.max(ROW_HEIGHT, linkedImages.length * IMAGE_ROW_STEP);
+    nextRowY += ROW_HEIGHT;
   });
 
   // Place any standalone image/video nodes neatly below the last shot row.
   let extraY = nextRowY;
   for (const n of nodes) {
     if (positions.has(n.id)) continue;
-    const x = n.type === "image" ? IMAGE_X : n.type === "video" ? VIDEO_X : SHOT_X;
+    const x = n.type === "image" ? IMAGE_X : n.type === "video" ? videoX : shotX;
     positions.set(n.id, { x, y: extraY });
     extraY += ROW_HEIGHT;
   }

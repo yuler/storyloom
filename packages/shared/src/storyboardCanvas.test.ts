@@ -125,3 +125,78 @@ describe("syncCharacterStylingOnCanvas", () => {
     ]);
   });
 });
+
+describe("buildStoryboardCanvasSync horizontal keyframes", () => {
+  it("lays out multi-keyframe images horizontally on each shot row without vertical overlap", () => {
+    const storyboard = {
+      story: "",
+      durationSec: 12,
+      modeStrategy: "auto",
+      characterIds: [],
+      characterImageMap: {},
+      styleHint: "",
+      updatedAt: "",
+      shots: [],
+    } as unknown as EpisodeStoryboard;
+
+    const res = buildStoryboardCanvasSync({
+      mode: "replace",
+      storyboard,
+      pairs: [
+        {
+          plan: {
+            id: "sb_1",
+            order: 1,
+            title: "牌局",
+            durationSec: 6,
+            mode: "i2v",
+            characterIds: [],
+            imagePrompt: "首帧",
+            keyframes: [
+              { role: "first", prompt: "首帧" },
+              { role: "middle", position: 50, prompt: "中间帧" },
+              { role: "last", prompt: "尾帧" },
+            ],
+            videoPrompt: "v1",
+            subtitle: "",
+          },
+          shot: { id: "sht_1" },
+        },
+        {
+          plan: {
+            id: "sb_2",
+            order: 2,
+            title: "落定",
+            durationSec: 4,
+            mode: "i2v",
+            characterIds: [],
+            imagePrompt: "首帧2",
+            videoPrompt: "v2",
+            subtitle: "",
+          },
+          shot: { id: "sht_2" },
+        },
+      ],
+      existingNodes: [] as CanvasNode[],
+      existingEdges: [] as CanvasEdge[],
+    });
+
+    const shot1 = res.nodes.find((n) => n.type === "shot" && n.data.shotId === "sht_1")!;
+    const shot2 = res.nodes.find((n) => n.type === "shot" && n.data.shotId === "sht_2")!;
+    const shot1Images = res.nodes
+      .filter((n) => n.type === "image" && res.edges.some((e) => e.source === n.id && e.target === shot1.id))
+      .sort((a, b) => a.position.x - b.position.x);
+    const shot2Images = res.nodes.filter(
+      (n) => n.type === "image" && res.edges.some((e) => e.source === n.id && e.target === shot2.id)
+    );
+
+    expect(shot1.position).toEqual({ x: 1140, y: 80 });
+    expect(shot1Images.map((n) => n.position)).toEqual([
+      { x: 380, y: 80 },
+      { x: 600, y: 80 },
+      { x: 820, y: 80 },
+    ]);
+    expect(shot2.position).toEqual({ x: 1140, y: 350 });
+    expect(shot2Images.map((n) => n.position)).toEqual([{ x: 820, y: 350 }]);
+  });
+});
