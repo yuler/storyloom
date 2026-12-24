@@ -25,7 +25,7 @@ export function registerShotCommands(
 ): void {
   const shot = program
     .command("shot")
-    .description("Manage shots (list, create, update, delete)");
+    .description("Manage shots (list, create, update, refine, delete)");
 
   shot
     .command("list <episodeId>")
@@ -140,6 +140,50 @@ export function registerShotCommands(
         shotIds,
       });
       emitResult(rt, data, () => `Reordered ${data.length} shot(s)`);
+    });
+
+  shot
+    .command("refine <id>")
+    .description(
+      "Refine a single shot's imagePrompt (Gemini), videoPrompt (MiniMax H3), subtitle (with timestamps), or all via AI"
+    )
+    .option(
+      "--target <target>",
+      "image | video | subtitle | all (also accepts imagePrompt | videoPrompt)",
+      "all"
+    )
+    .option("--instruction <text>", "Optional user instruction for refinement", "")
+    .action(async (id: string, opts) => {
+      const { rt, api } = getCtx();
+      const targetMap: Record<string, string> = {
+        image: "imagePrompt",
+        imagePrompt: "imagePrompt",
+        video: "videoPrompt",
+        videoPrompt: "videoPrompt",
+        subtitle: "subtitle",
+        all: "all",
+      };
+      const target = targetMap[String(opts.target ?? "all")];
+      if (!target) {
+        throw new Error(
+          `Invalid --target "${opts.target}". Expected: image | video | subtitle | all`
+        );
+      }
+      const data = await api.post<{
+        shot: ShotItem;
+        refined: {
+          imagePrompt?: string;
+          videoPrompt?: string;
+          subtitle?: string;
+        };
+      }>(`/api/shots/${id}/refine`, {
+        target,
+        instruction: opts.instruction ?? "",
+      });
+      emitResult(rt, data, () => {
+        const fields = Object.keys(data.refined).join(", ");
+        return `Refined shot ${data.shot.id} (${data.shot.name}): updated ${fields}`;
+      });
     });
 
   shot

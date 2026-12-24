@@ -750,7 +750,7 @@ function WorkspaceView() {
                   ? (charactersById.get(params.characterId) ?? null)
                   : null
               }
-              deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+              textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
               onSelectCharacter={handleSelectCharacter}
               onBackToOverview={() => {
                 setSelectedNodeId(null);
@@ -774,7 +774,7 @@ function WorkspaceView() {
                 characters={characters}
                 charactersById={charactersById}
                 canvasCharacterIds={canvasCharacterIds}
-                deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+                textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
                 onBackToCanvas={() => setStoryboardOpen(false)}
                 onInspectEpisode={() => {
                   setSelectedNodeId(null);
@@ -905,7 +905,7 @@ function WorkspaceView() {
               queue={queue}
               nodes={canvas.nodes}
               edges={canvas.edges}
-              deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+              textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
               onUpdateProject={handleUpdateProject}
               onUpdateEpisode={handleUpdateEpisode}
               onOpenStoryboard={() => {
@@ -970,7 +970,7 @@ function WorkspaceView() {
           onOpenChange={setStitchOpen}
           episode={activeEpisode}
           generations={generationsQuery.data ?? []}
-          deepseekConfigured={healthQuery.data?.deepseekConfigured ?? true}
+          textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
           onStitched={() => {
             void queryClient.invalidateQueries({
               queryKey: ["episode", activeEpisode.id],

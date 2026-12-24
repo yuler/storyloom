@@ -7,7 +7,7 @@ import {
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import { z } from "zod";
-import { requestDeepSeekJson } from "./deepseek";
+import { requestTextJson } from "./textModel";
 import { newId } from "./ids";
 
 export interface StoryboardCharacterBrief {
@@ -97,6 +97,7 @@ export async function generateEpisodeStoryboard(
     "     * videoPrompt 只写看得见、听得见的内容。不要写字幕、caption、水印，也不要写「不要字幕」这类禁令。",
     "3. subtitle（用于成片外挂/烧录字幕）：",
     "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时只写台词原文，不要加「角色名：」或「人名：」前缀）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
+    "   - 若单镜较长（如 6~10 秒）且包含多句对白或明显停顿，请在 subtitle 中按行输出带镜内相对时间戳的多行格式，例如 \"[0.2-3.6] 第一句台词\\n[4.0-8.4] 第二句台词\"（起止秒数必须在 0~durationSec 范围内，便于后期精准合成 SRT 字幕）；短镜单句可直接写纯文本或单行时间戳。",
     "【单镜时长规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时再按 10 秒上限处理或拆镜）；若脚本未标注单镜时长，自由规划时常规动作镜头建议控制在 4~6 秒，需要完整口播、复杂动作、慢镜头或氛围长镜时可按需拉长至 7~10 秒，并在 videoPrompt 中搭配相应节奏的连续动作或运镜描述。超过 10 秒的长叙事请拆成相邻的多个镜头。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
@@ -131,7 +132,7 @@ export async function generateEpisodeStoryboard(
     `可选出场角色：\n${characterLines.join("\n")}`,
   ].filter(Boolean);
 
-  const parsedJson = await requestDeepSeekJson({
+  const parsedJson = await requestTextJson({
     systemPrompt,
     userPrompt: userLines.join("\n\n"),
     fetchImpl,
@@ -139,7 +140,7 @@ export async function generateEpisodeStoryboard(
 
   const validated = DeepSeekStoryboardResponseSchema.safeParse(parsedJson);
   if (!validated.success) {
-    throw new Error("DeepSeek 返回的分镜字段不完整，请重试");
+    throw new Error("AI 返回的分镜字段不完整，请重试");
   }
 
   const validIds = new Set(input.characters.map((c) => c.id));

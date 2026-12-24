@@ -37,7 +37,7 @@ interface InspectorPanelProps {
   queue?: QueueSnapshot;
   nodes: StoryFlowNode[];
   edges: Edge[];
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   onUpdateProject: (
     id: string,
     patch: {
@@ -59,7 +59,9 @@ interface InspectorPanelProps {
     id: string,
     patch: {
       name?: string;
+      imagePrompt?: string;
       prompt?: string;
+      subtitle?: string;
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
@@ -86,7 +88,7 @@ export function InspectorPanel({
   queue,
   nodes,
   edges,
-  deepseekConfigured,
+  textModelConfigured,
   onUpdateProject,
   onUpdateEpisode,
   onOpenStoryboard,
@@ -188,6 +190,7 @@ export function InspectorPanel({
             edges={edges}
             charactersById={charactersById}
             highlightedNodeId={highlightedNodeId}
+            textModelConfigured={textModelConfigured}
             onHighlightNode={onHighlightNode}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}

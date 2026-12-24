@@ -23,6 +23,8 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
+import { api } from "@/lib/api";
 import type { StoryFlowNode } from "@/types/canvas";
 import { ShotLinkedImages } from "./ShotLinkedImages";
 
@@ -38,12 +40,15 @@ interface ShotInspectorProps {
   edges: Edge[];
   charactersById: Map<string, Character>;
   highlightedNodeId: string | null;
+  textModelConfigured: boolean;
   onHighlightNode: (nodeId: string) => void;
   onUpdateShot: (
     shotId: string,
     patch: {
       name?: string;
+      imagePrompt?: string;
       prompt?: string;
+      subtitle?: string;
       mode?: ShotMode;
       modeManual?: boolean;
       seed?: number;
@@ -65,6 +70,7 @@ export function ShotInspector({
   edges,
   charactersById,
   highlightedNodeId,
+  textModelConfigured,
   onHighlightNode,
   onUpdateShot,
   onDeleteNode,
@@ -72,6 +78,7 @@ export function ShotInspector({
 }: ShotInspectorProps) {
   const [name, setName] = useState(shot.name);
   const [prompt, setPrompt] = useState(shot.prompt);
+  const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
   const [seedStr, setSeedStr] = useState(String(shot.seed));
   const [lengthStr, setLengthStr] = useState(
     shot.length != null ? String(shot.length) : ""
@@ -80,9 +87,10 @@ export function ShotInspector({
   useEffect(() => {
     setName(shot.name);
     setPrompt(shot.prompt);
+    setSubtitle(shot.subtitle ?? "");
     setSeedStr(String(shot.seed));
     setLengthStr(shot.length != null ? String(shot.length) : "");
-  }, [shot.id, shot.name, shot.prompt, shot.seed, shot.length]);
+  }, [shot.id, shot.name, shot.prompt, shot.subtitle, shot.seed, shot.length]);
 
   const draftShot: Shot = {
     ...shot,
@@ -103,6 +111,12 @@ export function ShotInspector({
   const commitPrompt = () => {
     if (prompt !== shot.prompt) {
       onUpdateShot(shot.id, { prompt });
+    }
+  };
+
+  const commitSubtitle = () => {
+    if (subtitle !== (shot.subtitle ?? "")) {
+      onUpdateShot(shot.id, { subtitle });
     }
   };
 
@@ -226,7 +240,7 @@ export function ShotInspector({
       />
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Prompt 正文</Label>
+        <Label className="text-xs">Prompt 正文（MiniMax H3）</Label>
         <Textarea
           rows={5}
           value={prompt}
@@ -236,6 +250,44 @@ export function ShotInspector({
           className="text-xs leading-relaxed"
         />
       </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-xs">台词字幕（支持多行 [0.2-3.8] 时间戳）</Label>
+        <Textarea
+          rows={2}
+          value={subtitle}
+          onChange={(e) => setSubtitle(e.target.value)}
+          onBlur={commitSubtitle}
+          placeholder="单句直接写，长镜多句可写：[0.2-3.8] 第一句"
+          className="text-xs leading-relaxed"
+        />
+      </div>
+
+      <ShotRefineBar
+        compact
+        disabled={!textModelConfigured}
+        hideImageTarget={shot.mode === "ref2va"}
+        onRefine={async (target, instruction) => {
+          const res = await api.shots.refine(shot.id, { target, instruction });
+          if (res.refined.videoPrompt !== undefined) {
+            setPrompt(res.refined.videoPrompt);
+          }
+          if (res.refined.subtitle !== undefined) {
+            setSubtitle(res.refined.subtitle);
+          }
+          onUpdateShot(shot.id, {
+            ...(res.refined.imagePrompt !== undefined
+              ? { imagePrompt: res.refined.imagePrompt }
+              : {}),
+            ...(res.refined.videoPrompt !== undefined
+              ? { prompt: res.refined.videoPrompt }
+              : {}),
+            ...(res.refined.subtitle !== undefined
+              ? { subtitle: res.refined.subtitle }
+              : {}),
+          });
+        }}
+      />
 
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1.5">

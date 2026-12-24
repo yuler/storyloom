@@ -189,7 +189,7 @@ export function registerEpisodeCommands(
   storyboard
     .command("generate <episodeId>")
     .description(
-      "Generate episode storyboard via DeepSeek and immediately update shots and canvas (preserving shots that already have a video)"
+      "Generate episode storyboard via AI text model and immediately update shots and canvas (preserving shots that already have a video)"
     )
     .option("--story <text>", "Story summary text")
     .option("--story-file <path>", "Read story text from file or '-' for stdin")
@@ -247,7 +247,7 @@ export function registerEpisodeCommands(
 
   subtitles
     .command("generate <episodeId>")
-    .description("Generate subtitles for all shots in an episode via DeepSeek")
+    .description("Generate subtitles for all shots in an episode via AI text model")
     .action(async (episodeId: string) => {
       const { rt, api } = getCtx();
       const data = await api.post(`/api/episodes/${episodeId}/subtitles/generate`);

@@ -32,7 +32,7 @@ import { CharacterPromptBox } from "./CharacterPromptBox";
 
 interface CharacterProfileCardProps {
   character: Character;
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   onSaveProfile: (
     id: string,
     patch: { name: string; summary: string; description: string }
@@ -54,7 +54,7 @@ interface CharacterProfileCardProps {
 
 export function CharacterProfileCard({
   character,
-  deepseekConfigured,
+  textModelConfigured,
   onSaveProfile,
   onUploadAvatar,
   onDeleteAvatar,
@@ -503,7 +503,7 @@ export function CharacterProfileCard({
                   helperText="在 gemini.app 附上真实照片并粘贴此 Prompt，生成 1:1 Q 版头像后可直接粘贴回左侧头像槽。"
                   prompt={avatarPromptItem?.prompt}
                   defaultValue={DEFAULT_AVATAR_PROMPT}
-                  deepseekConfigured={deepseekConfigured}
+                  textModelConfigured={textModelConfigured}
                   onGenerate={(text) =>
                     onGeneratePrompt(character.id, "avatar", text)
                   }

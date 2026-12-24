@@ -62,20 +62,59 @@ export function getApiPort(): number {
     : DEFAULT_API_PORT;
 }
 
-export interface DeepSeekConfig {
+export type TextModelProvider = "deepseek" | "google";
+
+export interface TextModelConfig {
+  provider: TextModelProvider;
   apiKey: string | undefined;
+  apiKeyEnvName: string;
   baseUrl: string;
   model: string;
 }
 
-export function getDeepSeekConfig(): DeepSeekConfig {
+export function getTextModelConfig(): TextModelConfig {
   loadEnvFiles();
+  const rawProvider = process.env.TEXT_MODEL_PROVIDER?.trim().toLowerCase();
+  const provider: TextModelProvider =
+    rawProvider === "google" || rawProvider === "gemini"
+      ? "google"
+      : "deepseek";
+
+  if (provider === "google") {
+    const apiKey =
+      process.env.GEMINI_API_KEY?.trim() ||
+      process.env.GOOGLE_API_KEY?.trim() ||
+      undefined;
+    const baseUrl = (
+      process.env.GEMINI_BASE_URL?.trim() ||
+      process.env.GOOGLE_BASE_URL?.trim() ||
+      "https://generativelanguage.googleapis.com"
+    ).replace(/\/+$/, "");
+    const model =
+      process.env.GEMINI_MODEL?.trim() ||
+      process.env.GOOGLE_MODEL?.trim() ||
+      "gemini-3-flash-preview";
+    return {
+      provider,
+      apiKey,
+      apiKeyEnvName: "GEMINI_API_KEY",
+      baseUrl,
+      model,
+    };
+  }
+
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim() || undefined;
   const baseUrl = (
     process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com"
   ).replace(/\/+$/, "");
   const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat";
-  return { apiKey, baseUrl, model };
+  return {
+    provider,
+    apiKey,
+    apiKeyEnvName: "DEEPSEEK_API_KEY",
+    baseUrl,
+    model,
+  };
 }
 
 export function getStoryloomHome(): string {

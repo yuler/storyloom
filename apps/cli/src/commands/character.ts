@@ -114,7 +114,7 @@ export function registerCharacterCommands(
 
   character
     .command("generate-prompts <id>")
-    .description("Generate Gemini character sheet prompt via DeepSeek")
+    .description("Generate Gemini character sheet prompt via AI text model")
     .option("--hint <text>", "Optional style hint", "")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();

@@ -53,7 +53,7 @@ interface StoryboardPlannerProps {
   characters: Character[];
   charactersById: ReadonlyMap<string, Character>;
   canvasCharacterIds: string[];
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   onBackToCanvas: () => void;
   onInspectEpisode: () => void;
   onOpenStitch: () => void;
@@ -86,7 +86,7 @@ export function StoryboardPlanner({
   characters,
   charactersById,
   canvasCharacterIds,
-  deepseekConfigured,
+  textModelConfigured,
   onBackToCanvas,
   onInspectEpisode,
   onOpenStitch,
@@ -295,7 +295,7 @@ export function StoryboardPlanner({
       });
       setFormExpanded(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "DeepSeek 分镜生成失败");
+      setError(err instanceof Error ? err.message : "AI 分镜生成失败");
     } finally {
       setGenerating(false);
     }
@@ -680,7 +680,7 @@ export function StoryboardPlanner({
                     输入故事，一键生成全套分镜
                   </h3>
                   <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    1. 在下方填写故事概要与出场角色（总时长与分镜数可留空由 AI 决定），点击「DeepSeek 生成分镜方案」（或点击下方直接新建镜头）。
+                    1. 在下方填写故事概要与出场角色（总时长与分镜数可留空由 AI 决定），点击「AI 生成分镜方案」（或点击下方直接新建镜头）。
                     <br />
                     2. 点「一键复制人物参考合图」贴进 Gemini，再点「一键复制完整 Prompt」发送，让 Gemini 逐镜出图。
                     <br />
@@ -727,6 +727,35 @@ export function StoryboardPlanner({
                         hasCharacterImages={hasCharImages}
                         canMoveUp={idx > 0}
                         canMoveDown={idx < shots.length - 1}
+                        textModelConfigured={textModelConfigured}
+                        onRefine={async (target, instruction) => {
+                          const res = await api.episodes.refineStoryboardShot(
+                            episode.id,
+                            {
+                              shotId: shot.syncedShotId ?? shot.id,
+                              title: shot.title,
+                              durationSec: shot.durationSec,
+                              mode: shot.mode ?? "i2v",
+                              characterIds: shot.characterIds,
+                              imagePrompt: shot.imagePrompt,
+                              videoPrompt: shot.videoPrompt,
+                              subtitle: shot.subtitle ?? "",
+                              target,
+                              instruction,
+                            }
+                          );
+                          await handleUpdateShotPlan(shot.id, {
+                            ...(res.refined.imagePrompt !== undefined
+                              ? { imagePrompt: res.refined.imagePrompt }
+                              : {}),
+                            ...(res.refined.videoPrompt !== undefined
+                              ? { videoPrompt: res.refined.videoPrompt }
+                              : {}),
+                            ...(res.refined.subtitle !== undefined
+                              ? { subtitle: res.refined.subtitle }
+                              : {}),
+                          });
+                        }}
                         onUpdate={(patch) =>
                           handleUpdateShotPlan(shot.id, patch)
                         }
@@ -768,7 +797,7 @@ export function StoryboardPlanner({
         <StoryboardFormSidebar
           project={project}
           characters={characters}
-          deepseekConfigured={deepseekConfigured}
+          textModelConfigured={textModelConfigured}
           story={story}
           durationStr={durationStr}
           shotCountStr={shotCountStr}

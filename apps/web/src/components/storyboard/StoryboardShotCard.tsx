@@ -3,6 +3,7 @@ import {
   MAX_SHOT_REF_IMAGES,
   durationSecToFrames,
   type Character,
+  type ShotRefineTarget,
   type StoryboardShotMode,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -36,6 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
@@ -51,6 +53,8 @@ interface StoryboardShotCardProps {
   hasCharacterImages: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
+  textModelConfigured?: boolean;
+  onRefine?: (target: ShotRefineTarget, instruction: string) => Promise<void>;
   onUpdate: (patch: Partial<StoryboardShotPlan>) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -73,6 +77,8 @@ export function StoryboardShotCard({
   hasCharacterImages,
   canMoveUp,
   canMoveDown,
+  textModelConfigured = true,
+  onRefine,
   onUpdate,
   onMoveUp,
   onMoveDown,
@@ -405,18 +411,27 @@ export function StoryboardShotCard({
               placeholder="场景环境、景别光线、运镜动作、现场音效；对白写成 <d>[Chinese] 原话</d>..."
             />
           </div>
-          <div className="flex items-center gap-2">
-            <Label className="shrink-0 text-[11px] text-muted-foreground">
-              台词字幕
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">
+              台词字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）
             </Label>
-            <Input
+            <Textarea
+              rows={2}
               value={subtitle}
               onChange={(e) => setSubtitle(e.target.value)}
               onBlur={commitSubtitle}
-              className="h-6.5 flex-1 text-xs"
-              placeholder="无对白留空"
+              className="min-h-10 text-xs leading-snug"
+              placeholder="无对白留空；长镜支持多行 [0.2-3.8] 台词"
             />
           </div>
+          {onRefine && (
+            <ShotRefineBar
+              compact
+              hideImageTarget
+              disabled={!textModelConfigured}
+              onRefine={onRefine}
+            />
+          )}
         </div>
       ) : (
         <div className="space-y-2">
@@ -536,19 +551,28 @@ export function StoryboardShotCard({
             </div>
           </div>
 
-          {/* Compact Subtitle */}
-          <div className="flex items-center gap-2">
-            <Label className="shrink-0 text-[11px] text-muted-foreground">
-              台词字幕
+          {/* Subtitle (supports multi-line [0.2-3.8] timestamps) */}
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">
+              台词字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）
             </Label>
-            <Input
+            <Textarea
+              rows={2}
               value={subtitle}
               onChange={(e) => setSubtitle(e.target.value)}
               onBlur={commitSubtitle}
-              className="h-6.5 flex-1 text-xs"
-              placeholder="与原话台词一致；无对白留空"
+              className="min-h-10 text-xs leading-snug"
+              placeholder="与原话台词一致；无对白留空；长镜可写 [0.2-3.8] 第一句"
             />
           </div>
+
+          {onRefine && (
+            <ShotRefineBar
+              compact
+              disabled={!textModelConfigured}
+              onRefine={onRefine}
+            />
+          )}
 
           {/* Collapsible Colab Video Prompt */}
           <div className="space-y-1">

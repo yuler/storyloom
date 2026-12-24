@@ -46,6 +46,29 @@ describe("stitch helpers", () => {
     expect(cues[0].endSec).toBeLessThan(cues[1].startSec);
   });
 
+  it("expands intra-shot timestamped multi-line subtitles onto the episode timeline", () => {
+    const { cues } = computeTimelineCues(
+      [
+        {
+          durationSec: 10,
+          subtitle: "[0.3-4.2] 第一句台词\n[4.6-9.1] 第二句台词",
+        },
+        {
+          durationSec: 5,
+          subtitle: "[0.5-3.5] 第二镜台词",
+        },
+      ],
+      "none",
+      0
+    );
+    expect(cues).toHaveLength(3);
+    expect(cues[0]).toEqual({ startSec: 0.3, endSec: 4.2, text: "第一句台词" });
+    expect(cues[1]).toEqual({ startSec: 4.6, endSec: 9.1, text: "第二句台词" });
+    expect(cues[2].startSec).toBeCloseTo(10.5, 2);
+    expect(cues[2].endSec).toBeCloseTo(13.5, 2);
+    expect(cues[2].text).toBe("第二镜台词");
+  });
+
   it("orders shots by storyboard order and finds active version from canvas", () => {
     const shots = [
       { id: "s2", name: "2" },

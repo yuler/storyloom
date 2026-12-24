@@ -8,5 +8,6 @@ export * from "./jobBuild";
 export * from "./runnerEvents";
 export * from "./queue";
 export * from "./stitch";
+export * from "./subtitles";
 export * from "./characterPresets";
 export * from "./bundle";

@@ -18,7 +18,7 @@ interface CharacterPromptBoxProps {
   defaultValue?: string;
   /** 切换角色 / 服装时用于重置本地编辑态。 */
   resetKey?: string;
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   /** 点击右下角魔术棒触发：结合角色信息与当前文本原地 AI 优化/生成完整 Prompt。 */
   onGenerate: (text: string) => Promise<void>;
   /** 提供后，手动编辑的内容会防抖自动保存。 */
@@ -39,7 +39,7 @@ export function CharacterPromptBox({
   prompt,
   defaultValue = "",
   resetKey,
-  deepseekConfigured,
+  textModelConfigured,
   onGenerate,
   onSave,
   presets,
@@ -198,10 +198,9 @@ export function CharacterPromptBox({
         </div>
       )}
 
-      {!deepseekConfigured && (
+      {!textModelConfigured && (
         <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-          未检测到 <code>DEEPSEEK_API_KEY</code>，请在根目录{" "}
-          <code>.env.local</code> 配置后重启 API。
+          未配置文本模型 API Key，请在根目录 <code>.env</code> 配置后重启 API。
         </p>
       )}
 

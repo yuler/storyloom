@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { getDeepSeekConfig } from "./config";
+import { getTextModelConfig } from "./config";
 import type { AppDb } from "./db";
 import { createDataEventBus, resolveMutationResources } from "./lib/events";
 import { formatLogPrefix } from "./lib/log";
@@ -63,17 +63,20 @@ export function createApp(db: AppDb, options?: AppOptions) {
     }
   });
 
-  app.get("/api/health", (c) =>
-    c.json({
+  app.get("/api/health", (c) => {
+    const textModel = getTextModelConfig();
+    return c.json({
       ok: true,
-      deepseekConfigured: Boolean(getDeepSeekConfig().apiKey),
-    })
-  );
+      textModelConfigured: Boolean(textModel.apiKey),
+      textModelProvider: textModel.provider,
+      textModel: textModel.model,
+    });
+  });
   app.route("/api/assets", createAssetsRoutes(db));
   app.route("/api/characters", createCharactersRoutes(db, options?.fetchImpl));
   app.route("/api/projects", createProjectsRoutes(db));
   app.route("/api/episodes", createEpisodesRoutes(db, options?.fetchImpl));
-  app.route("/api/shots", createShotsRoutes(db));
+  app.route("/api/shots", createShotsRoutes(db, options?.fetchImpl));
   app.route("/api/queue", createQueueRoutes(db, scheduler));
   app.route("/api/events", createEventsRoutes(scheduler, dataEvents));
   app.route("/api/generations", createGenerationsRoutes(db, scheduler));

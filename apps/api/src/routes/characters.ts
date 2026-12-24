@@ -13,10 +13,10 @@ import type { AppDb } from "../db";
 import { characterImages, characters } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
-  DeepSeekConfigError,
   generateCharacterGeminiPrompt,
   refineAvatarHint,
 } from "../lib/deepseek";
+import { TextModelConfigError } from "../lib/textModel";
 import { newId, nowIso, parseJson } from "../lib/ids";
 
 const createCharacterSchema = z.object({
@@ -301,7 +301,7 @@ export function createCharactersRoutes(
       const updated = await loadCharacterFull(db, id);
       return c.json(updated);
     } catch (err) {
-      if (err instanceof DeepSeekConfigError) {
+      if (err instanceof TextModelConfigError) {
         return c.json({ error: err.message }, 503);
       }
       const message =
@@ -421,7 +421,7 @@ export function createCharactersRoutes(
       );
       return c.json({ hint });
     } catch (err) {
-      if (err instanceof DeepSeekConfigError) {
+      if (err instanceof TextModelConfigError) {
         return c.json({ error: err.message }, 503);
       }
       const message = err instanceof Error ? err.message : "优化描述失败";

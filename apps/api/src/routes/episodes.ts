@@ -9,6 +9,7 @@ import {
   resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardModeStrategySchema,
+  StoryboardShotRefineRequestSchema,
   upsertShotImageOnCanvas,
   VideoDefaultsSchema,
   type CanvasData,
@@ -31,13 +32,14 @@ import {
   shots,
 } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
-import { DeepSeekConfigError } from "../lib/deepseek";
 import { generateEpisodeStoryboard } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
 import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { refineShotContent } from "../lib/shotRefine";
 import { shotFieldsFromPlan } from "../lib/storyboardSync";
 import { orderEpisodeShots, stitchEpisode } from "../lib/stitch";
+import { TextModelConfigError } from "../lib/textModel";
 
 const updateEpisodeSchema = z.object({
   name: z.string().trim().min(1).optional(),
@@ -565,11 +567,79 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         ),
       });
     } catch (err) {
-      if (err instanceof DeepSeekConfigError) {
+      if (err instanceof TextModelConfigError) {
         return c.json({ error: err.message }, 503);
       }
       const message =
-        err instanceof Error ? err.message : "DeepSeek 分镜生成失败";
+        err instanceof Error ? err.message : "AI 分镜生成失败";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/:id/storyboard/refine-shot", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.episodes.findFirst({
+      where: eq(episodes.id, id),
+    });
+    if (!existing) return c.json({ error: "Episode not found" }, 404);
+
+    const parsed = StoryboardShotRefineRequestSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, existing.projectId),
+    });
+    const storyboard = existing.storyboardJson
+      ? parseJson<EpisodeStoryboard | null>(existing.storyboardJson, null)
+      : null;
+
+    const charIds =
+      parsed.data.characterIds.length > 0
+        ? parsed.data.characterIds
+        : storyboard?.characterIds ?? [];
+    const charRows =
+      charIds.length > 0
+        ? await db.select().from(characters).where(inArray(characters.id, charIds))
+        : [];
+
+    const styleHint = [
+      project?.stylePrefix?.trim(),
+      storyboard?.styleHint?.trim(),
+      project?.styleSuffix?.trim(),
+    ]
+      .filter(Boolean)
+      .join("；");
+
+    try {
+      const refined = await refineShotContent(
+        {
+          target: parsed.data.target,
+          instruction: parsed.data.instruction,
+          title: parsed.data.title,
+          durationSec: parsed.data.durationSec,
+          mode: parsed.data.mode,
+          imagePrompt: parsed.data.imagePrompt,
+          videoPrompt: parsed.data.videoPrompt,
+          subtitle: parsed.data.subtitle,
+          story: storyboard?.story,
+          styleHint,
+          characters: charRows.map((ch) => ({
+            id: ch.id,
+            name: ch.name,
+            summary: ch.summary,
+            description: ch.description,
+          })),
+        },
+        fetchImpl
+      );
+      return c.json({ refined });
+    } catch (err) {
+      if (err instanceof TextModelConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message = err instanceof Error ? err.message : "单镜 AI 优化失败";
       return c.json({ error: message }, 502);
     }
   });
@@ -634,11 +704,11 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
 
       return c.json({ subtitles: generated });
     } catch (err) {
-      if (err instanceof DeepSeekConfigError) {
+      if (err instanceof TextModelConfigError) {
         return c.json({ error: err.message }, 503);
       }
       const message =
-        err instanceof Error ? err.message : "DeepSeek 字幕生成失败";
+        err instanceof Error ? err.message : "AI 字幕生成失败";
       return c.json({ error: message }, 502);
     }
   });

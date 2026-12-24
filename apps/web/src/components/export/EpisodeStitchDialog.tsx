@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { api, type EpisodeDetail } from "@/lib/api";
 
 interface EpisodeStitchDialogProps {
@@ -34,7 +35,7 @@ interface EpisodeStitchDialogProps {
   onOpenChange: (open: boolean) => void;
   episode: EpisodeDetail;
   generations: GenerationView[];
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   onStitched: () => void;
 }
 
@@ -43,7 +44,7 @@ export function EpisodeStitchDialog({
   onOpenChange,
   episode,
   generations,
-  deepseekConfigured,
+  textModelConfigured,
   onStitched,
 }: EpisodeStitchDialogProps) {
   const orderedShots = useMemo<Shot[]>(() => {
@@ -76,6 +77,7 @@ export function EpisodeStitchDialog({
   const [transition, setTransition] = useState<StitchTransition>("fade");
   const [burnSubtitles, setBurnSubtitles] = useState(true);
   const [generatingSubtitles, setGeneratingSubtitles] = useState(false);
+  const [refiningShotId, setRefiningShotId] = useState<string | null>(null);
   const [stitching, setStitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportInfo, setExportInfo] = useState<EpisodeExport | null>(
@@ -108,6 +110,29 @@ export function EpisodeStitchDialog({
       setError(err instanceof Error ? err.message : "生成字幕失败");
     } finally {
       setGeneratingSubtitles(false);
+    }
+  };
+
+  const handleRefineSingleSubtitle = async (shotId: string) => {
+    if (refiningShotId || !textModelConfigured) return;
+    setRefiningShotId(shotId);
+    setError(null);
+    try {
+      const res = await api.shots.refine(shotId, {
+        target: "subtitle",
+        instruction: "",
+      });
+      if (res.refined.subtitle !== undefined) {
+        setSubtitles((prev) => ({
+          ...prev,
+          [shotId]: res.refined.subtitle ?? "",
+        }));
+        onStitched();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "单镜字幕优化失败");
+    } finally {
+      setRefiningShotId(null);
     }
   };
 
@@ -218,13 +243,13 @@ export function EpisodeStitchDialog({
                 size="sm"
                 disabled={
                   generatingSubtitles ||
-                  !deepseekConfigured ||
+                  !textModelConfigured ||
                   orderedShots.length === 0
                 }
                 title={
-                  deepseekConfigured
-                    ? "根据故事梗概与各镜动作，用 DeepSeek 生成台词字幕草案"
-                    : "未配置 DEEPSEEK_API_KEY"
+                  textModelConfigured
+                    ? "根据故事梗概与各镜动作，用 AI 生成台词字幕草案（长镜支持 [0.2-3.8] 时间戳）"
+                    : "未配置文本模型 API Key"
                 }
                 onClick={() => void handleGenerateSubtitles()}
               >
@@ -258,7 +283,8 @@ export function EpisodeStitchDialog({
                         <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
                       </span>
                     )}
-                    <Input
+                    <Textarea
+                      rows={2}
                       value={subtitles[shot.id] ?? ""}
                       onChange={(e) =>
                         setSubtitles((prev) => ({
@@ -266,9 +292,28 @@ export function EpisodeStitchDialog({
                           [shot.id]: e.target.value,
                         }))
                       }
-                      placeholder="本镜字幕（留空则不显示）"
-                      className="h-7 flex-1 text-xs"
+                      placeholder="本镜字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）"
+                      className="min-h-7 flex-1 py-1 text-xs leading-snug"
                     />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 shrink-0"
+                      disabled={
+                        !textModelConfigured ||
+                        generatingSubtitles ||
+                        refiningShotId !== null
+                      }
+                      title="AI 定向优化本镜字幕与时间戳"
+                      onClick={() => void handleRefineSingleSubtitle(shot.id)}
+                    >
+                      {refiningShotId === shot.id ? (
+                        <Loader2 className="size-3.5 animate-spin text-primary" />
+                      ) : (
+                        <Sparkles className="size-3.5 text-primary" />
+                      )}
+                    </Button>
                   </div>
                 );
               })}

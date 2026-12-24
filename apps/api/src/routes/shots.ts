@@ -1,10 +1,16 @@
-import { ShotModeSchema } from "@storyloom/shared";
-import { asc, eq } from "drizzle-orm";
+import {
+  ShotModeSchema,
+  ShotRefineRequestSchema,
+  type EpisodeStoryboard,
+} from "@storyloom/shared";
+import { asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { episodes, shots } from "../db/schema";
-import { newId, nowIso } from "../lib/ids";
+import { characters, episodes, projects, shots } from "../db/schema";
+import { newId, nowIso, parseJson } from "../lib/ids";
+import { refineShotContent } from "../lib/shotRefine";
+import { TextModelConfigError } from "../lib/textModel";
 
 const createShotSchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -37,7 +43,10 @@ const reorderShotsSchema = z.object({
   shotIds: z.array(z.string().min(1)),
 });
 
-export function createShotsRoutes(db: AppDb) {
+export function createShotsRoutes(
+  db: AppDb,
+  fetchImpl: typeof fetch = fetch
+) {
   const app = new Hono();
 
   app.get("/", async (c) => {
@@ -138,6 +147,119 @@ export function createShotsRoutes(db: AppDb) {
     await db.update(shots).set(updated).where(eq(shots.id, id));
     const row = await db.query.shots.findFirst({ where: eq(shots.id, id) });
     return c.json(row);
+  });
+
+  app.post("/:id/refine", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.shots.findFirst({
+      where: eq(shots.id, id),
+    });
+    if (!existing) return c.json({ error: "Shot not found" }, 404);
+
+    const parsed = ShotRefineRequestSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const ep = await db.query.episodes.findFirst({
+      where: eq(episodes.id, existing.episodeId),
+    });
+    const project = ep
+      ? await db.query.projects.findFirst({ where: eq(projects.id, ep.projectId) })
+      : null;
+    const storyboard = ep?.storyboardJson
+      ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
+      : null;
+    const matchedPlan = storyboard?.shots.find((s) => s.syncedShotId === id);
+
+    const charIds =
+      matchedPlan?.characterIds.length
+        ? matchedPlan.characterIds
+        : storyboard?.characterIds ?? [];
+    const charRows =
+      charIds.length > 0
+        ? await db.select().from(characters).where(inArray(characters.id, charIds))
+        : [];
+
+    const durationSec = existing.length
+      ? Math.round((existing.length / 24) * 10) / 10
+      : matchedPlan?.durationSec ?? 4;
+
+    const styleHint = [
+      project?.stylePrefix?.trim(),
+      storyboard?.styleHint?.trim(),
+      project?.styleSuffix?.trim(),
+    ]
+      .filter(Boolean)
+      .join("；");
+
+    try {
+      const refined = await refineShotContent(
+        {
+          target: parsed.data.target,
+          instruction: parsed.data.instruction,
+          title: existing.name,
+          durationSec,
+          mode: existing.mode as "i2v" | "ref2va" | "t2v",
+          imagePrompt: existing.imagePrompt,
+          videoPrompt: existing.prompt,
+          subtitle: existing.subtitle,
+          story: storyboard?.story,
+          styleHint,
+          characters: charRows.map((ch) => ({
+            id: ch.id,
+            name: ch.name,
+            summary: ch.summary,
+            description: ch.description,
+          })),
+        },
+        fetchImpl
+      );
+
+      const now = nowIso();
+      const patch: Partial<typeof shots.$inferInsert> = { updatedAt: now };
+      if (refined.imagePrompt !== undefined) {
+        patch.imagePrompt = refined.imagePrompt;
+      }
+      if (refined.videoPrompt !== undefined) {
+        patch.prompt = refined.videoPrompt;
+      }
+      if (refined.subtitle !== undefined) {
+        patch.subtitle = refined.subtitle;
+      }
+
+      await db.update(shots).set(patch).where(eq(shots.id, id));
+
+      if (ep && storyboard && matchedPlan) {
+        const nextStoryboard: EpisodeStoryboard = {
+          ...storyboard,
+          updatedAt: now,
+          shots: storyboard.shots.map((s) =>
+            s.syncedShotId === id
+              ? {
+                  ...s,
+                  imagePrompt: refined.imagePrompt ?? s.imagePrompt,
+                  videoPrompt: refined.videoPrompt ?? s.videoPrompt,
+                  subtitle: refined.subtitle ?? s.subtitle,
+                }
+              : s
+          ),
+        };
+        await db
+          .update(episodes)
+          .set({ storyboardJson: JSON.stringify(nextStoryboard), updatedAt: now })
+          .where(eq(episodes.id, ep.id));
+      }
+
+      const row = await db.query.shots.findFirst({ where: eq(shots.id, id) });
+      return c.json({ shot: row, refined });
+    } catch (err) {
+      if (err instanceof TextModelConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message = err instanceof Error ? err.message : "单镜 AI 优化失败";
+      return c.json({ error: message }, 502);
+    }
   });
 
   app.delete("/:id", async (c) => {

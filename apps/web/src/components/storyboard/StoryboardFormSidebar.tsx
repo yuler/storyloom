@@ -35,7 +35,7 @@ import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 interface StoryboardFormSidebarProps {
   project: Project;
   characters: Character[];
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   story: string;
   durationStr: string;
   shotCountStr: string;
@@ -94,7 +94,7 @@ function resolveStyleHintPresetValue(styleHint: string): string {
 export function StoryboardFormSidebar({
   project,
   characters,
-  deepseekConfigured,
+  textModelConfigured,
   story,
   durationStr,
   shotCountStr,
@@ -188,9 +188,9 @@ export function StoryboardFormSidebar({
         <div className="flex items-center gap-2 text-xs font-medium">
           <SlidersHorizontal className="size-3.5 text-muted-foreground" />
           <span>故事概要与分镜生成设置</span>
-          {!deepseekConfigured && (
+          {!textModelConfigured && (
             <span className="text-[11px] font-normal text-amber-600 dark:text-amber-400">
-              未检测到 DEEPSEEK_API_KEY
+              未配置文本模型 API Key
             </span>
           )}
         </div>
@@ -208,10 +208,10 @@ export function StoryboardFormSidebar({
               <Sparkles className="size-3.5" />
             )}
             {generating
-              ? "DeepSeek 拆分镜中..."
+              ? "AI 拆分镜中..."
               : hasShots
                 ? "重新生成分镜方案"
-                : "DeepSeek 生成分镜方案"}
+                : "AI 生成分镜方案"}
           </Button>
           {hasShots && (
             <Button
@@ -230,10 +230,10 @@ export function StoryboardFormSidebar({
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-3 p-4">
-          {!deepseekConfigured && (
+          {!textModelConfigured && (
             <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-700 dark:text-amber-300">
-              未检测到 <code>DEEPSEEK_API_KEY</code>，请在项目根目录{" "}
-              <code>.env.local</code> 配置后重启 API。
+              未配置文本模型 API Key，请在项目根目录 <code>.env</code>{" "}
+              配置后重启 API。
             </p>
           )}
 

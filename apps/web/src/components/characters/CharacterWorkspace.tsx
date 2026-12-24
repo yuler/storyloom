@@ -24,7 +24,7 @@ import { CharacterRealPhotos } from "./CharacterRealPhotos";
 interface CharacterWorkspaceProps {
   characters: Character[];
   selectedCharacter: Character | null;
-  deepseekConfigured: boolean;
+  textModelConfigured: boolean;
   onSelectCharacter: (characterId: string) => void;
   onBackToOverview: () => void;
   onUpdateCharacter: (
@@ -63,7 +63,7 @@ interface CharacterWorkspaceProps {
 export function CharacterWorkspace({
   characters,
   selectedCharacter,
-  deepseekConfigured,
+  textModelConfigured,
   onSelectCharacter,
   onBackToOverview,
   onUpdateCharacter,
@@ -90,15 +90,6 @@ export function CharacterWorkspace({
       <CharacterPortraitTab
         character={selectedCharacter}
         images={portraitImages}
-        deepseekConfigured={deepseekConfigured}
-        onGenerateItem={async (item) => {
-          await onGeneratePrompts(selectedCharacter.id, {
-            target: "portrait",
-            itemKey: item.key,
-            label: item.label,
-            hint: item.prompt,
-          });
-        }}
         onSaveItems={(items) =>
           onSavePromptGroup(selectedCharacter.id, "portrait", items)
         }
@@ -155,7 +146,7 @@ export function CharacterWorkspace({
           <div className="mx-auto max-w-5xl space-y-5 p-6 pb-8">
             <CharacterProfileCard
               character={selectedCharacter}
-              deepseekConfigured={deepseekConfigured}
+              textModelConfigured={textModelConfigured}
               onSaveProfile={onUpdateCharacter}
               onUploadAvatar={(charId, file) =>
                 onUploadImage(charId, file, { kind: "avatar" })

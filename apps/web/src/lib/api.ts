@@ -10,14 +10,18 @@ import type {
   EpisodeStoryboard,
   GenerateSubtitlesResponse,
   GenerationView,
+  HealthResponse,
   ImportEpisodeBundleResult,
   Project,
   ProjectCastMember,
   QueueSnapshot,
   Shot,
   ShotMode,
+  ShotRefineRequest,
+  ShotRefineResult,
   StitchEpisodeRequest,
   StoryboardModeStrategy,
+  StoryboardShotRefineRequest,
   VideoDefaults,
 } from "@storyloom/shared";
 
@@ -71,8 +75,7 @@ function jsonInit(method: string, body: unknown): RequestInit {
 }
 
 export const api = {
-  health: () =>
-    request<{ ok: boolean; deepseekConfigured?: boolean }>("/api/health"),
+  health: () => request<HealthResponse>("/api/health"),
   projects: {
     list: () => request<ProjectWithEpisodes[]>("/api/projects"),
     create: (data: {
@@ -145,6 +148,16 @@ export const api = {
         `/api/episodes/${id}/subtitles/generate`,
         jsonInit("POST", {})
       ),
+    refineStoryboardShot: (
+      id: string,
+      data: Partial<StoryboardShotRefineRequest> & {
+        target: ShotRefineRequest["target"];
+      }
+    ) =>
+      request<{ refined: ShotRefineResult }>(
+        `/api/episodes/${id}/storyboard/refine-shot`,
+        jsonInit("POST", data)
+      ),
     stitch: (id: string, data: Partial<StitchEpisodeRequest>) =>
       request<{
         exportInfo: EpisodeExport;
@@ -216,6 +229,11 @@ export const api = {
     ) => request<Shot>(`/api/shots/${id}`, jsonInit("PATCH", data)),
     reorder: (episodeId: string, shotIds: string[]) =>
       request<Shot[]>("/api/shots/order", jsonInit("PUT", { episodeId, shotIds })),
+    refine: (id: string, data: ShotRefineRequest) =>
+      request<{ shot: Shot; refined: ShotRefineResult }>(
+        `/api/shots/${id}/refine`,
+        jsonInit("POST", data)
+      ),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/shots/${id}`, { method: "DELETE" }),
   },

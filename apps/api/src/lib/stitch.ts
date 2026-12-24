@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import type {
-  CanvasData,
-  EpisodeExport,
-  EpisodeStoryboard,
-  StitchEpisodeRequest,
-  StitchTransition,
+import {
+  hasSubtitleTimestamps,
+  parseShotSubtitles,
+  type CanvasData,
+  type EpisodeExport,
+  type EpisodeStoryboard,
+  type StitchEpisodeRequest,
+  type StitchTransition,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { getAssetsDir } from "../config";
@@ -178,19 +180,33 @@ export function computeTimelineCues(
     }
   }
 
-  const cues: SubtitleCue[] = clips.map((clip, i) => {
-    const startSec = i === 0 ? 0.05 : starts[i] + (useXfade ? 0.05 : 0.02);
+  const cues: SubtitleCue[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    const winStart = i === 0 ? 0.05 : starts[i] + (useXfade ? 0.05 : 0.02);
     const nextStart = i + 1 < clips.length ? starts[i + 1] : ends[i];
-    const endSec = Math.max(
-      startSec + 0.1,
+    const winEnd = Math.max(
+      winStart + 0.1,
       Math.min(ends[i], nextStart) - 0.05
     );
-    return {
-      startSec,
-      endSec,
-      text: clip.subtitle,
-    };
-  });
+
+    const raw = clip.subtitle.trim();
+    if (!raw) continue;
+
+    if (!hasSubtitleTimestamps(raw) && !raw.includes("\n")) {
+      cues.push({ startSec: winStart, endSec: winEnd, text: raw });
+      continue;
+    }
+
+    const relativeCues = parseShotSubtitles(raw, clip.durationSec);
+    for (const rel of relativeCues) {
+      const absStart = Math.max(winStart, starts[i] + rel.startSec);
+      const absEnd = Math.min(winEnd, starts[i] + rel.endSec);
+      if (absEnd > absStart + 0.05) {
+        cues.push({ startSec: absStart, endSec: absEnd, text: rel.text });
+      }
+    }
+  }
 
   return {
     cues,

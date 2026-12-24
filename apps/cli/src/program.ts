@@ -86,18 +86,23 @@ export async function runCli(options: RunCliOptions): Promise<number> {
 
   program
     .command("health")
-    .description("Check Storyloom API health and DeepSeek configuration")
+    .description("Check Storyloom API health and text model configuration")
     .action(async () => {
       const { rt, api } = getCtx();
-      const data = await api.get<{ ok: boolean; deepseekConfigured?: boolean }>(
-        "/api/health"
-      );
-      emitResult(
-        rt,
-        data,
-        () =>
-          `API OK (deepseek: ${data.deepseekConfigured ? "configured" : "not configured"})`
-      );
+      const data = await api.get<{
+        ok: boolean;
+        textModelConfigured?: boolean;
+        textModelProvider?: string;
+        textModel?: string;
+      }>("/api/health");
+      emitResult(rt, data, () => {
+        const provider = data.textModelProvider ?? "deepseek";
+        const model = data.textModel ? `/${data.textModel}` : "";
+        const status = data.textModelConfigured
+          ? "configured"
+          : "not configured";
+        return `API OK (text model: ${provider}${model}, ${status})`;
+      });
     });
 
   registerProjectCommands(program, getCtx);
