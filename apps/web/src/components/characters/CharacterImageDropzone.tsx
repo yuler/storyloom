@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -306,13 +307,13 @@ export function CharacterImageDropzone({
             <button
               type="button"
               onClick={() => onPreviewImage(img)}
-              className="block aspect-square w-full overflow-hidden bg-muted text-left"
+              className={`block ${imageAspectClass(img)} w-full overflow-hidden bg-muted text-left`}
             >
               {img.assetUrl && (
                 <img
                   src={img.assetUrl}
                   alt={img.label}
-                  className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
+                  className={`size-full ${imageFitClass(img)} transition-transform duration-200 group-hover:scale-105`}
                 />
               )}
             </button>

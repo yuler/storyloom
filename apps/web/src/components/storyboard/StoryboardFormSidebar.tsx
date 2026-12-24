@@ -497,12 +497,12 @@ export function StoryboardFormSidebar({
                                 })
                               }
                               title="点击放大查看定妆照"
-                              className="size-8 shrink-0 overflow-hidden rounded border bg-muted hover:border-primary"
+                              className="aspect-video h-8 shrink-0 overflow-hidden rounded border bg-muted hover:border-primary"
                             >
                               <img
                                 src={current.portraitImage.assetUrl}
                                 alt="定妆照"
-                                className="size-full object-cover"
+                                className="size-full object-contain"
                               />
                             </button>
                           )}

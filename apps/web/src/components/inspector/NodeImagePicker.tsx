@@ -9,6 +9,7 @@ import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { resolveNodeImages } from "@/lib/characterRefs";
+import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 
 interface NodeImagePickerProps {
   character: Character;
@@ -41,8 +42,8 @@ export function NodeImagePicker({
     (i) => i.kind === "real" || i.kind === "avatar"
   );
 
-  const renderGrid = (list: CharacterImage[]) => (
-    <div className="grid grid-cols-3 gap-1.5">
+  const renderGrid = (list: CharacterImage[], cols = "grid-cols-3") => (
+    <div className={`grid ${cols} gap-1.5`}>
       {list.map((img) => {
         const isSelected = selectedIds.has(img.id);
         const disabled = !isSelected && full;
@@ -59,12 +60,12 @@ export function NodeImagePicker({
                 : "border-border"
             }`}
           >
-            <div className="aspect-square w-full bg-muted">
+            <div className={`${imageAspectClass(img)} w-full bg-muted`}>
               {img.assetUrl && (
                 <img
                   src={img.assetUrl}
                   alt={img.label}
-                  className="size-full object-cover"
+                  className={`size-full ${imageFitClass(img)}`}
                 />
               )}
             </div>
@@ -104,7 +105,7 @@ export function NodeImagePicker({
           <div className="text-[10px] font-medium text-muted-foreground">
             人物定妆照
           </div>
-          {renderGrid(portraits)}
+          {renderGrid(portraits, "grid-cols-2")}
         </div>
       )}
 

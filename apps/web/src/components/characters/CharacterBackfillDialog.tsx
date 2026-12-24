@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { imageFitClass } from "@/lib/characterImageAspect";
 import {
   extractClipboardImages,
   readClipboardImageFiles,
@@ -181,7 +182,9 @@ function BackfillSlot({
           {images.map((img) => (
             <div
               key={img.id}
-              className="group relative size-16 overflow-hidden rounded-lg border bg-muted"
+              className={`group relative overflow-hidden rounded-lg border bg-muted ${
+                img.kind === "portrait" ? "h-16 aspect-video" : "size-16"
+              }`}
             >
               <button
                 type="button"
@@ -193,7 +196,7 @@ function BackfillSlot({
                   <img
                     src={img.assetUrl}
                     alt={img.label}
-                    className="size-full object-cover"
+                    className={`size-full ${imageFitClass(img)}`}
                   />
                 )}
               </button>

@@ -4,6 +4,7 @@ import { User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { CharacterFlowNode } from "@/types/canvas";
 import { resolveNodeImages } from "@/lib/characterRefs";
+import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 import { useCanvasContext } from "../CanvasContext";
 
 export function CharacterNode({
@@ -19,7 +20,7 @@ export function CharacterNode({
 
   return (
     <div
-      className={`w-44 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+      className={`w-52 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
         highlighted
           ? "border-amber-500 ring-4 ring-amber-400/50"
           : selected
@@ -40,15 +41,19 @@ export function CharacterNode({
       </div>
 
       <div className="p-2.5">
-        <div className="mb-2 aspect-square w-full overflow-hidden rounded-lg bg-muted">
+        <div
+          className={`mb-2 w-full overflow-hidden rounded-lg bg-muted ${
+            chosen.length > 1 ? "" : imageAspectClass(chosenImage)
+          }`}
+        >
           {chosen.length > 1 ? (
-            <div className="grid size-full grid-cols-2 gap-0.5">
+            <div className="grid grid-cols-2 gap-0.5">
               {chosen.map((img) => (
                 <img
                   key={img.id}
                   src={img.assetUrl}
                   alt={img.label}
-                  className="size-full object-cover"
+                  className={`w-full ${imageAspectClass(img)} ${imageFitClass(img)}`}
                   draggable={false}
                 />
               ))}
@@ -57,7 +62,7 @@ export function CharacterNode({
             <img
               src={chosenImage.assetUrl}
               alt={character?.name ?? "角色"}
-              className="size-full object-cover"
+              className={`size-full ${imageFitClass(chosenImage)}`}
               draggable={false}
             />
           ) : (

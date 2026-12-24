@@ -115,10 +115,10 @@ export function CharacterCastEditor({
                     src={effectivePortrait.assetUrl}
                     alt="定妆照"
                     title={`定妆照：${effectivePortrait.label}`}
-                    className="size-8 shrink-0 rounded border object-cover"
+                    className="aspect-video h-8 shrink-0 rounded border bg-muted object-contain"
                   />
                 ) : (
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded border border-dashed bg-muted text-[9px] text-muted-foreground">
+                  <div className="flex aspect-video h-8 shrink-0 items-center justify-center rounded border border-dashed bg-muted text-[9px] text-muted-foreground">
                     无图
                   </div>
                 )}

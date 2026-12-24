@@ -159,12 +159,12 @@ export function StoryboardCharacterBar({
                     })
                   }
                   title="点击放大查看定妆照"
-                  className="group relative size-24 shrink-0 overflow-hidden rounded-md border bg-muted transition hover:border-primary/60"
+                  className="group relative aspect-video w-40 shrink-0 overflow-hidden rounded-md border bg-muted transition hover:border-primary/60"
                 >
                   <img
                     src={ref.portraitImage.assetUrl}
                     alt={`${ref.character.name} 定妆照`}
-                    className="size-full object-cover"
+                    className="size-full object-contain"
                   />
                   {ref.portraitImageIndex !== null && (
                     <span className="absolute left-1 top-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-white">
@@ -176,7 +176,7 @@ export function StoryboardCharacterBar({
                   </span>
                 </button>
               ) : (
-                <div className="flex size-24 shrink-0 items-center justify-center rounded-md border border-dashed bg-muted/50 text-[11px] text-muted-foreground">
+                <div className="flex aspect-video w-40 shrink-0 items-center justify-center rounded-md border border-dashed bg-muted/50 text-[11px] text-muted-foreground">
                   无定妆
                 </div>
               )}
