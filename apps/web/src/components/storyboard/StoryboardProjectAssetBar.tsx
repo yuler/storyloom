@@ -19,7 +19,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useHorizontalWheel } from "@/hooks/useHorizontalWheel";
-import { usePersistedBool } from "@/hooks/usePersistedBool";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardProjectAssetBarProps {
@@ -30,6 +29,9 @@ interface StoryboardProjectAssetBarProps {
   uploadingAssetId: string | null;
   copiedKey: string | null;
   textModelConfigured: boolean;
+  /** Shared with the character bar so both collapse together. */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onToggleAsset: (assetId: string) => void;
   onExtractAssets: () => void;
   onCopyMissingPrompt: () => void;
@@ -46,6 +48,8 @@ export function StoryboardProjectAssetBar({
   uploadingAssetId,
   copiedKey,
   textModelConfigured,
+  collapsed,
+  onToggleCollapsed,
   onToggleAsset,
   onExtractAssets,
   onCopyMissingPrompt,
@@ -57,10 +61,6 @@ export function StoryboardProjectAssetBar({
   const uploadTargetIdRef = useRef<string | null>(null);
   const chipsScrollRef = useHorizontalWheel<HTMLDivElement>();
   const cardsScrollRef = useHorizontalWheel<HTMLDivElement>();
-  const [collapsed, setCollapsed] = usePersistedBool(
-    "storyloom:storyboardAssetsCollapsed",
-    false
-  );
 
   const selectedSet = new Set(selectedAssetIds);
   const missingRefs = resolvedRefs.filter((r) => !r.image?.assetUrl);
@@ -72,9 +72,9 @@ export function StoryboardProjectAssetBar({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={onToggleCollapsed}
             aria-expanded={!collapsed}
-            title={collapsed ? "展开本集素材" : "收起本集素材"}
+            title={collapsed ? "展开人物与素材" : "收起人物与素材"}
             className="flex items-center gap-1 font-medium hover:text-foreground"
           >
             {collapsed ? (

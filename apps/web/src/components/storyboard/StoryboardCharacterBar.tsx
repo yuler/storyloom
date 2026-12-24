@@ -26,7 +26,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useHorizontalWheel } from "@/hooks/useHorizontalWheel";
-import { usePersistedBool } from "@/hooks/usePersistedBool";
 
 const INHERIT_PORTRAIT_VALUE = "__inherit__";
 
@@ -45,6 +44,9 @@ interface StoryboardCharacterBarProps {
   characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
   copiedKey: string | null;
   busyKey: string | null;
+  /** Shared with the project-asset bar so both collapse together. */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onCopySheet: () => void;
   onCopyFiles: () => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
@@ -63,16 +65,14 @@ export function StoryboardCharacterBar({
   characterStylingMap,
   copiedKey,
   busyKey,
+  collapsed,
+  onToggleCollapsed,
   onCopySheet,
   onCopyFiles,
   onPreviewImage,
   onSelectStyling,
 }: StoryboardCharacterBarProps) {
   const scrollRef = useHorizontalWheel<HTMLDivElement>();
-  const [collapsed, setCollapsed] = usePersistedBool(
-    "storyloom:storyboardCastCollapsed",
-    false
-  );
   const imageCount =
     totalRefImageCount ?? allSlots.filter((s) => !s.isShotOverride).length;
   if (refs.length === 0 && imageCount === 0) return null;
@@ -86,9 +86,9 @@ export function StoryboardCharacterBar({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={onToggleCollapsed}
             aria-expanded={!collapsed}
-            title={collapsed ? "展开出场人物" : "收起出场人物"}
+            title={collapsed ? "展开人物与素材" : "收起人物与素材"}
             className="flex items-center gap-1 font-medium hover:text-foreground"
           >
             {collapsed ? (

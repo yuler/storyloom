@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage, type EpisodeDetail } from "@/lib/api";
@@ -169,6 +170,11 @@ export function StoryboardPlanner({
     storyboard?.projectAssetIds ?? []
   );
   const [assetsDialogOpen, setAssetsDialogOpen] = useState(false);
+  const [refsCollapsed, setRefsCollapsed] = usePersistedBool(
+    "storyloom:storyboardRefsCollapsed",
+    false
+  );
+  const toggleRefsCollapsed = () => setRefsCollapsed((v) => !v);
   const [extractingAssets, setExtractingAssets] = useState(false);
   const [uploadingAssetId, setUploadingAssetId] = useState<string | null>(null);
   const [formExpanded, setFormExpanded] = useState(shotPlans.length === 0);
@@ -823,6 +829,8 @@ export function StoryboardPlanner({
                 characterStylingMap={characterStylingMap}
                 copiedKey={copiedKey}
                 busyKey={busyCopyKey}
+                collapsed={refsCollapsed}
+                onToggleCollapsed={toggleRefsCollapsed}
                 onCopySheet={() =>
                   void handleCopyCharacterSheet(
                     episodeGemini.allImageSlots,
@@ -845,6 +853,8 @@ export function StoryboardPlanner({
               uploadingAssetId={uploadingAssetId}
               copiedKey={copiedKey}
               textModelConfigured={textModelConfigured}
+              collapsed={refsCollapsed}
+              onToggleCollapsed={toggleRefsCollapsed}
               onToggleAsset={handleToggleProjectAsset}
               onExtractAssets={() => void handleExtractProjectAssets()}
               onCopyMissingPrompt={handleCopyMissingAssetsPrompt}
