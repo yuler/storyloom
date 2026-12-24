@@ -5,6 +5,7 @@ import {
   CharacterImageKindSchema,
   CharacterPromptTargetSchema,
   MAX_REAL_IMAGES,
+  resolveUploadedPortraitLabel,
 } from "@storyloom/shared";
 import { and, asc, eq, max } from "drizzle-orm";
 import { Hono } from "hono";
@@ -466,17 +467,27 @@ export function createCharactersRoutes(
         );
     }
 
-    const defaultLabel = CHARACTER_IMAGE_KIND_LABELS[kind];
-    const label =
-      typeof body.label === "string" && body.label.trim()
-        ? body.label.trim()
-        : defaultLabel;
-    const wantDefault = body.isDefault === "true" || body.isDefault === "1";
-
     const currentImages = await db
       .select()
       .from(characterImages)
       .where(eq(characterImages.characterId, characterId));
+
+    const defaultLabel = CHARACTER_IMAGE_KIND_LABELS[kind];
+    const rawLabel = typeof body.label === "string" ? body.label.trim() : "";
+    const label =
+      kind === "portrait"
+        ? resolveUploadedPortraitLabel({
+            character: {
+              geminiPrompts: parseGeminiPrompts(existing.geminiPromptsJson),
+            },
+            existingPortraitLabels: currentImages
+              .filter((i) => i.kind === "portrait" || i.kind === "outfit")
+              .map((i) => i.label),
+            incomingLabel: rawLabel,
+            fallbackLabel: defaultLabel,
+          })
+        : rawLabel || defaultLabel;
+    const wantDefault = body.isDefault === "true" || body.isDefault === "1";
 
     const hasDefaultPortrait = currentImages.some(
       (i) => i.isDefault && i.kind === "portrait"

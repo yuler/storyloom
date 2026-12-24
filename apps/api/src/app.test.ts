@@ -290,7 +290,7 @@ describe("Storyloom REST API", () => {
     const last = await upload("portrait");
     expect(last.status).toBe(201);
     const withAll = (await last.json()) as {
-      images: Array<{ id: string; kind: string; isDefault: boolean }>;
+      images: Array<{ id: string; kind: string; label: string; isDefault: boolean }>;
     };
     expect(withAll.images.map((i) => i.kind)).toEqual([
       "real",
@@ -302,6 +302,41 @@ describe("Storyloom REST API", () => {
     ]);
     expect(withAll.images[4].isDefault).toBe(true);
     expect(withAll.images[5].isDefault).toBe(false);
+    expect(withAll.images[4].label).toBe("真人写实");
+    expect(withAll.images[5].label).toBe("日系赛璐璐");
+
+    // Gemini #xx placeholder labels from the extension also map to remaining styles
+    const uploadLabeled = (label: string) => {
+      const form = new FormData();
+      form.append("kind", "portrait");
+      form.append("label", label);
+      form.append(
+        "file",
+        new File([new Uint8Array([137, 80, 78, 71])], "p.png", {
+          type: "image/png",
+        })
+      );
+      return app.request(`/api/characters/${char.id}/images`, {
+        method: "POST",
+        body: form,
+      });
+    };
+    const p3 = (await (await uploadLabeled("Gemini #04")).json()) as {
+      images: Array<{ kind: string; label: string }>;
+    };
+    expect(p3.images.filter((i) => i.kind === "portrait").at(-1)?.label).toBe("Q 版");
+    const p4 = (await (await uploadLabeled("Gemini #05")).json()) as {
+      images: Array<{ kind: string; label: string }>;
+    };
+    expect(p4.images.filter((i) => i.kind === "portrait").at(-1)?.label).toBe(
+      "3D 皮克斯"
+    );
+    const p5 = (await (await uploadLabeled("Gemini #06")).json()) as {
+      images: Array<{ kind: string; label: string }>;
+    };
+    expect(p5.images.filter((i) => i.kind === "portrait").at(-1)?.label).toBe(
+      "Gemini #06"
+    );
 
     // Multi-prompt batch save for portrait
     const savePromptsRes = await app.request(

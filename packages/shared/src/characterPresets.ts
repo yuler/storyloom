@@ -107,7 +107,9 @@ export function resolveCharacterAvatarPrompt(character: Character): string {
 }
 
 /** 角色当前勾选的定妆照风格 id；无有效勾选（含旧版自由文本数据）时默认全选。 */
-export function resolveCharacterPortraitPresetIds(character: Character): string[] {
+export function resolveCharacterPortraitPresetIds(
+  character: Pick<Character, "geminiPrompts">
+): string[] {
   const savedKeys = new Set(
     (character.geminiPrompts?.items ?? [])
       .filter((item) => item.kind === "portrait")
@@ -121,9 +123,42 @@ export function resolveCharacterPortraitPresetIds(character: Character): string[
 
 /** 解析角色的定妆照 Prompt 列表（始终使用最新预设文案）。 */
 export function resolveCharacterPortraitPrompts(
-  character: Character
+  character: Pick<Character, "geminiPrompts">
 ): CharacterPromptItem[] {
   return buildPortraitPromptItems(resolveCharacterPortraitPresetIds(character));
+}
+
+const GEMINI_PLACEHOLDER_LABEL_RE = /^Gemini #\d+$/i;
+
+/**
+ * 为新上传的人物定妆照决定默认标签：
+ * - 当传入的 label 为空或为浏览器插件生成的占位名（`Gemini #01`）时，
+ *   按角色勾选的定妆照风格顺序取第一个尚未被现有定妆照占用的风格名；
+ * - 若所有勾选风格都已占用，保留原 label（为空则回退 fallbackLabel）；
+ * - 若显式传入其他自定义名称，直接保留。
+ */
+export function resolveUploadedPortraitLabel(options: {
+  character: Pick<Character, "geminiPrompts">;
+  existingPortraitLabels: readonly string[];
+  incomingLabel?: string | null;
+  fallbackLabel: string;
+}): string {
+  const trimmed = options.incomingLabel?.trim() ?? "";
+  const isPlaceholder = !trimmed || GEMINI_PLACEHOLDER_LABEL_RE.test(trimmed);
+  if (!isPlaceholder) {
+    return trimmed;
+  }
+
+  const used = new Set(options.existingPortraitLabels.map((l) => l.trim()));
+  const selectedIds = resolveCharacterPortraitPresetIds(options.character);
+  for (const id of selectedIds) {
+    const preset = PORTRAIT_PRESETS.find((p) => p.id === id);
+    if (preset && !used.has(preset.label)) {
+      return preset.label;
+    }
+  }
+
+  return trimmed || options.fallbackLabel;
 }
 
 /** 构造角色基本信息文本。 */
