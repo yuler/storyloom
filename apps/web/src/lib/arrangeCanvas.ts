@@ -1,4 +1,9 @@
-import type { EpisodeStoryboard, Shot } from "@storyloom/shared";
+import {
+  compareFrameAnchorRoles,
+  readImageEdgeAnchor,
+  type EpisodeStoryboard,
+  type Shot,
+} from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import type { StoryFlowNode } from "@/types/canvas";
 
@@ -7,6 +12,7 @@ const IMAGE_X = 380;
 const SHOT_X = 700;
 const VIDEO_X = 1040;
 const ROW_HEIGHT = 270;
+const IMAGE_ROW_STEP = 185;
 const CHAR_ROW_HEIGHT = 240;
 const START_Y = 80;
 
@@ -59,18 +65,26 @@ export function arrangeCanvasNodes(
   const placedImages = new Set<string>();
   const placedVideos = new Set<string>();
 
-  shotNodes.forEach((shotNode, idx) => {
-    const y = START_Y + idx * ROW_HEIGHT;
+  let nextRowY = START_Y;
+  shotNodes.forEach((shotNode) => {
+    const y = nextRowY;
     positions.set(shotNode.id, { x: SHOT_X, y });
 
     const linkedImages = edges
       .filter((e) => e.target === shotNode.id)
-      .map((e) => byId.get(e.source))
-      .filter((n): n is StoryFlowNode => n?.type === "image");
-    linkedImages.forEach((img, imgIdx) => {
+      .map((e) => ({
+        node: byId.get(e.source),
+        anchor: readImageEdgeAnchor(e.data as Record<string, unknown> | undefined),
+      }))
+      .filter(
+        (item): item is { node: StoryFlowNode; anchor: ReturnType<typeof readImageEdgeAnchor> } =>
+          item.node?.type === "image"
+      )
+      .sort((a, b) => compareFrameAnchorRoles(a.anchor, b.anchor));
+    linkedImages.forEach(({ node: img }, imgIdx) => {
       if (placedImages.has(img.id)) return;
       placedImages.add(img.id);
-      positions.set(img.id, { x: IMAGE_X, y: y + imgIdx * 24 });
+      positions.set(img.id, { x: IMAGE_X, y: y + imgIdx * IMAGE_ROW_STEP });
     });
 
     const linkedVideos = edges
@@ -82,10 +96,12 @@ export function arrangeCanvasNodes(
       placedVideos.add(vid.id);
       positions.set(vid.id, { x: VIDEO_X, y: y + vidIdx * 24 });
     });
+
+    nextRowY += Math.max(ROW_HEIGHT, linkedImages.length * IMAGE_ROW_STEP);
   });
 
   // Place any standalone image/video nodes neatly below the last shot row.
-  let extraY = START_Y + shotNodes.length * ROW_HEIGHT;
+  let extraY = nextRowY;
   for (const n of nodes) {
     if (positions.has(n.id)) continue;
     const x = n.type === "image" ? IMAGE_X : n.type === "video" ? VIDEO_X : SHOT_X;

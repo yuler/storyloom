@@ -27,9 +27,7 @@ import {
   Plus,
   Lock,
   Unlock,
-  Clapperboard,
   Film,
-  Image as ImageIcon,
   Loader2,
   Play,
   Settings2,
@@ -72,9 +70,6 @@ interface StoryCanvasProps {
   onEnqueueEpisode: () => void;
   onArrangeCanvas?: () => void;
   onClearCanvas?: () => void;
-  onAddShotNode: (position: { x: number; y: number }) => Promise<void>;
-  onAddImageNode: (position: { x: number; y: number }) => void;
-  onAddVideoNode: (position: { x: number; y: number }) => void;
   onDropCharacter: (
     characterId: string,
     position: { x: number; y: number }
@@ -103,13 +98,10 @@ export function StoryCanvas({
   onEnqueueEpisode,
   onArrangeCanvas,
   onClearCanvas,
-  onAddShotNode,
-  onAddImageNode,
-  onAddVideoNode,
   onDropCharacter,
 }: StoryCanvasProps) {
   const [showMap, setShowMap] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [locked, setLocked] = useState(true);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const { screenToFlowPosition, fitView } = useReactFlow();
 
@@ -122,18 +114,6 @@ export function StoryCanvas({
       maxZoom: 1.2,
     });
   }, [highlightedNodeId, highlightNonce, fitView]);
-
-  const getCenterPosition = useCallback(() => {
-    const rect = wrapperRef.current?.getBoundingClientRect();
-    const jitterX = Math.round((Math.random() - 0.5) * 80);
-    const jitterY = Math.round((Math.random() - 0.5) * 80);
-    if (!rect) return { x: 240 + jitterX, y: 180 + jitterY };
-    const pos = screenToFlowPosition({
-      x: rect.left + rect.width / 2 + jitterX,
-      y: rect.top + rect.height / 2 + jitterY,
-    });
-    return { x: Math.round(pos.x), y: Math.round(pos.y) };
-  }, [screenToFlowPosition]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(CHARACTER_DND_MIME)) {
@@ -288,34 +268,6 @@ export function StoryCanvas({
             position="bottom-center"
             className="canvas-tools flex items-center gap-0.5 rounded-xl border bg-card p-1.5 shadow-lg shadow-indigo-950/10"
           >
-            <Button
-              variant="ghost"
-              size="sm"
-              title="添加分镜"
-              onClick={() => void onAddShotNode(getCenterPosition())}
-            >
-              <Clapperboard className="text-primary" />
-              <span>分镜</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              title="添加图片"
-              onClick={() => onAddImageNode(getCenterPosition())}
-            >
-              <ImageIcon className="text-sky-600" />
-              <span>图片</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              title="添加视频"
-              onClick={() => onAddVideoNode(getCenterPosition())}
-            >
-              <Film className="text-emerald-600" />
-              <span>视频</span>
-            </Button>
-            <div className="mx-1 h-5 border-l" />
             {onArrangeCanvas && (
               <Button
                 variant="ghost"

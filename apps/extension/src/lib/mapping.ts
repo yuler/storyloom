@@ -52,7 +52,14 @@ export function extractEpisodeShotOptions(
   const edges = episode.canvas?.edges ?? [];
 
   const imageNodeIds = new Set(
-    nodes.filter((n) => n.type === "image").map((n) => n.id),
+    nodes
+      .filter(
+        (n) =>
+          n.type === "image" &&
+          ((typeof n.data?.assetId === "string" && n.data.assetId.trim() !== "") ||
+            (typeof n.data?.assetUrl === "string" && n.data.assetUrl.trim() !== "")),
+      )
+      .map((n) => n.id),
   );
   const canvasShotRoles = new Map<string, Set<FrameAnchorRole>>();
   for (const node of nodes) {

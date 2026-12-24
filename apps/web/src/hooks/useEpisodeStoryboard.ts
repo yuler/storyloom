@@ -2,8 +2,10 @@ import { useCallback, useMemo } from "react";
 import {
   addShotToCanvas,
   clampMiddleFramePosition,
+  clearShotImageOnCanvas,
   deriveShotPlansFromEpisode,
   durationSecToFrames,
+  ensureShotKeyframePlaceholders,
   flattenStoryboardKeyframeSlots,
   formatFrameAnchorLabel,
   getFirstKeyframePrompt,
@@ -289,8 +291,47 @@ export function useEpisodeStoryboard({
         }
       }
 
-      if (patch.imageAssetId === null) {
+      if (patch.mode === "ref2va") {
         const cleared = removeShotImageFromCanvas({
+          shotId,
+          nodes: curNodes,
+          edges: curEdges,
+        });
+        if (cleared.updated) {
+          curNodes = cleared.nodes;
+          curEdges = cleared.edges;
+          canvasDirty = true;
+        }
+      } else if (patch.keyframes !== undefined || patch.mode !== undefined) {
+        const nextShots = episode.shots.map((s) =>
+          s.id === shotId
+            ? {
+                ...s,
+                ...(shotPatch.name !== undefined ? { name: shotPatch.name } : {}),
+                ...(shotPatch.mode !== undefined ? { mode: shotPatch.mode } : {}),
+                ...(shotPatch.imagePrompt !== undefined
+                  ? { imagePrompt: shotPatch.imagePrompt }
+                  : {}),
+                ...(shotPatch.keyframePrompts !== undefined
+                  ? { keyframePrompts: shotPatch.keyframePrompts }
+                  : {}),
+              }
+            : s
+        );
+        const ensured = ensureShotKeyframePlaceholders({
+          shots: nextShots,
+          nodes: curNodes,
+          edges: curEdges,
+        });
+        if (ensured.updated) {
+          curNodes = ensured.nodes;
+          curEdges = ensured.edges;
+          canvasDirty = true;
+        }
+      }
+
+      if (patch.imageAssetId === null) {
+        const cleared = clearShotImageOnCanvas({
           shotId,
           frameRole: "first",
           nodes: curNodes,
@@ -361,11 +402,17 @@ export function useEpisodeStoryboard({
       mode: "i2v",
       length: durationSecToFrames(4, fps),
     });
-    const nextCanvas = addShotToCanvas({
+    const addedCanvas = addShotToCanvas({
       shotId: created.id,
       label: name,
       nodes: nodes as unknown as CanvasNode[],
       edges: edges as unknown as CanvasEdge[],
+    });
+    const nextShots = [...episode.shots, created];
+    const nextCanvas = ensureShotKeyframePlaceholders({
+      shots: nextShots,
+      nodes: addedCanvas.nodes,
+      edges: addedCanvas.edges,
     });
     queryClient.setQueryData<EpisodeDetail>(["episode", episode.id], (prev) =>
       prev ? { ...prev, shots: [...prev.shots, created] } : prev
@@ -461,7 +508,7 @@ export function useEpisodeStoryboard({
   const clearShotImage = useCallback(
     async (shotId: string, frameRole?: FrameAnchorRole) => {
       if (!episode) return;
-      const cleared = removeShotImageFromCanvas({
+      const cleared = clearShotImageOnCanvas({
         shotId,
         frameRole,
         nodes: nodes as unknown as CanvasNode[],

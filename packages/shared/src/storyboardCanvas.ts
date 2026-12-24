@@ -93,6 +93,7 @@ const IMAGE_X = 380;
 const SHOT_X = 700;
 const VIDEO_X = 1040;
 const ROW_HEIGHT = 270;
+const IMAGE_ROW_STEP = 185;
 const START_Y = 80;
 
 /**
@@ -218,13 +219,16 @@ export function buildStoryboardCanvasSync<
   let fallbackY = startRowY;
 
   pairs.forEach(({ plan, shot }) => {
+    const keyframes =
+      (plan.mode ?? "i2v") !== "ref2va" ? resolveShotKeyframes(plan) : [];
+    const rowSpan = Math.max(ROW_HEIGHT, keyframes.length * IMAGE_ROW_STEP);
     const slotY = START_Y + (plan.order - 1) * ROW_HEIGHT;
     let y: number;
     if (placeByOrder && !rowTaken(slotY)) {
       y = slotY;
     } else {
       y = fallbackY;
-      fallbackY += ROW_HEIGHT;
+      fallbackY += rowSpan;
     }
     const shotNodeId = makeId("n_shot");
     const videoNodeId = makeId("n_vid");
@@ -236,37 +240,32 @@ export function buildStoryboardCanvasSync<
       data: { shotId: shot.id },
     });
 
-    if ((plan.mode ?? "i2v") !== "ref2va") {
-      const boundFrames = resolveShotKeyframes(plan).filter(
-        (kf) => Boolean(kf.assetId && kf.assetUrl)
-      );
-      boundFrames.forEach((kf, kfIdx) => {
-        const imageNodeId = makeId("n_img");
-        const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
-        baseNodes.push({
-          id: imageNodeId,
-          type: "image",
-          position: { x: IMAGE_X, y: y + kfIdx * 140 },
-          data: {
-            assetId: kf.assetId!,
-            assetUrl: kf.assetUrl!,
-            label: `镜 ${plan.order} ${roleLabel}：${plan.title}`,
-          },
-        });
-        baseEdges.push({
-          id: makeId("e"),
-          source: imageNodeId,
-          target: shotNodeId,
-          data:
-            kf.role === "middle"
-              ? {
-                  frameRole: "middle",
-                  framePosition: clampMiddleFramePosition(kf.position, 50),
-                }
-              : { frameRole: kf.role },
-        });
+    keyframes.forEach((kf, kfIdx) => {
+      const imageNodeId = makeId("n_img");
+      const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
+      const hasAsset = Boolean(kf.assetId && kf.assetUrl);
+      baseNodes.push({
+        id: imageNodeId,
+        type: "image",
+        position: { x: IMAGE_X, y: y + kfIdx * IMAGE_ROW_STEP },
+        data: {
+          ...(hasAsset ? { assetId: kf.assetId!, assetUrl: kf.assetUrl! } : {}),
+          label: `镜 ${plan.order} ${roleLabel}：${plan.title}`,
+        },
       });
-    }
+      baseEdges.push({
+        id: makeId("e"),
+        source: imageNodeId,
+        target: shotNodeId,
+        data:
+          kf.role === "middle"
+            ? {
+                frameRole: "middle",
+                framePosition: clampMiddleFramePosition(kf.position, 50),
+              }
+            : { frameRole: kf.role },
+      });
+    });
 
     const shotOverrides = getShotPortraitOverrides(plan);
     for (const charId of plan.characterIds) {
@@ -440,7 +439,7 @@ export function upsertShotImageOnCanvas<
   }
 
   const imageNodeId = makeId("n_img");
-  const yOffset = imageEdges.length * 140;
+  const yOffset = imageEdges.length * IMAGE_ROW_STEP;
   const newImageNode: CanvasNode = {
     id: imageNodeId,
     type: "image",
@@ -462,6 +461,174 @@ export function upsertShotImageOnCanvas<
     edges: [...edges, newEdge as TEdge],
     updated: true,
   };
+}
+
+/**
+ * Ensure every non-ref2va shot node on the canvas has a connected ImageNode for
+ * each of its expected keyframe roles, creating placeholder ImageNodes where
+ * no image has been uploaded yet.
+ */
+export function ensureShotKeyframePlaceholders<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  shots: ReadonlyArray<
+    Pick<
+      Shot,
+      "id" | "name" | "mode" | "imagePrompt" | "keyframePrompts" | "sortOrder" | "createdAt"
+    >
+  >;
+  nodes: TNode[];
+  edges: TEdge[];
+}): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
+  const { shots, nodes, edges } = args;
+  const sortedShots = [...shots].sort(
+    (a, b) =>
+      (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+      a.createdAt.localeCompare(b.createdAt)
+  );
+  const shotMetaById = new Map(
+    sortedShots.map((shot, idx) => [shot.id, { shot, order: idx + 1 }])
+  );
+
+  const nodeById = new Map<string, CanvasNode>(nodes.map((n) => [n.id, n]));
+  const existingNodeIds = new Set(nodes.map((n) => n.id));
+  const existingEdgeIds = new Set(edges.map((e) => e.id));
+  const nextNodes: CanvasNode[] = [...nodes];
+  const nextEdges: CanvasEdge[] = [...edges];
+  let updated = false;
+
+  for (const shotNode of nodes) {
+    if (shotNode.type !== "shot" || typeof shotNode.data.shotId !== "string") {
+      continue;
+    }
+    const meta = shotMetaById.get(shotNode.data.shotId);
+    if (!meta || meta.shot.mode === "ref2va") continue;
+
+    const expectedKeyframes = normalizeShotKeyframePrompts({
+      imagePrompt: meta.shot.imagePrompt ?? "",
+      keyframePrompts: meta.shot.keyframePrompts,
+      mode: meta.shot.mode,
+    });
+
+    const existingImageEdges = nextEdges.filter((e) => {
+      if (e.target !== shotNode.id) return false;
+      const src = nodeById.get(e.source);
+      return src?.type === "image";
+    });
+    const existingRoles = new Set(
+      existingImageEdges.map((e) => readImageEdgeAnchor(e.data).role)
+    );
+
+    let offsetCount = existingImageEdges.length;
+    const title = stripShotOrderPrefix(meta.shot.name);
+
+    for (const kf of expectedKeyframes) {
+      if (existingRoles.has(kf.role)) continue;
+      const baseNodeId = `n_img_ph_${meta.shot.id}_${kf.role}`;
+      const imageNodeId = existingNodeIds.has(baseNodeId)
+        ? makeId("n_img")
+        : baseNodeId;
+      existingNodeIds.add(imageNodeId);
+
+      const baseEdgeId = `e_img_ph_${meta.shot.id}_${kf.role}`;
+      const edgeId = existingEdgeIds.has(baseEdgeId) ? makeId("e") : baseEdgeId;
+      existingEdgeIds.add(edgeId);
+
+      const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
+      const placeholderNode: CanvasNode = {
+        id: imageNodeId,
+        type: "image",
+        position: {
+          x: Math.round(shotNode.position.x - 320),
+          y: Math.round(shotNode.position.y + offsetCount * IMAGE_ROW_STEP),
+        },
+        data: {
+          label: `镜 ${meta.order} ${roleLabel}：${title}`,
+        },
+      };
+      const edge: CanvasEdge = {
+        id: edgeId,
+        source: imageNodeId,
+        target: shotNode.id,
+        data:
+          kf.role === "middle"
+            ? {
+                frameRole: "middle",
+                framePosition: clampMiddleFramePosition(kf.position, 50),
+              }
+            : { frameRole: kf.role },
+      };
+
+      nextNodes.push(placeholderNode);
+      nodeById.set(imageNodeId, placeholderNode);
+      nextEdges.push(edge);
+      existingRoles.add(kf.role);
+      offsetCount += 1;
+      updated = true;
+    }
+  }
+
+  return {
+    nodes: (updated ? nextNodes : nodes) as TNode[],
+    edges: (updated ? nextEdges : edges) as TEdge[],
+    updated,
+  };
+}
+
+/**
+ * Clear uploaded image asset data from a shot's keyframe ImageNode(s) while
+ * keeping the placeholder node and its edge wired to the shot.
+ */
+export function clearShotImageOnCanvas<
+  TNode extends CanvasNode = CanvasNode,
+  TEdge extends CanvasEdge = CanvasEdge,
+>(args: {
+  shotId: string;
+  frameRole?: FrameAnchorRole;
+  nodes: TNode[];
+  edges: TEdge[];
+}): { nodes: TNode[]; edges: TEdge[]; updated: boolean } {
+  const { shotId, frameRole, nodes, edges } = args;
+  const shotNode = nodes.find(
+    (n) => n.type === "shot" && n.data.shotId === shotId
+  );
+  if (!shotNode) return { nodes, edges, updated: false };
+
+  const imageNodeIds = new Set(
+    nodes.filter((n) => n.type === "image").map((n) => n.id)
+  );
+  const targetImageIds = new Set(
+    edges
+      .filter(
+        (e) =>
+          e.target === shotNode.id &&
+          imageNodeIds.has(e.source) &&
+          (!frameRole || readImageEdgeAnchor(e.data).role === frameRole)
+      )
+      .map((e) => e.source)
+  );
+  if (targetImageIds.size === 0) return { nodes, edges, updated: false };
+
+  let updated = false;
+  const nextNodes = nodes.map((n) => {
+    if (n.type !== "image" || !targetImageIds.has(n.id)) return n;
+    if (
+      n.data.assetId === undefined &&
+      n.data.assetUrl === undefined &&
+      n.data.filename === undefined
+    ) {
+      return n;
+    }
+    updated = true;
+    const nextData = { ...n.data };
+    delete nextData.assetId;
+    delete nextData.assetUrl;
+    delete nextData.filename;
+    return { ...n, data: nextData } as TNode;
+  });
+
+  return { nodes: updated ? nextNodes : nodes, edges, updated };
 }
 
 /**
@@ -782,7 +949,7 @@ export function deriveShotPlansFromEpisode(args: {
 }): StoryboardShotPlan[] {
   const { shots, nodes, edges, fps } = args;
 
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const nodeById = new Map<string, CanvasNode>(nodes.map((n) => [n.id, n]));
   const shotNodeByShotId = new Map<string, CanvasNode>();
   for (const n of nodes) {
     if (n.type === "shot" && typeof n.data.shotId === "string") {

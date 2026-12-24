@@ -89,21 +89,28 @@ describe("storyboardCanvas", () => {
       existingEdges: [],
     });
 
-    // 1 character + 1 image (shot 1 only; shot 3 is ref2va so no image node) + 3 shots + 3 videos = 8 nodes
-    expect(res.nodes).toHaveLength(8);
-    // 1 image->shot + 3 char->shot + 3 shot->video = 7 edges
-    expect(res.edges).toHaveLength(7);
+    // 1 character + 2 images (shot 1 uploaded + shot 2 placeholder; shot 3 is ref2va so no image node) + 3 shots + 3 videos = 9 nodes
+    expect(res.nodes).toHaveLength(9);
+    // 2 image->shot + 3 char->shot + 3 shot->video = 8 edges
+    expect(res.edges).toHaveLength(8);
     expect(
       res.nodes.some(
         (n) => n.type === "image" && n.data.assetId === "ast_ignored"
       )
     ).toBe(false);
+    const shot2Placeholder = res.nodes.find(
+      (n) =>
+        n.type === "image" &&
+        n.data.label === "镜 2 首帧：转折" &&
+        !n.data.assetId
+    );
+    expect(shot2Placeholder).toBeDefined();
     const charNode = res.nodes.find((n) => n.type === "character");
     expect(charNode?.type === "character" && charNode.data.imageIds).toEqual([
       "img_portrait_1",
     ]);
 
-    // Uploading image for shot_2 later should add a new ImageNode and edge
+    // Uploading image for shot_2 later should fill the existing placeholder ImageNode in place
     const afterUpload = upsertShotImageOnCanvas({
       shotId: "shot_2",
       label: "镜 2 首帧：转折",

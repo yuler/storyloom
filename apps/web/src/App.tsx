@@ -870,18 +870,6 @@ function WorkspaceView() {
                       await canvas.clearCanvas();
                       toast.add({ type: "success", title: "画布已清空" });
                     }}
-                    onAddShotNode={async (pos) => {
-                      const id = await canvas.addShotNode(pos);
-                      if (id) setSelectedNodeId(id);
-                    }}
-                    onAddImageNode={(pos) => {
-                      const id = canvas.addImageNode(pos);
-                      setSelectedNodeId(id);
-                    }}
-                    onAddVideoNode={(pos) => {
-                      const id = canvas.addVideoNode(pos);
-                      setSelectedNodeId(id);
-                    }}
                     onDropCharacter={(charId, pos) => {
                       const id = canvas.addCharacterNode(charId, pos);
                       setSelectedNodeId(id);

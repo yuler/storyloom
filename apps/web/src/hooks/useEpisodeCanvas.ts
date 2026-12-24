@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   clampMiddleFramePosition,
+  ensureShotKeyframePlaceholders,
   formatFrameAnchorLabel,
   readImageEdgeAnchor,
   type CanvasData,
@@ -112,6 +113,26 @@ export function useEpisodeCanvas({
       return;
     }
 
+    const ensured = ensureShotKeyframePlaceholders({
+      shots: episode.shots,
+      nodes: episode.canvas.nodes,
+      edges: episode.canvas.edges,
+    });
+    const hydratedNodes = ensured.nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    })) as StoryFlowNode[];
+    const hydratedEdges: Edge[] = ensured.edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      sourceHandle: e.sourceHandle ?? undefined,
+      targetHandle: e.targetHandle ?? undefined,
+      data: e.data,
+    }));
+
     const isSameEpisode = hydratedIdRef.current === episode.id;
     if (isSameEpisode) {
       // Skip re-hydration while local edits are pending or when this update came from our own save.
@@ -122,9 +143,10 @@ export function useEpisodeCanvas({
       ) {
         return;
       }
+      const incomingPayload = toCanvasPayload(hydratedNodes, hydratedEdges);
       const incomingSig = JSON.stringify({
-        nodes: episode.canvas.nodes,
-        edges: episode.canvas.edges,
+        nodes: incomingPayload.nodes,
+        edges: incomingPayload.edges,
       });
       const currentPayload = toCanvasPayload(
         latestStateRef.current.nodes,
@@ -139,26 +161,8 @@ export function useEpisodeCanvas({
 
     hydratedIdRef.current = episode.id;
     viewportRef.current = episode.canvas.viewport;
-    const hydratedNodes = episode.canvas.nodes.map((n) => ({
-      id: n.id,
-      type: n.type,
-      position: n.position,
-      data: n.data,
-    })) as StoryFlowNode[];
     setNodes(hydratedNodes);
-    setEdges(
-      decorateEdges(
-        episode.canvas.edges.map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          sourceHandle: e.sourceHandle ?? undefined,
-          targetHandle: e.targetHandle ?? undefined,
-          data: e.data,
-        })),
-        hydratedNodes
-      )
-    );
+    setEdges(decorateEdges(hydratedEdges, hydratedNodes));
     setSaveStatus("saved");
   }, [episode]);
 

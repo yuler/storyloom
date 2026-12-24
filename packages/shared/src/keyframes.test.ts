@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import {
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
+  clearShotImageOnCanvas,
   deriveShotPlansFromEpisode,
+  ensureShotKeyframePlaceholders,
   flattenStoryboardKeyframeSlots,
   normalizeShotKeyframePrompts,
   removeShotImageFromCanvas,
@@ -196,5 +198,86 @@ describe("multi-keyframe helpers", () => {
     });
     expect(plansAfter[0].keyframes?.[0].assetId).toBe("ast_first");
     expect(plansAfter[0].keyframes?.[1].assetId).toBeNull();
+  });
+
+  it("ensures missing keyframe placeholders and clears uploaded image while keeping placeholder", () => {
+    const i2vShot: Shot = {
+      id: "sht_1",
+      episodeId: "ep_1",
+      sortOrder: 0,
+      name: "镜 1：转身",
+      imagePrompt: "首帧画面",
+      keyframePrompts: [
+        { role: "first", prompt: "首帧画面" },
+        { role: "last", prompt: "尾帧画面" },
+      ],
+      prompt: "慢慢转身",
+      subtitle: "",
+      mode: "i2v",
+      modeManual: false,
+      seed: 42,
+      seedLocked: false,
+      length: 144,
+      createdAt: "2026-12-24T00:00:00.000Z",
+      updatedAt: "2026-12-24T00:00:00.000Z",
+    };
+    const refShot: Shot = {
+      ...i2vShot,
+      id: "sht_2",
+      sortOrder: 1,
+      name: "镜 2：纯对白",
+      mode: "ref2va",
+      imagePrompt: "",
+      keyframePrompts: [],
+    };
+
+    const nodes: CanvasNode[] = [
+      { id: "n_s1", type: "shot", position: { x: 700, y: 80 }, data: { shotId: "sht_1" } },
+      { id: "n_s2", type: "shot", position: { x: 700, y: 350 }, data: { shotId: "sht_2" } },
+    ];
+    const ensured = ensureShotKeyframePlaceholders({
+      shots: [i2vShot, refShot],
+      nodes,
+      edges: [],
+    });
+    expect(ensured.updated).toBe(true);
+    const imgNodes = ensured.nodes.filter((n) => n.type === "image");
+    expect(imgNodes).toHaveLength(2);
+    expect(imgNodes.map((n) => n.data.label)).toEqual([
+      "镜 1 首帧：转身",
+      "镜 1 尾帧：转身",
+    ]);
+    expect(imgNodes.every((n) => !n.data.assetId && !n.data.assetUrl)).toBe(true);
+
+    // Calling again is idempotent
+    const ensuredAgain = ensureShotKeyframePlaceholders({
+      shots: [i2vShot, refShot],
+      nodes: ensured.nodes,
+      edges: ensured.edges,
+    });
+    expect(ensuredAgain.updated).toBe(false);
+
+    // Upload then clear keeps the placeholder node and edge
+    const uploaded = upsertShotImageOnCanvas({
+      shotId: "sht_1",
+      label: "镜 1 首帧：转身",
+      assetId: "ast_1",
+      assetUrl: "/api/assets/ast_1/file",
+      frameRole: "first",
+      nodes: ensured.nodes,
+      edges: ensured.edges,
+    });
+    expect(uploaded.nodes.filter((n) => n.type === "image")).toHaveLength(2);
+
+    const cleared = clearShotImageOnCanvas({
+      shotId: "sht_1",
+      frameRole: "first",
+      nodes: uploaded.nodes,
+      edges: uploaded.edges,
+    });
+    expect(cleared.updated).toBe(true);
+    expect(cleared.nodes.filter((n) => n.type === "image")).toHaveLength(2);
+    expect(cleared.edges).toHaveLength(2);
+    expect(cleared.nodes.some((n) => n.type === "image" && n.data.assetId)).toBe(false);
   });
 });

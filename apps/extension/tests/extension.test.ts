@@ -335,10 +335,15 @@ describe("episode shot and character mapping", () => {
       ],
       canvas: {
         nodes: [
-          { id: "n_img_1", type: "image" },
+          { id: "n_img_1", type: "image", data: { assetId: "ast_3" } },
+          { id: "n_img_ph", type: "image", data: { label: "镜 2 首帧：特写" } },
+          { id: "n_sht_2", type: "shot", data: { shotId: "sht_2" } },
           { id: "n_sht_3", type: "shot", data: { shotId: "sht_3" } },
         ],
-        edges: [{ source: "n_img_1", target: "n_sht_3" }],
+        edges: [
+          { source: "n_img_ph", target: "n_sht_2", data: { frameRole: "first" } },
+          { source: "n_img_1", target: "n_sht_3" },
+        ],
       },
     });
 
@@ -373,7 +378,9 @@ describe("episode shot and character mapping", () => {
       ],
       canvas: {
         nodes: [
-          { id: "n_img_1", type: "image" },
+          { id: "n_img_1", type: "image", data: { assetId: "ast_first" } },
+          { id: "n_img_2", type: "image", data: { label: "镜 1 中间帧 45%：转身" } },
+          { id: "n_img_3", type: "image", data: { label: "镜 1 尾帧：转身" } },
           { id: "n_sht_1", type: "shot", data: { shotId: "sht_1" } },
         ],
         edges: [
@@ -381,6 +388,16 @@ describe("episode shot and character mapping", () => {
             source: "n_img_1",
             target: "n_sht_1",
             data: { frameRole: "first" },
+          },
+          {
+            source: "n_img_2",
+            target: "n_sht_1",
+            data: { frameRole: "middle", framePosition: 45 },
+          },
+          {
+            source: "n_img_3",
+            target: "n_sht_1",
+            data: { frameRole: "last" },
           },
         ],
       },
