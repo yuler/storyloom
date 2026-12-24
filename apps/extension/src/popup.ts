@@ -308,9 +308,14 @@ function updateActionButtons(): void {
       els.shotBadge.dataset.state = "empty";
       els.shotBadge.title = "当前剧集尚无分镜，图片将作为独立节点追加到画布";
     } else {
-      els.shotBadge.textContent = `${episodeShots.length}镜 · ${emptyCount}空`;
+      // Each option is one keyframe slot; multi-keyframe shots contribute several.
+      const shotCount = new Set(
+        episodeShots.map((s) => s.storyboardShotId ?? s.shotId ?? s.key),
+      ).size;
+      const frameCount = episodeShots.length;
+      els.shotBadge.textContent = `${shotCount}镜 · ${frameCount}帧 · ${emptyCount}空`;
       els.shotBadge.dataset.state = emptyCount === 0 ? "full" : "available";
-      els.shotBadge.title = `共 ${episodeShots.length} 个镜头，其中空白 ${emptyCount} 个`;
+      els.shotBadge.title = `共 ${shotCount} 个镜头、${frameCount} 个关键帧，其中 ${emptyCount} 个关键帧待补图`;
     }
     els.zeroEmptyBanner.hidden = !(
       episodeShots.length > 0 &&
