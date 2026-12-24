@@ -122,6 +122,22 @@ export function useEpisodeStoryboard({
         ["episode", episode.id],
         res.episode
       );
+      await replaceCanvas(
+        res.episode.canvas.nodes.map((n) => ({
+          id: n.id,
+          type: n.type,
+          position: n.position,
+          data: n.data,
+        })) as StoryFlowNode[],
+        res.episode.canvas.edges.map((e) => ({
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          sourceHandle: e.sourceHandle ?? undefined,
+          targetHandle: e.targetHandle ?? undefined,
+          data: e.data,
+        }))
+      );
       if (project?.id) {
         void queryClient.invalidateQueries({
           queryKey: ["projectAssets", project.id],
@@ -129,7 +145,7 @@ export function useEpisodeStoryboard({
       }
       return res;
     },
-    [episode, project?.id, queryClient]
+    [episode, project?.id, queryClient, replaceCanvas]
   );
 
   const saveStoryboard = useCallback(

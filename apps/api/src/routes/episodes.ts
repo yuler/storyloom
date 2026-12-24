@@ -1,4 +1,5 @@
 import {
+  addShotToCanvas,
   buildStoryboardCanvasSync,
   CanvasDataSchema,
   CharacterStylingSchema,
@@ -7,6 +8,7 @@ import {
   EpisodeStoryboardSchema,
   findShotIdsWithManualVideo,
   FrameAnchorRoleSchema,
+  remapOrphanCanvasShotIds,
   removeShotsFromCanvas,
   resolveDefaults,
   StitchEpisodeRequestSchema,
@@ -92,6 +94,21 @@ function toEpisodeDto(
   };
 }
 
+function reconcileCanvasWithShots(
+  canvas: CanvasData,
+  shotRows: Array<typeof shots.$inferSelect>
+): { canvas: CanvasData; updated: boolean } {
+  const remapped = remapOrphanCanvasShotIds({
+    shots: shotRows,
+    nodes: canvas.nodes,
+  });
+  if (!remapped.updated) return { canvas, updated: false };
+  return {
+    canvas: { ...canvas, nodes: remapped.nodes },
+    updated: true,
+  };
+}
+
 function nextCanvasImagePosition(
   nodes: CanvasData["nodes"]
 ): { x: number; y: number } {
@@ -139,7 +156,23 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       .from(shots)
       .where(eq(shots.episodeId, id))
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
-    return c.json(toEpisodeDto(row, shotRows));
+    const currentCanvas = CanvasDataSchema.parse(
+      parseJson<CanvasData>(row.canvasJson, { nodes: [], edges: [] })
+    );
+    const reconciled = reconcileCanvasWithShots(currentCanvas, shotRows);
+    if (!reconciled.updated) {
+      return c.json(toEpisodeDto(row, shotRows));
+    }
+
+    const updatedAt = nowIso();
+    const canvasJson = JSON.stringify(reconciled.canvas);
+    await db
+      .update(episodes)
+      .set({ canvasJson, updatedAt })
+      .where(eq(episodes.id, id));
+    return c.json(
+      toEpisodeDto({ ...row, canvasJson, updatedAt }, shotRows)
+    );
   });
 
   app.patch("/:id", async (c) => {
@@ -182,11 +215,18 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const parsed = CanvasDataSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+    const shotRows = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, id))
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+    const reconciled = reconcileCanvasWithShots(parsed.data, shotRows);
+
     const updatedAt = nowIso();
     await db
       .update(episodes)
       .set({
-        canvasJson: JSON.stringify(parsed.data),
+        canvasJson: JSON.stringify(reconciled.canvas),
         updatedAt,
       })
       .where(eq(episodes.id, id));
@@ -229,20 +269,40 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         ? clampMiddleFramePosition(body.framePosition, 50)
         : undefined;
 
-    const currentCanvas = CanvasDataSchema.parse(
+    const parsedCanvas = CanvasDataSchema.parse(
       parseJson<CanvasData>(existing.canvasJson, { nodes: [], edges: [] })
     );
+    const shotRows = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, id))
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+    const currentCanvas = reconcileCanvasWithShots(parsedCanvas, shotRows).canvas;
     const updatedAt = nowIso();
 
     if (rawShotId || rawStoryboardShotId) {
       const targetShotId = rawShotId ?? rawStoryboardShotId!;
-      const shotRow = await db.query.shots.findFirst({
-        where: and(eq(shots.id, targetShotId), eq(shots.episodeId, id)),
-      });
+      const shotRow = shotRows.find((row) => row.id === targetShotId);
       const shotLabel =
         typeof body.label === "string" && body.label.trim()
           ? body.label.trim()
           : shotRow?.name || label;
+
+      let canvasNodes = currentCanvas.nodes;
+      let canvasEdges = currentCanvas.edges;
+      const hasShotNode = canvasNodes.some(
+        (node) => node.type === "shot" && node.data.shotId === targetShotId
+      );
+      if (!hasShotNode && shotRow) {
+        const added = addShotToCanvas({
+          shotId: shotRow.id,
+          label: shotRow.name,
+          nodes: canvasNodes,
+          edges: canvasEdges,
+        });
+        canvasNodes = added.nodes;
+        canvasEdges = added.edges;
+      }
 
       const synced = upsertShotImageOnCanvas({
         shotId: targetShotId,
@@ -251,8 +311,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         assetUrl: asset.url,
         frameRole,
         framePosition,
-        nodes: currentCanvas.nodes,
-        edges: currentCanvas.edges,
+        nodes: canvasNodes,
+        edges: canvasEdges,
       });
 
       if (!synced.updated) {

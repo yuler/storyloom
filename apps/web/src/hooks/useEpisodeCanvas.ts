@@ -133,8 +133,17 @@ export function useEpisodeCanvas({
       data: e.data,
     }));
 
+    const liveShotIds = new Set(episode.shots.map((shot) => shot.id));
+    const localHasStaleShotIds = latestStateRef.current.nodes.some(
+      (node) =>
+        node.type === "shot" &&
+        typeof node.data.shotId === "string" &&
+        node.data.shotId.length > 0 &&
+        !liveShotIds.has(node.data.shotId)
+    );
+
     const isSameEpisode = hydratedIdRef.current === episode.id;
-    if (isSameEpisode) {
+    if (isSameEpisode && !localHasStaleShotIds) {
       // Skip re-hydration while local edits are pending or when this update came from our own save.
       if (
         saveStatusRef.current !== "saved" ||
@@ -157,6 +166,11 @@ export function useEpisodeCanvas({
         edges: currentPayload.edges,
       });
       if (incomingSig === currentSig) return;
+    }
+
+    if (localHasStaleShotIds && saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
 
     hydratedIdRef.current = episode.id;
