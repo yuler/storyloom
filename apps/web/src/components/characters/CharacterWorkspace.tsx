@@ -10,6 +10,7 @@ import {
   type CharacterPromptTarget,
 } from "@storyloom/shared";
 import { ArrowLeft, Users } from "lucide-react";
+import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,7 @@ export function CharacterWorkspace({
       <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
         <div className="flex h-11 shrink-0 items-center justify-between border-b bg-card px-4">
           <div className="flex items-center gap-2">
+            <SidebarExpandButton />
             <Button
               type="button"
               variant="ghost"
@@ -226,6 +228,7 @@ export function CharacterWorkspace({
     <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
       <div className="flex h-11 shrink-0 items-center justify-between border-b bg-card px-4">
         <div className="flex items-center gap-2 text-xs font-semibold">
+          <SidebarExpandButton />
           <Users className="size-4 text-muted-foreground" />
           <span>角色库总览</span>
         </div>

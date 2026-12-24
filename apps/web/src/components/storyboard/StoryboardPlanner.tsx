@@ -35,6 +35,7 @@ import {
   Settings2,
   Sparkles,
 } from "lucide-react";
+import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
@@ -665,6 +666,7 @@ export function StoryboardPlanner({
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-muted/15">
       <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
+        <SidebarExpandButton />
         <button
           type="button"
           onClick={onInspectEpisode}

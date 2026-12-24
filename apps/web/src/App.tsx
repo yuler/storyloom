@@ -29,9 +29,14 @@ import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar } from "@/components/Sidebar";
+import {
+  SidebarExpandButton,
+  SidebarToggleProvider,
+} from "@/components/SidebarToggle";
 import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
+import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
@@ -79,6 +84,10 @@ function WorkspaceView() {
   );
   const [highlightNonce, setHighlightNonce] = useState(0);
   const [storyboardOpen, setStoryboardOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedBool(
+    "storyloom:sidebarCollapsed",
+    false
+  );
   const [stitchOpen, setStitchOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const queue = useQueue();
@@ -729,6 +738,9 @@ function WorkspaceView() {
           side="left"
           storageKey="storyloom:sidebarCollapsed"
           label="侧边栏"
+          collapsed={sidebarCollapsed}
+          onCollapsedChange={setSidebarCollapsed}
+          externalExpandHandle
         >
           <Sidebar
             activeTab={activeTab}
@@ -761,142 +773,150 @@ function WorkspaceView() {
           />
         </CollapsiblePane>
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {isUsagePage ? (
-            <UsageDashboard />
-          ) : activeTab === "characters" ? (
-            <CharacterWorkspace
-              characters={characters}
-              selectedCharacter={
-                params.characterId
-                  ? (charactersById.get(params.characterId) ?? null)
-                  : null
-              }
-              textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-              onSelectCharacter={handleSelectCharacter}
-              onBackToOverview={() => {
-                setSelectedNodeId(null);
-                navigate("/characters");
-              }}
-              onUpdateCharacter={handleUpdateCharacter}
-              onGeneratePrompts={handleGenerateCharacterPrompts}
-              onSavePrompt={handleSaveCharacterPrompt}
-              onSavePromptGroup={handleSaveCharacterPromptGroup}
-              onUploadImage={handleUploadCharacterImage}
-              onRenameImage={handleRenameCharacterImage}
-              onSetDefaultImage={handleSetDefaultCharacterImage}
-              onDeleteImage={handleDeleteCharacterImage}
-            />
-          ) : activeEpisode && activeProject ? (
-            storyboardOpen ? (
-              <StoryboardPlanner
-                project={activeProject}
-                episode={activeEpisode}
-                shotPlans={storyboard.shotPlans}
+        <SidebarToggleProvider
+          value={{
+            collapsed: sidebarCollapsed,
+            expand: () => setSidebarCollapsed(false),
+          }}
+        >
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {isUsagePage ? (
+              <UsageDashboard />
+            ) : activeTab === "characters" ? (
+              <CharacterWorkspace
                 characters={characters}
-                charactersById={charactersById}
-                canvasCharacterIds={canvasCharacterIds}
-                textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-                onBackToCanvas={() => setStoryboardOpen(false)}
-                onInspectEpisode={() => {
-                  setSelectedNodeId(null);
-                  navigate(
-                    `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
-                  );
-                }}
-                onOpenStitch={() => setStitchOpen(true)}
-                onGenerateStoryboard={storyboard.generateStoryboard}
-                onSaveStoryboard={storyboard.saveStoryboard}
-                onUpdateShotPlan={storyboard.updateShotPlan}
-                onAddShot={storyboard.addShot}
-                onDeleteShot={storyboard.deleteShot}
-                onMoveShot={storyboard.moveShot}
-                onUploadShotImage={storyboard.uploadShotImage}
-                onClearShotImage={storyboard.clearShotImage}
-                onBatchUploadImages={storyboard.batchUploadImages}
-                onEnqueueEpisode={() =>
-                  void handleEnqueue({ episodeId: activeEpisode.id })
+                selectedCharacter={
+                  params.characterId
+                    ? (charactersById.get(params.characterId) ?? null)
+                    : null
                 }
+                textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                onSelectCharacter={handleSelectCharacter}
+                onBackToOverview={() => {
+                  setSelectedNodeId(null);
+                  navigate("/characters");
+                }}
+                onUpdateCharacter={handleUpdateCharacter}
+                onGeneratePrompts={handleGenerateCharacterPrompts}
+                onSavePrompt={handleSaveCharacterPrompt}
+                onSavePromptGroup={handleSaveCharacterPromptGroup}
+                onUploadImage={handleUploadCharacterImage}
+                onRenameImage={handleRenameCharacterImage}
+                onSetDefaultImage={handleSetDefaultCharacterImage}
+                onDeleteImage={handleDeleteCharacterImage}
               />
+            ) : activeEpisode && activeProject ? (
+              storyboardOpen ? (
+                <StoryboardPlanner
+                  project={activeProject}
+                  episode={activeEpisode}
+                  shotPlans={storyboard.shotPlans}
+                  characters={characters}
+                  charactersById={charactersById}
+                  canvasCharacterIds={canvasCharacterIds}
+                  textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                  onBackToCanvas={() => setStoryboardOpen(false)}
+                  onInspectEpisode={() => {
+                    setSelectedNodeId(null);
+                    navigate(
+                      `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
+                    );
+                  }}
+                  onOpenStitch={() => setStitchOpen(true)}
+                  onGenerateStoryboard={storyboard.generateStoryboard}
+                  onSaveStoryboard={storyboard.saveStoryboard}
+                  onUpdateShotPlan={storyboard.updateShotPlan}
+                  onAddShot={storyboard.addShot}
+                  onDeleteShot={storyboard.deleteShot}
+                  onMoveShot={storyboard.moveShot}
+                  onUploadShotImage={storyboard.uploadShotImage}
+                  onClearShotImage={storyboard.clearShotImage}
+                  onBatchUploadImages={storyboard.batchUploadImages}
+                  onEnqueueEpisode={() =>
+                    void handleEnqueue({ episodeId: activeEpisode.id })
+                  }
+                />
+              ) : (
+                <ReactFlowProvider key={activeEpisode.id}>
+                  <CanvasProvider value={canvasContextValue}>
+                    <StoryCanvas
+                      episodeName={activeEpisode.name}
+                      projectName={activeProject.name}
+                      nodes={canvas.nodes}
+                      edges={canvas.edges}
+                      initialViewport={canvas.initialViewport}
+                      saveStatus={canvas.saveStatus}
+                      onNodesChange={canvas.onNodesChange}
+                      onEdgesChange={canvas.onEdgesChange}
+                      onConnect={canvas.onConnect}
+                      onNodesDelete={canvas.onNodesDelete}
+                      onEdgesDelete={canvas.onEdgesDelete}
+                      onViewportChange={canvas.onViewportChange}
+                      onSelectNode={(nodeId) => {
+                        setSelectedNodeId(nodeId);
+                        setHighlightedNodeId(null);
+                      }}
+                      highlightedNodeId={highlightedNodeId}
+                      highlightNonce={highlightNonce}
+                      onInspectEpisode={() => {
+                        setSelectedNodeId(null);
+                        navigate(
+                          `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
+                        );
+                      }}
+                      onOpenStoryboard={() => {
+                        setSelectedNodeId(null);
+                        setStoryboardOpen(true);
+                      }}
+                      onOpenStitch={() => setStitchOpen(true)}
+                      onEnqueueEpisode={() =>
+                        void handleEnqueue({ episodeId: activeEpisode.id })
+                      }
+                      onArrangeCanvas={() => {
+                        const arranged = arrangeCanvasNodes(
+                          canvas.nodes,
+                          canvas.edges,
+                          activeEpisode.shots
+                        );
+                        void canvas.replaceCanvas(arranged, canvas.edges);
+                        toast.add({
+                          type: "success",
+                          title: "已按分镜顺序整理画布",
+                        });
+                      }}
+                      onClearCanvas={async () => {
+                        const shotCount = canvas.nodes.filter(
+                          (n) => n.type === "shot"
+                        ).length;
+                        const ok = await confirm({
+                          title: "清空画布",
+                          description: `将移除画布上全部 ${canvas.nodes.length} 个节点和连线，并删除其中 ${shotCount} 个分镜及其生成记录。此操作不可撤销。`,
+                          confirmLabel: "确认清空",
+                        });
+                        if (!ok) return;
+                        setSelectedNodeId(null);
+                        await canvas.clearCanvas();
+                        toast.add({ type: "success", title: "画布已清空" });
+                      }}
+                      onDropCharacter={(charId, pos) => {
+                        const id = canvas.addCharacterNode(charId, pos);
+                        setSelectedNodeId(id);
+                      }}
+                    />
+                  </CanvasProvider>
+                </ReactFlowProvider>
+              )
             ) : (
-              <ReactFlowProvider key={activeEpisode.id}>
-                <CanvasProvider value={canvasContextValue}>
-                  <StoryCanvas
-                    episodeName={activeEpisode.name}
-                    projectName={activeProject.name}
-                    nodes={canvas.nodes}
-                    edges={canvas.edges}
-                    initialViewport={canvas.initialViewport}
-                    saveStatus={canvas.saveStatus}
-                    onNodesChange={canvas.onNodesChange}
-                    onEdgesChange={canvas.onEdgesChange}
-                    onConnect={canvas.onConnect}
-                    onNodesDelete={canvas.onNodesDelete}
-                    onEdgesDelete={canvas.onEdgesDelete}
-                    onViewportChange={canvas.onViewportChange}
-                    onSelectNode={(nodeId) => {
-                      setSelectedNodeId(nodeId);
-                      setHighlightedNodeId(null);
-                    }}
-                    highlightedNodeId={highlightedNodeId}
-                    highlightNonce={highlightNonce}
-                    onInspectEpisode={() => {
-                      setSelectedNodeId(null);
-                      navigate(
-                        `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
-                      );
-                    }}
-                    onOpenStoryboard={() => {
-                      setSelectedNodeId(null);
-                      setStoryboardOpen(true);
-                    }}
-                    onOpenStitch={() => setStitchOpen(true)}
-                    onEnqueueEpisode={() =>
-                      void handleEnqueue({ episodeId: activeEpisode.id })
-                    }
-                    onArrangeCanvas={() => {
-                      const arranged = arrangeCanvasNodes(
-                        canvas.nodes,
-                        canvas.edges,
-                        activeEpisode.shots
-                      );
-                      void canvas.replaceCanvas(arranged, canvas.edges);
-                      toast.add({
-                        type: "success",
-                        title: "已按分镜顺序整理画布",
-                      });
-                    }}
-                    onClearCanvas={async () => {
-                      const shotCount = canvas.nodes.filter(
-                        (n) => n.type === "shot"
-                      ).length;
-                      const ok = await confirm({
-                        title: "清空画布",
-                        description: `将移除画布上全部 ${canvas.nodes.length} 个节点和连线，并删除其中 ${shotCount} 个分镜及其生成记录。此操作不可撤销。`,
-                        confirmLabel: "确认清空",
-                      });
-                      if (!ok) return;
-                      setSelectedNodeId(null);
-                      await canvas.clearCanvas();
-                      toast.add({ type: "success", title: "画布已清空" });
-                    }}
-                    onDropCharacter={(charId, pos) => {
-                      const id = canvas.addCharacterNode(charId, pos);
-                      setSelectedNodeId(id);
-                    }}
-                  />
-                </CanvasProvider>
-              </ReactFlowProvider>
-            )
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
-              <p className="text-sm font-medium">还没有打开的分集画布</p>
-              <p className="text-xs text-muted-foreground">
-                在左侧「项目」中创建一个项目和分集，即可开始搭建分镜画布。
-              </p>
-            </div>
-          )}
-        </main>
+              <div className="relative flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
+                <SidebarExpandButton className="absolute left-4 top-4" />
+                <p className="text-sm font-medium">还没有打开的分集画布</p>
+                <p className="text-xs text-muted-foreground">
+                  在左侧「项目」中创建一个项目和分集，即可开始搭建分镜画布。
+                </p>
+              </div>
+            )}
+          </main>
+        </SidebarToggleProvider>
 
         {!isUsagePage && activeTab !== "characters" && !storyboardOpen && (
           <CollapsiblePane

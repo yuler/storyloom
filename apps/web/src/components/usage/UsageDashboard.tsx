@@ -12,6 +12,7 @@ import {
   ChevronRight,
   RefreshCw,
 } from "lucide-react";
+import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ColabUsageSection } from "@/components/usage/ColabUsageSection";
@@ -118,11 +119,14 @@ export function UsageDashboard() {
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
         {/* Shared Page Header & Time Range */}
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">用量统计</h1>
-            <p className="text-xs text-muted-foreground">
-              统一查看文本模型 Token/费用（¥）与 Colab GPU 渲染耗时/CU 消耗
-            </p>
+          <div className="flex items-center gap-3">
+            <SidebarExpandButton />
+            <div>
+              <h1 className="text-lg font-semibold tracking-tight">用量统计</h1>
+              <p className="text-xs text-muted-foreground">
+                统一查看文本模型 Token/费用（¥）与 Colab GPU 渲染耗时/CU 消耗
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
