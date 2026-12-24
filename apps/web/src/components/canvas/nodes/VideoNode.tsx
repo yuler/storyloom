@@ -34,6 +34,12 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
     Boolean(data.assetUrl) &&
     (data.activeVersionId === "uploaded" || !active?.assetUrl);
   const displayUrl = showUploaded ? data.assetUrl : active?.assetUrl;
+  // Real length of the displayed video, read from its metadata.
+  const [durationInfo, setDurationInfo] = useState<{ url: string; sec: number }>();
+  const durationLabel =
+    displayUrl && durationInfo?.url === displayUrl
+      ? `${String(Math.round(durationInfo.sec)).padStart(2, "0")}s`
+      : undefined;
   const inProgress =
     !showUploaded &&
     (active?.status === "queued" || active?.status === "running");
@@ -134,6 +140,11 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
           <span className="truncate">{data.label || "视频输出"}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
+          {durationLabel && (
+            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+              {durationLabel}
+            </span>
+          )}
           {!showUploaded && active && (
             <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
               {active.label} · {generationStatusLabel(active, queue).slice(0, 12)}
@@ -167,6 +178,11 @@ export function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
               key={displayUrl}
               src={displayUrl}
               controls
+              preload="metadata"
+              onLoadedMetadata={(e) => {
+                const sec = e.currentTarget.duration;
+                if (Number.isFinite(sec)) setDurationInfo({ url: displayUrl, sec });
+              }}
               className="nodrag size-full object-contain"
             />
           ) : (

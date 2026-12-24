@@ -16,6 +16,7 @@ export type { ClipboardImagePayload } from "../lib/clipboard";
 
 const CopyFilesBodySchema = z.object({
   assetIds: z.array(z.string().min(1)).min(1),
+  text: z.string().optional(),
 });
 
 const PasteFromClipboardBodySchema = z.object({
@@ -43,7 +44,7 @@ export function createAssetsRoutes(db: AppDb) {
       return c.json({ error: "请提供至少一个有效的 assetId" }, 400);
     }
 
-    const { assetIds } = parsed.data;
+    const { assetIds, text } = parsed.data;
     const rows = await db
       .select()
       .from(assets)
@@ -70,7 +71,11 @@ export function createAssetsRoutes(db: AppDb) {
       absPaths.push(absPath);
     }
 
-    const res = await copyFileUrisToSystemClipboard(absPaths);
+    const res = await copyFileUrisToSystemClipboard(
+      absPaths,
+      undefined,
+      text ? { text } : undefined
+    );
     if (!res.ok) {
       if (res.unsupported) {
         return c.json({

@@ -387,8 +387,16 @@ export function StoryboardPlanner({
     slots: readonly StoryboardCharacterImageSlot[] = episodeGemini.allSlots,
     key = "__files__"
   ) => {
-    const entries = slotsToSheetEntries(slots);
-    if (entries.length === 0) {
+    const uniqueSlots: StoryboardCharacterImageSlot[] = [];
+    const seenAssetIds = new Set<string>();
+    for (const slot of slots) {
+      if (!slot.image.assetUrl || seenAssetIds.has(slot.image.assetId)) {
+        continue;
+      }
+      seenAssetIds.add(slot.image.assetId);
+      uniqueSlots.push(slot);
+    }
+    if (uniqueSlots.length === 0) {
       toast.add({
         type: "warning",
         title: "暂无可复制的定妆照",
@@ -396,11 +404,15 @@ export function StoryboardPlanner({
       });
       return;
     }
+    const captionText = uniqueSlots
+      .map((slot, idx) => `图${idx + 1}: ${slot.characterName}`)
+      .join(" ");
     setError(null);
     setBusyCopyKey(key);
     try {
       const res = await api.assets.copyFilesToClipboard(
-        Array.from(new Set(entries.map((e) => e.assetId)))
+        uniqueSlots.map((slot) => slot.image.assetId),
+        captionText
       );
       if (!res.ok) {
         toast.add({
@@ -415,6 +427,7 @@ export function StoryboardPlanner({
       toast.add({
         type: "success",
         title: `已复制 ${res.count} 张原图到剪贴板`,
+        description: captionText,
       });
     } catch (err) {
       toast.add({

@@ -334,13 +334,16 @@ export const api = {
       form.append("file", file);
       return request<Asset>("/api/assets", { method: "POST", body: form });
     },
-    copyFilesToClipboard: (assetIds: string[]) =>
+    copyFilesToClipboard: (assetIds: string[], text?: string) =>
       request<{
         ok: boolean;
         count: number;
         unsupported?: boolean;
         error?: string;
-      }>("/api/assets/copy-files", jsonInit("POST", { assetIds })),
+      }>(
+        "/api/assets/copy-files",
+        jsonInit("POST", text ? { assetIds, text } : { assetIds })
+      ),
     readClipboardImages: () =>
       request<{
         files: Array<{ name: string; mimeType: string; dataBase64: string }>;

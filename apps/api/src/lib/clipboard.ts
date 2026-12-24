@@ -1,5 +1,9 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  buildLinuxMultiMimePayload,
+  WAYLAND_MULTI_MIME_COPY_SCRIPT,
+} from "./waylandClipboard";
 
 const CLIPBOARD_IMAGE_MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -52,18 +56,26 @@ ObjC.import("AppKit");
 function run(argv) {
   const filePath = argv[0];
   const isImage = argv[1] === "1";
+  const captionText = argv.length > 2 ? argv[2] : "";
   const pb = $.NSPasteboard.generalPasteboard;
   pb.clearContents;
   const arr = $.NSMutableArray.alloc.init;
+  let ok = false;
   if (isImage) {
     const img = $.NSImage.alloc.initWithContentsOfFile($(filePath));
     if (img && !img.isNil()) {
       arr.addObject(img);
-      return pb.writeObjects(arr) ? "ok" : "fail";
+      ok = pb.writeObjects(arr);
     }
   }
-  arr.addObject($.NSURL.fileURLWithPath($(filePath)));
-  return pb.writeObjects(arr) ? "ok" : "fail";
+  if (!ok) {
+    arr.addObject($.NSURL.fileURLWithPath($(filePath)));
+    ok = pb.writeObjects(arr);
+  }
+  if (ok && captionText) {
+    pb.setStringForType($(captionText), $.NSPasteboardTypeString);
+  }
+  return ok ? "ok" : "fail";
 }
 `.trim();
 
@@ -137,7 +149,15 @@ $list = New-Object System.Collections.Specialized.StringCollection
 foreach ($p in @($paths)) {
   [void]$list.Add([string]$p)
 }
-[System.Windows.Forms.Clipboard]::SetFileDropList($list)
+if ($env:STORYLOOM_CLIPBOARD_TEXT_B64) {
+  $text = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:STORYLOOM_CLIPBOARD_TEXT_B64))
+  $data = New-Object System.Windows.Forms.DataObject
+  $data.SetFileDropList($list)
+  $data.SetText($text)
+  [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)
+} else {
+  [System.Windows.Forms.Clipboard]::SetFileDropList($list)
+}
 `.trim();
 
 const WIN_READ_CLIPBOARD_SCRIPT = `
@@ -508,11 +528,18 @@ export type CopyFilesResult =
   | { ok: true }
   | { ok: false; unsupported?: boolean; error: string };
 
+export interface CopyFilesOptions {
+  /** Optional plain text offered alongside file URIs (e.g. "图1: xxx 图2: xxx"). */
+  text?: string;
+}
+
 export async function copyFileUrisToSystemClipboard(
   absPaths: string[],
-  rawDeps?: ClipboardDeps
+  rawDeps?: ClipboardDeps,
+  options?: CopyFilesOptions
 ): Promise<CopyFilesResult> {
   const deps = resolveDeps(rawDeps);
+  const text = options?.text?.trim() || "";
 
   try {
     if (deps.platform === "darwin") {
@@ -536,7 +563,7 @@ export async function copyFileUrisToSystemClipboard(
       const singlePath = absPaths[0]!;
       const ext = path.extname(singlePath).toLowerCase();
       const isImage = ext in CLIPBOARD_IMAGE_MIME_BY_EXT;
-      const res = await deps.run([
+      const args = [
         osascriptPath,
         "-l",
         "JavaScript",
@@ -545,7 +572,9 @@ export async function copyFileUrisToSystemClipboard(
         "--",
         singlePath,
         isImage ? "1" : "0",
-      ]);
+      ];
+      if (text) args.push(text);
+      const res = await deps.run(args);
       const out = new TextDecoder().decode(res.stdout).trim();
       if (res.exitCode !== 0 || out !== "ok") {
         return {
@@ -569,6 +598,14 @@ export async function copyFileUrisToSystemClipboard(
       const pathsB64 = Buffer.from(JSON.stringify(absPaths), "utf8").toString(
         "base64"
       );
+      const env: Record<string, string | undefined> = {
+        STORYLOOM_CLIPBOARD_PATHS_B64: pathsB64,
+      };
+      if (text) {
+        env.STORYLOOM_CLIPBOARD_TEXT_B64 = Buffer.from(text, "utf8").toString(
+          "base64"
+        );
+      }
       const res = await deps.run(
         [
           psPath,
@@ -578,11 +615,7 @@ export async function copyFileUrisToSystemClipboard(
           "-Command",
           WIN_COPY_FILES_SCRIPT,
         ],
-        {
-          env: {
-            STORYLOOM_CLIPBOARD_PATHS_B64: pathsB64,
-          },
-        }
+        { env }
       );
       if (res.exitCode !== 0) {
         return {
@@ -594,6 +627,25 @@ export async function copyFileUrisToSystemClipboard(
     }
 
     if (deps.platform === "linux") {
+      const uriList =
+        absPaths.map((p) => pathToFileURL(p).href).join("\r\n") + "\r\n";
+
+      if (text) {
+        const pythonPath = deps.which("python3");
+        if (pythonPath) {
+          const payload = buildLinuxMultiMimePayload(uriList, text);
+          const pyRes = await deps.run(
+            [pythonPath, "-c", WAYLAND_MULTI_MIME_COPY_SCRIPT],
+            {
+              stdin: new TextEncoder().encode(JSON.stringify(payload)),
+            }
+          );
+          if (pyRes.exitCode === 0) {
+            return { ok: true };
+          }
+        }
+      }
+
       const wlCopyPath = deps.which("wl-copy");
       if (!wlCopyPath) {
         return {
@@ -603,8 +655,6 @@ export async function copyFileUrisToSystemClipboard(
             "未检测到 wl-copy，无法写入多文件剪贴板（请改用「一键复制人物参考合图」）",
         };
       }
-      const uriList =
-        absPaths.map((p) => pathToFileURL(p).href).join("\r\n") + "\r\n";
       const res = await deps.run([wlCopyPath, "--type", "text/uri-list"], {
         stdin: new TextEncoder().encode(uriList),
       });

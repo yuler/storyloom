@@ -64,6 +64,25 @@ describe("clipboard cross-platform support", () => {
       expect(capturedCmd.slice(6)).toEqual([pngPath, "1"]);
     });
 
+    test("passes optional caption text to osascript on macOS", async () => {
+      let capturedCmd: string[] = [];
+      const res = await copyFileUrisToSystemClipboard(
+        [pngPath],
+        {
+          platform: "darwin",
+          which: (cmd) => (cmd === "osascript" ? "/usr/bin/osascript" : null),
+          run: async (cmd) => {
+            capturedCmd = cmd;
+            return okResult("ok\n");
+          },
+        },
+        { text: "图1: 林深" }
+      );
+
+      expect(res).toEqual({ ok: true });
+      expect(capturedCmd.slice(6)).toEqual([pngPath, "1", "图1: 林深"]);
+    });
+
     test("returns unsupported when copying multiple files on macOS", async () => {
       let ran = false;
       const res = await copyFileUrisToSystemClipboard([pngPath, mp4Path], {
@@ -208,6 +227,27 @@ describe("clipboard cross-platform support", () => {
       expect(file?.type).toBe("video/mp4");
     });
 
+    test("writes file URIs and caption text via Windows PowerShell DataObject", async () => {
+      let capturedEnv: Record<string, string | undefined> | undefined;
+      const res = await copyFileUrisToSystemClipboard(
+        [pngPath, mp4Path],
+        {
+          platform: "win32",
+          which: (cmd) => (cmd === "powershell.exe" ? "powershell.exe" : null),
+          run: async (_cmd, opts) => {
+            capturedEnv = opts?.env;
+            return okResult();
+          },
+        },
+        { text: "图1: A 图2: B" }
+      );
+
+      expect(res).toEqual({ ok: true });
+      expect(
+        Buffer.from(capturedEnv?.STORYLOOM_CLIPBOARD_TEXT_B64 ?? "", "base64").toString("utf8")
+      ).toBe("图1: A 图2: B");
+    });
+
     test("reads raw PNG image from Windows clipboard", async () => {
       const payload = Buffer.from(
         JSON.stringify({
@@ -244,6 +284,65 @@ describe("clipboard cross-platform support", () => {
 
       expect(res).toEqual({ ok: true });
       expect(capturedStdin).toBe(`${pathToFileURL(pngPath).href}\r\n`);
+    });
+
+    test("writes file URIs and caption text via python3 Wayland multi-MIME helper", async () => {
+      let capturedCmd: string[] = [];
+      let capturedStdin = "";
+      const res = await copyFileUrisToSystemClipboard(
+        [pngPath],
+        {
+          platform: "linux",
+          which: (cmd) =>
+            cmd === "python3"
+              ? "/usr/bin/python3"
+              : cmd === "wl-copy"
+                ? "/usr/bin/wl-copy"
+                : null,
+          run: async (cmd, opts) => {
+            capturedCmd = cmd;
+            capturedStdin = new TextDecoder().decode(opts?.stdin);
+            return okResult();
+          },
+        },
+        { text: "图1: 王建武" }
+      );
+
+      expect(res).toEqual({ ok: true });
+      expect(capturedCmd[0]).toBe("/usr/bin/python3");
+      const parsed = JSON.parse(capturedStdin) as Record<string, string>;
+      expect(parsed["text/uri-list"]).toBe(`${pathToFileURL(pngPath).href}\r\n`);
+      expect(parsed["text/plain;charset=utf-8"]).toBe("图1: 王建武");
+      expect(parsed["text/plain"]).toBe("图1: 王建武");
+      expect(parsed.UTF8_STRING).toBe("图1: 王建武");
+    });
+
+    test("falls back to wl-copy when python3 multi-MIME helper fails", async () => {
+      const cmds: string[][] = [];
+      const res = await copyFileUrisToSystemClipboard(
+        [pngPath],
+        {
+          platform: "linux",
+          which: (cmd) =>
+            cmd === "python3"
+              ? "/usr/bin/python3"
+              : cmd === "wl-copy"
+                ? "/usr/bin/wl-copy"
+                : null,
+          run: async (cmd) => {
+            cmds.push(cmd);
+            if (cmd[0] === "/usr/bin/python3") {
+              return { exitCode: 1, stdout: new Uint8Array(), stderr: enc("fail") };
+            }
+            return okResult();
+          },
+        },
+        { text: "图1: 王建武" }
+      );
+
+      expect(res).toEqual({ ok: true });
+      expect(cmds).toHaveLength(2);
+      expect(cmds[1]).toEqual(["/usr/bin/wl-copy", "--type", "text/uri-list"]);
     });
 
     test("returns wl-copy missing error on linux", async () => {
