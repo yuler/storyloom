@@ -13,6 +13,9 @@ import type {
   HealthResponse,
   ImportEpisodeBundleResult,
   Project,
+  ProjectAsset,
+  ProjectAssetImage,
+  ProjectAssetKind,
   ProjectCastMember,
   QueueSnapshot,
   Shot,
@@ -107,6 +110,77 @@ export const api = {
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   },
+  projectAssets: {
+    list: (
+      projectId: string,
+      options?: { episodeId?: string; missingFirst?: boolean }
+    ) => {
+      const qs = new URLSearchParams();
+      if (options?.episodeId) qs.set("episodeId", options.episodeId);
+      if (options?.missingFirst) qs.set("missingFirst", "true");
+      const query = qs.toString();
+      return request<ProjectAsset[]>(
+        `/api/projects/${projectId}/assets${query ? `?${query}` : ""}`
+      );
+    },
+    create: (
+      projectId: string,
+      data: {
+        kind: ProjectAssetKind;
+        name: string;
+        description?: string;
+        imagePrompt?: string;
+      }
+    ) =>
+      request<ProjectAsset>(
+        `/api/projects/${projectId}/assets`,
+        jsonInit("POST", data)
+      ),
+    update: (
+      id: string,
+      data: {
+        kind?: ProjectAssetKind;
+        name?: string;
+        description?: string;
+        imagePrompt?: string;
+        sortOrder?: number;
+      }
+    ) => request<ProjectAsset>(`/api/project-assets/${id}`, jsonInit("PATCH", data)),
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/project-assets/${id}`, {
+        method: "DELETE",
+      }),
+    uploadImage: (
+      projectAssetId: string,
+      file: File,
+      options?: { label?: string; setDefault?: boolean }
+    ) => {
+      const form = new FormData();
+      form.append("file", file);
+      if (options?.label) form.append("label", options.label);
+      if (options?.setDefault !== undefined) {
+        form.append("setDefault", options.setDefault ? "true" : "false");
+      }
+      return request<ProjectAssetImage>(
+        `/api/project-assets/${projectAssetId}/images`,
+        { method: "POST", body: form }
+      );
+    },
+    updateImage: (
+      projectAssetId: string,
+      imageId: string,
+      data: { label?: string; isDefault?: boolean }
+    ) =>
+      request<ProjectAssetImage>(
+        `/api/project-assets/${projectAssetId}/images/${imageId}`,
+        jsonInit("PATCH", data)
+      ),
+    deleteImage: (projectAssetId: string, imageId: string) =>
+      request<{ ok: boolean }>(
+        `/api/project-assets/${projectAssetId}/images/${imageId}`,
+        { method: "DELETE" }
+      ),
+  },
   episodes: {
     create: (projectId: string, data: { name: string; defaults?: VideoDefaults }) =>
       request<EpisodeDetail>(
@@ -143,15 +217,30 @@ export const api = {
         keyframeStrategy?: StoryboardKeyframeStrategy;
         characterIds?: string[];
         characterStylingMap?: Record<string, CharacterStyling>;
+        projectAssetIds?: string[];
         styleHint?: string;
       }
     ) =>
       request<{
         createdShots: Shot[];
+        createdProjectAssets?: ProjectAsset[];
         keptShotIds: string[];
         removedShotIds: string[];
         episode: EpisodeDetail;
       }>(`/api/episodes/${id}/storyboard/generate`, jsonInit("POST", data)),
+    extractProjectAssets: (
+      id: string,
+      data?: { story?: string; styleHint?: string }
+    ) =>
+      request<{
+        createdAssets: ProjectAsset[];
+        reusedAssetIds: string[];
+        episodeProjectAssetIds: string[];
+        allProjectAssets: ProjectAsset[];
+      }>(
+        `/api/episodes/${id}/storyboard/extract-assets`,
+        jsonInit("POST", data ?? {})
+      ),
     generateSubtitles: (id: string) =>
       request<GenerateSubtitlesResponse>(
         `/api/episodes/${id}/subtitles/generate`,
@@ -216,6 +305,7 @@ export const api = {
       name?: string;
       imagePrompt?: string;
       keyframePrompts?: ShotKeyframePrompt[];
+      projectAssetIds?: string[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;

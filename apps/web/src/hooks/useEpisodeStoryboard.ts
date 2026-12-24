@@ -54,6 +54,7 @@ interface UseEpisodeStoryboardArgs {
       name?: string;
       imagePrompt?: string;
       keyframePrompts?: ShotKeyframePrompt[];
+      projectAssetIds?: string[];
       prompt?: string;
       subtitle?: string;
       mode?: ShotMode;
@@ -112,6 +113,7 @@ export function useEpisodeStoryboard({
       keyframeStrategy?: StoryboardKeyframeStrategy;
       characterIds: string[];
       characterStylingMap?: Record<string, CharacterStyling>;
+      projectAssetIds?: string[];
       styleHint: string;
     }) => {
       if (!episode) throw new Error("未选择分集");
@@ -120,9 +122,14 @@ export function useEpisodeStoryboard({
         ["episode", episode.id],
         res.episode
       );
+      if (project?.id) {
+        void queryClient.invalidateQueries({
+          queryKey: ["projectAssets", project.id],
+        });
+      }
       return res;
     },
-    [episode, queryClient]
+    [episode, project?.id, queryClient]
   );
 
   const saveStoryboard = useCallback(
@@ -193,6 +200,7 @@ export function useEpisodeStoryboard({
         name?: string;
         imagePrompt?: string;
         keyframePrompts?: ShotKeyframePrompt[];
+        projectAssetIds?: string[];
         prompt?: string;
         subtitle?: string;
         length?: number | null;
@@ -232,6 +240,9 @@ export function useEpisodeStoryboard({
       if (patch.mode !== undefined) {
         shotPatch.mode = patch.mode;
         shotPatch.modeManual = true;
+      }
+      if (patch.projectAssetIds !== undefined) {
+        shotPatch.projectAssetIds = patch.projectAssetIds;
       }
 
       if (Object.keys(shotPatch).length > 0) {

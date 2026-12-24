@@ -30,6 +30,17 @@ export interface FetchBlobResponse {
 
 export type CharacterImageKind = "portrait" | "avatar";
 
+export type ProjectAssetKind = "scene" | "prop" | "element";
+
+export interface StoryloomProjectAsset {
+  id: string;
+  projectId: string;
+  kind: ProjectAssetKind;
+  name: string;
+  description?: string;
+  images?: Array<{ id: string; isDefault?: boolean; assetUrl?: string }>;
+}
+
 export type FrameAnchorRole = "first" | "middle" | "last";
 
 export type EpisodeFillStrategy = "skip_filled" | "overwrite_from";
@@ -104,6 +115,7 @@ export interface EpisodeShotOption {
   label: string;
   storyboardShotId?: string;
   shotId?: string;
+  projectAssetId?: string;
   frameRole?: FrameAnchorRole;
   framePosition?: number;
   hasImage: boolean;
@@ -116,6 +128,10 @@ export type UploadItemTarget =
       kind: CharacterImageKind;
     }
   | {
+      mode: "project_asset";
+      projectAssetId: string;
+    }
+  | {
       mode: "episode";
       episodeId: string;
       storyboardShotId?: string;
@@ -124,7 +140,7 @@ export type UploadItemTarget =
       framePosition?: number;
     };
 
-export type TargetMode = "project" | "character";
+export type TargetMode = "project" | "project_assets" | "character";
 
 export interface PopupPreferences {
   apiUrl: string;
@@ -132,6 +148,7 @@ export interface PopupPreferences {
   characterId: string;
   projectId: string;
   episodeId: string;
+  assetEpisodeFilter?: string;
   fillStrategy: EpisodeFillStrategy;
   startShotKey: string;
 }

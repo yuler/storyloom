@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Download,
   Film,
+  Layers,
   Layers3,
   GripVertical,
   Pencil,
@@ -17,6 +18,7 @@ import {
   Upload,
   Users,
 } from "lucide-react";
+import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
 import { SidebarCharacterList } from "@/components/SidebarCharacterList";
 import { InlineRename } from "@/components/InlineRename";
 import { Button } from "@/components/ui/button";
@@ -88,6 +90,8 @@ export function Sidebar({
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [characterDialogOpen, setCharacterDialogOpen] = useState(false);
   const [episodeDialogProject, setEpisodeDialogProject] =
+    useState<ProjectWithEpisodes | null>(null);
+  const [assetsDialogProject, setAssetsDialogProject] =
     useState<ProjectWithEpisodes | null>(null);
   const [collapsedProjects, setCollapsedProjects] = useState<
     Record<string, boolean>
@@ -233,6 +237,14 @@ export function Sidebar({
                           {project.name}
                         </button>
                       </InlineRename>
+                      <button
+                        type="button"
+                        onClick={() => setAssetsDialogProject(project)}
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
+                        title="项目基础素材库（场景/道具/元素）"
+                      >
+                        <Layers className="size-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setRenamingId(project.id)}
@@ -582,6 +594,14 @@ export function Sidebar({
         )}
         onOpenChange={setCharacterDialogOpen}
         onSubmit={onCreateCharacter}
+      />
+
+      <ProjectAssetsDialog
+        open={Boolean(assetsDialogProject)}
+        onOpenChange={(open) => {
+          if (!open) setAssetsDialogProject(null);
+        }}
+        project={assetsDialogProject}
       />
 
       <input

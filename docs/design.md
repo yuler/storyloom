@@ -36,6 +36,7 @@
 | Q26 | SKILL/刷新 | Agent SKILL 源码放 `skills/storyloom/SKILL.md`（强制要求调不可逆命令前先问用户确认再传 `--yes`），`mise run cli:install` 一键装二进制并软链到 `~/.agents/skills/storyloom`；复用 `/api/events` SSE 推送 `data_changed` 让 Web 秒刷新                                                                         |
 | Q27 | 造型贯穿   | 角色资产按职责拆分：`avatar`/`real` 不参与分镜与视频生成；`portrait`（定妆照）锚定脸部/表情/画风，`outfit`（服装照）锚定穿搭。造型按 `Character 默认 → Project 默认（常驻角色与默认定妆/服装）→ Episode 覆盖（分镜策划选装）→ Shot 单镜换装（可选）` 继承；DeepSeek 读取本集所选服装，Gemini `i2v` 同时喂「定妆照+服装照」，画布/H3 `ref2va` 按「角色+服装」建节点并默认每人 1 张（优先服装照，无则定妆照） |
 | Q28 | 分镜画布统一 | 单一数据源：`shots` 表新增 `sortOrder`、`imagePrompt`，成为每个镜头的唯一数据源；`episodes.storyboard_json` 精简为集级策划元数据（不再重复存 `shots[]`）；首帧图与出场角色/造型以画布连线（`image → shot`、`character → shot`）为准。顶部提供平级「画布 / 分镜」视图切换，双向实时一致，移除手动「同步到画布」按钮与 CLI `sync-canvas`；DeepSeek 重新生成分镜时保留已有视频的镜头，其余直接替换并实时更新画布；启动迁移自动合并旧 `storyboard_json` 分镜，分集包兼容旧包 |
+| Q29 | 项目级基础素材 | 新增项目级基础视觉素材库（`project_assets` + `project_asset_images`），分三类：`scene`（场景/地点）、`prop`（道具）、`element`（标志/特效/载具等特殊元素）。归属项目级、剧集级勾选引用，支持多版本图片与默认主图；生成分镜时 DeepSeek 克制联动提取核心跨镜素材（优先复用已有素材、只增不删、并绑定各镜 `projectAssetIds`），同时提供独立「AI 提取/补充素材」与「一键批量复制待补图素材 Gemini Prompt」；关键帧参考图统一顺延编号（`图 1~N` 角色 → `图 N+1~M` 场景/道具/元素）自动打包；浏览器插件新增「项目素材」回传目标（支持按剧集过滤待补图优先）；MVP 暂不新增画布节点；同步补齐 CLI、Agent SKILL 与分集导出/导入包兼容 |
 
 ## Repo 结构
 

@@ -12,7 +12,7 @@ import {
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
-import { assets, generations, runs, shots, tasks } from "../db/schema";
+import { assets, episodes, generations, projects, runs, shots, tasks } from "../db/schema";
 import { newId, nowIso, parseJson } from "../lib/ids";
 
 export type TaskRow = typeof tasks.$inferSelect;
@@ -73,10 +73,18 @@ export async function buildQueueSnapshot(
       : (await db.select().from(runs).orderBy(desc(runs.createdAt)).limit(1))[0];
 
   const taskRows = await db
-    .select({ task: tasks, generation: generations, shot: shots })
+    .select({
+      task: tasks,
+      generation: generations,
+      shot: shots,
+      episodeName: episodes.name,
+      projectName: projects.name,
+    })
     .from(tasks)
     .innerJoin(generations, eq(tasks.generationId, generations.id))
     .innerJoin(shots, eq(generations.shotId, shots.id))
+    .innerJoin(episodes, eq(shots.episodeId, episodes.id))
+    .innerJoin(projects, eq(episodes.projectId, projects.id))
     .where(
       and(
         eq(tasks.dismissed, false),
@@ -87,16 +95,20 @@ export async function buildQueueSnapshot(
     )
     .orderBy(asc(tasks.createdAt));
 
-  const views: QueueTaskView[] = taskRows.map(({ task, generation, shot }) => ({
-    id: task.id,
-    generationId: generation.id,
-    shotId: shot.id,
-    shotName: shot.name,
-    episodeId: shot.episodeId,
-    status: task.status as QueueTaskView["status"],
-    error: task.error,
-    assetId: generation.assetId,
-  }));
+  const views: QueueTaskView[] = taskRows.map(
+    ({ task, generation, shot, episodeName, projectName }) => ({
+      id: task.id,
+      generationId: generation.id,
+      shotId: shot.id,
+      shotName: shot.name,
+      episodeId: shot.episodeId,
+      episodeName,
+      projectName,
+      status: task.status as QueueTaskView["status"],
+      error: task.error,
+      assetId: generation.assetId,
+    })
+  );
 
   return {
     running: state.session?.status === "rendering",

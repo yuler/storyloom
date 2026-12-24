@@ -68,6 +68,33 @@ export const projects = sqliteTable("projects", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const projectAssets = sqliteTable("project_assets", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull().default("scene"),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  imagePrompt: text("image_prompt").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const projectAssetImages = sqliteTable("project_asset_images", {
+  id: text("id").primaryKey(),
+  projectAssetId: text("project_asset_id")
+    .notNull()
+    .references(() => projectAssets.id, { onDelete: "cascade" }),
+  label: text("label").notNull().default("默认设定图"),
+  assetId: text("asset_id")
+    .notNull()
+    .references(() => assets.id, { onDelete: "cascade" }),
+  isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+});
+
 export const episodes = sqliteTable("episodes", {
   id: text("id").primaryKey(),
   projectId: text("project_id")
@@ -93,6 +120,7 @@ export const shots = sqliteTable("shots", {
   name: text("name").notNull(),
   imagePrompt: text("image_prompt").notNull().default(""),
   keyframePromptsJson: text("keyframe_prompts_json").notNull().default("[]"),
+  projectAssetIdsJson: text("project_asset_ids_json").notNull().default("[]"),
   prompt: text("prompt").notNull().default(""),
   subtitle: text("subtitle").notNull().default(""),
   mode: text("mode").notNull().default("t2v"),

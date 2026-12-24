@@ -120,6 +120,13 @@
       "when": 1798085300000,
       "tag": "0016_colab_usage_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798085400000,
+      "tag": "0017_project_assets",
+      "breakpoints": true
     }
   ]
 }

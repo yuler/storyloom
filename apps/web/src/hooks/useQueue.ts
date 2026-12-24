@@ -45,6 +45,9 @@ export function useQueue(): QueueSnapshot | undefined {
             void queryClient.invalidateQueries({ queryKey: ["episode"] });
           }
         }
+        if (resources.has("projects") || resources.has("assets")) {
+          void queryClient.invalidateQueries({ queryKey: ["projectAssets"] });
+        }
         if (resources.has("generations")) {
           void queryClient.invalidateQueries({ queryKey: ["generations"] });
         }

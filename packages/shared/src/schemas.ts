@@ -189,6 +189,40 @@ export const ProjectCastMemberSchema = z.object({
 });
 export type ProjectCastMember = z.infer<typeof ProjectCastMemberSchema>;
 
+export const ProjectAssetKindSchema = z.enum(["scene", "prop", "element"]);
+export type ProjectAssetKind = z.infer<typeof ProjectAssetKindSchema>;
+
+export const PROJECT_ASSET_KIND_LABELS: Record<ProjectAssetKind, string> = {
+  scene: "场景",
+  prop: "道具",
+  element: "元素",
+};
+
+export const ProjectAssetImageSchema = z.object({
+  id: z.string(),
+  projectAssetId: z.string(),
+  label: z.string(),
+  assetId: z.string(),
+  assetUrl: z.string().optional(),
+  isDefault: z.boolean(),
+  createdAt: z.string(),
+});
+export type ProjectAssetImage = z.infer<typeof ProjectAssetImageSchema>;
+
+export const ProjectAssetSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  kind: ProjectAssetKindSchema.default("scene"),
+  name: z.string(),
+  description: z.string().default(""),
+  imagePrompt: z.string().default(""),
+  sortOrder: z.number().int().default(0),
+  images: z.array(ProjectAssetImageSchema).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProjectAsset = z.infer<typeof ProjectAssetSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -273,6 +307,7 @@ export const StoryboardShotPlanSchema = z.object({
   durationSec: z.number().positive(),
   mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).default([]),
+  projectAssetIds: z.array(z.string()).optional(),
   characterPortraitOverrides: z.record(z.string()).optional(),
   /** @deprecated legacy field kept for backwards-compatible reading */
   characterOutfitOverrides: z.record(z.string()).optional(),
@@ -295,6 +330,8 @@ export const EpisodeStoryboardSchema = z.object({
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
+  projectAssetIds: z.array(z.string()).optional(),
+  projectAssetImageMap: z.record(z.string()).optional(),
   styleHint: z.string().default(""),
   shots: z.array(StoryboardShotPlanSchema).default([]),
   updatedAt: z.string(),
@@ -323,6 +360,7 @@ export const ShotSchema = z.object({
   name: z.string(),
   imagePrompt: z.string().default(""),
   keyframePrompts: z.array(ShotKeyframePromptSchema).optional().default([]),
+  projectAssetIds: z.array(z.string()).optional(),
   prompt: z.string(),
   subtitle: z.string().default(""),
   mode: ShotModeSchema,

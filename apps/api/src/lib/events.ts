@@ -64,6 +64,9 @@ export function resolveMutationResources(
       ...(match ? { characterId: match[1] } : {}),
     };
   }
+  if (path.startsWith("/api/project-assets")) {
+    return { resources: ["projects", "episodes", "assets"] };
+  }
   if (path.startsWith("/api/assets")) {
     return { resources: ["assets"] };
   }

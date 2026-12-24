@@ -4,11 +4,13 @@ import {
   formatBundleStoryboardMarkdown,
   type BundleAssetEntry,
   type BundleCharacter,
+  type BundleProjectAsset,
   type CanvasData,
   type CharacterGeminiPrompts,
   type CharacterImageKind,
   type EpisodeBundleManifest,
   type EpisodeStoryboard,
+  type ProjectAssetKind,
   type ShotMode,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
@@ -20,6 +22,8 @@ import {
   characterImages,
   characters,
   episodes,
+  projectAssetImages,
+  projectAssets,
   projects,
   shots,
 } from "../db/schema";
@@ -30,6 +34,7 @@ import {
   uniqueZipPath,
 } from "./episodeBundle";
 import { nowIso, parseJson } from "./ids";
+import { parseShotProjectAssetIds } from "./storyboardSync";
 
 export async function exportEpisodeBundle(
   db: AppDb,
@@ -111,6 +116,31 @@ export async function exportEpisodeBundle(
   // Exclude `real` photos for privacy
   const exportableCharImgs = imgRows.filter((img) => img.kind !== "real");
 
+  // 1b. Collect referenced project assets from storyboard & shots
+  const projAssetIdSet = new Set<string>([
+    ...(storyboard?.projectAssetIds ?? []),
+    ...Object.keys(storyboard?.projectAssetImageMap ?? {}),
+    ...(storyboard?.shots.flatMap((s) => s.projectAssetIds ?? []) ?? []),
+    ...shotRows.flatMap((s) => parseShotProjectAssetIds(s)),
+  ]);
+  const projAssetIds = Array.from(projAssetIdSet);
+  const projAssetRows =
+    projAssetIds.length > 0
+      ? await db
+          .select()
+          .from(projectAssets)
+          .where(inArray(projectAssets.id, projAssetIds))
+          .orderBy(asc(projectAssets.sortOrder), asc(projectAssets.createdAt))
+      : [];
+  const projAssetImgRows =
+    projAssetIds.length > 0
+      ? await db
+          .select()
+          .from(projectAssetImages)
+          .where(inArray(projectAssetImages.projectAssetId, projAssetIds))
+          .orderBy(asc(projectAssetImages.createdAt))
+      : [];
+
   // 2. Collect all asset IDs and preferred zip path hints
   const assetHint = new Map<string, string>();
 
@@ -151,6 +181,18 @@ export async function exportEpisodeBundle(
       );
       const label = sanitizeBundleSegment(`${img.kind}_${img.label}`, img.kind);
       assetHint.set(img.assetId, `assets/characters/${cName}/${label}`);
+    }
+  }
+
+  const projAssetNameById = new Map(projAssetRows.map((a) => [a.id, a.name]));
+  for (const img of projAssetImgRows) {
+    if (!assetHint.has(img.assetId)) {
+      const aName = sanitizeBundleSegment(
+        projAssetNameById.get(img.projectAssetId) ?? img.projectAssetId,
+        "asset"
+      );
+      const label = sanitizeBundleSegment(img.label, "image");
+      assetHint.set(img.assetId, `assets/project-assets/${aName}/${label}`);
     }
   }
 
@@ -216,6 +258,27 @@ export async function exportEpisodeBundle(
       })),
   }));
 
+  const bundleProjectAssets: BundleProjectAsset[] = projAssetRows.map((a) => ({
+    id: a.id,
+    kind: (a.kind === "prop" || a.kind === "element"
+      ? a.kind
+      : "scene") as ProjectAssetKind,
+    name: a.name,
+    description: a.description,
+    imagePrompt: a.imagePrompt,
+    images: projAssetImgRows
+      .filter(
+        (img) =>
+          img.projectAssetId === a.id && exportedAssetIds.has(img.assetId)
+      )
+      .map((img) => ({
+        id: img.id,
+        label: img.label,
+        assetId: img.assetId,
+        isDefault: img.isDefault,
+      })),
+  }));
+
   const manifest: EpisodeBundleManifest = {
     formatVersion: EPISODE_BUNDLE_FORMAT_VERSION,
     exportedAt: nowIso(),
@@ -242,6 +305,7 @@ export async function exportEpisodeBundle(
       sortOrder: s.sortOrder,
       name: s.name,
       imagePrompt: s.imagePrompt,
+      projectAssetIds: parseShotProjectAssetIds(s),
       prompt: s.prompt,
       subtitle: s.subtitle,
       mode: s.mode as ShotMode,
@@ -250,6 +314,7 @@ export async function exportEpisodeBundle(
       length: s.length,
     })),
     characters: bundleCharacters,
+    projectAssets: bundleProjectAssets,
     assets: bundleAssets,
   };
 

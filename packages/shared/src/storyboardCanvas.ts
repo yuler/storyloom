@@ -1137,6 +1137,7 @@ export function deriveShotPlansFromEpisode(args: {
       durationSec: framesToDurationSec(shot.length, fps),
       mode,
       characterIds,
+      projectAssetIds: shot.projectAssetIds ?? [],
       imagePrompt: firstFrame?.prompt ?? shot.imagePrompt ?? "",
       keyframes,
       videoPrompt: shot.prompt ?? "",

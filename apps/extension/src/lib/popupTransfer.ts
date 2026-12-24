@@ -54,6 +54,24 @@ export function buildUploadPlan(params: {
     }));
   }
 
+  if (prefs.targetMode === "project_assets") {
+    const slotByKey = new Map(episodeShots.map((s) => [s.key, s]));
+    const items: UploadPlanItem[] = [];
+    for (const image of selected) {
+      const assigned = episodeMap.get(image.index) ?? CANVAS_ONLY_KEY;
+      const slot = assigned !== CANVAS_ONLY_KEY ? slotByKey.get(assigned) : undefined;
+      if (!slot?.projectAssetId) continue;
+      items.push({
+        image,
+        target: {
+          mode: "project_asset",
+          projectAssetId: slot.projectAssetId,
+        },
+      });
+    }
+    return items;
+  }
+
   const shotByKey = new Map(episodeShots.map((s) => [s.key, s]));
   return selected.map((image) => {
     const assigned = episodeMap.get(image.index) ?? CANVAS_ONLY_KEY;

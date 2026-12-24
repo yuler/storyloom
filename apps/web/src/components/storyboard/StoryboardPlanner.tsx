@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  buildGeminiProjectAssetsBatchPrompt,
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
   flattenStoryboardKeyframeSlots,
@@ -7,16 +8,19 @@ import {
   resolveEpisodeGeminiRefs,
   resolveShotKeyframes,
   resolveStoryboardCharacterRefs,
+  resolveStoryboardProjectAssetRefs,
   type Character,
   type CharacterStyling,
   type EpisodeStoryboard,
   type FrameAnchorRole,
   type Project,
-  type StoryboardCharacterImageSlot,
+  type ProjectAsset,
+  type StoryboardGeminiImageSlot,
   type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
@@ -41,6 +45,7 @@ import {
   copySingleImageToClipboard,
   slotsToSheetEntries,
 } from "@/lib/characterSheet";
+import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
 import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
 import {
   StoryboardCharacterBar,
@@ -48,6 +53,7 @@ import {
 } from "./StoryboardCharacterBar";
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
 import { StoryboardImagePreviewDialog } from "./StoryboardImagePreviewDialog";
+import { StoryboardProjectAssetBar } from "./StoryboardProjectAssetBar";
 import { StoryboardShotCard } from "./StoryboardShotCard";
 
 interface StoryboardPlannerProps {
@@ -69,6 +75,7 @@ interface StoryboardPlannerProps {
     keyframeStrategy?: StoryboardKeyframeStrategy;
     characterIds: string[];
     characterStylingMap?: Record<string, CharacterStyling>;
+    projectAssetIds?: string[];
     styleHint: string;
   }) => Promise<unknown>;
   onSaveStoryboard: (storyboard: EpisodeStoryboard) => Promise<EpisodeStoryboard>;
@@ -117,6 +124,17 @@ export function StoryboardPlanner({
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
   const resolved = resolveDefaults(project, episode);
+  const queryClient = useQueryClient();
+
+  const projectAssetsQuery = useQuery({
+    queryKey: ["projectAssets", project.id],
+    queryFn: () => api.projectAssets.list(project.id),
+  });
+  const allProjectAssets = projectAssetsQuery.data ?? [];
+  const projectAssetsById = useMemo(
+    () => new Map<string, ProjectAsset>(allProjectAssets.map((a) => [a.id, a])),
+    [allProjectAssets]
+  );
 
   const [story, setStory] = useState(storyboard?.story ?? "");
   const [durationStr, setDurationStr] = useState(
@@ -147,6 +165,12 @@ export function StoryboardPlanner({
   const [characterStylingMap, setCharacterStylingMap] = useState<
     Record<string, CharacterStyling>
   >(storyboard?.characterStylingMap ?? {});
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>(
+    storyboard?.projectAssetIds ?? []
+  );
+  const [assetsDialogOpen, setAssetsDialogOpen] = useState(false);
+  const [extractingAssets, setExtractingAssets] = useState(false);
+  const [uploadingAssetId, setUploadingAssetId] = useState<string | null>(null);
   const [formExpanded, setFormExpanded] = useState(shotPlans.length === 0);
   const [previewImage, setPreviewImage] =
     useState<StoryboardPreviewImage | null>(null);
@@ -173,6 +197,7 @@ export function StoryboardPlanner({
     setStyleHint(storyboard?.styleHint ?? "");
     setSelectedCharIds(defaultCharIds);
     setCharacterStylingMap(storyboard?.characterStylingMap ?? {});
+    setSelectedAssetIds(storyboard?.projectAssetIds ?? []);
     setError(null);
   }, [episode.id, storyboard?.updatedAt]);
 
@@ -226,6 +251,8 @@ export function StoryboardPlanner({
         characterIds: selectedCharIds,
         characterImageMap: storyboard?.characterImageMap ?? {},
         characterStylingMap,
+        projectAssetIds: selectedAssetIds,
+        projectAssetImageMap: storyboard?.projectAssetImageMap ?? {},
         styleHint,
         shots,
         updatedAt: storyboard?.updatedAt ?? new Date().toISOString(),
@@ -239,8 +266,10 @@ export function StoryboardPlanner({
       keyframeStrategy,
       selectedCharIds,
       storyboard?.characterImageMap,
+      storyboard?.projectAssetImageMap,
       storyboard?.updatedAt,
       characterStylingMap,
+      selectedAssetIds,
       styleHint,
       shots,
     ]
@@ -251,9 +280,10 @@ export function StoryboardPlanner({
       resolveEpisodeGeminiRefs(
         effectiveStoryboard,
         charactersById,
-        project.cast
+        project.cast,
+        projectAssetsById
       ),
-    [effectiveStoryboard, charactersById, project.cast]
+    [effectiveStoryboard, charactersById, project.cast, projectAssetsById]
   );
 
   const markCopied = (key: string) => {
@@ -318,6 +348,7 @@ export function StoryboardPlanner({
         keyframeStrategy,
         characterIds: selectedCharIds,
         characterStylingMap,
+        projectAssetIds: selectedAssetIds,
         styleHint: styleHint.trim(),
       });
       setFormExpanded(false);
@@ -348,22 +379,107 @@ export function StoryboardPlanner({
       effectiveStoryboard,
       charactersById,
       styleContext,
-      project.cast
+      project.cast,
+      projectAssetsById
     );
     if (!text) return;
     void copyText("__all__", text);
   };
 
+  const handleToggleProjectAsset = (assetId: string) => {
+    const nextIds = selectedAssetIds.includes(assetId)
+      ? selectedAssetIds.filter((id) => id !== assetId)
+      : [...selectedAssetIds, assetId];
+    setSelectedAssetIds(nextIds);
+    const next: EpisodeStoryboard = {
+      ...effectiveStoryboard,
+      projectAssetIds: nextIds,
+      shots: [],
+      updatedAt: new Date().toISOString(),
+    };
+    void onSaveStoryboard(next).catch((err) => {
+      setError(err instanceof Error ? err.message : "保存本集素材失败");
+    });
+  };
+
+  const handleExtractProjectAssets = async () => {
+    setError(null);
+    setExtractingAssets(true);
+    try {
+      const res = await api.episodes.extractProjectAssets(episode.id, {
+        story: story.trim() || undefined,
+        styleHint: styleHint.trim() || undefined,
+      });
+      setSelectedAssetIds(res.episodeProjectAssetIds);
+      await queryClient.invalidateQueries({
+        queryKey: ["projectAssets", project.id],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["episode", episode.id],
+      });
+      toast.add({
+        type: "success",
+        title: `已提取项目素材`,
+        description: `新增 ${res.createdAssets.length} 个，复用 ${res.reusedAssetIds.length} 个`,
+      });
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "AI 提取素材失败",
+        description: getApiErrorMessage(err),
+      });
+    } finally {
+      setExtractingAssets(false);
+    }
+  };
+
+  const handleCopyMissingAssetsPrompt = () => {
+    const missing = episodeGemini.projectAssetRefs
+      .filter((r) => !r.image?.assetUrl)
+      .map((r) => r.projectAsset);
+    const targets =
+      missing.length > 0
+        ? missing
+        : episodeGemini.projectAssetRefs.map((r) => r.projectAsset);
+    if (targets.length === 0) return;
+    const text = buildGeminiProjectAssetsBatchPrompt(
+      targets,
+      styleContext,
+      story
+    );
+    if (!text) return;
+    void copyText("__assets_prompt__", text);
+  };
+
+  const handleUploadProjectAssetImage = async (assetId: string, file: File) => {
+    setUploadingAssetId(assetId);
+    try {
+      await api.projectAssets.uploadImage(assetId, file, { setDefault: true });
+      await queryClient.invalidateQueries({
+        queryKey: ["projectAssets", project.id],
+      });
+      toast.add({ type: "success", title: "已上传素材设定图" });
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "上传素材图失败",
+        description: getApiErrorMessage(err),
+      });
+    } finally {
+      setUploadingAssetId(null);
+    }
+  };
+
   const handleCopyCharacterSheet = async (
-    slots: readonly StoryboardCharacterImageSlot[],
+    slots: readonly StoryboardGeminiImageSlot[],
     key: string
   ) => {
     const entries = slotsToSheetEntries(slots);
     if (entries.length === 0) {
       toast.add({
         type: "warning",
-        title: "暂无可复制的定妆照",
-        description: "当前出场角色还没有可用的定妆照，请先在角色库上传",
+        title: "暂无可复制的参考图",
+        description: "请先为角色或场景/道具上传设定图",
       });
       return;
     }
@@ -375,7 +491,7 @@ export function StoryboardPlanner({
     } catch (err) {
       toast.add({
         type: "error",
-        title: "复制人物参考合图失败",
+        title: "复制参考合图失败",
         description: getApiErrorMessage(err, "请重试或检查剪贴板权限"),
       });
     } finally {
@@ -384,10 +500,10 @@ export function StoryboardPlanner({
   };
 
   const handleCopyCharacterFiles = async (
-    slots: readonly StoryboardCharacterImageSlot[] = episodeGemini.allSlots,
+    slots: readonly StoryboardGeminiImageSlot[] = episodeGemini.allImageSlots,
     key = "__files__"
   ) => {
-    const uniqueSlots: StoryboardCharacterImageSlot[] = [];
+    const uniqueSlots: StoryboardGeminiImageSlot[] = [];
     const seenAssetIds = new Set<string>();
     for (const slot of slots) {
       if (!slot.image.assetUrl || seenAssetIds.has(slot.image.assetId)) {
@@ -399,13 +515,17 @@ export function StoryboardPlanner({
     if (uniqueSlots.length === 0) {
       toast.add({
         type: "warning",
-        title: "暂无可复制的定妆照",
-        description: "当前出场角色还没有可用的定妆照，请先在角色库上传",
+        title: "暂无可复制的参考图",
+        description: "请先为角色或场景/道具上传设定图",
       });
       return;
     }
     const captionText = uniqueSlots
-      .map((slot, idx) => `图${idx + 1}: ${slot.characterName}`)
+      .map((slot, idx) =>
+        slot.role === "project_asset"
+          ? `图${idx + 1}: ${slot.projectAssetName}`
+          : `图${idx + 1}: ${slot.characterName}`
+      )
       .join(" ");
     setError(null);
     setBusyCopyKey(key);
@@ -689,10 +809,15 @@ export function StoryboardPlanner({
                   </Button>
                 </div>
               </div>
+            </>
+          )}
 
+          <div className="flex min-w-0 divide-x border-b">
+            {shots.length > 0 && (
               <StoryboardCharacterBar
                 refs={episodeGemini.refs}
                 allSlots={episodeGemini.allSlots}
+                totalRefImageCount={episodeGemini.allImageSlots.length}
                 charactersById={charactersById}
                 projectCast={project.cast}
                 characterStylingMap={characterStylingMap}
@@ -700,16 +825,36 @@ export function StoryboardPlanner({
                 busyKey={busyCopyKey}
                 onCopySheet={() =>
                   void handleCopyCharacterSheet(
-                    episodeGemini.allSlots,
+                    episodeGemini.allImageSlots,
                     "__sheet__"
                   )
                 }
-                onCopyFiles={() => void handleCopyCharacterFiles()}
+                onCopyFiles={() =>
+                  void handleCopyCharacterFiles(episodeGemini.allImageSlots)
+                }
                 onPreviewImage={setPreviewImage}
                 onSelectStyling={handleChangeCharacterStyling}
               />
-            </>
-          )}
+            )}
+
+            <StoryboardProjectAssetBar
+              allProjectAssets={allProjectAssets}
+              selectedAssetIds={selectedAssetIds}
+              resolvedRefs={episodeGemini.projectAssetRefs}
+              extracting={extractingAssets}
+              uploadingAssetId={uploadingAssetId}
+              copiedKey={copiedKey}
+              textModelConfigured={textModelConfigured}
+              onToggleAsset={handleToggleProjectAsset}
+              onExtractAssets={() => void handleExtractProjectAssets()}
+              onCopyMissingPrompt={handleCopyMissingAssetsPrompt}
+              onOpenLibrary={() => setAssetsDialogOpen(true)}
+              onUploadAssetImage={(assetId, file) =>
+                void handleUploadProjectAssetImage(assetId, file)
+              }
+              onPreviewImage={setPreviewImage}
+            />
+          </div>
 
           {error && shots.length > 0 && !formExpanded && (
             <div className="border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -757,7 +902,20 @@ export function StoryboardPlanner({
                         characterStylingMap,
                       }
                     );
-                    const shotSlots = shotRefs.flatMap((r) => r.slots);
+                    const shotCharSlots = shotRefs.flatMap((r) => r.slots);
+                    const shotAssetRefs = resolveStoryboardProjectAssetRefs(
+                      shot.projectAssetIds ?? [],
+                      projectAssetsById,
+                      storyboard?.projectAssetImageMap,
+                      shotCharSlots.length + 1
+                    );
+                    const shotAssetSlots = shotAssetRefs
+                      .map((r) => r.slot)
+                      .filter((s): s is NonNullable<typeof s> => s !== null);
+                    const shotSlots: StoryboardGeminiImageSlot[] = [
+                      ...shotCharSlots,
+                      ...shotAssetSlots,
+                    ];
                     const shotImgKey = `shot_img_${shot.id}`;
                     const hasCharImages = shotSlots.length > 0;
 
@@ -768,6 +926,8 @@ export function StoryboardPlanner({
                         fps={resolved.fps}
                         allCharacters={characters}
                         charactersById={charactersById}
+                        allProjectAssets={allProjectAssets}
+                        projectAssetsById={projectAssetsById}
                         uploadingFrameKey={uploadingShotId}
                         copiedKey={copiedKey}
                         copiedImages={copiedKey === shotImgKey}
@@ -848,6 +1008,9 @@ export function StoryboardPlanner({
                               {
                                 projectCast: project.cast,
                                 characterStylingMap,
+                                projectAssetsById,
+                                projectAssetImageMap:
+                                  storyboard?.projectAssetImageMap,
                                 ...(frameRole ? { frameRole } : {}),
                               }
                             )
@@ -936,6 +1099,12 @@ export function StoryboardPlanner({
         copied={copiedKey === "__preview__"}
         onClose={() => setPreviewImage(null)}
         onCopy={(url) => void handleCopyPreviewImage(url)}
+      />
+
+      <ProjectAssetsDialog
+        open={assetsDialogOpen}
+        onOpenChange={setAssetsDialogOpen}
+        project={project}
       />
 
       {confirmDialog}

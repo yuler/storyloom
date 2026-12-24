@@ -11,6 +11,7 @@ import type {
   StoryloomCharacter,
   StoryloomEpisodeDetail,
   StoryloomProject,
+  StoryloomProjectAsset,
   UploadItemTarget,
 } from "./types.ts";
 
@@ -126,6 +127,45 @@ export class StoryloomClient {
     return (await res.json()) as StoryloomEpisodeDetail;
   }
 
+  async listProjectAssets(
+    projectId: string,
+    options?: { episodeId?: string; missingFirst?: boolean },
+  ): Promise<StoryloomProjectAsset[]> {
+    const qs = new URLSearchParams();
+    if (options?.episodeId) qs.set("episodeId", options.episodeId);
+    if (options?.missingFirst) qs.set("missingFirst", "true");
+    const query = qs.toString();
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/assets${query ? `?${query}` : ""}`,
+    );
+    if (!res.ok) throw new Error(await readErrorMessage(res));
+    return (await res.json()) as StoryloomProjectAsset[];
+  }
+
+  async uploadProjectAssetImage(params: {
+    projectAssetId: string;
+    label: string;
+    bytes: Uint8Array;
+    contentType: string | null;
+    filename: string;
+  }): Promise<void> {
+    const form = new FormData();
+    const mime = params.contentType?.split(";")[0]?.trim() || "image/png";
+    const copy = new Uint8Array(params.bytes.byteLength);
+    copy.set(params.bytes);
+    form.append("file", new Blob([copy], { type: mime }), params.filename);
+    form.append("label", params.label);
+    form.append("setDefault", "true");
+
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/project-assets/${encodeURIComponent(params.projectAssetId)}/images`,
+      { method: "POST", body: form },
+    );
+    if (!res.ok) {
+      throw new Error(await readErrorMessage(res));
+    }
+  }
+
   async uploadCharacterImage(params: {
     characterId: string;
     kind: CharacterImageKind;
@@ -238,6 +278,14 @@ export async function uploadImagesBatch(options: {
         await client.uploadCharacterImage({
           characterId: target.characterId,
           kind: target.kind,
+          label,
+          bytes: result.bytes,
+          contentType: result.contentType,
+          filename,
+        });
+      } else if (target.mode === "project_asset") {
+        await client.uploadProjectAssetImage({
+          projectAssetId: target.projectAssetId,
           label,
           bytes: result.bytes,
           contentType: result.contentType,

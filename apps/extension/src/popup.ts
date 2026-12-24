@@ -7,6 +7,7 @@ import {
   computeCharacterAssignments,
   computeEpisodeAssignments,
   extractEpisodeShotOptions,
+  extractProjectAssetOptions,
   type CharacterSlotRole,
 } from "./lib/mapping.ts";
 import { buildArchiveFilename } from "./lib/naming.ts";
@@ -75,6 +76,11 @@ let characters: StoryloomCharacter[] = [];
 let projects: StoryloomProject[] = [];
 let episodes: StoryloomEpisodeSummary[] = [];
 let episodeShots: EpisodeShotOption[] = [];
+let projectAssetSlots: EpisodeShotOption[] = [];
+
+function getActiveSlotOptions(): EpisodeShotOption[] {
+  return prefs.targetMode === "project_assets" ? projectAssetSlots : episodeShots;
+}
 
 const shotOverrides = new Map<number, string>();
 
@@ -146,7 +152,7 @@ function getEffectiveEpisodeMap(): Map<number, string> {
   return computeEpisodeAssignments({
     images: lastScan?.images ?? [],
     selectedIndices,
-    shots: episodeShots,
+    shots: getActiveSlotOptions(),
     strategy: prefs.fillStrategy,
     startShotKey: prefs.startShotKey,
     overrides: shotOverrides,
@@ -165,7 +171,7 @@ function getTargetValueForImage(imageIndex: number): string {
 }
 
 function applyImageTargetOverride(imageIndex: number, value: string): void {
-  if (prefs.targetMode !== "project") return;
+  if (prefs.targetMode === "character") return;
   shotOverrides.set(imageIndex, value);
   updateActionButtons();
 }
@@ -186,7 +192,7 @@ const lightbox = createLightboxController({
   isSelected: (idx) => selectedIndices.has(idx),
   isBusy: () => isBusy,
   resolvePreviewUrl,
-  getTargetOptions: () => buildThumbTargetOptions({ shots: episodeShots }),
+  getTargetOptions: () => buildThumbTargetOptions({ shots: getActiveSlotOptions() }),
   getCurrentTargetValue: getTargetValueForImage,
   getCharacterRole: (idx) => getEffectiveCharacterMap().get(idx),
   onToggleSelect: (idx) => {
@@ -235,7 +241,7 @@ function syncThumbnailControls(): void {
         const currentValue = epMap?.get(idx) ?? CANVAS_ONLY_KEY;
         populateThumbSelectOptions({
           select,
-          shots: episodeShots,
+          shots: getActiveSlotOptions(),
           currentValue,
           selected: checked,
           isBusy,
@@ -257,7 +263,7 @@ function updateActionButtons(): void {
   els.clearSelBtn.disabled = isBusy || selectedCount === 0;
   els.invertSelBtn.disabled = isBusy || totalCount === 0;
 
-  const hasOverrides = prefs.targetMode === "project" && shotOverrides.size > 0;
+  const hasOverrides = prefs.targetMode !== "character" && shotOverrides.size > 0;
   els.resetMapBtn.hidden = !hasOverrides;
 
   const canZip = !isBusy && selectedCount > 0;
@@ -269,14 +275,32 @@ function updateActionButtons(): void {
   }
 
   const isProject = prefs.targetMode === "project";
-  els.modeProjBtn.setAttribute("aria-selected", String(isProject));
-  els.modeCharBtn.setAttribute("aria-selected", String(!isProject));
-  els.projectFields.hidden = !isProject;
-  els.characterFields.hidden = isProject;
-  els.startShotWrap.hidden =
-    !isProject || prefs.fillStrategy !== "overwrite_from" || episodeShots.length === 0;
+  const isAssets = prefs.targetMode === "project_assets";
+  const isCharacter = prefs.targetMode === "character";
+  const activeSlots = getActiveSlotOptions();
 
-  if (isProject && apiOnline && prefs.episodeId) {
+  els.modeProjBtn.setAttribute("aria-selected", String(isProject));
+  els.modeAssetsBtn.setAttribute("aria-selected", String(isAssets));
+  els.modeCharBtn.setAttribute("aria-selected", String(isCharacter));
+  els.projectFields.hidden = isCharacter;
+  els.characterFields.hidden = !isCharacter;
+  els.startShotWrap.hidden =
+    isCharacter || prefs.fillStrategy !== "overwrite_from" || activeSlots.length === 0;
+
+  if (isAssets && apiOnline && prefs.projectId) {
+    const emptyCount = projectAssetSlots.filter((s) => !s.hasImage).length;
+    els.shotBadge.hidden = false;
+    if (projectAssetSlots.length === 0) {
+      els.shotBadge.textContent = "无素材";
+      els.shotBadge.dataset.state = "empty";
+      els.shotBadge.title = "当前筛选下暂无项目素材，请先在 Web 端新增或由 AI 提取";
+    } else {
+      els.shotBadge.textContent = `${projectAssetSlots.length}素材 · ${emptyCount}待补`;
+      els.shotBadge.dataset.state = emptyCount === 0 ? "full" : "available";
+      els.shotBadge.title = `共 ${projectAssetSlots.length} 个项目素材，其中 ${emptyCount} 个待补图`;
+    }
+    els.zeroEmptyBanner.hidden = true;
+  } else if (isProject && apiOnline && prefs.episodeId) {
     const emptyCount = episodeShots.filter((s) => !s.hasImage).length;
     els.shotBadge.hidden = false;
     if (episodeShots.length === 0) {
@@ -301,12 +325,19 @@ function updateActionButtons(): void {
   let warnMessage = "";
   let canSend = !isBusy && apiOnline && selectedCount > 0;
 
-  if (!isProject) {
+  if (isCharacter) {
     if (!prefs.characterId) {
       canSend = false;
     } else if (totalCount > 0 && selectedCount !== CHARACTER_FIXED_IMAGE_COUNT) {
       canSend = false;
       warnMessage = `角色模式需选择 ${CHARACTER_FIXED_IMAGE_COUNT} 张图片（第 1 张头像 + 后 4 张定妆照），当前已选 ${selectedCount} 张。`;
+    }
+  } else if (isAssets) {
+    if (!prefs.projectId || projectAssetSlots.length === 0) {
+      canSend = false;
+      if (apiOnline && prefs.projectId && projectAssetSlots.length === 0) {
+        warnMessage = "当前范围下暂无项目素材，可切换「全部项目素材」或先在分镜策划中提取素材。";
+      }
     }
   } else if (!prefs.episodeId) {
     canSend = false;
@@ -427,21 +458,20 @@ async function loadEpisodeShots(
   updateActionButtons();
 }
 
-async function loadEpisodesForProject(
-  projectId: string,
-  options?: { preserveOverrides?: boolean },
-): Promise<void> {
-  if (!apiOnline || !projectId) {
-    episodes = [];
-    prefs.episodeId = populateSelect(els.episodeSelect, [], "", "暂无剧集", isBusy);
-    await loadEpisodeShots("", options);
-    return;
-  }
-
-  const client = new StoryloomClient(prefs.apiUrl);
-  try {
-    const project = await client.getProject(projectId);
-    episodes = (project.episodes ?? []).filter((ep) => !ep.archivedAt);
+function syncEpisodeSelectForCurrentMode(): void {
+  if (prefs.targetMode === "project_assets") {
+    const options = [
+      { value: "", label: "全部项目素材" },
+      ...episodes.map((ep) => ({ value: ep.id, label: `仅看：${ep.name}` })),
+    ];
+    prefs.assetEpisodeFilter = populateSelect(
+      els.episodeSelect,
+      options,
+      prefs.assetEpisodeFilter ?? "",
+      "全部项目素材",
+      isBusy,
+    );
+  } else {
     prefs.episodeId = populateSelect(
       els.episodeSelect,
       episodes.map((ep) => ({ value: ep.id, label: ep.name })),
@@ -449,12 +479,77 @@ async function loadEpisodesForProject(
       "暂无剧集",
       isBusy,
     );
+  }
+}
+
+function syncStartShotSelectForCurrentMode(): void {
+  const slots = getActiveSlotOptions();
+  prefs.startShotKey = populateSelect(
+    els.startShotSelect,
+    slots.map((s) => ({
+      value: s.key,
+      label: s.hasImage ? `${s.label}（已有图）` : s.label,
+    })),
+    prefs.startShotKey,
+    prefs.targetMode === "project_assets" ? "暂无素材" : "暂无镜头",
+    isBusy,
+  );
+}
+
+async function loadProjectAssetSlots(
+  projectId: string,
+  options?: { preserveOverrides?: boolean },
+): Promise<void> {
+  if (!options?.preserveOverrides) {
+    shotOverrides.clear();
+  }
+  if (!apiOnline || !projectId) {
+    projectAssetSlots = [];
+    syncStartShotSelectForCurrentMode();
+    updateActionButtons();
+    return;
+  }
+  const client = new StoryloomClient(prefs.apiUrl);
+  try {
+    const assets = await client.listProjectAssets(projectId, {
+      episodeId: prefs.assetEpisodeFilter || undefined,
+      missingFirst: true,
+    });
+    projectAssetSlots = extractProjectAssetOptions(assets);
+  } catch {
+    projectAssetSlots = [];
+  }
+  syncStartShotSelectForCurrentMode();
+  updateActionButtons();
+}
+
+async function loadEpisodesForProject(
+  projectId: string,
+  options?: { preserveOverrides?: boolean },
+): Promise<void> {
+  if (!apiOnline || !projectId) {
+    episodes = [];
+    syncEpisodeSelectForCurrentMode();
+    await loadEpisodeShots("", options);
+    await loadProjectAssetSlots("", options);
+    return;
+  }
+
+  const client = new StoryloomClient(prefs.apiUrl);
+  try {
+    const project = await client.getProject(projectId);
+    episodes = (project.episodes ?? []).filter((ep) => !ep.archivedAt);
+    syncEpisodeSelectForCurrentMode();
     await savePreferences(prefs);
-    await loadEpisodeShots(prefs.episodeId, options);
+    await Promise.all([
+      loadEpisodeShots(prefs.episodeId, options),
+      loadProjectAssetSlots(projectId, options),
+    ]);
   } catch {
     episodes = [];
-    prefs.episodeId = populateSelect(els.episodeSelect, [], "", "加载剧集失败", isBusy);
+    syncEpisodeSelectForCurrentMode();
     await loadEpisodeShots("", options);
+    await loadProjectAssetSlots("", options);
   }
 }
 
@@ -603,6 +698,8 @@ function setBusy(busy: boolean): void {
  * content. Stays busy while asking so the selection cannot change underneath.
  */
 async function confirmOverwriteIfNeeded(selected: ExtractedImage[]): Promise<boolean> {
+  if (prefs.targetMode === "project_assets") return true;
+
   const client = new StoryloomClient(prefs.apiUrl);
   setBusy(true);
   setStatus("正在检查目标是否已有内容...");
@@ -653,9 +750,13 @@ async function handleSendToStoryloom(): Promise<void> {
   const plan = buildUploadPlan({
     selected,
     prefs,
-    episodeShots,
+    episodeShots: getActiveSlotOptions(),
     episodeMap: getEffectiveEpisodeMap(),
   });
+  if (plan.length === 0) {
+    setStatus("没有可发送的目标槽位，请先为所选图片分配目标。", "error");
+    return;
+  }
   if (!(await confirmOverwriteIfNeeded(selected))) return;
 
   setBusy(true);
@@ -690,12 +791,16 @@ async function handleSendToStoryloom(): Promise<void> {
       const destText =
         prefs.targetMode === "character"
           ? `角色「${els.characterSelect.selectedOptions[0]?.textContent ?? ""}」`
-          : `剧集「${els.episodeSelect.selectedOptions[0]?.textContent ?? ""}」`;
+          : prefs.targetMode === "project_assets"
+            ? `项目「${els.projectSelect.selectedOptions[0]?.textContent ?? ""}」素材库`
+            : `剧集「${els.episodeSelect.selectedOptions[0]?.textContent ?? ""}」`;
       setStatus(`已完成！已发送 ${uploaded} 张图片到 ${destText}`, "success");
     }
 
     if (prefs.targetMode === "project" && uploaded > 0) {
       await loadEpisodeShots(prefs.episodeId);
+    } else if (prefs.targetMode === "project_assets" && uploaded > 0) {
+      await loadProjectAssetSlots(prefs.projectId);
     }
   } catch (err) {
     setStatus(`发送失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -764,8 +869,20 @@ function bindEvents(): void {
   els.modeProjBtn.addEventListener("click", () => {
     if (isBusy) return;
     prefs.targetMode = "project";
+    shotOverrides.clear();
+    syncEpisodeSelectForCurrentMode();
+    syncStartShotSelectForCurrentMode();
     void savePreferences(prefs);
     updateActionButtons();
+  });
+
+  els.modeAssetsBtn.addEventListener("click", () => {
+    if (isBusy) return;
+    prefs.targetMode = "project_assets";
+    shotOverrides.clear();
+    syncEpisodeSelectForCurrentMode();
+    void savePreferences(prefs);
+    void loadProjectAssetSlots(prefs.projectId);
   });
 
   els.modeCharBtn.addEventListener("click", () => {
@@ -784,12 +901,20 @@ function bindEvents(): void {
   els.projectSelect.addEventListener("change", () => {
     prefs.projectId = els.projectSelect.value;
     prefs.episodeId = "";
+    prefs.assetEpisodeFilter = "";
     prefs.startShotKey = "";
     void savePreferences(prefs);
     void loadEpisodesForProject(prefs.projectId);
   });
 
   els.episodeSelect.addEventListener("change", () => {
+    if (prefs.targetMode === "project_assets") {
+      prefs.assetEpisodeFilter = els.episodeSelect.value;
+      prefs.startShotKey = "";
+      void savePreferences(prefs);
+      void loadProjectAssetSlots(prefs.projectId);
+      return;
+    }
     prefs.episodeId = els.episodeSelect.value;
     prefs.startShotKey = "";
     void savePreferences(prefs);

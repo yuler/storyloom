@@ -6,6 +6,7 @@ import {
   CharacterOutfitPromptSchema,
   EpisodeSchema,
   EpisodeStoryboardSchema,
+  ProjectAssetKindSchema,
   ShotModeSchema,
   ShotSchema,
   VideoDefaultsSchema,
@@ -57,11 +58,32 @@ export const BundleCharacterSchema = z.object({
 });
 export type BundleCharacter = z.infer<typeof BundleCharacterSchema>;
 
+export const BundleProjectAssetImageSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  assetId: z.string(),
+  isDefault: z.boolean().default(false),
+});
+export type BundleProjectAssetImage = z.infer<
+  typeof BundleProjectAssetImageSchema
+>;
+
+export const BundleProjectAssetSchema = z.object({
+  id: z.string(),
+  kind: ProjectAssetKindSchema.default("scene"),
+  name: z.string(),
+  description: z.string().default(""),
+  imagePrompt: z.string().default(""),
+  images: z.array(BundleProjectAssetImageSchema).default([]),
+});
+export type BundleProjectAsset = z.infer<typeof BundleProjectAssetSchema>;
+
 export const BundleShotSchema = z.object({
   id: z.string(),
   sortOrder: z.number().int().default(0),
   name: z.string(),
   imagePrompt: z.string().default(""),
+  projectAssetIds: z.array(z.string()).optional().default([]),
   prompt: z.string().default(""),
   subtitle: z.string().default(""),
   mode: ShotModeSchema.default("t2v"),
@@ -92,6 +114,7 @@ export const EpisodeBundleManifestSchema = z.object({
   }),
   shots: z.array(BundleShotSchema).default([]),
   characters: z.array(BundleCharacterSchema).default([]),
+  projectAssets: z.array(BundleProjectAssetSchema).optional().default([]),
   assets: z.array(BundleAssetEntrySchema).default([]),
 });
 export type EpisodeBundleManifest = z.infer<typeof EpisodeBundleManifestSchema>;

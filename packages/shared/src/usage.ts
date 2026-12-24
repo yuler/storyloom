@@ -3,6 +3,7 @@ import { TextModelProviderSchema } from "./subtitles";
 
 export const TextModelCallActionSchema = z.enum([
   "storyboard_generate",
+  "project_assets_extract",
   "shot_refine",
   "character_prompt",
   "avatar_hint",
@@ -13,6 +14,7 @@ export type TextModelCallAction = z.infer<typeof TextModelCallActionSchema>;
 
 export const TEXT_MODEL_ACTION_LABELS: Record<TextModelCallAction, string> = {
   storyboard_generate: "分镜生成",
+  project_assets_extract: "素材提取",
   shot_refine: "镜头润色",
   character_prompt: "角色提示词",
   avatar_hint: "头像风格描述",

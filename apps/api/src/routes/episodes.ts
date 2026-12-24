@@ -35,10 +35,15 @@ import {
   shots,
 } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
-import { generateEpisodeStoryboard } from "../lib/deepseekStoryboard";
+import { generateEpisodeStoryboardWithAssets } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
 import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import {
+  appendNewProjectAssets,
+  extractEpisodeProjectAssets,
+  loadProjectAssets,
+} from "../lib/projectAssets";
 import { refineShotContent } from "../lib/shotRefine";
 import { shotFieldsFromPlan, toShotDto } from "../lib/storyboardSync";
 import { orderEpisodeShots, stitchEpisode } from "../lib/stitch";
@@ -59,6 +64,7 @@ const generateStoryboardSchema = z.object({
   keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("rich"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
+  projectAssetIds: z.array(z.string()).optional(),
   styleHint: z.string().optional().default(""),
 });
 
@@ -365,9 +371,21 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const prevImageMap = prevStoryboard?.success
       ? prevStoryboard.data.characterImageMap
       : {};
+    const prevAssetIds =
+      parsed.data.projectAssetIds ??
+      (prevStoryboard?.success ? prevStoryboard.data.projectAssetIds ?? [] : []);
+    const prevAssetImageMap = prevStoryboard?.success
+      ? prevStoryboard.data.projectAssetImageMap ?? {}
+      : {};
+
+    const existingProjectAssets = await loadProjectAssets(db, existing.projectId);
 
     try {
-      const generatedShots = await generateEpisodeStoryboard(
+      const {
+        shots: rawGeneratedShots,
+        newProjectAssets,
+        shotProposedAssetNames,
+      } = await generateEpisodeStoryboardWithAssets(
         {
           story: parsed.data.story,
           durationSec: parsed.data.durationSec ?? null,
@@ -383,8 +401,37 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             summary: ch.summary,
             description: ch.description,
           })),
+          projectAssets: existingProjectAssets.map((a) => ({
+            id: a.id,
+            kind: a.kind,
+            name: a.name,
+            description: a.description,
+          })),
         },
         fetchImpl
+      );
+
+      const { created: createdProjectAssets, idByNormalizedName } =
+        await appendNewProjectAssets(db, existing.projectId, newProjectAssets);
+
+      const generatedShots = rawGeneratedShots.map((shot, idx) => {
+        const mergedIds = new Set<string>(shot.projectAssetIds ?? []);
+        for (const name of shotProposedAssetNames[idx] ?? []) {
+          const resolvedId = idByNormalizedName.get(name.trim().toLowerCase());
+          if (resolvedId) mergedIds.add(resolvedId);
+        }
+        return {
+          ...shot,
+          projectAssetIds: Array.from(mergedIds),
+        };
+      });
+
+      const mergedEpisodeAssetIds = Array.from(
+        new Set<string>([
+          ...prevAssetIds,
+          ...createdProjectAssets.map((a) => a.id),
+          ...generatedShots.flatMap((s) => s.projectAssetIds ?? []),
+        ])
       );
 
       const now = nowIso();
@@ -397,6 +444,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         characterIds: charRows.map((ch) => ch.id),
         characterImageMap: prevImageMap,
         characterStylingMap: effectiveStylingMap,
+        projectAssetIds: mergedEpisodeAssetIds,
+        projectAssetImageMap: prevAssetImageMap,
         styleHint: parsed.data.styleHint,
         shots: [],
         updatedAt: now,
@@ -571,6 +620,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
 
       return c.json({
         createdShots: createdShots.map(toShotDto),
+        createdProjectAssets,
         keptShotIds: [...keptShotIds],
         removedShotIds: [...removedShotIds],
         episode: toEpisodeDto(
@@ -589,6 +639,133 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       }
       const message =
         err instanceof Error ? err.message : "AI 分镜生成失败";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/:id/storyboard/extract-assets", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.episodes.findFirst({
+      where: eq(episodes.id, id),
+    });
+    if (!existing) return c.json({ error: "Episode not found" }, 404);
+
+    const rawBody = await c.req.json().catch(() => ({}));
+    const bodySchema = z.object({
+      story: z.string().optional(),
+      styleHint: z.string().optional(),
+    });
+    const parsed = bodySchema.safeParse(rawBody);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, existing.projectId),
+    });
+    const prevStoryboard = existing.storyboardJson
+      ? EpisodeStoryboardSchema.safeParse(JSON.parse(existing.storyboardJson))
+      : null;
+    const story = (
+      parsed.data.story ??
+      (prevStoryboard?.success ? prevStoryboard.data.story : "")
+    ).trim();
+    const epShots = await db
+      .select()
+      .from(shots)
+      .where(eq(shots.episodeId, id))
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+
+    if (!story && epShots.length === 0) {
+      return c.json({ error: "请先填写故事概要或生成分镜后再提取素材" }, 400);
+    }
+
+    const existingProjectAssets = await loadProjectAssets(db, existing.projectId);
+    const styleHint =
+      parsed.data.styleHint ??
+      (prevStoryboard?.success ? prevStoryboard.data.styleHint : "");
+
+    try {
+      const extracted = await extractEpisodeProjectAssets(
+        {
+          story,
+          shots: epShots.map((s) => ({
+            name: s.name,
+            imagePrompt: s.imagePrompt,
+            prompt: s.prompt,
+          })),
+          stylePrefix: project?.stylePrefix ?? "",
+          styleSuffix: project?.styleSuffix ?? "",
+          styleHint,
+          existingAssets: existingProjectAssets.map((a) => ({
+            id: a.id,
+            kind: a.kind,
+            name: a.name,
+            description: a.description,
+          })),
+        },
+        fetchImpl
+      );
+
+      const { created: createdAssets } = await appendNewProjectAssets(
+        db,
+        existing.projectId,
+        extracted.newAssets
+      );
+
+      const now = nowIso();
+      const baseSb: EpisodeStoryboard = prevStoryboard?.success
+        ? prevStoryboard.data
+        : {
+            story,
+            durationSec: null,
+            shotCount: null,
+            modeStrategy: "i2v",
+            characterIds: [],
+            characterImageMap: {},
+            projectAssetIds: [],
+            projectAssetImageMap: {},
+            styleHint,
+            shots: [],
+            updatedAt: now,
+          };
+
+      const nextProjectAssetIds = Array.from(
+        new Set<string>([
+          ...(baseSb.projectAssetIds ?? []),
+          ...extracted.existingAssetIds,
+          ...createdAssets.map((a) => a.id),
+        ])
+      );
+
+      const nextSb: EpisodeStoryboard = {
+        ...baseSb,
+        story: story || baseSb.story,
+        styleHint,
+        projectAssetIds: nextProjectAssetIds,
+        shots: [],
+        updatedAt: now,
+      };
+
+      await db
+        .update(episodes)
+        .set({
+          storyboardJson: JSON.stringify(nextSb),
+          updatedAt: now,
+        })
+        .where(eq(episodes.id, id));
+
+      const allProjectAssets = await loadProjectAssets(db, existing.projectId);
+      return c.json({
+        createdAssets,
+        reusedAssetIds: extracted.existingAssetIds,
+        episodeProjectAssetIds: nextProjectAssetIds,
+        allProjectAssets,
+      });
+    } catch (err) {
+      if (err instanceof TextModelConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message =
+        err instanceof Error ? err.message : "AI 提取项目素材失败";
       return c.json({ error: message }, 502);
     }
   });

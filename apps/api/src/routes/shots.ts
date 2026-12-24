@@ -23,6 +23,7 @@ const createShotSchema = z.object({
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional().default(""),
   keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
+  projectAssetIds: z.array(z.string()).optional().default([]),
   prompt: z.string().optional().default(""),
   subtitle: z.string().optional().default(""),
   mode: ShotModeSchema.optional().default("t2v"),
@@ -37,6 +38,7 @@ const updateShotSchema = z.object({
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional(),
   keyframePrompts: z.array(ShotKeyframePromptSchema).optional(),
+  projectAssetIds: z.array(z.string()).optional(),
   prompt: z.string().optional(),
   subtitle: z.string().optional(),
   mode: ShotModeSchema.optional(),
@@ -133,6 +135,9 @@ export function createShotsRoutes(
         parsed.data.imagePrompt
       ),
       keyframePromptsJson: JSON.stringify(normalizedKeyframes),
+      projectAssetIdsJson: JSON.stringify(
+        Array.from(new Set(parsed.data.projectAssetIds))
+      ),
       prompt: parsed.data.prompt,
       subtitle: parsed.data.subtitle,
       mode: parsed.data.mode,
@@ -158,12 +163,17 @@ export function createShotsRoutes(
     const parsed = updateShotSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-    const { keyframePrompts, ...restData } = parsed.data;
+    const { keyframePrompts, projectAssetIds, ...restData } = parsed.data;
     const nextMode = parsed.data.mode ?? existing.mode;
     const updated: Partial<typeof shots.$inferInsert> = {
       ...restData,
       updatedAt: nowIso(),
     };
+    if (projectAssetIds !== undefined) {
+      updated.projectAssetIdsJson = JSON.stringify(
+        Array.from(new Set(projectAssetIds))
+      );
+    }
 
     if (keyframePrompts !== undefined) {
       const normalized = normalizeShotKeyframePrompts({

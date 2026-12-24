@@ -3,8 +3,31 @@ import type {
   EpisodeShotOption,
   ExtractedImage,
   FrameAnchorRole,
+  ProjectAssetKind,
   StoryloomEpisodeDetail,
+  StoryloomProjectAsset,
 } from "./types.ts";
+
+const PROJECT_ASSET_KIND_LABELS: Record<ProjectAssetKind, string> = {
+  scene: "场景",
+  prop: "道具",
+  element: "元素",
+};
+
+export function extractProjectAssetOptions(
+  assets: readonly StoryloomProjectAsset[],
+): EpisodeShotOption[] {
+  return assets.map((asset, idx) => {
+    const kindLabel = PROJECT_ASSET_KIND_LABELS[asset.kind] ?? "素材";
+    return {
+      key: `pas:${asset.id}`,
+      order: idx + 1,
+      label: `[${kindLabel}] ${asset.name}`,
+      projectAssetId: asset.id,
+      hasImage: (asset.images?.length ?? 0) > 0,
+    };
+  });
+}
 
 export const CANVAS_ONLY_KEY = "__canvas__";
 

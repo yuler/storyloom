@@ -1,10 +1,12 @@
 import {
   FrameAnchorRoleSchema,
   MAX_SHOT_REF_IMAGES,
+  ProjectAssetKindSchema,
   StoryboardShotModeSchema,
   formatH3SpokenDialogue,
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
+  type ProjectAssetKind,
   type StoryboardKeyframeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotMode,
@@ -13,6 +15,7 @@ import {
 import { z } from "zod";
 import { requestTextJson } from "./textModel";
 import { newId } from "./ids";
+import type { ProposedProjectAsset } from "./projectAssets";
 
 export interface StoryboardCharacterBrief {
   id: string;
@@ -20,6 +23,13 @@ export interface StoryboardCharacterBrief {
   summary?: string;
   description: string;
   outfit?: string;
+}
+
+export interface StoryboardProjectAssetBrief {
+  id: string;
+  kind: ProjectAssetKind;
+  name: string;
+  description: string;
 }
 
 export interface GenerateStoryboardInput {
@@ -32,6 +42,14 @@ export interface GenerateStoryboardInput {
   styleSuffix?: string;
   styleHint?: string;
   characters: StoryboardCharacterBrief[];
+  projectAssets?: StoryboardProjectAssetBrief[];
+}
+
+export interface GenerateStoryboardWithAssetsResult {
+  shots: StoryboardShotPlan[];
+  newProjectAssets: ProposedProjectAsset[];
+  /** Per-shot unresolved asset names (for newly proposed assets) aligned with `shots` index. */
+  shotProposedAssetNames: string[][];
 }
 
 const RawKeyframeSchema = z.object({
@@ -40,12 +58,21 @@ const RawKeyframeSchema = z.object({
   prompt: z.string().optional().default(""),
 });
 
+const RawProposedAssetSchema = z.object({
+  kind: ProjectAssetKindSchema.optional().default("scene"),
+  name: z.string().trim().min(1),
+  description: z.string().optional().default(""),
+  imagePrompt: z.string().optional().default(""),
+});
+
 const RawShotSchema = z.object({
   title: z.string().trim().min(1),
   durationSec: z.coerce.number().positive(),
   mode: StoryboardShotModeSchema.optional().default("i2v"),
   characterIds: z.array(z.string()).optional().default([]),
   characterNames: z.array(z.string()).optional().default([]),
+  projectAssetIds: z.array(z.string()).optional().default([]),
+  projectAssetNames: z.array(z.string()).optional().default([]),
   imagePrompt: z.string().optional().default(""),
   keyframes: z.array(RawKeyframeSchema).optional(),
   videoPrompt: z.string().trim().min(1),
@@ -53,6 +80,7 @@ const RawShotSchema = z.object({
 });
 
 const DeepSeekStoryboardResponseSchema = z.object({
+  newProjectAssets: z.array(RawProposedAssetSchema).optional().default([]),
   shots: z.array(RawShotSchema).min(1),
 });
 
@@ -60,6 +88,14 @@ export async function generateEpisodeStoryboard(
   input: GenerateStoryboardInput,
   fetchImpl: typeof fetch = fetch
 ): Promise<StoryboardShotPlan[]> {
+  const result = await generateEpisodeStoryboardWithAssets(input, fetchImpl);
+  return result.shots;
+}
+
+export async function generateEpisodeStoryboardWithAssets(
+  input: GenerateStoryboardInput,
+  fetchImpl: typeof fetch = fetch
+): Promise<GenerateStoryboardWithAssetsResult> {
   const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
   const keyframeStrategy: StoryboardKeyframeStrategy =
     input.keyframeStrategy ?? "rich";
@@ -135,7 +171,12 @@ export async function generateEpisodeStoryboard(
     "【单镜时长规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时再按 10 秒上限处理或拆镜）；若脚本未标注单镜时长，自由规划时常规动作镜头建议控制在 4~6 秒，需要完整口播、复杂动作、慢镜头或氛围长镜时可按需拉长至 7~10 秒，并在 videoPrompt 中搭配相应节奏的连续动作或运镜描述。超过 10 秒的长叙事请拆成相邻的多个镜头。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
-    '严格只返回合法 JSON，结构为：{"shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []）。不要输出 markdown 代码块或任何多余解释。',
+    "4. 项目级基础视觉素材（newProjectAssets 与每镜 projectAssetIds / projectAssetNames）：",
+    "   - 分类：scene（核心场景/地点）、prop（核心道具/物件）、element（标志/特效/载具等特殊视觉元素）。",
+    "   - 优先复用用户提供的「项目已有素材」：直接把已有素材 id 填入对应镜头的 projectAssetIds，严禁在 newProjectAssets 里重复建档。",
+    "   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并为每个新增素材写清 description（视觉设定）和给 Gemini 用的 16:9 纯净参考图 imagePrompt（无人物无文字无水印）。",
+    "   - 每个镜头用 projectAssetIds（已有素材 ID）和 projectAssetNames（对应已有或新增素材的名称）标注本镜用到的素材。",
+    '严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "16:9 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。',
   ].join("\n");
 
   const characterLines =
@@ -158,12 +199,22 @@ export async function generateEpisodeStoryboard(
     input.styleSuffix?.trim(),
   ].filter(Boolean);
 
+  const existingAssets = input.projectAssets ?? [];
+  const assetLines =
+    existingAssets.length > 0
+      ? existingAssets.map(
+          (a) =>
+            `- id="${a.id}"，类型="${a.kind}"，名称="${a.name}"${a.description.trim() ? `（${a.description.trim()}）` : ""}`
+        )
+      : ["（该项目素材库目前为空，请按克制原则在 newProjectAssets 中提取本集核心场景/道具/元素）"];
+
   const userLines = [
     `故事概要：\n${input.story.trim()}`,
     hasDuration ? `目标总时长：${input.durationSec} 秒` : null,
     hasShotCount ? `指定分镜数：${input.shotCount} 镜` : null,
     styleParts.length > 0 ? `画风与风格要求：${styleParts.join("；")}` : null,
     `可选出场角色：\n${characterLines.join("\n")}`,
+    `项目已有基础素材（优先复用）：\n${assetLines.join("\n")}`,
   ].filter(Boolean);
 
   const parsedJson = await requestTextJson({
@@ -180,8 +231,29 @@ export async function generateEpisodeStoryboard(
 
   const validIds = new Set(input.characters.map((c) => c.id));
   const idByName = new Map(input.characters.map((c) => [c.name.trim(), c.id]));
+  const validAssetIds = new Set(existingAssets.map((a) => a.id));
+  const assetIdByName = new Map(
+    existingAssets.map((a) => [a.name.trim().toLowerCase(), a.id])
+  );
 
-  return validated.data.shots.map((shot, idx) => {
+  const newProjectAssets: ProposedProjectAsset[] = [];
+  const seenNewNames = new Set<string>();
+  for (const item of validated.data.newProjectAssets) {
+    const cleanName = item.name.trim();
+    const key = cleanName.toLowerCase();
+    if (!cleanName || assetIdByName.has(key) || seenNewNames.has(key)) continue;
+    seenNewNames.add(key);
+    newProjectAssets.push({
+      kind: item.kind,
+      name: cleanName,
+      description: item.description.trim(),
+      imagePrompt: item.imagePrompt.trim(),
+    });
+  }
+
+  const shotProposedAssetNames: string[][] = [];
+
+  const shots = validated.data.shots.map((shot, idx) => {
     const matchedIds = new Set<string>();
     for (const rawId of shot.characterIds) {
       if (validIds.has(rawId)) {
@@ -195,6 +267,28 @@ export async function generateEpisodeStoryboard(
       const byName = idByName.get(rawName.trim());
       if (byName) matchedIds.add(byName);
     }
+
+    const matchedAssetIds = new Set<string>();
+    const proposedNames = new Set<string>();
+    for (const rawId of shot.projectAssetIds) {
+      const trimmed = rawId.trim();
+      if (validAssetIds.has(trimmed)) {
+        matchedAssetIds.add(trimmed);
+      } else {
+        const key = trimmed.toLowerCase();
+        const existingId = assetIdByName.get(key);
+        if (existingId) matchedAssetIds.add(existingId);
+        else if (seenNewNames.has(key)) proposedNames.add(trimmed);
+      }
+    }
+    for (const rawName of shot.projectAssetNames) {
+      const trimmed = rawName.trim();
+      const key = trimmed.toLowerCase();
+      const existingId = assetIdByName.get(key);
+      if (existingId) matchedAssetIds.add(existingId);
+      else if (seenNewNames.has(key)) proposedNames.add(trimmed);
+    }
+    shotProposedAssetNames.push(Array.from(proposedNames));
 
     const characterIds = Array.from(matchedIds);
     const canRef2va =
@@ -224,6 +318,7 @@ export async function generateEpisodeStoryboard(
       durationSec: Math.min(10, Math.round(shot.durationSec * 10) / 10),
       mode: resolvedMode,
       characterIds,
+      projectAssetIds: Array.from(matchedAssetIds),
       characterOutfitOverrides: {},
       imagePrompt: resolvedMode === "ref2va" ? "" : firstPrompt,
       keyframes: normalizedKeyframes.map((kf) => ({
@@ -239,4 +334,6 @@ export async function generateEpisodeStoryboard(
       syncedShotId: null,
     };
   });
+
+  return { shots, newProjectAssets, shotProposedAssetNames };
 }

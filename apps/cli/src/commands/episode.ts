@@ -240,6 +240,25 @@ export function registerEpisodeCommands(
       emitResult(rt, data);
     });
 
+  storyboard
+    .command("extract-assets <episodeId>")
+    .description(
+      "Extract core scenes, props, and elements from episode story/shots into project asset library via AI"
+    )
+    .option("--story <text>", "Optional story text override")
+    .option("--style-hint <text>", "Optional style hint")
+    .action(async (episodeId: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = {};
+      if (opts.story !== undefined) body.story = opts.story;
+      if (opts.styleHint !== undefined) body.styleHint = opts.styleHint;
+      const data = await api.post(
+        `/api/episodes/${episodeId}/storyboard/extract-assets`,
+        body
+      );
+      emitResult(rt, data);
+    });
+
   // --- subtitles ---
   const subtitles = episode
     .command("subtitles")

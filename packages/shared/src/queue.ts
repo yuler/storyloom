@@ -13,6 +13,8 @@ export interface QueueTaskView {
   shotId: string;
   shotName: string;
   episodeId: string;
+  episodeName: string;
+  projectName: string;
   status: TaskStatus;
   error: string | null;
   assetId: string | null;

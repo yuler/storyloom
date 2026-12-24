@@ -8,6 +8,8 @@ import {
 } from "@storyloom/shared";
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Files,
   Image as ImageIcon,
   Loader2,
@@ -23,6 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useHorizontalWheel } from "@/hooks/useHorizontalWheel";
+import { usePersistedBool } from "@/hooks/usePersistedBool";
 
 const INHERIT_PORTRAIT_VALUE = "__inherit__";
 
@@ -35,6 +39,7 @@ export interface StoryboardPreviewImage {
 interface StoryboardCharacterBarProps {
   refs: StoryboardCharacterRef[];
   allSlots: StoryboardCharacterImageSlot[];
+  totalRefImageCount?: number;
   charactersById: ReadonlyMap<string, Character>;
   projectCast?: readonly ProjectCastMember[];
   characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
@@ -52,6 +57,7 @@ interface StoryboardCharacterBarProps {
 export function StoryboardCharacterBar({
   refs,
   allSlots,
+  totalRefImageCount,
   charactersById,
   projectCast,
   characterStylingMap,
@@ -62,25 +68,41 @@ export function StoryboardCharacterBar({
   onPreviewImage,
   onSelectStyling,
 }: StoryboardCharacterBarProps) {
-  if (refs.length === 0) return null;
-
-  const imageCount = allSlots.filter((s) => !s.isShotOverride).length;
+  const scrollRef = useHorizontalWheel<HTMLDivElement>();
+  const [collapsed, setCollapsed] = usePersistedBool(
+    "storyloom:storyboardCastCollapsed",
+    false
+  );
+  const imageCount =
+    totalRefImageCount ?? allSlots.filter((s) => !s.isShotOverride).length;
+  if (refs.length === 0 && imageCount === 0) return null;
   const castByCharId = new Map(
     (projectCast ?? []).map((m) => [m.characterId, m])
   );
 
   return (
-    <div className="border-b bg-muted/25 px-4 py-2.5 space-y-2">
+    <div className="min-w-0 flex-1 basis-0 space-y-2 bg-muted/25 px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="flex items-center gap-1 font-medium">
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-expanded={!collapsed}
+            title={collapsed ? "展开出场人物" : "收起出场人物"}
+            className="flex items-center gap-1 font-medium hover:text-foreground"
+          >
+            {collapsed ? (
+              <ChevronRight className="size-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-3.5 text-muted-foreground" />
+            )}
             <Users className="size-3.5 text-muted-foreground" />
             出场人物参考图（定妆照）
-          </span>
+          </button>
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
             共 {imageCount} 张图
           </Badge>
-          <span className="text-[11px] text-muted-foreground">
+          <span className={collapsed ? "hidden" : "text-[11px] text-muted-foreground"}>
             ① 先复制人物图贴给 Gemini → ② 再复制完整 Prompt 发送，定妆编号自动对应（点击图片可放大查看）
           </span>
         </div>
@@ -102,8 +124,8 @@ export function StoryboardCharacterBar({
               <ImageIcon className="size-3" />
             )}
             {copiedKey === "__sheet__"
-              ? "已复制人物参考合图"
-              : "一键复制人物参考合图"}
+              ? "已复制参考合图"
+              : "一键复制参考合图"}
           </Button>
 
           <Button
@@ -127,7 +149,10 @@ export function StoryboardCharacterBar({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2.5">
+      <div
+        ref={scrollRef}
+        className={collapsed ? "hidden" : "flex gap-2.5 overflow-x-auto pb-1"}
+      >
         {refs.map((ref) => {
           const fullChar = charactersById.get(ref.character.id);
           const portraits = (fullChar?.images ?? []).filter(
@@ -143,7 +168,7 @@ export function StoryboardCharacterBar({
           return (
             <div
               key={ref.character.id}
-              className="flex items-center gap-3 rounded-lg border bg-background p-2 pr-3 text-xs"
+              className="flex shrink-0 items-center gap-3 rounded-lg border bg-background p-2 pr-3 text-xs"
             >
               {ref.portraitImage?.assetUrl ? (
                 <button

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   MAX_SHOT_REF_IMAGES,
+  PROJECT_ASSET_KIND_LABELS,
   compareFrameAnchorRoles,
   durationSecToFrames,
   resolveShotKeyframes,
   type Character,
   type FrameAnchorRole,
+  type ProjectAsset,
   type ShotRefineTarget,
   type StoryboardShotMode,
   type StoryboardShotPlan,
@@ -45,6 +47,8 @@ interface StoryboardShotCardProps {
   fps: number;
   allCharacters: Character[];
   charactersById: ReadonlyMap<string, Character>;
+  allProjectAssets?: ProjectAsset[];
+  projectAssetsById?: ReadonlyMap<string, ProjectAsset>;
   uploadingFrameKey: string | null;
   copiedKey: string | null;
   copiedImages: boolean;
@@ -74,6 +78,8 @@ export function StoryboardShotCard({
   fps,
   allCharacters,
   charactersById,
+  allProjectAssets = [],
+  projectAssetsById,
   uploadingFrameKey,
   copiedKey,
   copiedImages,
@@ -98,7 +104,16 @@ export function StoryboardShotCard({
   const [videoPrompt, setVideoPrompt] = useState(shot.videoPrompt);
   const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
   const [editingChars, setEditingChars] = useState(false);
+  const [editingAssets, setEditingAssets] = useState(false);
   const [colabPromptOpen, setColabPromptOpen] = useState(false);
+
+  const toggleProjectAsset = (assetId: string) => {
+    const cur = shot.projectAssetIds ?? [];
+    const next = cur.includes(assetId)
+      ? cur.filter((x) => x !== assetId)
+      : [...cur, assetId];
+    onUpdate({ projectAssetIds: next });
+  };
 
   const shotMode: StoryboardShotMode = shot.mode ?? "i2v";
   const isRef2va = shotMode === "ref2va";
@@ -316,6 +331,44 @@ export function StoryboardShotCard({
               人物
             </Button>
           )}
+
+          {(shot.projectAssetIds ?? []).map((id) => {
+            const pa = projectAssetsById?.get(id);
+            if (!pa) return null;
+            return (
+              <Badge
+                key={id}
+                variant="secondary"
+                className="h-5 gap-0.5 px-1.5 pr-0.5 text-[10px]"
+              >
+                <span className="opacity-70">
+                  {PROJECT_ASSET_KIND_LABELS[pa.kind]}
+                </span>
+                <span>{pa.name}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleProjectAsset(id)}
+                  className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title={`移除 ${pa.name}`}
+                >
+                  <X className="size-2.5" />
+                </button>
+              </Badge>
+            );
+          })}
+
+          {allProjectAssets.length > 0 && (
+            <Button
+              type="button"
+              variant={editingAssets ? "secondary" : "ghost"}
+              size="sm"
+              className="h-5.5 gap-0.5 px-1.5 text-[10px] text-muted-foreground"
+              onClick={() => setEditingAssets((v) => !v)}
+            >
+              <Plus className="size-2.5" />
+              素材
+            </Button>
+          )}
         </div>
 
         {!isRef2va && (
@@ -337,7 +390,7 @@ export function StoryboardShotCard({
                 ) : (
                   <ImageIcon className="size-2.5" />
                 )}
-                {copiedImages ? "已复制" : "人物图"}
+                {copiedImages ? "已复制" : "参考图"}
               </Button>
             )}
             <Button
@@ -364,6 +417,28 @@ export function StoryboardShotCard({
           </div>
         )}
       </div>
+
+      {editingAssets && allProjectAssets.length > 0 && (
+        <div className="flex flex-wrap gap-1 rounded-md border bg-muted/30 p-1.5">
+          {allProjectAssets.map((pa) => {
+            const checked = (shot.projectAssetIds ?? []).includes(pa.id);
+            return (
+              <button
+                key={pa.id}
+                type="button"
+                onClick={() => toggleProjectAsset(pa.id)}
+                className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
+                  checked
+                    ? "border-primary bg-primary/10 font-medium text-primary"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {PROJECT_ASSET_KIND_LABELS[pa.kind]} · {pa.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {editingChars && allCharacters.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/30 px-2 py-1.5">

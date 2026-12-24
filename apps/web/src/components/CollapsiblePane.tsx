@@ -27,7 +27,13 @@ export function CollapsiblePane({
   const Icon = pointsLeft ? ChevronLeft : ChevronRight;
 
   return (
-    <div className="relative z-20 flex shrink-0">
+    <div
+      className={cn(
+        "relative z-20 flex shrink-0 transition-[padding] duration-200",
+        // Reserve a gutter for the handle when collapsed so it doesn't cover content.
+        collapsed && (left ? "pr-8" : "pl-8")
+      )}
+    >
       <div
         className={cn(
           "grid transition-[grid-template-columns] duration-200 ease-out",
@@ -48,10 +54,10 @@ export function CollapsiblePane({
           "absolute top-4 grid size-6 place-items-center rounded-full border bg-card text-muted-foreground shadow-sm transition-[margin,color] duration-200 hover:text-foreground",
           left
             ? collapsed
-              ? "left-full ml-1"
+              ? "right-1"
               : "left-full -ml-3"
             : collapsed
-              ? "right-full mr-1"
+              ? "left-1"
               : "right-full -mr-3"
         )}
       >

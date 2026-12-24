@@ -1,14 +1,21 @@
 import {
+  ProjectAssetKindSchema,
   ProjectCastMemberSchema,
   VideoDefaultsSchema,
+  type EpisodeStoryboard,
 } from "@storyloom/shared";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { episodes, projects } from "../db/schema";
+import { episodes, projectAssets, projects, shots } from "../db/schema";
 import { BundleError, importEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import {
+  loadProjectAssetFull,
+  loadProjectAssets,
+} from "../lib/projectAssets";
+import { parseShotProjectAssetIds } from "../lib/storyboardSync";
 
 const createProjectSchema = z.object({
   name: z.string().trim().min(1),
@@ -230,6 +237,87 @@ export function createProjectsRoutes(db: AppDb) {
       },
       201
     );
+  });
+
+  app.get("/:id/assets", async (c) => {
+    const projectId = c.req.param("id");
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, projectId),
+    });
+    if (!project) return c.json({ error: "Project not found" }, 404);
+
+    let list = await loadProjectAssets(db, projectId);
+    const episodeId = c.req.query("episodeId")?.trim();
+    const missingFirst = c.req.query("missingFirst") === "true";
+
+    if (episodeId) {
+      const ep = await db.query.episodes.findFirst({
+        where: eq(episodes.id, episodeId),
+      });
+      if (ep && ep.projectId === projectId) {
+        const sb = ep.storyboardJson
+          ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
+          : null;
+        const epShots = await db
+          .select({ projectAssetIdsJson: shots.projectAssetIdsJson })
+          .from(shots)
+          .where(eq(shots.episodeId, episodeId));
+        const usedIds = new Set<string>([
+          ...(sb?.projectAssetIds ?? []),
+          ...epShots.flatMap((s) => parseShotProjectAssetIds(s)),
+        ]);
+        list = list.filter((item) => usedIds.has(item.id));
+      }
+    }
+
+    if (missingFirst) {
+      list = [...list].sort((a, b) => {
+        const aMissing = a.images.length === 0 ? 0 : 1;
+        const bMissing = b.images.length === 0 ? 0 : 1;
+        if (aMissing !== bMissing) return aMissing - bMissing;
+        return a.sortOrder - b.sortOrder;
+      });
+    }
+
+    return c.json(list);
+  });
+
+  app.post("/:id/assets", async (c) => {
+    const projectId = c.req.param("id");
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, projectId),
+    });
+    if (!project) return c.json({ error: "Project not found" }, 404);
+
+    const bodySchema = z.object({
+      kind: ProjectAssetKindSchema.optional().default("scene"),
+      name: z.string().trim().min(1),
+      description: z.string().optional().default(""),
+      imagePrompt: z.string().optional().default(""),
+    });
+    const parsed = bodySchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const [{ top }] = await db
+      .select({ top: max(projectAssets.sortOrder) })
+      .from(projectAssets)
+      .where(eq(projectAssets.projectId, projectId));
+    const now = nowIso();
+    const id = newId("pas");
+    await db.insert(projectAssets).values({
+      id,
+      projectId,
+      kind: parsed.data.kind,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      imagePrompt: parsed.data.imagePrompt,
+      sortOrder: (top ?? -1) + 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const created = await loadProjectAssetFull(db, id);
+    return c.json(created, 201);
   });
 
   app.post("/:id/episodes/import-bundle", async (c) => {

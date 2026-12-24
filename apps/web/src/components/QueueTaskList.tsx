@@ -29,7 +29,7 @@ interface DropTarget {
 }
 
 /**
- * Task chips sized to their content and wrapped like a grid. Tasks that have not started
+ * Fixed-width task chips wrapped like a grid. Tasks that have not started
  * rendering can be dragged to jump the queue.
  */
 export function QueueTaskList({
@@ -103,7 +103,7 @@ export function QueueTaskList({
             }}
             onDragEnd={endDrag}
             className={cn(
-              "relative flex max-w-[16rem] min-w-32 items-center gap-1.5 rounded-md border bg-card px-2 py-1.5",
+              "relative flex w-60 shrink-0 items-center gap-1.5 rounded-md border bg-card px-2 py-1.5",
               draggable && "cursor-grab active:cursor-grabbing",
               current && "border-blue-500/60 bg-blue-500/10",
               t.status === "done" && "border-emerald-500/30 bg-emerald-500/5",
@@ -120,8 +120,14 @@ export function QueueTaskList({
             {current && (
               <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
             )}
-            <span className="min-w-0 flex-1 truncate" title={t.shotName}>
-              {t.shotName}
+            <span
+              className="min-w-0 flex-1 leading-tight"
+              title={`${t.projectName} / ${t.episodeName} / ${t.shotName}`}
+            >
+              <span className="block truncate">{t.shotName}</span>
+              <span className="block truncate text-[10px] text-muted-foreground">
+                {t.projectName} · {t.episodeName}
+              </span>
             </span>
             <Badge
               variant={t.status === "failed" ? "destructive" : "secondary"}

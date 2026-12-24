@@ -1,6 +1,7 @@
 export * from "./schemas";
 export * from "./keyframes";
 export * from "./character";
+export * from "./projectAsset";
 export * from "./job";
 export * from "./resolve";
 export * from "./storyboard";

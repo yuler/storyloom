@@ -24,6 +24,7 @@ export const DEFAULT_PREFERENCES: PopupPreferences = {
   characterId: "",
   projectId: "",
   episodeId: "",
+  assetEpisodeFilter: "",
   fillStrategy: "overwrite_from",
   startShotKey: "",
 };
@@ -37,10 +38,15 @@ export async function loadPreferences(): Promise<PopupPreferences> {
     }
     return {
       apiUrl: normalizeApiUrl(raw.apiUrl, DEFAULT_STORYLOOM_API_URL),
-      targetMode: raw.targetMode === "character" ? "character" : "project",
+      targetMode:
+        raw.targetMode === "character" || raw.targetMode === "project_assets"
+          ? raw.targetMode
+          : "project",
       characterId: typeof raw.characterId === "string" ? raw.characterId : "",
       projectId: typeof raw.projectId === "string" ? raw.projectId : "",
       episodeId: typeof raw.episodeId === "string" ? raw.episodeId : "",
+      assetEpisodeFilter:
+        typeof raw.assetEpisodeFilter === "string" ? raw.assetEpisodeFilter : "",
       fillStrategy:
         raw.fillStrategy === "skip_filled" ? "skip_filled" : "overwrite_from",
       startShotKey: typeof raw.startShotKey === "string" ? raw.startShotKey : "",

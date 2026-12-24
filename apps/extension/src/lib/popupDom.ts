@@ -18,6 +18,7 @@ export function getPopupElements() {
     noticeText: document.getElementById("notice-text") as HTMLElement,
     mainControls: document.getElementById("main-controls") as HTMLElement,
     modeProjBtn: document.getElementById("mode-project-btn") as HTMLButtonElement,
+    modeAssetsBtn: document.getElementById("mode-assets-btn") as HTMLButtonElement,
     modeCharBtn: document.getElementById("mode-character-btn") as HTMLButtonElement,
     offlineHint: document.getElementById("offline-hint") as HTMLElement,
     projectFields: document.getElementById("project-fields") as HTMLElement,

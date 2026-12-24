@@ -33,11 +33,28 @@ export function parseShotKeyframePrompts(
   });
 }
 
+export function parseShotProjectAssetIds(
+  row: Pick<typeof shots.$inferSelect, "projectAssetIdsJson">
+): string[] {
+  if (!row.projectAssetIdsJson) return [];
+  try {
+    const parsed = z.array(z.string()).safeParse(JSON.parse(row.projectAssetIdsJson));
+    return parsed.success ? Array.from(new Set(parsed.data)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function toShotDto(row: typeof shots.$inferSelect) {
-  const { keyframePromptsJson: _ignored, ...rest } = row;
+  const {
+    keyframePromptsJson: _ignored,
+    projectAssetIdsJson: _ignoredAssets,
+    ...rest
+  } = row;
   return {
     ...rest,
     keyframePrompts: parseShotKeyframePrompts(row),
+    projectAssetIds: parseShotProjectAssetIds(row),
   };
 }
 
@@ -65,6 +82,7 @@ export function shotFieldsFromPlan(plan: StoryboardShotPlan, fps: number) {
     name: `镜 ${plan.order}：${plan.title}`,
     imagePrompt: getFirstKeyframePrompt(normalizedKeyframes, plan.imagePrompt ?? ""),
     keyframePromptsJson: JSON.stringify(normalizedKeyframes),
+    projectAssetIdsJson: JSON.stringify(Array.from(new Set(plan.projectAssetIds ?? []))),
     prompt: plan.videoPrompt,
     subtitle: plan.subtitle ?? "",
     mode,

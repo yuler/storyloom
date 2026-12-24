@@ -73,6 +73,7 @@ export function CharacterProfileCard({
   const [avatarDragging, setAvatarDragging] = useState(false);
   const [avatarFocused, setAvatarFocused] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const avatarFileRef = useRef<HTMLInputElement>(null);
   const avatarBoxRef = useRef<HTMLDivElement>(null);
@@ -434,16 +435,32 @@ export function CharacterProfileCard({
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor="char-desc" className="text-xs text-muted-foreground">
-              角色设定
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="char-desc" className="text-xs text-muted-foreground">
+                角色设定
+              </Label>
+              <button
+                type="button"
+                onClick={() => setDescExpanded((v) => !v)}
+                className="flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                <ChevronDown
+                  className={descExpanded ? "size-3 rotate-180" : "size-3"}
+                />
+                {descExpanded ? "收起" : "展开"}
+              </button>
+            </div>
             <Textarea
               id="char-desc"
               rows={4}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="详细外貌特征、性格、说话习惯、年龄背景等..."
-              className="text-xs leading-relaxed"
+              className={
+                descExpanded
+                  ? "text-xs leading-relaxed"
+                  : "max-h-48 overflow-y-auto text-xs leading-relaxed"
+              }
             />
           </div>
 

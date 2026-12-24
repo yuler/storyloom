@@ -30,6 +30,8 @@ The CLI refuses destructive or overwrite operations in non-interactive mode (exi
 
 Irreversible commands requiring user confirmation:
 - `storyloom project delete <id>`
+- `storyloom project-asset delete <id>`
+- `storyloom project-asset image delete <projectAssetId> <imageId>`
 - `storyloom episode delete <id>`
 - `storyloom episode canvas set <episodeId>`
 - `storyloom episode storyboard set <episodeId>` (when existing draft has shots)
@@ -114,18 +116,19 @@ storyloom episode import-bundle <projectId> episode.zip
 
 ## Command Reference
 
-| Domain        | Subcommands                                                                                   |
-| ------------- | --------------------------------------------------------------------------------------------- |
-| `health`      | `storyloom health`                                                                            |
-| `project`     | `list`, `get`, `create`, `update`, `delete`                                                   |
-| `episode`     | `get`, `create`, `update`, `delete`, `sync-canvas`, `stitch`, `export-bundle`, `import-bundle`|
-| `episode *`   | `canvas get\|set`, `storyboard get\|set\|generate`, `subtitles generate`                      |
-| `shot`        | `list`, `create`, `update`, `delete`                                                          |
-| `character`   | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                    |
-| `character *` | `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                    |
-| `asset`       | `upload`, `get`, `download`                                                                   |
-| `queue`       | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`     |
-| `session`     | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                       |
-| `generation`  | `list`                                                                                        |
+| Domain          | Subcommands                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `health`        | `storyloom health`                                                                                           |
+| `project`       | `list`, `get`, `create`, `update`, `delete`                                                                  |
+| `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload/set-default/delete`                               |
+| `episode`       | `get`, `create`, `update`, `delete`, `sync-canvas`, `stitch`, `export-bundle`, `import-bundle`               |
+| `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
+| `shot`          | `list`, `create`, `update`, `delete`                                                                         |
+| `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |
+| `character *`   | `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                                   |
+| `asset`         | `upload`, `get`, `download`                                                                                  |
+| `queue`         | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`                     |
+| `session`       | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                                      |
+| `generation`    | `list`                                                                                                       |
 
 Run `storyloom <command> --help` for exact flags on any subcommand.

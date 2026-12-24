@@ -16,6 +16,8 @@ import {
   characterImages,
   characters,
   episodes,
+  projectAssetImages,
+  projectAssets,
   projects,
   shots,
 } from "../db/schema";
@@ -220,6 +222,91 @@ export async function importEpisodeBundle(
     }
   }
 
+  // 1b. Resolve project-level assets (merge by ID or normalized name into target project)
+  const existingProjAssets = await db
+    .select()
+    .from(projectAssets)
+    .where(eq(projectAssets.projectId, projectId));
+  const existingProjAssetImgs =
+    existingProjAssets.length > 0
+      ? await db.select().from(projectAssetImages)
+      : [];
+  const projAssetById = new Map(existingProjAssets.map((a) => [a.id, a]));
+  const projAssetByName = new Map(
+    existingProjAssets.map((a) => [a.name.trim().toLowerCase(), a])
+  );
+  const existingProjImgsById = new Map<
+    string,
+    Array<typeof projectAssetImages.$inferSelect>
+  >();
+  for (const img of existingProjAssetImgs) {
+    const list = existingProjImgsById.get(img.projectAssetId) ?? [];
+    list.push(img);
+    existingProjImgsById.set(img.projectAssetId, list);
+  }
+
+  const projAssetIdMap = new Map<string, string>();
+  const projAssetImgIdMap = new Map<string, string>();
+  let nextProjAssetOrder =
+    existingProjAssets.reduce((m, a) => Math.max(m, a.sortOrder), -1) + 1;
+
+  for (const bAsset of manifest.projectAssets ?? []) {
+    const matched =
+      projAssetById.get(bAsset.id) ??
+      projAssetByName.get(bAsset.name.trim().toLowerCase());
+
+    if (matched) {
+      projAssetIdMap.set(bAsset.id, matched.id);
+      const localImgs = existingProjImgsById.get(matched.id) ?? [];
+      for (const bImg of bAsset.images) {
+        const mappedImg =
+          localImgs.find((li) => li.id === bImg.id) ??
+          localImgs.find((li) => li.label === bImg.label) ??
+          localImgs.find((li) => li.isDefault) ??
+          localImgs[0];
+        if (mappedImg) {
+          projAssetImgIdMap.set(bImg.id, mappedImg.id);
+        }
+      }
+      continue;
+    }
+
+    const newProjAssetId = newId("pas");
+    const newRow = {
+      id: newProjAssetId,
+      projectId,
+      kind: bAsset.kind,
+      name: bAsset.name,
+      description: bAsset.description,
+      imagePrompt: bAsset.imagePrompt,
+      sortOrder: nextProjAssetOrder++,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.insert(projectAssets).values(newRow);
+    projAssetById.set(newProjAssetId, newRow);
+    projAssetByName.set(bAsset.name.trim().toLowerCase(), newRow);
+    projAssetIdMap.set(bAsset.id, newProjAssetId);
+
+    let assignedDefault = false;
+    for (const bImg of bAsset.images) {
+      const importedAsset = await importAsset(bImg.assetId);
+      if (!importedAsset) continue;
+      const newImgId = newId("pimg");
+      projAssetImgIdMap.set(bImg.id, newImgId);
+      const isDefault = bImg.isDefault && !assignedDefault;
+      if (isDefault) assignedDefault = true;
+      await db.insert(projectAssetImages).values({
+        id: newImgId,
+        projectAssetId: newProjAssetId,
+        label: bImg.label,
+        assetId: importedAsset.id,
+        isDefault,
+        createdAt: now,
+      });
+    }
+  }
+
   // 2. Create new Episode under target project
   const existingEps = await db
     .select()
@@ -259,6 +346,15 @@ export async function importEpisodeBundle(
       name: bShot.name,
       imagePrompt: bShot.imagePrompt ?? "",
       keyframePromptsJson: "[]",
+      projectAssetIdsJson: JSON.stringify(
+        Array.from(
+          new Set(
+            (bShot.projectAssetIds ?? [])
+              .map((id) => projAssetIdMap.get(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        )
+      ),
       prompt: bShot.prompt,
       subtitle: bShot.subtitle,
       mode: bShot.mode,
@@ -295,6 +391,24 @@ export async function importEpisodeBundle(
       }
     }
 
+    const mappedProjAssetIds = Array.from(
+      new Set(
+        (sb.projectAssetIds ?? [])
+          .map((id) => projAssetIdMap.get(id))
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const mappedProjAssetImgMap: Record<string, string> = {};
+    for (const [oldAid, oldImgId] of Object.entries(
+      sb.projectAssetImageMap ?? {}
+    )) {
+      const newAid = projAssetIdMap.get(oldAid);
+      const newIid = projAssetImgIdMap.get(oldImgId);
+      if (newAid && newIid) {
+        mappedProjAssetImgMap[newAid] = newIid;
+      }
+    }
+
     const mappedShots = [];
     for (const s of sb.shots) {
       const importedImg = s.imageAssetId
@@ -306,6 +420,13 @@ export async function importEpisodeBundle(
           new Set(
             s.characterIds
               .map((id) => charIdMap.get(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        ),
+        projectAssetIds: Array.from(
+          new Set(
+            (s.projectAssetIds ?? [])
+              .map((id) => projAssetIdMap.get(id))
               .filter((id): id is string => Boolean(id))
           )
         ),
@@ -321,6 +442,8 @@ export async function importEpisodeBundle(
       ...sb,
       characterIds: mappedCharIds,
       characterImageMap: mappedCharImgMap,
+      projectAssetIds: mappedProjAssetIds,
+      projectAssetImageMap: mappedProjAssetImgMap,
       shots: mappedShots,
       updatedAt: now,
     };

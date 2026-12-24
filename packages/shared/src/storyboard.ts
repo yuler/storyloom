@@ -4,12 +4,19 @@ import {
 } from "./character";
 import { resolveShotKeyframes } from "./keyframes";
 import {
+  formatProjectAssetKindLabel,
+  pickProjectAssetImage,
+  type ProjectAssetLike,
+} from "./projectAsset";
+import {
   formatFrameAnchorLabel,
   type Character,
   type CharacterImage,
   type CharacterStyling,
   type EpisodeStoryboard,
   type FrameAnchorRole,
+  type ProjectAssetImage,
+  type ProjectAssetKind,
   type ProjectCastMember,
   type StoryboardShotPlan,
 } from "./schemas";
@@ -45,6 +52,29 @@ export interface StoryboardCharacterRef {
   imageIndex: number | null;
 }
 
+export interface StoryboardProjectAssetSlot {
+  role: "project_asset";
+  projectAssetId: string;
+  projectAssetName: string;
+  projectAssetKind: ProjectAssetKind;
+  image: ProjectAssetImage;
+  /** 1-based index matching the copied reference sheet tile / file order. */
+  imageIndex: number;
+  /** Short human-readable tag, e.g. "场景" / "道具" / "元素". */
+  roleLabel: string;
+}
+
+export type StoryboardGeminiImageSlot =
+  | StoryboardCharacterImageSlot
+  | StoryboardProjectAssetSlot;
+
+export interface StoryboardProjectAssetRef {
+  projectAsset: ProjectAssetLike;
+  image: ProjectAssetImage | null;
+  imageIndex: number | null;
+  slot: StoryboardProjectAssetSlot | null;
+}
+
 export interface ResolveStoryboardRefsOptions {
   projectCast?: readonly ProjectCastMember[];
   characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
@@ -53,8 +83,13 @@ export interface ResolveStoryboardRefsOptions {
 
 export interface EpisodeGeminiRefs {
   refs: StoryboardCharacterRef[];
-  /** All unique image slots across episode refs + shot-level portrait overrides, in 1-based order. */
+  projectAssetRefs: StoryboardProjectAssetRef[];
+  /** All unique character portrait slots across episode refs + shot-level portrait overrides. */
   allSlots: StoryboardCharacterImageSlot[];
+  /** All project asset slots numbered sequentially after character portrait slots. */
+  allProjectAssetSlots: StoryboardProjectAssetSlot[];
+  /** Combined 1-based ordered image slots: characters first, then project assets. */
+  allImageSlots: StoryboardGeminiImageSlot[];
   /** Map `${characterId}::${portraitImageId}` -> slot for shot-level portrait overrides. */
   overrideSlotByKey: ReadonlyMap<string, StoryboardCharacterImageSlot>;
 }
@@ -129,6 +164,20 @@ export function collectStoryboardCharacterIds(
     new Set([
       ...storyboard.characterIds,
       ...storyboard.shots.flatMap((s) => s.characterIds),
+    ])
+  );
+}
+
+/**
+ * Collect unique project asset IDs referenced by the episode storyboard or any of its shots.
+ */
+export function collectStoryboardProjectAssetIds(
+  storyboard: Pick<EpisodeStoryboard, "projectAssetIds" | "shots">
+): string[] {
+  return Array.from(
+    new Set([
+      ...(storyboard.projectAssetIds ?? []),
+      ...storyboard.shots.flatMap((s) => s.projectAssetIds ?? []),
     ])
   );
 }
@@ -225,17 +274,81 @@ export function resolveStoryboardCharacterRefs(
   return refs;
 }
 
+function isUsableProjectAssetImage(
+  image: ProjectAssetImage | null
+): image is ProjectAssetImage {
+  return Boolean(image && (image.assetUrl || image.assetId));
+}
+
+/**
+ * Resolve ordered project asset references starting at `startImageIndex`.
+ */
+export function resolveStoryboardProjectAssetRefs(
+  assetIds: readonly string[],
+  projectAssetsById: ReadonlyMap<string, ProjectAssetLike> | undefined,
+  projectAssetImageMap?: Readonly<Record<string, string>>,
+  startImageIndex = 1
+): StoryboardProjectAssetRef[] {
+  if (!projectAssetsById || projectAssetsById.size === 0) return [];
+  const refs: StoryboardProjectAssetRef[] = [];
+  const seen = new Set<string>();
+  let nextImageIndex = startImageIndex;
+
+  for (const id of assetIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const projectAsset = projectAssetsById.get(id);
+    if (!projectAsset) continue;
+
+    const picked = pickProjectAssetImage(
+      projectAsset,
+      projectAssetImageMap?.[id]
+    );
+    const image = isUsableProjectAssetImage(picked) ? picked : null;
+    let imageIndex: number | null = null;
+    let slot: StoryboardProjectAssetSlot | null = null;
+
+    if (image) {
+      imageIndex = nextImageIndex++;
+      slot = {
+        role: "project_asset",
+        projectAssetId: projectAsset.id,
+        projectAssetName: projectAsset.name,
+        projectAssetKind: projectAsset.kind,
+        image,
+        imageIndex,
+        roleLabel: formatProjectAssetKindLabel(projectAsset.kind),
+      };
+    }
+
+    refs.push({
+      projectAsset,
+      image,
+      imageIndex,
+      slot,
+    });
+  }
+
+  return refs;
+}
+
 /**
  * Resolve all Gemini reference slots for an entire episode storyboard,
- * including base portrait slots and any extra shot-level portrait overrides.
+ * including base portrait slots, shot-level portrait overrides, and project assets.
  */
 export function resolveEpisodeGeminiRefs(
   storyboard: Pick<
     EpisodeStoryboard,
-    "characterIds" | "characterImageMap" | "characterStylingMap" | "shots"
+    | "characterIds"
+    | "characterImageMap"
+    | "characterStylingMap"
+    | "projectAssetIds"
+    | "projectAssetImageMap"
+    | "shots"
   >,
   charactersById: ReadonlyMap<string, StoryboardCharacterLike>,
-  projectCast?: readonly ProjectCastMember[]
+  projectCast?: readonly ProjectCastMember[],
+  projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>
 ): EpisodeGeminiRefs {
   const allCharIds = collectStoryboardCharacterIds(storyboard);
   const refs = resolveStoryboardCharacterRefs(
@@ -285,7 +398,30 @@ export function resolveEpisodeGeminiRefs(
     }
   }
 
-  return { refs, allSlots, overrideSlotByKey };
+  const allProjectAssetIds = collectStoryboardProjectAssetIds(storyboard);
+  const projectAssetRefs = resolveStoryboardProjectAssetRefs(
+    allProjectAssetIds,
+    projectAssetsById,
+    storyboard.projectAssetImageMap,
+    nextImageIndex
+  );
+  const allProjectAssetSlots: StoryboardProjectAssetSlot[] = projectAssetRefs
+    .map((r) => r.slot)
+    .filter((s): s is StoryboardProjectAssetSlot => s !== null);
+
+  const allImageSlots: StoryboardGeminiImageSlot[] = [
+    ...allSlots,
+    ...allProjectAssetSlots,
+  ];
+
+  return {
+    refs,
+    projectAssetRefs,
+    allSlots,
+    allProjectAssetSlots,
+    allImageSlots,
+    overrideSlotByKey,
+  };
 }
 
 function formatCharacterDetail(ref: StoryboardCharacterRef): string {
@@ -369,6 +505,53 @@ function formatShotCharacterInline(
  * When `options.frameRole` is omitted and the shot has multiple keyframes (e.g. 首帧 + 中间帧 + 尾帧),
  * exports all keyframes in chronological order as independent 16:9 images.
  */
+function formatProjectAssetDetail(ref: StoryboardProjectAssetRef): string {
+  const { projectAsset, imageIndex } = ref;
+  const kindLabel = formatProjectAssetKindLabel(projectAsset.kind);
+  const details: string[] = [];
+  if (imageIndex === null) {
+    details.push("暂无参考图，请按文字设定保持一致");
+  }
+  if (projectAsset.description?.trim()) {
+    details.push(projectAsset.description.trim());
+  }
+  const suffix = details.length > 0 ? `（${details.join("；")}）` : "";
+  if (imageIndex !== null) {
+    return `- 图 ${imageIndex}：【${kindLabel}】${projectAsset.name}${suffix}`;
+  }
+  return `- 【${kindLabel}】${projectAsset.name}${suffix}`;
+}
+
+function formatProjectAssetSection(
+  refs: readonly StoryboardProjectAssetRef[],
+  scopeLabel: string
+): string | null {
+  if (refs.length === 0) return null;
+  const hasAnyImage = refs.some((r) => r.slot !== null);
+  const header = hasAnyImage
+    ? `${scopeLabel}（按「图 N」编号与附件/合图顺延对应；请严格保持场景空间布局、陈设风格、关键道具与视觉元素的外观、材质与配色一致；仅复用场景/道具造型本身，切勿复现纯白/中性设定图背景或文字标注）：`
+    : `${scopeLabel}（暂无参考图，请按以下文字设定保持全片场景与道具一致）：`;
+  const lines = refs.map(formatProjectAssetDetail);
+  return `${header}\n${lines.join("\n")}`;
+}
+
+function formatShotProjectAssetInline(
+  shot: Pick<StoryboardShotPlan, "projectAssetIds">,
+  refByAssetId: ReadonlyMap<string, StoryboardProjectAssetRef>
+): string[] {
+  const labels: string[] = [];
+  for (const id of shot.projectAssetIds ?? []) {
+    const ref = refByAssetId.get(id);
+    if (!ref) continue;
+    if (ref.imageIndex !== null) {
+      labels.push(`${ref.projectAsset.name}（图 ${ref.imageIndex}）`);
+    } else {
+      labels.push(ref.projectAsset.name);
+    }
+  }
+  return labels;
+}
+
 export function buildGeminiShotCopy(
   shot: StoryboardShotPlan,
   charactersById: ReadonlyMap<string, StoryboardCharacterLike>,
@@ -377,6 +560,8 @@ export function buildGeminiShotCopy(
   characterImageMap?: Readonly<Record<string, string>>,
   options?: Omit<ResolveStoryboardRefsOptions, "shotPortraitOverrides"> & {
     frameRole?: FrameAnchorRole;
+    projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>;
+    projectAssetImageMap?: Readonly<Record<string, string>>;
   }
 ): string {
   const parts: string[] = [];
@@ -389,6 +574,13 @@ export function buildGeminiShotCopy(
       shotPortraitOverrides: getShotPortraitOverrides(shot),
     }
   );
+  const charSlotCount = refs.reduce((sum, r) => sum + r.slots.length, 0);
+  const projectAssetRefs = resolveStoryboardProjectAssetRefs(
+    shot.projectAssetIds ?? [],
+    options?.projectAssetsById,
+    options?.projectAssetImageMap,
+    charSlotCount + 1
+  );
   const allKeyframes = resolveShotKeyframes(shot);
   const targetKeyframes = options?.frameRole
     ? allKeyframes.filter((kf) => kf.role === options.frameRole)
@@ -397,7 +589,8 @@ export function buildGeminiShotCopy(
     targetKeyframes.length > 0
       ? targetKeyframes
       : [{ role: "first" as const, prompt: shot.imagePrompt }];
-  const hasRefImg = refs.some((r) => r.slots.length > 0);
+  const hasRefImg =
+    charSlotCount > 0 || projectAssetRefs.some((r) => r.slot !== null);
   const isMultiFrame = effectiveKeyframes.length > 1;
   const singleRoleLabel = formatFrameAnchorLabel(
     effectiveKeyframes[0].role,
@@ -407,8 +600,8 @@ export function buildGeminiShotCopy(
   parts.push(
     [
       isMultiFrame
-        ? `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色设定图" : ""}，按时间顺序逐张生成 ${effectiveKeyframes.length} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（镜 ${shot.order}：${shot.title}）。`
-        : `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色设定图" : ""}，生成 1 张独立的 16:9 横屏高清电影/动画成片截帧风格${singleRoleLabel}图（镜 ${shot.order}：${shot.title}）。`,
+        ? `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，按时间顺序逐张生成 ${effectiveKeyframes.length} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（镜 ${shot.order}：${shot.title}）。`
+        : `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，生成 1 张独立的 16:9 横屏高清电影/动画成片截帧风格${singleRoleLabel}图（镜 ${shot.order}：${shot.title}）。`,
       `构图与画幅硬性要求：`,
       ...(isMultiFrame
         ? [
@@ -417,7 +610,7 @@ export function buildGeminiShotCopy(
         : []),
       `1. 满画幅无边框（full-bleed edge-to-edge）：画面内容与背景必须完整顶满 16:9 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
       `2. 镜头感与视频衔接：按真实摄影机机位、镜头透视与浅景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出合理构图空间，避免正面呆板摆拍；`,
-      `3. 参考图隔离与画面洁净：参考图仅用于提取角色五官、发型与穿搭结构；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景或多视图版式；不要拼图，不要在画面中出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号。`,
+      `3. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景或多视图版式；不要拼图，不要在画面中出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号。`,
     ].join("\n")
   );
   if (storyContext?.trim()) {
@@ -429,6 +622,13 @@ export function buildGeminiShotCopy(
   const charSection = formatCharacterSection(refs, "本镜出场角色与参考图对照");
   if (charSection) {
     parts.push(charSection);
+  }
+  const assetSection = formatProjectAssetSection(
+    projectAssetRefs,
+    "本镜场景/道具/元素参考图对照"
+  );
+  if (assetSection) {
+    parts.push(assetSection);
   }
   if (isMultiFrame) {
     const frameBlocks = effectiveKeyframes.map((kf) => {
@@ -456,7 +656,8 @@ export function buildGeminiStoryboardCopyAll(
   storyboard: EpisodeStoryboard,
   charactersById: ReadonlyMap<string, StoryboardCharacterLike>,
   styleContext?: string,
-  projectCast?: readonly ProjectCastMember[]
+  projectCast?: readonly ProjectCastMember[],
+  projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>
 ): string {
   const i2vShots = storyboard.shots.filter(
     (shot) => (shot.mode ?? "i2v") !== "ref2va"
@@ -466,13 +667,23 @@ export function buildGeminiStoryboardCopyAll(
   const parts: string[] = [];
   const shotCount = i2vShots.length;
   const skippedRef2va = storyboard.shots.length - shotCount;
-  const { refs, allSlots, overrideSlotByKey } = resolveEpisodeGeminiRefs(
+  const {
+    refs,
+    projectAssetRefs,
+    allSlots,
+    allImageSlots,
+    overrideSlotByKey,
+  } = resolveEpisodeGeminiRefs(
     storyboard,
     charactersById,
-    projectCast
+    projectCast,
+    projectAssetsById
   );
   const refByCharId = new Map(refs.map((r) => [r.character.id, r]));
-  const hasAnyImage = allSlots.length > 0;
+  const refByAssetId = new Map(
+    projectAssetRefs.map((r) => [r.projectAsset.id, r])
+  );
+  const hasAnyImage = allImageSlots.length > 0;
   const extraOverrideSlots = allSlots.filter((s) => s.isShotOverride);
 
   const shotFrames = i2vShots.map((shot) => ({
@@ -485,8 +696,8 @@ export function buildGeminiStoryboardCopyAll(
   parts.push(
     [
       hasMultiFrameShot
-        ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
-        : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
+        ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
+        : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
       `生成要求：`,
       `1. 每个关键帧单独输出 1 张满画幅图（共 ${totalImages} 张），绝对不要合并成多宫格或分屏拼图；`,
       hasMultiFrameShot
@@ -494,7 +705,7 @@ export function buildGeminiStoryboardCopyAll(
         : `2. 每张图前请注明对应的镜号与标题（例如「镜 1：xxx」），方便逐镜核对保存；`,
       `3. 满画幅无边框（full-bleed edge-to-edge）：每张图的场景与背景必须完整顶满 16:9 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
       `4. 镜头感与视频衔接：按真实摄影机机位、透视与景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出构图呼吸空间，避免正面呆板摆拍；`,
-      `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官、发型与穿搭结构；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景、多视图版式、文字标注或色卡；画面中不要出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号；`,
+      `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景、多视图版式、文字标注或色卡；画面中不要出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号；`,
       hasMultiFrameShot
         ? `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致；同一镜头包含多张关键帧（首帧 / 中间帧 / 尾帧）时，场景布局、光线与角色穿搭必须完全一致，仅呈现该时间节点的动作、表情或机位变化。`
         : `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致。`,
@@ -518,6 +729,14 @@ export function buildGeminiStoryboardCopyAll(
     parts.push(charSection);
   }
 
+  const assetSection = formatProjectAssetSection(
+    projectAssetRefs,
+    "本集场景/道具/元素参考图对照"
+  );
+  if (assetSection) {
+    parts.push(assetSection);
+  }
+
   const shotBlocks: string[] = [];
   for (const { shot, keyframes } of shotFrames) {
     const charLabels = formatShotCharacterInline(
@@ -525,6 +744,7 @@ export function buildGeminiStoryboardCopyAll(
       refByCharId,
       overrideSlotByKey
     );
+    const assetLabels = formatShotProjectAssetInline(shot, refByAssetId);
     const shotHasMulti = keyframes.length > 1;
     for (const kf of keyframes) {
       const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
@@ -536,6 +756,7 @@ export function buildGeminiStoryboardCopyAll(
         titleTag,
         `建议时长 ${shot.durationSec}s`,
         charLabels.length > 0 ? `出场：${charLabels.join("、")}` : null,
+        assetLabels.length > 0 ? `素材：${assetLabels.join("、")}` : null,
       ]
         .filter(Boolean)
         .join(" · ");

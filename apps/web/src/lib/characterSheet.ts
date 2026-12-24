@@ -1,6 +1,6 @@
 import type {
-  StoryboardCharacterImageSlot,
   StoryboardCharacterRef,
+  StoryboardGeminiImageSlot,
 } from "@storyloom/shared";
 
 export interface CharacterSheetEntry {
@@ -12,14 +12,18 @@ export interface CharacterSheetEntry {
 }
 
 export function slotsToSheetEntries(
-  slots: readonly StoryboardCharacterImageSlot[]
+  slots: readonly StoryboardGeminiImageSlot[]
 ): CharacterSheetEntry[] {
   const entries: CharacterSheetEntry[] = [];
   for (const slot of slots) {
     if (!slot.image.assetUrl) continue;
+    const name =
+      slot.role === "project_asset"
+        ? `${slot.roleLabel} · ${slot.projectAssetName}`
+        : `${slot.characterName} · ${slot.roleLabel}`;
     entries.push({
       index: slot.imageIndex,
-      name: `${slot.characterName} · ${slot.roleLabel}`,
+      name,
       imageUrl: slot.image.assetUrl,
       assetId: slot.image.assetId,
       imageLabel: slot.roleLabel,
