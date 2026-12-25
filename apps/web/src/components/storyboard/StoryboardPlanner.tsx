@@ -25,6 +25,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  FileText,
   Film,
   Image as ImageIcon,
   Images,
@@ -43,11 +44,7 @@ import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage, type EpisodeDetail } from "@/lib/api";
-import {
-  copyCharacterSheetToClipboard,
-  copySingleImageToClipboard,
-  slotsToSheetEntries,
-} from "@/lib/characterSheet";
+import { copySingleImageToClipboard } from "@/lib/characterSheet";
 import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
@@ -495,38 +492,8 @@ export function StoryboardPlanner({
     }
   };
 
-  const handleCopyCharacterSheet = async (
-    slots: readonly StoryboardGeminiImageSlot[],
-    key: string
-  ) => {
-    const entries = slotsToSheetEntries(slots);
-    if (entries.length === 0) {
-      toast.add({
-        type: "warning",
-        title: "暂无可复制的参考图",
-        description: "请先为角色或场景/道具上传设定图",
-      });
-      return;
-    }
-    setError(null);
-    setBusyCopyKey(key);
-    try {
-      await copyCharacterSheetToClipboard(entries);
-      markCopied(key);
-    } catch (err) {
-      toast.add({
-        type: "error",
-        title: "复制参考合图失败",
-        description: getApiErrorMessage(err, "请重试或检查剪贴板权限"),
-      });
-    } finally {
-      setBusyCopyKey(null);
-    }
-  };
-
-  const handleCopyCharacterFiles = async (
-    slots: readonly StoryboardGeminiImageSlot[] = episodeGemini.allImageSlots,
-    key = "__files__"
+  const collectUniqueRefSlots = (
+    slots: readonly StoryboardGeminiImageSlot[]
   ) => {
     const uniqueSlots: StoryboardGeminiImageSlot[] = [];
     const seenAssetIds = new Set<string>();
@@ -537,6 +504,21 @@ export function StoryboardPlanner({
       seenAssetIds.add(slot.image.assetId);
       uniqueSlots.push(slot);
     }
+    const captionText = uniqueSlots
+      .map((slot, idx) =>
+        slot.role === "project_asset"
+          ? `图${idx + 1}：${slot.projectAssetName}（${slot.roleLabel}）`
+          : `图${idx + 1}：${slot.characterName} ${slot.roleLabel}`
+      )
+      .join("\n");
+    return { uniqueSlots, captionText };
+  };
+
+  const handleCopyCharacterFiles = async (
+    slots: readonly StoryboardGeminiImageSlot[] = episodeGemini.allImageSlots,
+    key = "__files__"
+  ) => {
+    const { uniqueSlots, captionText } = collectUniqueRefSlots(slots);
     if (uniqueSlots.length === 0) {
       toast.add({
         type: "warning",
@@ -545,13 +527,6 @@ export function StoryboardPlanner({
       });
       return;
     }
-    const captionText = uniqueSlots
-      .map((slot, idx) =>
-        slot.role === "project_asset"
-          ? `图${idx + 1}: ${slot.projectAssetName}`
-          : `图${idx + 1}: ${slot.characterName}`
-      )
-      .join(" ");
     setError(null);
     setBusyCopyKey(key);
     try {
@@ -585,6 +560,35 @@ export function StoryboardPlanner({
       });
     } finally {
       setBusyCopyKey(null);
+    }
+  };
+
+  const handleCopyRefImageCaptions = async () => {
+    const { uniqueSlots, captionText } = collectUniqueRefSlots(
+      episodeGemini.allImageSlots
+    );
+    if (uniqueSlots.length === 0) {
+      toast.add({
+        type: "warning",
+        title: "暂无可复制的图注",
+        description: "请先为角色或场景/道具上传设定图",
+      });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(captionText);
+      markCopied("__captions__");
+      toast.add({
+        type: "success",
+        title: `已复制 ${uniqueSlots.length} 条图注到剪贴板`,
+        description: captionText,
+      });
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "复制图注失败",
+        description: getApiErrorMessage(err, "请检查浏览器剪贴板权限"),
+      });
     }
   };
 
@@ -772,10 +776,14 @@ export function StoryboardPlanner({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {shots.length > 0 && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background/80 px-4 py-2.5">
-                <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background/80 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {shots.length > 0 && (
+                <div
+                  role="group"
+                  aria-label="复制参考图与图注"
+                  className="inline-flex items-center divide-x divide-primary/15 overflow-hidden rounded-lg"
+                >
                   <Button
                     type="button"
                     variant="secondary"
@@ -784,40 +792,86 @@ export function StoryboardPlanner({
                       episodeGemini.allImageSlots.length === 0 ||
                       busyCopyKey !== null
                     }
-                    className="h-8 gap-1.5 text-xs"
+                    className="h-8 gap-1.5 rounded-none text-xs"
                     onClick={() =>
-                      void handleCopyCharacterSheet(
+                      void handleCopyCharacterFiles(
                         episodeGemini.allImageSlots,
-                        "__sheet__"
+                        "__files__"
                       )
                     }
                   >
-                    {busyCopyKey === "__sheet__" ? (
+                    {busyCopyKey === "__files__" ? (
                       <Loader2 className="size-3.5 animate-spin" />
-                    ) : copiedKey === "__sheet__" ? (
+                    ) : copiedKey === "__files__" ? (
                       <Check className="size-3.5 text-emerald-600" />
                     ) : (
                       <ImageIcon className="size-3.5" />
                     )}
-                    {copiedKey === "__sheet__"
-                      ? "已复制参考合图"
+                    {copiedKey === "__files__"
+                      ? "已复制参考图"
                       : (() => {
                           const charCount = episodeGemini.allSlots.length;
                           const assetCount =
                             episodeGemini.allProjectAssetSlots.length;
                           if (charCount > 0 && assetCount > 0) {
-                            return `一键复制参考合图（${charCount} 人物 + ${assetCount} 素材）`;
+                            return `一键复制参考图（${charCount} 人物 + ${assetCount} 素材）`;
                           }
                           if (charCount > 0) {
-                            return `一键复制参考合图（${charCount} 人物）`;
+                            return `一键复制参考图（${charCount} 人物）`;
                           }
                           if (assetCount > 0) {
-                            return `一键复制参考合图（${assetCount} 素材）`;
+                            return `一键复制参考图（${assetCount} 素材）`;
                           }
-                          return "一键复制参考合图（0）";
+                          return "一键复制参考图（0）";
                         })()}
                   </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={episodeGemini.allImageSlots.length === 0}
+                    title="复制「图1：xxx 定妆照 / 图x：xxx（场景）」文字图注"
+                    className="h-8 gap-1 rounded-none px-2.5 text-xs"
+                    onClick={() => void handleCopyRefImageCaptions()}
+                  >
+                    {copiedKey === "__captions__" ? (
+                      <Check className="size-3.5 text-emerald-600" />
+                    ) : (
+                      <FileText className="size-3.5" />
+                    )}
+                    <span>{copiedKey === "__captions__" ? "已复制" : "图注"}</span>
+                  </Button>
+                </div>
+              )}
 
+              {episodeGemini.projectAssetRefs.length > 0 && (() => {
+                const missingAssetCount = episodeGemini.projectAssetRefs.filter(
+                  (r) => !r.image?.assetUrl
+                ).length;
+                return (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={handleCopyMissingAssetsPrompt}
+                  >
+                    {copiedKey === "__assets_prompt__" ? (
+                      <Check className="size-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    {copiedKey === "__assets_prompt__"
+                      ? "已复制素材出图 Prompt"
+                      : missingAssetCount > 0
+                        ? `复制待补图素材 Prompt (${missingAssetCount})`
+                        : `复制本集素材 Prompt (${episodeGemini.projectAssetRefs.length})`}
+                  </Button>
+                );
+              })()}
+
+              {shots.length > 0 && (
+                <>
                   <Button
                     type="button"
                     variant="secondary"
@@ -862,23 +916,52 @@ export function StoryboardPlanner({
                       ? "批量上传中..."
                       : `批量回传关键帧（${uploadedCount}/${totalKeyframeCount}）`}
                   </Button>
-                </div>
+                </>
+              )}
+            </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1.5 text-xs"
-                    onClick={() => void onAddShot()}
-                  >
-                    <Plus className="size-3.5" />
-                    新建镜头
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={extractingAssets || !textModelConfigured}
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => void handleExtractProjectAssets()}
+              >
+                {extractingAssets ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                {extractingAssets ? "提取中..." : "AI 提取/补充素材"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setAssetsDialogOpen(true)}
+              >
+                <Settings2 className="size-3.5" />
+                管理项目素材库 ({allProjectAssets.length})
+              </Button>
+
+              {shots.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs"
+                  onClick={() => void onAddShot()}
+                >
+                  <Plus className="size-3.5" />
+                  新建镜头
+                </Button>
+              )}
+            </div>
+          </div>
 
           <div className="flex min-w-0 divide-x border-b">
             {shots.length > 0 && (
@@ -896,20 +979,10 @@ export function StoryboardPlanner({
             )}
 
             <StoryboardProjectAssetBar
-              allProjectAssets={allProjectAssets}
-              selectedAssetIds={selectedAssetIds}
               resolvedRefs={episodeGemini.projectAssetRefs}
-              targetAspect={targetAspect}
-              extracting={extractingAssets}
               uploadingAssetId={uploadingAssetId}
-              copiedKey={copiedKey}
-              textModelConfigured={textModelConfigured}
               collapsed={refsCollapsed}
               onToggleCollapsed={toggleRefsCollapsed}
-              onToggleAsset={handleToggleProjectAsset}
-              onExtractAssets={() => void handleExtractProjectAssets()}
-              onCopyMissingPrompt={handleCopyMissingAssetsPrompt}
-              onOpenLibrary={() => setAssetsDialogOpen(true)}
               onUploadAssetImage={(assetId, file) =>
                 void handleUploadProjectAssetImage(assetId, file)
               }

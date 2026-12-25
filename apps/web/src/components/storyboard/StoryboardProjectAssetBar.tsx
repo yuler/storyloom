@@ -1,63 +1,36 @@
 import { useRef, useState } from "react";
 import {
-  describeAspectRatio,
   PROJECT_ASSET_KIND_LABELS,
-  type ProjectAsset,
   type ProjectAssetKind,
   type StoryboardProjectAssetRef,
 } from "@storyloom/shared";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   ImagePlus,
   Layers,
   Loader2,
-  Settings2,
-  Sparkles,
   ZoomIn,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { useHorizontalWheel } from "@/hooks/useHorizontalWheel";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardProjectAssetBarProps {
-  allProjectAssets: ProjectAsset[];
-  selectedAssetIds: string[];
   resolvedRefs: StoryboardProjectAssetRef[];
-  targetAspect?: { width: number; height: number };
-  extracting: boolean;
   uploadingAssetId: string | null;
-  copiedKey: string | null;
-  textModelConfigured: boolean;
   /** Shared with the character bar so both collapse together. */
   collapsed: boolean;
   onToggleCollapsed: () => void;
-  onToggleAsset: (assetId: string) => void;
-  onExtractAssets: () => void;
-  onCopyMissingPrompt: () => void;
-  onOpenLibrary: () => void;
   onUploadAssetImage: (assetId: string, file: File) => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
 }
 
 export function StoryboardProjectAssetBar({
-  allProjectAssets,
-  selectedAssetIds,
   resolvedRefs,
-  targetAspect,
-  extracting,
   uploadingAssetId,
-  copiedKey,
-  textModelConfigured,
   collapsed,
   onToggleCollapsed,
-  onToggleAsset,
-  onExtractAssets,
-  onCopyMissingPrompt,
-  onOpenLibrary,
   onUploadAssetImage,
   onPreviewImage,
 }: StoryboardProjectAssetBarProps) {
@@ -65,16 +38,6 @@ export function StoryboardProjectAssetBar({
   const uploadTargetIdRef = useRef<string | null>(null);
   const cardsScrollRef = useHorizontalWheel<HTMLDivElement>();
   const [kindFilter, setKindFilter] = useState<"all" | ProjectAssetKind>("all");
-  const targetInfo = describeAspectRatio(
-    targetAspect?.width,
-    targetAspect?.height
-  );
-  const thumbWidthClass =
-    targetInfo.orientation === "portrait"
-      ? "w-16"
-      : targetInfo.orientation === "square"
-        ? "w-20"
-        : "w-28";
 
   const missingRefs = resolvedRefs.filter((r) => !r.image?.assetUrl);
   const readyCount = resolvedRefs.length - missingRefs.length;
@@ -129,80 +92,30 @@ export function StoryboardProjectAssetBar({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={extracting || !textModelConfigured}
-            className="h-7 gap-1 px-2.5 text-[11px]"
-            onClick={onExtractAssets}
-          >
-            {extracting ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <Sparkles className="size-3" />
-            )}
-            {extracting ? "提取中..." : "AI 提取/补充素材"}
-          </Button>
-
-          {resolvedRefs.length > 0 && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-7 gap-1 px-2.5 text-[11px]"
-              onClick={onCopyMissingPrompt}
-            >
-              {copiedKey === "__assets_prompt__" ? (
-                <Check className="size-3 text-emerald-600" />
-              ) : (
-                <Copy className="size-3" />
-              )}
-              {copiedKey === "__assets_prompt__"
-                ? "已复制素材出图 Prompt"
-                : missingRefs.length > 0
-                  ? `复制待补图素材 Prompt (${missingRefs.length})`
-                  : `复制本集素材 Prompt (${resolvedRefs.length})`}
-            </Button>
-          )}
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-2 text-[11px]"
-            onClick={onOpenLibrary}
-          >
-            <Settings2 className="size-3" />
-            管理项目素材库 ({allProjectAssets.length})
-          </Button>
-        </div>
+        {/* Quick kind filter tabs: 全部 / 场景 / 道具 / 元素 */}
+        {!collapsed && resolvedRefs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {KIND_TABS.map((tab) => {
+              const active = kindFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setKindFilter(tab.key)}
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                    active
+                      ? "border-primary bg-primary/10 font-medium text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="tabular-nums opacity-70">{tab.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
-
-      {/* Quick kind filter tabs: 全部 / 场景 / 道具 / 元素 */}
-      {!collapsed && resolvedRefs.length > 0 && (
-        <div className="flex items-center gap-1.5">
-          {KIND_TABS.map((tab) => {
-            const active = kindFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setKindFilter(tab.key)}
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] transition ${
-                  active
-                    ? "border-primary bg-primary/10 font-medium text-primary"
-                    : "border-border bg-background text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span className="tabular-nums opacity-70">{tab.count}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* Selected asset visual thumbnails with sequential 图 N badges */}
       {!collapsed && resolvedRefs.length > 0 && (
@@ -235,15 +148,12 @@ export function StoryboardProjectAssetBar({
                             : image.label,
                       })
                     }
-                    style={{
-                      aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
-                    }}
-                    className={`group relative ${thumbWidthClass} shrink-0 overflow-hidden rounded border bg-muted transition hover:border-primary/60`}
+                    className="group relative flex h-20 min-w-12 shrink-0 items-center justify-center overflow-hidden rounded border bg-muted transition hover:border-primary/60"
                   >
                     <img
                       src={image.assetUrl}
                       alt={projectAsset.name}
-                      className="size-full object-contain"
+                      className="block h-full w-auto max-w-40 object-contain"
                     />
                     {imageIndex !== null && (
                       <span className="absolute left-1 top-1 rounded bg-black/75 px-1 py-0.5 text-[10px] font-semibold leading-tight text-white">
@@ -262,10 +172,7 @@ export function StoryboardProjectAssetBar({
                       uploadTargetIdRef.current = projectAsset.id;
                       fileInputRef.current?.click();
                     }}
-                    style={{
-                      aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
-                    }}
-                    className={`flex ${thumbWidthClass} shrink-0 flex-col items-center justify-center gap-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-[10px] text-amber-700 transition hover:bg-amber-500/10 dark:text-amber-300`}
+                    className="flex h-20 w-28 shrink-0 flex-col items-center justify-center gap-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-[10px] text-amber-700 transition hover:bg-amber-500/10 dark:text-amber-300"
                   >
                     {isUploading ? (
                       <Loader2 className="size-3.5 animate-spin" />

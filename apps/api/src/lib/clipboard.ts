@@ -76,6 +76,7 @@ function run() {
   }
   const ok = pb.writeObjects(arr);
   if (ok && captionText) {
+    pb.addTypesOwner($.NSArray.arrayWithObject($.NSPasteboardTypeString), $());
     pb.setStringForType($(captionText), $.NSPasteboardTypeString);
   }
   return ok ? "ok" : "fail";

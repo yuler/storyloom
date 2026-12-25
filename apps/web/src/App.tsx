@@ -30,6 +30,7 @@ import { Loader2 } from "lucide-react";
 import { CanvasProvider } from "@/components/canvas/CanvasContext";
 import { CollapsiblePane } from "@/components/CollapsiblePane";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
+import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
@@ -886,35 +887,6 @@ function WorkspaceView() {
     setEpisodeInspectorOpen(false);
   }, []);
 
-  const hasSelectedCanvasNode = Boolean(
-    selectedNodeId && canvas.nodes.some((n) => n.id === selectedNodeId)
-  );
-  const inspectorOpen =
-    activeSection === "episode" &&
-    !storyboardOpen &&
-    (hasSelectedCanvasNode || episodeInspectorOpen);
-
-  useEffect(() => {
-    if (!inspectorOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      setSelectedNodeId(null);
-      setEpisodeInspectorOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectorOpen]);
-
   const characterRefsContext = useMemo(
     () => ({
       projectCast: activeProject?.cast ?? null,
@@ -976,10 +948,14 @@ function WorkspaceView() {
     ),
   });
 
+  const projectAssetsById = useMemo(
+    () => new Map((projectAssetsQuery.data ?? []).map((a) => [a.id, a])),
+    [projectAssetsQuery.data]
+  );
+
   const canvasProjectAssets = useMemo(() => {
     const allAssets = projectAssetsQuery.data ?? [];
     if (!activeEpisode || allAssets.length === 0) return [];
-    const byId = new Map(allAssets.map((a) => [a.id, a]));
     const sbIds = activeEpisode.storyboard
       ? collectStoryboardProjectAssetIds(activeEpisode.storyboard)
       : [];
@@ -987,7 +963,7 @@ function WorkspaceView() {
     const orderedIds = Array.from(new Set([...sbIds, ...shotIds]));
     const imageMap = activeEpisode.storyboard?.projectAssetImageMap;
     return orderedIds
-      .map((id) => byId.get(id))
+      .map((id) => projectAssetsById.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
       .map((asset) => {
         const picked = pickProjectAssetImage(asset, imageMap?.[asset.id]);
@@ -1000,7 +976,44 @@ function WorkspaceView() {
           imageLabel: picked?.label,
         };
       });
-  }, [activeEpisode, projectAssetsQuery.data]);
+  }, [activeEpisode, projectAssetsQuery.data, projectAssetsById]);
+
+  const isSelectedVirtualAsset = Boolean(
+    selectedNodeId &&
+      selectedNodeId.startsWith(VIRTUAL_ASSET_PREFIX) &&
+      canvasProjectAssets.some(
+        (a) => `${VIRTUAL_ASSET_PREFIX}${a.projectAssetId}` === selectedNodeId
+      )
+  );
+  const hasSelectedCanvasNode = Boolean(
+    (selectedNodeId && canvas.nodes.some((n) => n.id === selectedNodeId)) ||
+      isSelectedVirtualAsset
+  );
+  const inspectorOpen =
+    activeSection === "episode" &&
+    !storyboardOpen &&
+    (hasSelectedCanvasNode || episodeInspectorOpen);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      setSelectedNodeId(null);
+      setEpisodeInspectorOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectorOpen]);
   const isEpisodeLoading =
     activeSection === "episode" &&
     (projectsQuery.isPending ||
@@ -1326,6 +1339,7 @@ function WorkspaceView() {
                     activeProject={activeProject}
                     activeEpisode={activeEpisode}
                     charactersById={charactersById}
+                    projectAssetsById={projectAssetsById}
                     shotsById={shotsById}
                     generationsByShotId={generationsByShotId}
                     queue={queue}
@@ -1352,6 +1366,14 @@ function WorkspaceView() {
                         handleSelectGlobalCharacter(charId);
                       }
                     }}
+                    onOpenProjectAssets={
+                      activeProject
+                        ? () => {
+                            setSelectedNodeId(null);
+                            navigate(`/projects/${activeProject.id}/assets`);
+                          }
+                        : undefined
+                    }
                     onUpdateNodeData={canvas.updateNodeData}
                     onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
                     onDeleteGeneration={async (generationId) => {

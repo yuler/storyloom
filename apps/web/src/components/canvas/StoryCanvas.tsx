@@ -50,13 +50,15 @@ import { CharacterNode } from "./nodes/CharacterNode";
 import { ImageNode } from "./nodes/ImageNode";
 import {
   ProjectAssetNode,
+  VIRTUAL_ASSET_PREFIX,
   type ProjectAssetFlowNode,
   type ProjectAssetNodeData,
 } from "./nodes/ProjectAssetNode";
 import { ShotNode } from "./nodes/ShotNode";
 import { VideoNode } from "./nodes/VideoNode";
 
-const VIRTUAL_ASSET_PREFIX = "v_asset_";
+const ASSET_CARD_WIDTH = 208;
+const ASSET_CARD_STEP = 232;
 
 const NODE_TYPES: NodeTypes = {
   character: CharacterNode,
@@ -197,7 +199,6 @@ export function StoryCanvas({
 
   const handleNodeClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
-      if (node.id.startsWith(VIRTUAL_ASSET_PREFIX)) return;
       onSelectNode(node.id);
     },
     [onSelectNode]
@@ -229,22 +230,30 @@ export function StoryCanvas({
 
   const assetNodes = useMemo<ProjectAssetFlowNode[]>(() => {
     if (projectAssets.length === 0) return [];
-    const anchorX =
-      nodes.length > 0
-        ? Math.min(...nodes.map((n) => n.position.x))
-        : 80;
-    const anchorY =
-      nodes.length > 0
-        ? Math.min(...nodes.map((n) => n.position.y)) - 230
-        : 40;
+    const rowWidth =
+      (projectAssets.length - 1) * ASSET_CARD_STEP + ASSET_CARD_WIDTH;
+    let startX = 80;
+    let anchorY = 40;
+    if (nodes.length > 0) {
+      const minX = Math.min(...nodes.map((n) => n.position.x));
+      const maxX = Math.max(
+        ...nodes.map(
+          (n) =>
+            n.position.x +
+            (n.measured?.width && n.measured.width > 0 ? n.measured.width : 220)
+        )
+      );
+      startX = Math.round((minX + maxX) / 2 - rowWidth / 2);
+      anchorY = Math.min(...nodes.map((n) => n.position.y)) - 230;
+    }
     return projectAssets.map((asset, idx) => ({
       id: `${VIRTUAL_ASSET_PREFIX}${asset.projectAssetId}`,
       type: "projectAsset",
-      position: { x: anchorX + idx * 232, y: anchorY },
+      position: { x: startX + idx * ASSET_CARD_STEP, y: anchorY },
       data: asset,
       draggable: false,
       connectable: false,
-      selectable: false,
+      selectable: true,
       deletable: false,
     }));
   }, [projectAssets, nodes]);

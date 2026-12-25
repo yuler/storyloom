@@ -13,7 +13,9 @@ import {
   setCachedMediaDimensions,
   type MediaDimensions,
 } from "@/lib/mediaDimensions";
-import { useCanvasVideoDefaults } from "../CanvasContext";
+import { useCanvasVideoDefaults, useIsNodeSelected } from "../CanvasContext";
+
+export const VIRTUAL_ASSET_PREFIX = "v_asset_";
 
 export interface ProjectAssetNodeData extends Record<string, unknown> {
   projectAssetId: string;
@@ -31,20 +33,18 @@ export type ProjectAssetFlowNode = Node<ProjectAssetNodeData, "projectAsset">;
  * Intentionally omits React Flow Handles so no edges can be connected to or from it.
  */
 export const ProjectAssetNode = memo(function ProjectAssetNode({
+  id,
   data,
+  selected: flowSelected,
 }: NodeProps<ProjectAssetFlowNode>) {
   const kindLabel = PROJECT_ASSET_KIND_LABELS[data.kind] ?? "素材";
   const videoDefaults = useCanvasVideoDefaults();
+  const isNodeSelected = useIsNodeSelected(id);
+  const selected = flowSelected || isNodeSelected;
   const targetAspect = describeAspectRatio(
     videoDefaults.width,
     videoDefaults.height
   );
-  const nodeWidthClass =
-    targetAspect.orientation === "portrait"
-      ? "w-40"
-      : targetAspect.orientation === "square"
-        ? "w-44"
-        : "w-52";
   const [mediaDims, setMediaDims] = useState<
     { url: string; dims: MediaDimensions } | undefined
   >(() => {
@@ -55,10 +55,23 @@ export const ProjectAssetNode = memo(function ProjectAssetNode({
     data.imageUrl && mediaDims?.url === data.imageUrl
       ? mediaDims.dims
       : getCachedMediaDimensions(data.imageUrl);
+  const displayAspect = actualDims
+    ? describeAspectRatio(actualDims.width, actualDims.height)
+    : null;
+  const nodeWidthClass =
+    displayAspect?.orientation === "portrait"
+      ? "w-40"
+      : displayAspect?.orientation === "square"
+        ? "w-44"
+        : "w-52";
 
   return (
     <div
-      className={`${nodeWidthClass} overflow-hidden rounded-xl border border-dashed border-teal-500/40 bg-card/95 shadow-sm`}
+      className={`${nodeWidthClass} cursor-pointer overflow-hidden rounded-xl border bg-card/95 shadow-sm transition-shadow ${
+        selected
+          ? "border-primary ring-2 ring-primary/40"
+          : "border-dashed border-teal-500/40"
+      }`}
     >
       <div className="flex items-center justify-between gap-1.5 border-b bg-teal-500/10 px-2.5 py-1.5">
         <span className="flex items-center gap-1 text-[11px] font-medium text-teal-700 dark:text-teal-400">
@@ -74,10 +87,9 @@ export const ProjectAssetNode = memo(function ProjectAssetNode({
 
       <div className="p-2.5">
         <div
-          style={{
-            aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
-          }}
-          className="mb-2 w-full overflow-hidden rounded-lg bg-muted"
+          className={`mb-2 w-full overflow-hidden rounded-lg bg-muted ${
+            data.imageUrl ? "" : "aspect-video"
+          }`}
         >
           {data.imageUrl ? (
             <img
@@ -95,7 +107,7 @@ export const ProjectAssetNode = memo(function ProjectAssetNode({
                   setMediaDims({ url: data.imageUrl, dims });
                 }
               }}
-              className="size-full object-contain"
+              className="block h-auto max-h-64 w-full object-contain"
               draggable={false}
             />
           ) : (

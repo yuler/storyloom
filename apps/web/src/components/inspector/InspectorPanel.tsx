@@ -6,6 +6,7 @@ import {
   type FrameAnchorRole,
   type GenerationView,
   type Project,
+  type ProjectAsset,
   type ProjectCastMember,
   type QueueSnapshot,
   type Shot,
@@ -16,11 +17,13 @@ import {
 import type { Edge } from "@xyflow/react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
+import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { Button } from "@/components/ui/button";
 import { countShotRefImages } from "@/lib/characterRefs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { SelectionTarget, StoryFlowNode } from "@/types/canvas";
 import { CharacterInspector } from "./CharacterInspector";
+import { ProjectAssetInspector } from "./ProjectAssetInspector";
 import {
   EpisodeInspector,
   ProjectInspector,
@@ -36,6 +39,7 @@ interface InspectorPanelProps {
   activeProject: Project | null;
   activeEpisode: Episode | null;
   charactersById: Map<string, Character>;
+  projectAssetsById?: Map<string, ProjectAsset>;
   shotsById: Map<string, Shot>;
   generationsByShotId: Map<string, GenerationView[]>;
   queue?: QueueSnapshot;
@@ -75,6 +79,7 @@ interface InspectorPanelProps {
     }
   ) => void;
   onOpenCharacter: (characterId: string) => void;
+  onOpenProjectAssets?: () => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onUpdateEdgeFrameAnchor?: (
     edgeId: string,
@@ -95,6 +100,7 @@ export function InspectorPanel({
   activeProject,
   activeEpisode,
   charactersById,
+  projectAssetsById,
   shotsById,
   generationsByShotId,
   queue,
@@ -108,6 +114,7 @@ export function InspectorPanel({
   onEnqueueShot,
   onUpdateShot,
   onOpenCharacter,
+  onOpenProjectAssets,
   onUpdateNodeData,
   onUpdateEdgeFrameAnchor,
   onDeleteGeneration,
@@ -180,6 +187,21 @@ export function InspectorPanel({
     }
 
     if (selection.kind === "node") {
+      if (selection.nodeId.startsWith(VIRTUAL_ASSET_PREFIX)) {
+        const assetId = selection.nodeId.slice(VIRTUAL_ASSET_PREFIX.length);
+        const asset = projectAssetsById?.get(assetId);
+        if (!asset) return null;
+        return (
+          <ProjectAssetInspector
+            asset={asset}
+            activeImageId={
+              activeEpisode?.storyboard?.projectAssetImageMap?.[asset.id]
+            }
+            onOpenProjectAssets={onOpenProjectAssets}
+          />
+        );
+      }
+
       const node = nodes.find((n) => n.id === selection.nodeId);
       if (!node) return null;
 

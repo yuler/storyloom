@@ -192,20 +192,15 @@ export function ProjectAssetEditor({
                 }`}
               >
                 <div
-                  style={{
-                    aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
-                  }}
-                  className={`mx-auto bg-muted ${
-                    targetInfo.orientation === "portrait"
-                      ? "h-56 max-w-full"
-                      : "w-full"
+                  className={`flex w-full items-center justify-center bg-muted ${
+                    img.assetUrl ? "" : "aspect-video"
                   }`}
                 >
                   {img.assetUrl && (
                     <img
                       src={img.assetUrl}
                       alt={img.label}
-                      className="size-full object-contain"
+                      className="block h-auto max-h-72 w-full object-contain"
                     />
                   )}
                 </div>
