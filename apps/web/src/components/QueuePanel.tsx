@@ -8,7 +8,6 @@ import {
   Cpu,
   ListVideo,
   Loader2,
-  Pause,
   Play,
   Plus,
   Power,
@@ -16,15 +15,12 @@ import {
   RefreshCw,
   Square,
   Terminal,
-  Trash2,
   User,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -33,7 +29,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ActiveSessionBanner } from "./ActiveSessionBanner";
-import { QueueTaskList } from "./QueueTaskList";
+import { QueueDrawer } from "./QueueDrawer";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -578,126 +574,30 @@ export function QueuePanel({
         </div>
       </div>
 
-      {/* Floating right-hand task queue drawer */}
-      <div
-        className={cn(
-          "pointer-events-none fixed bottom-16 right-3 top-[4.5rem] z-40 flex transition-opacity duration-200",
-          taskDrawerOpen ? "opacity-100" : "opacity-0"
-        )}
-        aria-hidden={!taskDrawerOpen}
-      >
-        <aside
-          className={cn(
-            "flex h-full w-80 flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/15 transition-transform duration-200 ease-out",
-            taskDrawerOpen
-              ? "pointer-events-auto translate-x-0"
-              : "pointer-events-none translate-x-4"
-          )}
-          inert={!taskDrawerOpen}
-        >
-          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3.5 text-sm font-semibold">
-            <div className="flex items-center gap-2">
-              <ListVideo className="size-4 text-primary" />
-              <span>任务队列</span>
-              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
-                {queueBadgeLabel}
-              </Badge>
-            </div>
-            <button
-              type="button"
-              onClick={() => setTaskDrawerOpen(false)}
-              title="关闭任务队列"
-              aria-label="关闭任务队列"
-              className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-
-          {(running ||
-            (session?.status === "ready" && queuedCount > 0) ||
-            waitingTasks.length > 0 ||
-            finishedCount > 0) && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-3 py-2">
-              {running ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 px-2 text-xs"
-                  disabled={busy}
-                  onClick={() => void act(() => api.queue.stop())}
-                >
-                  <Pause className="size-3" />
-                  一键暂停
-                </Button>
-              ) : (
-                session?.status === "ready" &&
-                queuedCount > 0 && (
-                  <Button
-                    size="sm"
-                    className="h-7 gap-1 px-2 text-xs"
-                    disabled={busy}
-                    onClick={() => void act(() => api.queue.start())}
-                  >
-                    <Play className="size-3 fill-current" />
-                    继续渲染
-                  </Button>
-                )
-              )}
-
-              {waitingTasks.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
-                  disabled={busy}
-                  title="移除全部排队中的任务"
-                  onClick={() =>
-                    void act(() =>
-                      Promise.all(waitingTasks.map((t) => api.queue.cancelTask(t.id)))
-                    )
-                  }
-                >
-                  <Trash2 className="size-3" />
-                  一键清除 ({waitingTasks.length})
-                </Button>
-              )}
-
-              {finishedCount > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="ml-auto h-7 px-2 text-[11px] text-muted-foreground"
-                  disabled={busy}
-                  onClick={() => void act(() => api.queue.clearFinished())}
-                >
-                  清已完成 ({finishedCount})
-                </Button>
-              )}
-            </div>
-          )}
-
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="p-3">
-              {tasks.length === 0 ? (
-                <p className="py-8 text-center text-xs leading-relaxed text-muted-foreground">
-                  队列为空。创建并预热 Session 后，在分镜节点上点「生成」或点「全部入队」即可开始渲染。
-                </p>
-              ) : (
-                <QueueTaskList
-                  tasks={tasks}
-                  currentGenerationId={queue?.currentGenerationId ?? null}
-                  busy={busy}
-                  layout="vertical"
-                  onCancel={(id) => void act(() => api.queue.cancelTask(id))}
-                  onRetry={(id) => void act(() => api.queue.retryTask(id))}
-                  onReorder={(ids) => act(() => api.queue.reorderTasks(ids))}
-                />
-              )}
-            </div>
-          </ScrollArea>
-        </aside>
-      </div>
+      <QueueDrawer
+        open={taskDrawerOpen}
+        onClose={() => setTaskDrawerOpen(false)}
+        tasks={tasks}
+        waitingTasks={waitingTasks}
+        queuedCount={queuedCount}
+        finishedCount={finishedCount}
+        currentGenerationId={queue?.currentGenerationId ?? null}
+        queueBadgeLabel={queueBadgeLabel}
+        running={running}
+        sessionStatus={session?.status ?? null}
+        busy={busy}
+        onPause={() => void act(() => api.queue.stop())}
+        onResume={() => void act(() => api.queue.start())}
+        onClearWaiting={() =>
+          void act(() =>
+            Promise.all(waitingTasks.map((t) => api.queue.cancelTask(t.id)))
+          )
+        }
+        onClearFinished={() => void act(() => api.queue.clearFinished())}
+        onCancelTask={(id) => void act(() => api.queue.cancelTask(id))}
+        onRetryTask={(id) => void act(() => api.queue.retryTask(id))}
+        onReorderTasks={(ids) => act(() => api.queue.reorderTasks(ids))}
+      />
 
       <div
         className={`grid transition-[grid-template-rows] duration-300 ease-out ${

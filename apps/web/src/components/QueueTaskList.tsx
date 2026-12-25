@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { QueueTaskView } from "@storyloom/shared";
-import { GripVertical, RotateCw, X } from "lucide-react";
+import { ArrowUpToLine, GripVertical, RotateCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { moveId } from "@/lib/reorder";
+import { moveId, promoteId } from "@/lib/reorder";
 import { cn } from "@/lib/utils";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -13,11 +13,13 @@ const STATUS_LABEL: Record<string, string> = {
   skipped: "跳过",
 };
 
+export type QueueViewMode = "list" | "grid";
+
 interface QueueTaskListProps {
   tasks: QueueTaskView[];
   currentGenerationId: string | null;
   busy?: boolean;
-  layout?: "horizontal" | "vertical";
+  layout?: QueueViewMode;
   onCancel: (taskId: string) => void;
   onRetry: (taskId: string) => void;
   /** Full desired order of the draggable (not yet rendering) tasks. */
@@ -30,14 +32,14 @@ interface DropTarget {
 }
 
 /**
- * Task list (horizontal wrapped chips or vertical list). Tasks that have not
- * started rendering can be dragged to jump the queue.
+ * Compact task list or adaptive multi-column grid. Tasks that have not started
+ * rendering can be dragged to reorder or promoted directly to the next slot.
  */
 export function QueueTaskList({
   tasks,
   currentGenerationId,
   busy,
-  layout = "vertical",
+  layout = "list",
   onCancel,
   onRetry,
   onReorder,
@@ -46,7 +48,7 @@ export function QueueTaskList({
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [optimistic, setOptimistic] = useState<string[] | null>(null);
 
-  const vertical = layout === "vertical";
+  const isList = layout === "list";
   const isCurrent = (t: QueueTaskView) => t.generationId === currentGenerationId;
   const isDraggable = (t: QueueTaskView) =>
     t.status === "queued" || (t.status === "running" && !isCurrent(t));
@@ -55,9 +57,18 @@ export function QueueTaskList({
   const slotIds = tasks.filter(isDraggable).map((t) => t.id);
   const orderedIds =
     optimistic && optimistic.length === slotIds.length ? optimistic : slotIds;
+  const firstWaitingId = orderedIds[0] ?? null;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   let next = 0;
-  const display = tasks.map((t) => (isDraggable(t) ? byId.get(orderedIds[next++])! : t));
+  const display = tasks.map((t) =>
+    isDraggable(t) ? byId.get(orderedIds[next++])! : t
+  );
+
+  const applyReorder = (reordered: string[]) => {
+    if (reordered === orderedIds) return;
+    setOptimistic(reordered);
+    void onReorder(reordered).finally(() => setOptimistic(null));
+  };
 
   const endDrag = () => {
     setDragId(null);
@@ -66,25 +77,94 @@ export function QueueTaskList({
 
   const commitDrop = () => {
     if (dragId && drop) {
-      const reordered = moveId(orderedIds, dragId, drop.id, drop.after);
-      if (reordered !== orderedIds) {
-        setOptimistic(reordered);
-        void onReorder(reordered).finally(() => setOptimistic(null));
-      }
+      applyReorder(moveId(orderedIds, dragId, drop.id, drop.after));
     }
     endDrag();
   };
 
+  const handlePromote = (taskId: string) => {
+    applyReorder(promoteId(orderedIds, taskId));
+  };
+
   return (
-    <ul className={cn("flex gap-1.5", vertical ? "flex-col" : "flex-wrap")}>
+    <ul
+      className={cn(
+        isList
+          ? "flex flex-col gap-1"
+          : "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-1.5"
+      )}
+    >
       {display.map((t) => {
         const current = isCurrent(t);
         const draggable = isDraggable(t);
+        const isFirstWaiting = draggable && t.id === firstWaitingId;
         const statusText = current
           ? "生成中"
           : t.status === "running" && currentGenerationId
             ? "等待中"
             : (STATUS_LABEL[t.status] ?? t.status);
+        const fullTitle = `${t.projectName} / ${t.episodeName} / ${t.shotName}`;
+
+        const badge = (
+          <Badge
+            variant={t.status === "failed" ? "destructive" : "secondary"}
+            className={cn(
+              "h-4 shrink-0 px-1 text-[10px]",
+              current && "bg-blue-500/20 text-blue-700 dark:text-blue-300",
+              t.status === "done" &&
+                "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+            )}
+            title={t.error ?? undefined}
+          >
+            {statusText}
+          </Badge>
+        );
+
+        const actions = (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {draggable && (
+              <button
+                type="button"
+                title={
+                  isFirstWaiting
+                    ? "已是下一个优先执行"
+                    : "优先执行（插到正在执行之后）"
+                }
+                aria-label="优先执行"
+                disabled={busy || isFirstWaiting}
+                className="grid size-5 place-items-center rounded text-muted-foreground/75 transition-colors hover:bg-muted hover:text-primary disabled:pointer-events-none disabled:opacity-25"
+                onClick={() => handlePromote(t.id)}
+              >
+                <ArrowUpToLine className="size-3" />
+              </button>
+            )}
+            {(t.status === "failed" || t.status === "skipped") && (
+              <button
+                type="button"
+                title="重试该镜头"
+                aria-label="重试该镜头"
+                disabled={busy}
+                className="grid size-5 place-items-center rounded text-muted-foreground/75 transition-colors hover:bg-muted hover:text-primary disabled:opacity-50"
+                onClick={() => onRetry(t.id)}
+              >
+                <RotateCw className="size-3" />
+              </button>
+            )}
+            {draggable && (
+              <button
+                type="button"
+                title="移出队列"
+                aria-label="移出队列"
+                disabled={busy}
+                className="grid size-5 place-items-center rounded text-muted-foreground/75 transition-colors hover:bg-muted hover:text-destructive disabled:opacity-50"
+                onClick={() => onCancel(t.id)}
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+        );
+
         return (
           <li
             key={t.id}
@@ -97,10 +177,12 @@ export function QueueTaskList({
               if (!dragId || !draggable || dragId === t.id) return;
               e.preventDefault();
               const rect = e.currentTarget.getBoundingClientRect();
-              const after = vertical
+              const after = isList
                 ? e.clientY > rect.top + rect.height / 2
                 : e.clientX > rect.left + rect.width / 2;
-              if (drop?.id !== t.id || drop.after !== after) setDrop({ id: t.id, after });
+              if (drop?.id !== t.id || drop.after !== after) {
+                setDrop({ id: t.id, after });
+              }
             }}
             onDrop={(e) => {
               e.preventDefault();
@@ -108,14 +190,16 @@ export function QueueTaskList({
             }}
             onDragEnd={endDrag}
             className={cn(
-              "relative flex items-center gap-1.5 rounded-md border bg-card px-2 py-1.5 text-xs",
-              vertical ? "w-full" : "w-60 shrink-0",
+              "relative rounded-md border bg-card text-xs",
+              isList
+                ? "flex w-full items-center gap-1 px-1.5 py-1"
+                : "flex flex-col justify-between gap-1.5 p-2",
               draggable && "cursor-grab active:cursor-grabbing",
               current && "border-blue-500/60 bg-blue-500/10",
               t.status === "done" && "border-emerald-500/30 bg-emerald-500/5",
               dragId === t.id && "opacity-40",
               drop?.id === t.id &&
-                (vertical
+                (isList
                   ? drop.after
                     ? "shadow-[0_2px_0_0_var(--color-primary)]"
                     : "shadow-[0_-2px_0_0_var(--color-primary)]"
@@ -124,53 +208,52 @@ export function QueueTaskList({
                     : "shadow-[-2px_0_0_0_var(--color-primary)]")
             )}
           >
-            {draggable && (
-              <GripVertical className="size-3 shrink-0 text-muted-foreground/60" />
-            )}
-            {current && (
-              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
-            )}
-            <span
-              className="min-w-0 flex-1 leading-tight"
-              title={`${t.projectName} / ${t.episodeName} / ${t.shotName}`}
-            >
-              <span className="block truncate">{t.shotName}</span>
-              <span className="block truncate text-[10px] text-muted-foreground">
-                {t.projectName} · {t.episodeName}
-              </span>
-            </span>
-            <Badge
-              variant={t.status === "failed" ? "destructive" : "secondary"}
-              className={cn(
-                "h-4 shrink-0 px-1.5 text-[10px]",
-                current && "bg-blue-500/20 text-blue-700 dark:text-blue-300",
-                t.status === "done" &&
-                  "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-              )}
-              title={t.error ?? undefined}
-            >
-              {statusText}
-            </Badge>
-            {(t.status === "failed" || t.status === "skipped") && (
-              <button
-                type="button"
-                title="重试该镜头"
-                disabled={busy}
-                className="shrink-0 text-muted-foreground hover:text-primary disabled:opacity-50"
-                onClick={() => onRetry(t.id)}
-              >
-                <RotateCw className="size-3" />
-              </button>
-            )}
-            {draggable && (
-              <button
-                type="button"
-                title="移出队列"
-                className="shrink-0 text-muted-foreground hover:text-destructive"
-                onClick={() => onCancel(t.id)}
-              >
-                <X className="size-3" />
-              </button>
+            {isList ? (
+              <>
+                {draggable && (
+                  <GripVertical className="size-3 shrink-0 text-muted-foreground/50" />
+                )}
+                {current && (
+                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
+                )}
+                <div
+                  className="flex min-w-0 flex-1 items-baseline gap-1.5"
+                  title={fullTitle}
+                >
+                  <span className="truncate font-medium leading-tight">
+                    {t.shotName}
+                  </span>
+                  <span className="truncate text-[10px] text-muted-foreground/80">
+                    {t.episodeName}
+                  </span>
+                </div>
+                {badge}
+                {actions}
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-1" title={fullTitle}>
+                  {draggable && (
+                    <GripVertical className="size-3 shrink-0 text-muted-foreground/50" />
+                  )}
+                  {current && (
+                    <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate font-medium leading-tight">
+                    {t.shotName}
+                  </span>
+                  {badge}
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground"
+                    title={fullTitle}
+                  >
+                    {t.projectName} · {t.episodeName}
+                  </span>
+                  {actions}
+                </div>
+              </>
             )}
           </li>
         );
