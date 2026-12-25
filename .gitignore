@@ -1,15 +1,30 @@
+# Dependencies
 node_modules/
+
+# Build
 dist/
 build/
 .vite/
+
+# Environment
 .env
 *.local
+
+# Logs
 *.log
+
+# OS
 .DS_Store
+
+# SQLite
 *.sqlite-shm
 *.sqlite-wal
 *.sqlite-journal
+
+# Test
 coverage/
+
+# Python
 __pycache__/
 *.pyc
 .venv/
