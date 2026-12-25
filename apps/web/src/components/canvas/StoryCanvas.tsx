@@ -33,7 +33,10 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { SidebarExpandButton } from "@/components/SidebarToggle";
+import {
+  InspectorExpandButton,
+  SidebarExpandButton,
+} from "@/components/SidebarToggle";
 import { Button } from "@/components/ui/button";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
 import { isValidStoryloomConnection } from "./canvasRules";
@@ -226,6 +229,7 @@ export function StoryCanvas({
             <span>批量生成</span>
           </Button>
         </div>
+        <InspectorExpandButton />
       </header>
 
       <div className="min-h-0 flex-1">

@@ -30,6 +30,7 @@ import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar } from "@/components/Sidebar";
 import {
+  InspectorExpandButton,
   SidebarExpandButton,
   SidebarToggleProvider,
 } from "@/components/SidebarToggle";
@@ -86,6 +87,10 @@ function WorkspaceView() {
   const [storyboardOpen, setStoryboardOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedBool(
     "storyloom:sidebarCollapsed",
+    false
+  );
+  const [inspectorCollapsed, setInspectorCollapsed] = usePersistedBool(
+    "storyloom:inspectorCollapsed",
     false
   );
   const [stitchOpen, setStitchOpen] = useState(false);
@@ -779,6 +784,8 @@ function WorkspaceView() {
           value={{
             collapsed: sidebarCollapsed,
             expand: () => setSidebarCollapsed(false),
+            inspectorCollapsed,
+            expandInspector: () => setInspectorCollapsed(false),
           }}
         >
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -911,6 +918,7 @@ function WorkspaceView() {
             ) : (
               <div className="relative flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
                 <SidebarExpandButton className="absolute left-4 top-4" />
+                <InspectorExpandButton className="absolute right-4 top-4" />
                 <p className="text-sm font-medium">还没有打开的分集画布</p>
                 <p className="text-xs text-muted-foreground">
                   在左侧「项目」中创建一个项目和分集，即可开始搭建分镜画布。
@@ -925,6 +933,9 @@ function WorkspaceView() {
             side="right"
             storageKey="storyloom:inspectorCollapsed"
             label="属性面板"
+            collapsed={inspectorCollapsed}
+            onCollapsedChange={setInspectorCollapsed}
+            externalExpandHandle
           >
             <InspectorPanel
               activeTab={activeTab}
