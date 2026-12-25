@@ -362,3 +362,48 @@ export function buildAllCharacterPromptsText(character: Character): string {
     sections.join("\n\n"),
   ].join("\n");
 }
+
+/** 角色声音辨识度的常用预设，用于 MiniMax H3 保持跨镜头人声一致。 */
+export interface VoiceProfilePreset {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export const VOICE_PROFILE_PRESETS: readonly VoiceProfilePreset[] = [
+  {
+    id: "young_male_office",
+    label: "青年男声·清亮社畜",
+    text: "27岁年轻中国男性，偏清亮高亢的青年男声，语速偏快、吐字利落，带吐槽感与无奈叹气尾音",
+  },
+  {
+    id: "young_female_lively",
+    label: "青年女声·元气活泼",
+    text: "22岁年轻中国女性，清脆明亮的元气少女声线，语速轻快、语调上扬富有感染力",
+  },
+  {
+    id: "mature_male_boss",
+    label: "成熟男声·低沉浑厚",
+    text: "40岁中年中国男性，低沉浑厚带磁性的中低音男声，中气十足、语速偏慢从容，习惯重音强调",
+  },
+  {
+    id: "gentle_female",
+    label: "知性女声·温柔克制",
+    text: "30岁左右中国女性，温和清润的知性女声，吐字清晰平稳，语速不疾不徐、自带从容感",
+  },
+  {
+    id: "cute_child",
+    label: "可爱童声·软萌清脆",
+    text: "6-8岁软萌清脆童声，音调偏高、带天真好奇的尾音起伏与轻微奶声质感",
+  },
+  {
+    id: "ai_robot",
+    label: "AI 机械音·冷静平直",
+    text: "中性偏冷淡的电子AI合成音，语调平直几乎无情绪起伏，带轻微金属电子质感与清晰播音咬字",
+  },
+  {
+    id: "narrator",
+    label: "旁白解说·沉稳磁性",
+    text: "专业纪录片/故事旁白声线，吐字饱满清晰、节奏稳健，带克制的叙事张力",
+  },
+];

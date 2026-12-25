@@ -1,5 +1,6 @@
 import {
   ProjectAssetKindSchema,
+  describeAspectRatio,
   type ProjectAsset,
   type ProjectAssetImage,
   type ProjectAssetKind,
@@ -190,6 +191,7 @@ export interface ExtractEpisodeProjectAssetsInput {
   styleSuffix?: string;
   styleHint?: string;
   existingAssets: ReadonlyArray<Pick<ProjectAsset, "id" | "kind" | "name" | "description">>;
+  aspectRatio?: { width?: number | null; height?: number | null };
 }
 
 export interface ExtractEpisodeProjectAssetsResult {
@@ -223,6 +225,10 @@ export async function extractEpisodeProjectAssets(
         )
       : [];
 
+  const ar = describeAspectRatio(
+    input.aspectRatio?.width,
+    input.aspectRatio?.height
+  );
   const systemPrompt = [
     "你是一位资深的动画/影视美术指导，负责在生成剧集关键帧之前，为项目沉淀关键的基础视觉素材（场景/地点、核心道具、特殊元素），确保跨镜头视觉高度一致。",
     "分类定义：",
@@ -232,8 +238,8 @@ export async function extractEpisodeProjectAssets(
     "【克制原则（非常重要）】：",
     "1. 优先复用「项目已有素材」：只要已有素材能覆盖本集需求，把它的 id 放进 existingAssetIds，严禁重复创建同名或近义新素材。",
     "2. 本集新增素材（newAssets）必须严格克制：只提取跨镜头复用或对画面一致性至关重要的核心素材，每集通常只新增 2~6 个；一次性路过背景或普通小物件绝不建档。",
-    "3. 为每个新增素材写出简洁清晰的中文 description（外观、材质、配色、空间特征），以及给 Gemini 生成 16:9 独立设定参考图的 imagePrompt（场景写无人物的满画幅纯净空镜与光线陈设；道具/元素写居中清晰的主体外观、材质质感与简洁中性背景；严禁包含任何文字、标签、水印或角色人物）。",
-    '严格只返回合法 JSON，结构为：{"existingAssetIds": ["pas_xxx"], "newAssets": [{"kind": "scene|prop|element", "name": "简短名称", "description": "视觉设定描述", "imagePrompt": "给 Gemini 的 16:9 设定图提示词"}]}。不要输出 markdown 代码块或任何多余解释。',
+    `3. 为每个新增素材写出简洁清晰的中文 description（外观、材质、配色、空间特征），以及给 Gemini 生成 ${ar.promptLabel}独立设定参考图的 imagePrompt（场景写无人物的满画幅纯净空镜与光线陈设；道具/元素写居中清晰的主体外观、材质质感与简洁中性背景；严禁包含任何文字、标签、水印或角色人物）。`,
+    `严格只返回合法 JSON，结构为：{"existingAssetIds": ["pas_xxx"], "newAssets": [{"kind": "scene|prop|element", "name": "简短名称", "description": "视觉设定描述", "imagePrompt": "给 Gemini 的 ${ar.label} 设定图提示词"}]}。不要输出 markdown 代码块或任何多余解释。`,
   ].join("\n");
 
   const userLines = [

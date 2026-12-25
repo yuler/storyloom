@@ -3,7 +3,9 @@ import {
   PROJECT_ASSET_KIND_LABELS,
   buildGeminiProjectAssetsBatchPrompt,
   buildGeminiSingleProjectAssetPrompt,
+  describeAspectRatio,
   pickProjectAssetImage,
+  resolveDefaults,
   type Project,
   type ProjectAsset,
   type ProjectAssetKind,
@@ -55,6 +57,12 @@ export function ProjectAssetsView({
   const [uploading, setUploading] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resolved = resolveDefaults(project, null);
+  const targetAspect = { width: resolved.width, height: resolved.height };
+  const targetAspectInfo = describeAspectRatio(
+    targetAspect.width,
+    targetAspect.height
+  );
 
   const assetsQuery = useQuery({
     queryKey: ["projectAssets", project.id],
@@ -222,7 +230,12 @@ export function ProjectAssetsView({
   const handleCopyBatchMissing = async () => {
     const target = missingAssets.length > 0 ? missingAssets : assets;
     if (target.length === 0) return;
-    const text = buildGeminiProjectAssetsBatchPrompt(target, styleContext);
+    const text = buildGeminiProjectAssetsBatchPrompt(
+      target,
+      styleContext,
+      undefined,
+      targetAspect
+    );
     await navigator.clipboard.writeText(text);
     markCopied("__batch__");
     toast.add({
@@ -232,7 +245,12 @@ export function ProjectAssetsView({
   };
 
   const handleCopySinglePrompt = async (asset: ProjectAsset) => {
-    const text = buildGeminiSingleProjectAssetPrompt(asset, styleContext);
+    const text = buildGeminiSingleProjectAssetPrompt(
+      asset,
+      styleContext,
+      undefined,
+      targetAspect
+    );
     await navigator.clipboard.writeText(text);
     markCopied(asset.id);
   };
@@ -421,7 +439,7 @@ export function ProjectAssetsView({
                     value={newImagePrompt}
                     onChange={(e) => setNewImagePrompt(e.target.value)}
                     rows={3}
-                    placeholder="给 Gemini 生成 16:9 纯净参考图的出图描述..."
+                    placeholder={`给 Gemini 生成 ${targetAspectInfo.label} 纯净参考图的出图描述...`}
                     className="text-xs"
                   />
                 </div>
@@ -451,6 +469,7 @@ export function ProjectAssetsView({
               <ProjectAssetEditor
                 key={activeAsset.id}
                 asset={activeAsset}
+                targetAspect={targetAspect}
                 uploading={uploading}
                 copied={copiedKey === activeAsset.id}
                 fileInputRef={fileInputRef}

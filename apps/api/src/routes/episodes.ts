@@ -439,6 +439,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       : {};
 
     const existingProjectAssets = await loadProjectAssets(db, existing.projectId);
+    const resolvedDefaults = resolveDefaults(
+      { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
+      { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
+    );
 
     try {
       const {
@@ -455,11 +459,16 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
+          aspectRatio: {
+            width: resolvedDefaults.width,
+            height: resolvedDefaults.height,
+          },
           characters: charRows.map((ch) => ({
             id: ch.id,
             name: ch.name,
             summary: ch.summary,
             description: ch.description,
+            voiceProfile: ch.voiceProfile,
           })),
           projectAssets: existingProjectAssets.map((a) => ({
             id: a.id,
@@ -742,6 +751,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const styleHint =
       parsed.data.styleHint ??
       (prevStoryboard?.success ? prevStoryboard.data.styleHint : "");
+    const resolvedDefaults = resolveDefaults(
+      { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
+      { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
+    );
 
     try {
       const extracted = await extractEpisodeProjectAssets(
@@ -755,6 +768,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint,
+          aspectRatio: {
+            width: resolvedDefaults.width,
+            height: resolvedDefaults.height,
+          },
           existingAssets: existingProjectAssets.map((a) => ({
             id: a.id,
             kind: a.kind,
@@ -865,6 +882,10 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     ]
       .filter(Boolean)
       .join("；");
+    const resolvedDefaults = resolveDefaults(
+      { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
+      { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
+    );
 
     try {
       const refined = await refineShotContent(
@@ -884,11 +905,16 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           subtitle: parsed.data.subtitle,
           story: storyboard?.story,
           styleHint,
+          aspectRatio: {
+            width: resolvedDefaults.width,
+            height: resolvedDefaults.height,
+          },
           characters: charRows.map((ch) => ({
             id: ch.id,
             name: ch.name,
             summary: ch.summary,
             description: ch.description,
+            voiceProfile: ch.voiceProfile,
           })),
         },
         fetchImpl

@@ -1,6 +1,7 @@
 import {
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
+  resolveDefaults,
   ShotKeyframePromptSchema,
   ShotModeSchema,
   ShotRefineRequestSchema,
@@ -246,6 +247,10 @@ export function createShotsRoutes(
     ]
       .filter(Boolean)
       .join("；");
+    const resolvedDefaults = resolveDefaults(
+      { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
+      { defaults: parseJson(ep?.defaultsJson ?? "{}", {}) }
+    );
 
     try {
       const refined = await refineShotContent(
@@ -262,11 +267,16 @@ export function createShotsRoutes(
           subtitle: existing.subtitle,
           story: storyboard?.story,
           styleHint,
+          aspectRatio: {
+            width: resolvedDefaults.width,
+            height: resolvedDefaults.height,
+          },
           characters: charRows.map((ch) => ({
             id: ch.id,
             name: ch.name,
             summary: ch.summary,
             description: ch.description,
+            voiceProfile: ch.voiceProfile,
           })),
         },
         fetchImpl

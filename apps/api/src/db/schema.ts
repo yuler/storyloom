@@ -19,6 +19,7 @@ export const characters = sqliteTable("characters", {
   name: text("name").notNull(),
   summary: text("summary").notNull().default(""),
   description: text("description").notNull().default(""),
+  voiceProfile: text("voice_profile").notNull().default(""),
   sortOrder: integer("sort_order").notNull().default(0),
   geminiPromptsJson: text("gemini_prompts_json"),
   createdAt: text("created_at").notNull(),

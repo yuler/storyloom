@@ -236,6 +236,7 @@ export async function exportEpisodeBundle(
     name: c.name,
     summary: c.summary,
     description: c.description,
+    voiceProfile: c.voiceProfile,
     geminiPrompts: c.geminiPromptsJson
       ? parseJson<CharacterGeminiPrompts | null>(c.geminiPromptsJson, null)
       : null,

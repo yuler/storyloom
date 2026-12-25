@@ -1,15 +1,17 @@
-import type {
-  Character,
-  Episode,
-  FrameAnchorRole,
-  GenerationView,
-  Project,
-  ProjectCastMember,
-  QueueSnapshot,
-  Shot,
-  ShotKeyframePrompt,
-  ShotMode,
-  VideoDefaults,
+import {
+  DEFAULT_VIDEO_PARAMS,
+  resolveDefaults,
+  type Character,
+  type Episode,
+  type FrameAnchorRole,
+  type GenerationView,
+  type Project,
+  type ProjectCastMember,
+  type QueueSnapshot,
+  type Shot,
+  type ShotKeyframePrompt,
+  type ShotMode,
+  type VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import { SlidersHorizontal, X } from "lucide-react";
@@ -251,10 +253,19 @@ export function InspectorPanel({
         );
       }
 
+      const resolvedDefaults = activeProject
+        ? resolveDefaults(activeProject, activeEpisode)
+        : DEFAULT_VIDEO_PARAMS;
+      const targetAspect = {
+        width: resolvedDefaults.width,
+        height: resolvedDefaults.height,
+      };
+
       if (node.type === "image") {
         return (
           <ImageInspector
             node={node}
+            targetAspect={targetAspect}
             onUpdateNodeData={onUpdateNodeData}
             onDeleteNode={() => onDeleteNode(node.id)}
           />
@@ -269,6 +280,7 @@ export function InspectorPanel({
         return (
           <VideoInspector
             node={node}
+            targetAspect={targetAspect}
             generations={
               linkedShotId ? generationsByShotId.get(linkedShotId) : undefined
             }

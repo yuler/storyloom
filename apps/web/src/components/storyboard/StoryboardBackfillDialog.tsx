@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  describeAspectRatio,
   flattenStoryboardKeyframeSlots,
   sortNamedItemsNaturally,
   type FlattenedKeyframeSlot,
@@ -33,6 +34,7 @@ interface StoryboardBackfillDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   shots: StoryboardShotPlan[];
+  targetAspect?: { width: number; height: number };
   batchUploading: boolean;
   onUploadShotImage: (
     planShotId: string,
@@ -46,6 +48,7 @@ interface StoryboardBackfillDialogProps {
 
 interface ShotBackfillSlotProps {
   slot: FlattenedKeyframeSlot;
+  targetAspect?: { width: number; height: number };
   disabled: boolean;
   onUploadFile: (file: File) => Promise<void>;
   onClearImage: () => void;
@@ -54,6 +57,7 @@ interface ShotBackfillSlotProps {
 
 function ShotBackfillSlot({
   slot,
+  targetAspect,
   disabled,
   onUploadFile,
   onClearImage,
@@ -200,28 +204,41 @@ function ShotBackfillSlot({
 
       {keyframe.assetUrl ? (
         <div className="flex items-start gap-3">
-          <div className="group relative aspect-video w-36 shrink-0 overflow-hidden rounded-lg border bg-muted">
-            <button
-              type="button"
-              onClick={() => onPreview(slot)}
-              className="block size-full"
-              title={`预览：${slot.label}`}
-            >
-              <img
-                src={keyframe.assetUrl}
-                alt={slot.label}
-                className="size-full object-cover"
-              />
-            </button>
-            <button
-              type="button"
-              onClick={onClearImage}
-              title={`清除${roleLabel}图`}
-              className="absolute right-1 top-1 rounded bg-black/65 p-0.5 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
-            >
-              <Trash2 className="size-3" />
-            </button>
-          </div>
+          {(() => {
+            const ar = describeAspectRatio(
+              targetAspect?.width,
+              targetAspect?.height
+            );
+            return (
+              <div
+                style={{ aspectRatio: `${ar.width} / ${ar.height}` }}
+                className={`group relative shrink-0 overflow-hidden rounded-lg border bg-muted ${
+                  ar.orientation === "portrait" ? "w-20" : "w-36"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onPreview(slot)}
+                  className="block size-full"
+                  title={`预览：${slot.label}`}
+                >
+                  <img
+                    src={keyframe.assetUrl}
+                    alt={slot.label}
+                    className="size-full object-contain"
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearImage}
+                  title={`清除${roleLabel}图`}
+                  className="absolute right-1 top-1 rounded bg-black/65 p-0.5 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </div>
+            );
+          })()}
           {keyframe.prompt.trim() && (
             <p className="line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
               {keyframe.prompt.trim()}
@@ -254,6 +271,7 @@ export function StoryboardBackfillDialog({
   open,
   onOpenChange,
   shots,
+  targetAspect,
   batchUploading,
   onUploadShotImage,
   onClearShotImage,
@@ -346,6 +364,7 @@ export function StoryboardBackfillDialog({
               <ShotBackfillSlot
                 key={slot.key}
                 slot={slot}
+                targetAspect={targetAspect}
                 disabled={batchUploading}
                 onUploadFile={(file) =>
                   onUploadShotImage(

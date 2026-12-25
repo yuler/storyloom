@@ -1,9 +1,16 @@
 import { useRef, useState } from "react";
+import { describeAspectRatio } from "@storyloom/shared";
 import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import {
+  getCachedMediaDimensions,
+  setCachedMediaDimensions,
+  type MediaDimensions,
+} from "@/lib/mediaDimensions";
 import {
   isMediaFile,
   uploadMediaFromClipboardButton,
@@ -12,12 +19,14 @@ import type { ImageFlowNode } from "@/types/canvas";
 
 interface ImageInspectorProps {
   node: ImageFlowNode;
+  targetAspect?: { width: number; height: number };
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDeleteNode: () => void;
 }
 
 export function ImageInspector({
   node,
+  targetAspect,
   onUpdateNodeData,
   onDeleteNode,
 }: ImageInspectorProps) {
@@ -25,6 +34,24 @@ export function ImageInspector({
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mediaDims, setMediaDims] = useState<
+    { url: string; dims: MediaDimensions } | undefined
+  >(() => {
+    const cached = getCachedMediaDimensions(node.data.assetUrl);
+    return node.data.assetUrl && cached
+      ? { url: node.data.assetUrl, dims: cached }
+      : undefined;
+  });
+
+  const targetInfo = describeAspectRatio(
+    targetAspect?.width,
+    targetAspect?.height
+  );
+  const isPortrait = targetInfo.orientation === "portrait";
+  const actualDims =
+    node.data.assetUrl && mediaDims?.url === node.data.assetUrl
+      ? mediaDims.dims
+      : getCachedMediaDimensions(node.data.assetUrl);
 
   const applyAsset = (asset: {
     id: string;
@@ -140,33 +167,68 @@ export function ImageInspector({
         className="hidden"
         onChange={(e) => void handleUpload(e.target.files?.[0])}
       />
-      {node.data.assetUrl ? (
-        <button
-          type="button"
-          className="block w-full overflow-hidden rounded-lg border bg-muted"
-          title="点击更换图片，或直接拖入 / Ctrl+V 粘贴"
-          disabled={uploading}
-          onClick={() => inputRef.current?.click()}
-        >
-          <img
-            src={node.data.assetUrl}
-            alt={node.data.label || "图片"}
-            className="max-h-72 w-full object-contain"
+      <div className="space-y-1.5">
+        {node.data.assetUrl ? (
+          <div className="flex w-full justify-center">
+            <button
+              type="button"
+              style={{
+                aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+              }}
+              className={`block overflow-hidden rounded-lg border bg-muted ${
+                isPortrait ? "h-72 max-w-full" : "w-full"
+              }`}
+              title="点击更换图片，或直接拖入 / Ctrl+V 粘贴"
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+            >
+              <img
+                src={node.data.assetUrl}
+                alt={node.data.label || "图片"}
+                onLoad={(e) => {
+                  const dims = setCachedMediaDimensions(
+                    node.data.assetUrl,
+                    e.currentTarget.naturalWidth,
+                    e.currentTarget.naturalHeight
+                  );
+                  if (dims && node.data.assetUrl) {
+                    setMediaDims({ url: node.data.assetUrl, dims });
+                  }
+                }}
+                className="size-full object-contain"
+              />
+            </button>
+          </div>
+        ) : (
+          <div className="flex w-full justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+              style={{
+                aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+              }}
+              className={`flex flex-col gap-1.5 border-dashed px-3 text-xs text-muted-foreground ${
+                isPortrait ? "h-56 max-w-full" : "h-auto w-full"
+              }`}
+            >
+              <Upload className="size-4" />
+              <span className="whitespace-normal text-center leading-tight">
+                {uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴"}
+              </span>
+            </Button>
+          </div>
+        )}
+        <div className="flex items-center justify-end">
+          <AspectRatioBadge
+            actual={actualDims}
+            target={{ width: targetInfo.width, height: targetInfo.height }}
+            showDimensions
           />
-        </button>
-      ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={uploading}
-          onClick={() => inputRef.current?.click()}
-          className="flex h-24 w-full flex-col gap-1.5 border-dashed text-xs text-muted-foreground"
-        >
-          <Upload className="size-4" />
-          <span>{uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴"}</span>
-        </Button>
-      )}
+        </div>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <Button
           type="button"

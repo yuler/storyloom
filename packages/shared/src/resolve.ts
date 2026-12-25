@@ -7,6 +7,13 @@ import {
   type ShotMode,
 } from "./schemas";
 
+export interface ShotSpeakerVoice {
+  name: string;
+  voiceProfile: string;
+  /** True when the character is explicitly linked to this shot (canvas or storyboard). */
+  linked?: boolean;
+}
+
 export interface ResolvedShot {
   id: string;
   name: string;
@@ -132,10 +139,134 @@ function stripLegacyGuards(prompt: string): string {
     .trim();
 }
 
-function ensureSpeakerIds(prompt: string): string {
-  if (!/<d>/i.test(prompt) || SPEAKER_ID_RE.test(prompt)) return prompt;
+interface SpeakerBinding {
+  tag: string;
+  name: string;
+  voiceProfile: string;
+}
+
+function findMatchingSpeaker(
+  windowText: string,
+  candidates: readonly ShotSpeakerVoice[],
+  singleLinkedFallback: ShotSpeakerVoice | null
+): ShotSpeakerVoice | null {
+  let best: ShotSpeakerVoice | null = null;
+  let bestIdx = -1;
+  for (const c of candidates) {
+    const idx = windowText.lastIndexOf(c.name);
+    if (
+      idx > bestIdx ||
+      (idx === bestIdx && idx >= 0 && best && c.name.length > best.name.length)
+    ) {
+      best = c;
+      bestIdx = idx;
+    }
+  }
+  return best ?? singleLinkedFallback;
+}
+
+function bindSpeakersAndVoices(
+  prompt: string,
+  speakerVoices?: readonly ShotSpeakerVoice[]
+): { text: string; bindings: SpeakerBinding[] } {
+  if (!/<d>/i.test(prompt)) return { text: prompt, bindings: [] };
+
+  const validVoices = (speakerVoices ?? [])
+    .map((v) => ({
+      name: v.name.trim(),
+      voiceProfile: v.voiceProfile.trim(),
+      linked: v.linked,
+    }))
+    .filter((v) => v.name.length > 0 && v.voiceProfile.length > 0);
+
+  const hasExplicitLinked = validVoices.some((v) => v.linked !== undefined);
+  const linkedPool = hasExplicitLinked
+    ? validVoices.filter((v) => v.linked)
+    : validVoices;
+  const singleLinkedFallback =
+    linkedPool.length === 1 ? linkedPool[0] : null;
+
+  const hasExistingIds = SPEAKER_ID_RE.test(prompt);
+  const tagByName = new Map<string, string>();
+  const bindingByTag = new Map<string, SpeakerBinding>();
   let nextId = 1;
-  return prompt.replace(/<d>/gi, () => `(S${nextId++}) <d>`);
+  const usedTags = new Set<string>();
+  for (const m of prompt.matchAll(/\(S(\d+)\)/gi)) {
+    usedTags.add(`S${m[1]}`);
+  }
+  const allocTag = () => {
+    while (usedTags.has(`S${nextId}`)) nextId += 1;
+    const tag = `S${nextId++}`;
+    usedTags.add(tag);
+    return tag;
+  };
+
+  let out = "";
+  let lastEnd = 0;
+  for (const match of prompt.matchAll(/<d>/gi)) {
+    const idx = match.index ?? 0;
+    const beforeAll = prompt.slice(lastEnd, idx);
+    const windowStart = Math.max(lastEnd, idx - 60);
+    const windowText = prompt.slice(windowStart, idx);
+    const tagMatches = Array.from(windowText.matchAll(/\(S(\d+)\)/gi));
+
+    if (tagMatches.length > 0) {
+      if (validVoices.length > 0) {
+        for (const tm of tagMatches) {
+          const tag = `S${tm[1]}`;
+          if (bindingByTag.has(tag)) continue;
+          const beforeTag = windowText.slice(0, tm.index ?? 0);
+          const matched = findMatchingSpeaker(
+            beforeTag,
+            validVoices,
+            tagMatches.length === 1 ? singleLinkedFallback : null
+          );
+          if (matched) {
+            tagByName.set(matched.name, tag);
+            bindingByTag.set(tag, {
+              tag,
+              name: matched.name,
+              voiceProfile: matched.voiceProfile,
+            });
+          }
+        }
+      }
+      out += beforeAll + match[0];
+    } else if (!hasExistingIds) {
+      const matched =
+        validVoices.length > 0
+          ? findMatchingSpeaker(windowText, validVoices, singleLinkedFallback)
+          : null;
+      let tag: string;
+      if (matched) {
+        tag = tagByName.get(matched.name) ?? allocTag();
+        tagByName.set(matched.name, tag);
+        if (!bindingByTag.has(tag)) {
+          bindingByTag.set(tag, {
+            tag,
+            name: matched.name,
+            voiceProfile: matched.voiceProfile,
+          });
+        }
+      } else {
+        tag = allocTag();
+      }
+      out += `${beforeAll}(${tag}) ${match[0]}`;
+    } else {
+      out += beforeAll + match[0];
+    }
+
+    lastEnd = idx + match[0].length;
+  }
+  out += prompt.slice(lastEnd);
+
+  return { text: out, bindings: Array.from(bindingByTag.values()) };
+}
+
+function formatVoiceProfileClause(bindings: readonly SpeakerBinding[]): string {
+  if (bindings.length === 0) return "";
+  const items = bindings.map((b) => `(${b.tag}) ${b.name}：${b.voiceProfile}`);
+  return `Speaker voice profiles: ${items.join("；")}。`;
 }
 
 export function formatH3Ref2vaAlignment(refCount = 1): string {
@@ -169,26 +300,43 @@ function officialFields(
 export function formatH3OfficialPrompt(
   mode: ShotMode,
   prompt: string,
-  opts?: { refCount?: number; hasLastFrame?: boolean }
+  opts?: {
+    refCount?: number;
+    hasLastFrame?: boolean;
+    speakerVoices?: readonly ShotSpeakerVoice[];
+  }
 ): string {
   const spoken = formatH3SpokenDialogue(prompt);
   const cleaned = stripLegacyGuards(spoken);
   if (!cleaned) return "";
 
   const hasDialogue = /<d>/i.test(cleaned);
-  const soundscape = hasDialogue ? H3_DEFAULT_SOUNDSCAPE : H3_SILENT_SOUNDSCAPE;
+  const { text: withSpeaker, bindings } = hasDialogue
+    ? bindSpeakersAndVoices(cleaned, opts?.speakerVoices)
+    : { text: cleaned, bindings: [] };
+  const voiceClause = formatVoiceProfileClause(bindings);
+  const soundscape = hasDialogue
+    ? voiceClause
+      ? `${H3_DEFAULT_SOUNDSCAPE} ${voiceClause}`
+      : H3_DEFAULT_SOUNDSCAPE
+    : H3_SILENT_SOUNDSCAPE;
   const music = BGM_MENTION_RE.test(cleaned)
     ? "The background music described in the shot."
     : "N/A";
 
   let body = cleaned;
   if (OFFICIAL_PROMPT_RE.test(cleaned)) {
-    body = cleaned
+    body = withSpeaker
       .replace(SUBTITLE_BAN_RE, "")
       .replaceAll(NO_SUBTITLES_PROMPT, "")
       .trim();
+    if (voiceClause && !body.includes("Speaker voice profiles:")) {
+      body = body.replace(
+        /(overall_soundscape:[^\n]*)/i,
+        `$1 ${voiceClause}`
+      );
+    }
   } else {
-    const withSpeaker = ensureSpeakerIds(cleaned);
     const withRef =
       mode === "ref2va" && !/<Picture\s*\d+>/i.test(withSpeaker)
         ? `${formatH3Ref2vaAlignment(opts?.refCount)} ${withSpeaker}`
@@ -232,6 +380,7 @@ export function resolveShot(
   shot: Pick<Shot, "id" | "name" | "prompt" | "mode" | "seed" | "length"> & {
     refCount?: number;
     hasLastFrame?: boolean;
+    speakerVoices?: readonly ShotSpeakerVoice[];
   }
 ): ResolvedShot {
   const merged = resolveDefaults(project, episode);
@@ -245,7 +394,11 @@ export function resolveShot(
       shot.prompt ?? "",
       project.styleSuffix ?? ""
     ),
-    { refCount: shot.refCount, hasLastFrame: shot.hasLastFrame }
+    {
+      refCount: shot.refCount,
+      hasLastFrame: shot.hasLastFrame,
+      speakerVoices: shot.speakerVoices,
+    }
   );
 
   return {

@@ -157,3 +157,46 @@ export async function refineAvatarHint(
   }
   return validated.data.hint;
 }
+
+const VoiceProfileResponseSchema = z.object({
+  voiceProfile: z.string().trim().min(1),
+});
+
+/** 根据角色名、简介与设定，生成精炼的高辨识度中文声线设定（适配 MiniMax H3）。 */
+export async function generateCharacterVoiceProfile(
+  input: {
+    name: string;
+    summary: string;
+    description: string;
+    currentVoiceProfile?: string;
+  },
+  fetchImpl: typeof fetch = fetch
+): Promise<string> {
+  const systemPrompt = [
+    "You are a voice casting director writing a concise, distinctive Chinese voice profile for a character so that MiniMax H3 keeps their voice consistent across shots.",
+    "Cover 4 concrete acoustic dimensions in ONE compact Chinese sentence (25-60 Chinese characters): age & gender/type, timbre & pitch (e.g. 清亮高亢 / 低沉浑厚 / 电子合成质感), speaking pace & articulation, and signature emotional/delivery habit.",
+    "Make the voice highly recognizable and distinct. Do NOT describe visual appearance or clothing. No markdown, no quotes, no prefix like '固定音色：'.",
+    'Return ONLY valid JSON shaped as {"voiceProfile": "..."}.',
+  ].join("\n");
+
+  const userLines = [
+    `角色名：${input.name}`,
+    input.summary.trim() ? `角色简介：${input.summary.trim()}` : null,
+    input.description.trim() ? `角色设定：${input.description.trim()}` : null,
+    input.currentVoiceProfile?.trim()
+      ? `当前声线草稿：${input.currentVoiceProfile.trim()}`
+      : null,
+  ].filter(Boolean);
+
+  const parsedJson = await callDeepSeekJson(
+    systemPrompt,
+    userLines.join("\n"),
+    fetchImpl,
+    "character_voice"
+  );
+  const validated = VoiceProfileResponseSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    throw new Error("文本模型返回的声线设定为空，请重试");
+  }
+  return validated.data.voiceProfile;
+}

@@ -358,11 +358,17 @@ export const api = {
       name: string;
       summary?: string;
       description?: string;
+      voiceProfile?: string;
       projectId?: string;
     }) => request<Character>("/api/characters", jsonInit("POST", data)),
     update: (
       id: string,
-      data: { name?: string; summary?: string; description?: string }
+      data: {
+        name?: string;
+        summary?: string;
+        description?: string;
+        voiceProfile?: string;
+      }
     ) => request<Character>(`/api/characters/${id}`, jsonInit("PATCH", data)),
     reorder: (ids: string[]) =>
       request<{ ok: boolean }>("/api/characters/order", jsonInit("PUT", { ids })),
@@ -399,6 +405,19 @@ export const api = {
       request<{ hint: string }>(
         `/api/characters/${id}/refine-hint`,
         jsonInit("POST", { hint })
+      ),
+    generateVoiceProfile: (
+      id: string,
+      data: {
+        name?: string;
+        summary?: string;
+        description?: string;
+        currentVoiceProfile?: string;
+      }
+    ) =>
+      request<{ voiceProfile: string }>(
+        `/api/characters/${id}/generate-voice-profile`,
+        jsonInit("POST", data)
       ),
     uploadImage: (
       characterId: string,

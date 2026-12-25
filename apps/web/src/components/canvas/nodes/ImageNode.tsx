@@ -1,8 +1,15 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { describeAspectRatio } from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Image as ImageIcon, Upload } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import {
+  getCachedMediaDimensions,
+  setCachedMediaDimensions,
+  type MediaDimensions,
+} from "@/lib/mediaDimensions";
 import {
   isEditableEventTarget,
   isMediaFile,
@@ -12,6 +19,7 @@ import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { ImageFlowNode } from "@/types/canvas";
 import {
   useCanvasActions,
+  useCanvasVideoDefaults,
   useIsNodeHighlighted,
   useIsNodeSelected,
 } from "../CanvasContext";
@@ -22,14 +30,36 @@ export const ImageNode = memo(function ImageNode({
   selected: flowSelected,
 }: NodeProps<ImageFlowNode>) {
   const { updateNodeData } = useCanvasActions();
+  const videoDefaults = useCanvasVideoDefaults();
   const isNodeSelected = useIsNodeSelected(id);
   const highlighted = useIsNodeHighlighted(id);
   const selected = flowSelected || isNodeSelected;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [mediaDims, setMediaDims] = useState<
+    { url: string; dims: MediaDimensions } | undefined
+  >(() => {
+    const cached = getCachedMediaDimensions(data.assetUrl);
+    return data.assetUrl && cached ? { url: data.assetUrl, dims: cached } : undefined;
+  });
   const labelRef = useRef(data.label);
   labelRef.current = data.label;
+
+  const targetAspect = describeAspectRatio(
+    videoDefaults.width,
+    videoDefaults.height
+  );
+  const nodeWidthClass =
+    targetAspect.orientation === "portrait"
+      ? "w-36"
+      : targetAspect.orientation === "square"
+        ? "w-40"
+        : "w-48";
+  const actualDims =
+    data.assetUrl && mediaDims?.url === data.assetUrl
+      ? mediaDims.dims
+      : getCachedMediaDimensions(data.assetUrl);
 
   const applyAsset = useCallback(
     (asset: { id: string; url: string; filename: string }) => {
@@ -110,7 +140,7 @@ export const ImageNode = memo(function ImageNode({
         setDragging(false);
         void handleUpload(e.dataTransfer.files?.[0]);
       }}
-      className={`w-48 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+      className={`${nodeWidthClass} overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
         dragging
           ? "border-primary ring-2 ring-primary/40"
           : highlighted
@@ -149,14 +179,27 @@ export const ImageNode = memo(function ImageNode({
         {data.assetUrl ? (
           <div
             title="选中后可 Ctrl+V 粘贴或拖入更换图片"
-            className="aspect-video w-full overflow-hidden rounded-lg bg-muted"
+            style={{
+              aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+            }}
+            className="w-full overflow-hidden rounded-lg bg-muted"
           >
             <img
               src={data.assetUrl}
               alt={data.label || data.filename || "图片"}
               loading="lazy"
               decoding="async"
-              className="size-full object-cover"
+              onLoad={(e) => {
+                const dims = setCachedMediaDimensions(
+                  data.assetUrl,
+                  e.currentTarget.naturalWidth,
+                  e.currentTarget.naturalHeight
+                );
+                if (dims && data.assetUrl) {
+                  setMediaDims({ url: data.assetUrl, dims });
+                }
+              }}
+              className="size-full object-contain"
               draggable={false}
             />
           </div>
@@ -170,14 +213,25 @@ export const ImageNode = memo(function ImageNode({
               e.stopPropagation();
               inputRef.current?.click();
             }}
-            className="flex h-24 w-full flex-col gap-1.5 border-dashed text-xs text-muted-foreground"
+            style={{
+              aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+            }}
+            className="flex h-auto w-full flex-col gap-1.5 border-dashed px-2 text-xs text-muted-foreground"
           >
             <Upload className="size-4" />
-            <span>{uploading ? "上传中..." : "上传 / 粘贴图片"}</span>
+            <span className="whitespace-normal text-center leading-tight">
+              {uploading ? "上传中..." : "上传 / 粘贴图片"}
+            </span>
           </Button>
         )}
-        <div className="mt-1.5 truncate text-[11px] text-muted-foreground">
-          {data.label || data.filename || "选中后可 Ctrl+V 粘贴"}
+        <div className="mt-1.5 flex items-center justify-between gap-1.5">
+          <div className="min-w-0 truncate text-[11px] text-muted-foreground">
+            {data.label || data.filename || "选中后可 Ctrl+V 粘贴"}
+          </div>
+          <AspectRatioBadge
+            actual={actualDims}
+            target={{ width: targetAspect.width, height: targetAspect.height }}
+          />
         </div>
       </div>
 

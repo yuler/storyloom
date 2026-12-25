@@ -8,11 +8,13 @@ import {
   type GenerationParams,
   type ProjectCastMember,
   type ShotMode,
+  type ShotSpeakerVoice,
 } from "@storyloom/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import type { AppDb } from "../db";
 import {
   characterImages,
+  characters,
   episodes,
   generations,
   projects,
@@ -249,6 +251,39 @@ export async function enqueueShots(
     }
 
     const mode = shot.mode as ShotMode;
+    const storyboardShot = episodeStoryboard?.shots.find(
+      (s) => s.syncedShotId === shot.id || s.title === shot.name
+    );
+    const linkedCharIdSet = new Set<string>([
+      ...charNodes
+        .map((n) => n.data.characterId)
+        .filter((cid): cid is string => typeof cid === "string" && cid.length > 0),
+      ...(storyboardShot?.characterIds ?? []),
+    ]);
+    const candidateCharIds = Array.from(
+      new Set<string>([
+        ...linkedCharIdSet,
+        ...projectCast.map((m) => m.characterId),
+      ])
+    );
+    const candidateChars = candidateCharIds.length
+      ? await db
+          .select({
+            id: characters.id,
+            name: characters.name,
+            voiceProfile: characters.voiceProfile,
+          })
+          .from(characters)
+          .where(inArray(characters.id, candidateCharIds))
+      : [];
+    const speakerVoices: ShotSpeakerVoice[] = candidateChars
+      .filter((c) => c.voiceProfile.trim().length > 0)
+      .map((c) => ({
+        name: c.name,
+        voiceProfile: c.voiceProfile,
+        linked: linkedCharIdSet.has(c.id),
+      }));
+
     const resolved = resolveShot(
       {
         stylePrefix: project.stylePrefix,
@@ -262,6 +297,7 @@ export async function enqueueShots(
         seed,
         ...(mode === "i2v" && lastFrameAssetId ? { hasLastFrame: true } : {}),
         ...(mode === "ref2va" ? { refCount: refImageAssetIds.length } : {}),
+        ...(speakerVoices.length > 0 ? { speakerVoices } : {}),
       }
     );
     const params: GenerationParams = {

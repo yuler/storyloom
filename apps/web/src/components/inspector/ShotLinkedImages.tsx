@@ -23,6 +23,7 @@ interface ShotLinkedImagesProps {
   edges: Edge[];
   charactersById: Map<string, Character>;
   characterRefsContext?: ResolveNodeImagesContext;
+  targetAspect?: { width: number; height: number };
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
   onUpdateEdgeFrameAnchor?: (
@@ -38,6 +39,7 @@ export function ShotLinkedImages({
   edges,
   charactersById,
   characterRefsContext,
+  targetAspect,
   highlightedNodeId,
   onHighlightNode,
   onUpdateEdgeFrameAnchor,
@@ -85,12 +87,25 @@ export function ShotLinkedImages({
                   onClick={() => onHighlightNode(img.nodeId)}
                   className="block w-full text-left"
                 >
-                  <div className="relative flex aspect-video w-full items-center justify-center bg-muted">
+                  <div
+                    style={
+                      img.role === "firstFrame" && targetAspect
+                        ? {
+                            aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+                          }
+                        : undefined
+                    }
+                    className={`relative flex w-full items-center justify-center bg-muted ${
+                      img.role === "firstFrame" && targetAspect
+                        ? "max-h-44"
+                        : "aspect-video"
+                    }`}
+                  >
                     {img.assetUrl ? (
                       <img
                         src={img.assetUrl}
                         alt={img.label}
-                        className="size-full object-cover"
+                        className="size-full object-contain"
                       />
                     ) : (
                       <ImageIcon className="size-4 text-muted-foreground" />

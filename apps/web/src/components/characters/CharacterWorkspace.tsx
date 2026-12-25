@@ -30,7 +30,12 @@ interface CharacterWorkspaceProps {
   onBackToOverview: () => void;
   onUpdateCharacter: (
     id: string,
-    patch: { name?: string; summary?: string; description?: string }
+    patch: {
+      name?: string;
+      summary?: string;
+      description?: string;
+      voiceProfile?: string;
+    }
   ) => Promise<void>;
   onGeneratePrompts: (
     characterId: string,

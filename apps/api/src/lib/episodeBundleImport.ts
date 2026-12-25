@@ -172,6 +172,7 @@ export async function importEpisodeBundle(
       name: bChar.name,
       summary: bChar.summary,
       description: bChar.description,
+      voiceProfile: bChar.voiceProfile ?? "",
       sortOrder: nextCharSortOrder++,
       geminiPromptsJson: bChar.geminiPrompts
         ? JSON.stringify(bChar.geminiPrompts)

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  describeAspectRatio,
   PROJECT_ASSET_KIND_LABELS,
   type ProjectAsset,
   type ProjectAssetKind,
@@ -26,6 +27,7 @@ interface StoryboardProjectAssetBarProps {
   allProjectAssets: ProjectAsset[];
   selectedAssetIds: string[];
   resolvedRefs: StoryboardProjectAssetRef[];
+  targetAspect?: { width: number; height: number };
   extracting: boolean;
   uploadingAssetId: string | null;
   copiedKey: string | null;
@@ -45,6 +47,7 @@ export function StoryboardProjectAssetBar({
   allProjectAssets,
   selectedAssetIds,
   resolvedRefs,
+  targetAspect,
   extracting,
   uploadingAssetId,
   copiedKey,
@@ -62,6 +65,16 @@ export function StoryboardProjectAssetBar({
   const uploadTargetIdRef = useRef<string | null>(null);
   const cardsScrollRef = useHorizontalWheel<HTMLDivElement>();
   const [kindFilter, setKindFilter] = useState<"all" | ProjectAssetKind>("all");
+  const targetInfo = describeAspectRatio(
+    targetAspect?.width,
+    targetAspect?.height
+  );
+  const thumbWidthClass =
+    targetInfo.orientation === "portrait"
+      ? "w-16"
+      : targetInfo.orientation === "square"
+        ? "w-20"
+        : "w-28";
 
   const missingRefs = resolvedRefs.filter((r) => !r.image?.assetUrl);
   const readyCount = resolvedRefs.length - missingRefs.length;
@@ -222,7 +235,10 @@ export function StoryboardProjectAssetBar({
                             : image.label,
                       })
                     }
-                    className="group relative aspect-video w-28 shrink-0 overflow-hidden rounded border bg-muted transition hover:border-primary/60"
+                    style={{
+                      aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+                    }}
+                    className={`group relative ${thumbWidthClass} shrink-0 overflow-hidden rounded border bg-muted transition hover:border-primary/60`}
                   >
                     <img
                       src={image.assetUrl}
@@ -246,7 +262,10 @@ export function StoryboardProjectAssetBar({
                       uploadTargetIdRef.current = projectAsset.id;
                       fileInputRef.current?.click();
                     }}
-                    className="flex aspect-video w-28 shrink-0 flex-col items-center justify-center gap-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-[10px] text-amber-700 transition hover:bg-amber-500/10 dark:text-amber-300"
+                    style={{
+                      aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+                    }}
+                    className={`flex ${thumbWidthClass} shrink-0 flex-col items-center justify-center gap-0.5 rounded border border-dashed border-amber-500/50 bg-amber-500/5 text-[10px] text-amber-700 transition hover:bg-amber-500/10 dark:text-amber-300`}
                   >
                     {isUploading ? (
                       <Loader2 className="size-3.5 animate-spin" />

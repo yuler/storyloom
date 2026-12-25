@@ -1,5 +1,6 @@
 import {
   FrameAnchorRoleSchema,
+  describeAspectRatio,
   formatFrameAnchorLabel,
   formatH3SpokenDialogue,
   getFirstKeyframePrompt,
@@ -27,6 +28,7 @@ export interface RefineShotInput {
   story?: string;
   styleHint?: string;
   characters?: StoryboardCharacterBrief[];
+  aspectRatio?: { width?: number | null; height?: number | null };
 }
 
 const RawKeyframeSchema = z.object({
@@ -43,8 +45,10 @@ const RefineResponseSchema = z.object({
 });
 
 function buildGeminiImageRules(
-  keyframeStrategy: StoryboardKeyframeStrategy
+  keyframeStrategy: StoryboardKeyframeStrategy,
+  aspectRatio?: { width?: number | null; height?: number | null }
 ): string {
+  const ar = describeAspectRatio(aspectRatio?.width, aspectRatio?.height);
   const strategyLine =
     keyframeStrategy === "first_only"
       ? "- 当前分集关键帧策略为「仅首帧」：除非用户修改指令明确要求添加尾帧或中间帧，否则保持仅输出 1 项 role=\"first\"。"
@@ -53,7 +57,7 @@ function buildGeminiImageRules(
         : "- 当前分集关键帧策略为「丰富多帧」：请积极评估本镜是否需要多关键帧——凡是 ≥6 秒且包含 2 个以上动作/剧情转折/高潮爆发的镜头，主动补齐 3 帧「首帧 + 中间帧（position 40~60）+ 尾帧」；凡是有明显动作位移、表情/情绪反转、道具状态变化或景别推拉的镜头，主动补齐 2 帧「首帧 + 尾帧」；仅 3~4s 静态微动作或简单空镜保持单首帧。若用户指令明确要求（如「只要首帧」「加个尾帧」「去掉中间帧」），始终以用户指令为最高优先。";
 
   return [
-    "【目标模型：Google Gemini 首帧图生成 / 关键帧图生成（16:9 满画幅静态成片截帧）】",
+    `【目标模型：Google Gemini 首帧图生成 / 关键帧图生成（${ar.promptLabel}满画幅静态成片截帧）】`,
     "- 支持为单个 i2v 镜头输出 1~3 张关键帧 keyframePrompts（必有 role=\"first\"，可选最多 1 张 role=\"middle\" 带 position 1~99，可选 1 张 role=\"last\"）。",
     strategyLine,
     "- 按电影/动画成片单帧截帧思维描写，严禁写成带纸边/花边/白底的插画说明。",
@@ -95,7 +99,7 @@ export async function refineShotContent(
     input.keyframeStrategy ?? "rich";
 
   if (input.target === "imagePrompt" || input.target === "all") {
-    sections.push(buildGeminiImageRules(keyframeStrategy));
+    sections.push(buildGeminiImageRules(keyframeStrategy, input.aspectRatio));
     outputShape.push(
       '"imagePrompt": "..."',
       '"keyframePrompts": [{"role": "first", "prompt": "..."}, {"role": "middle", "position": 50, "prompt": "..."}, {"role": "last", "prompt": "..."}]'
@@ -121,8 +125,12 @@ export async function refineShotContent(
   );
 
   const charLines = (input.characters ?? []).map((c) => {
-    const detail = [c.summary, c.description, c.outfit]
-      .map((s) => s?.trim())
+    const detail = [
+      c.summary?.trim(),
+      c.description?.trim(),
+      c.voiceProfile?.trim() ? `声线：${c.voiceProfile.trim()}` : "",
+      c.outfit?.trim(),
+    ]
       .filter(Boolean)
       .join("；");
     return `- ${c.name}${detail ? `（${detail}）` : ""}`;

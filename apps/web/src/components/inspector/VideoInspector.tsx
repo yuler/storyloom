@@ -1,6 +1,11 @@
 import { useRef, useState } from "react";
-import type { GenerationView, QueueSnapshot } from "@storyloom/shared";
+import {
+  describeAspectRatio,
+  type GenerationView,
+  type QueueSnapshot,
+} from "@storyloom/shared";
 import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -8,6 +13,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
+import {
+  getCachedMediaDimensions,
+  setCachedMediaDimensions,
+  type MediaDimensions,
+} from "@/lib/mediaDimensions";
 import {
   isMediaFile,
   uploadMediaFromClipboardButton,
@@ -17,6 +27,7 @@ import type { VideoFlowNode } from "@/types/canvas";
 
 interface VideoInspectorProps {
   node: VideoFlowNode;
+  targetAspect?: { width: number; height: number };
   generations?: GenerationView[];
   queue?: QueueSnapshot;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
@@ -26,6 +37,7 @@ interface VideoInspectorProps {
 
 export function VideoInspector({
   node,
+  targetAspect,
   generations,
   queue,
   onUpdateNodeData,
@@ -37,6 +49,9 @@ export function VideoInspector({
   const [dragging, setDragging] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [videoDims, setVideoDims] = useState<
+    { url: string; dims: MediaDimensions } | undefined
+  >();
   const { confirm, confirmDialog } = useConfirm();
 
   const versions = labelGenerations(generations);
@@ -47,6 +62,18 @@ export function VideoInspector({
     (node.data.activeVersionId === "uploaded" || !active?.assetUrl);
   const previewUrl = showUploaded ? node.data.assetUrl : active?.assetUrl;
   const totalCount = versions.length + (node.data.assetUrl ? 1 : 0);
+
+  const targetInfo = describeAspectRatio(
+    targetAspect?.width,
+    targetAspect?.height
+  );
+  const isPortrait = targetInfo.orientation === "portrait";
+  const actualDims: MediaDimensions | undefined =
+    (previewUrl && videoDims?.url === previewUrl ? videoDims.dims : undefined) ??
+    getCachedMediaDimensions(previewUrl) ??
+    (!showUploaded && active?.width && active?.height
+      ? { width: active.width, height: active.height }
+      : undefined);
 
   const handleDeleteVersion = async (ver: (typeof versions)[number]) => {
     if (!onDeleteGeneration || deletingId) return;
@@ -202,28 +229,65 @@ export function VideoInspector({
         onChange={(e) => void handleUpload(e.target.files?.[0])}
       />
 
-      {previewUrl ? (
-        <div className="overflow-hidden rounded-lg border bg-zinc-950">
-          <video
-            key={previewUrl}
-            src={previewUrl}
-            controls
-            className="aspect-video w-full object-contain"
+      <div className="space-y-1.5">
+        {previewUrl ? (
+          <div className="flex w-full justify-center">
+            <div
+              style={{
+                aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+              }}
+              className={`overflow-hidden rounded-lg border bg-zinc-950 ${
+                isPortrait ? "h-72 max-w-full" : "w-full"
+              }`}
+            >
+              <video
+                key={previewUrl}
+                src={previewUrl}
+                controls
+                onLoadedMetadata={(e) => {
+                  const dims = setCachedMediaDimensions(
+                    previewUrl,
+                    e.currentTarget.videoWidth,
+                    e.currentTarget.videoHeight
+                  );
+                  if (dims) {
+                    setVideoDims({ url: previewUrl, dims });
+                  }
+                }}
+                className="size-full object-contain"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex w-full justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+              style={{
+                aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+              }}
+              className={`flex flex-col gap-1.5 border-dashed px-3 text-xs text-muted-foreground ${
+                isPortrait ? "h-56 max-w-full" : "h-auto w-full"
+              }`}
+            >
+              <Upload className="size-4" />
+              <span className="whitespace-normal text-center leading-tight">
+                {uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴视频"}
+              </span>
+            </Button>
+          </div>
+        )}
+        <div className="flex items-center justify-end">
+          <AspectRatioBadge
+            actual={actualDims}
+            target={{ width: targetInfo.width, height: targetInfo.height }}
+            showDimensions
           />
         </div>
-      ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={uploading}
-          onClick={() => inputRef.current?.click()}
-          className="flex h-24 w-full flex-col gap-1.5 border-dashed text-xs text-muted-foreground"
-        >
-          <Upload className="size-4" />
-          <span>{uploading ? "上传中..." : "点击上传、拖拽或 Ctrl+V 粘贴视频"}</span>
-        </Button>
-      )}
+      </div>
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">

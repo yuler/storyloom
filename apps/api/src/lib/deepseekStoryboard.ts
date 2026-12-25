@@ -3,6 +3,7 @@ import {
   MAX_SHOT_REF_IMAGES,
   ProjectAssetKindSchema,
   StoryboardShotModeSchema,
+  describeAspectRatio,
   formatH3SpokenDialogue,
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
@@ -22,6 +23,7 @@ export interface StoryboardCharacterBrief {
   name: string;
   summary?: string;
   description: string;
+  voiceProfile?: string;
   outfit?: string;
 }
 
@@ -43,6 +45,7 @@ export interface GenerateStoryboardInput {
   styleHint?: string;
   characters: StoryboardCharacterBrief[];
   projectAssets?: StoryboardProjectAssetBrief[];
+  aspectRatio?: { width?: number | null; height?: number | null };
 }
 
 export interface GenerateStoryboardWithAssetsResult {
@@ -140,6 +143,10 @@ export async function generateEpisodeStoryboardWithAssets(
             "     * 仅首帧（1 帧，仅占约 25%~40%）：仅留给 3~4 秒短镜、纯静态氛围、单一轻微动作或简单空镜。",
           ].join("\n");
 
+  const ar = describeAspectRatio(
+    input.aspectRatio?.width,
+    input.aspectRatio?.height
+  );
   const systemPrompt = [
     "你是一位资深的动画/影视分镜导演、喜剧编剧与 AI 音视频提示词专家（目标视频模型为 MiniMax H3，会同步生成画面与原生人声/音效）。",
     "用户会提供故事概要、可选的目标总时长（秒）与分镜数、出场角色设定与画风要求。",
@@ -148,7 +155,7 @@ export async function generateEpisodeStoryboardWithAssets(
     "请为每个分镜输出 mode、imagePrompt、keyframes、videoPrompt 与 subtitle：",
     "1. 关键帧规划（imagePrompt 与 keyframes）：",
     keyframeStrategyRule,
-    "   - 每张关键帧 prompt（给 Gemini 生成 16:9 静态成片截帧）：按「电影/动画成片单帧截帧（满画幅无边框）」的镜头思维来写，严禁写成带纸边/花边/白底的插画说明。首帧必须写清：①景别与机位角度（如侧面微俯中景、过肩近景、低角度微仰等）与镜头景深/前中后景层次（如前景虚化遮挡物体、清晰主体、柔和虚化背景）；②完整饱满的场景环境与光线氛围；③各角色处于动作进行中的自然抓拍姿态、站位（如三分法构图，为后续视频运动与视线方向留出呼吸空间，避免正面呆板摆拍）与表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现任何文字、标签、箭头、色卡或水印。",
+    `   - 每张关键帧 prompt（给 Gemini 生成 ${ar.promptLabel}静态成片截帧）：按「电影/动画成片单帧截帧（满画幅无边框）」的镜头思维来写，严禁写成带纸边/花边/白底的插画说明。首帧必须写清：①景别与机位角度（如侧面微俯中景、过肩近景、低角度微仰等）与镜头景深/前中后景层次（如前景虚化遮挡物体、清晰主体、柔和虚化背景）；②完整饱满的场景环境与光线氛围；③各角色处于动作进行中的自然抓拍姿态、站位（如三分法构图，为后续视频运动与视线方向留出呼吸空间，避免正面呆板摆拍）与表情，并严格沿用角色设定中的发型、服装与配饰细节。不要写运镜过程、不要写声音/对白，不要在画面中出现任何文字、标签、箭头、色卡或水印。`,
     "   - 中间帧 / 尾帧 prompt 写法：显式承接本镜首帧的同一场景、光线氛围与角色发型服装，重点描写该时间节点变化后的景别/机位、角色站位、动作姿态、表情与关键道具状态，保证与首帧视觉高度连贯。",
     "   - imagePrompt 始终与首帧（role=\"first\"）的 prompt 保持一致；keyframes 数组按 first -> middle -> last 顺序输出本镜所有关键帧。",
     "   - 当 mode=\"ref2va\" 时：imagePrompt 留空字符串 \"\"，keyframes 填 []（该模式直接用角色参考图生成视频，无需关键帧图）。",
@@ -159,7 +166,7 @@ export async function generateEpisodeStoryboardWithAssets(
     "   - 【声音与台词硬性规范】每个分镜都必须有适当的声音：有人开口就写清原话，没人开口就写清现场音效和环境底噪。对白按镜头需要安排，不要整集都无对白，也不要每个分镜都强行开口。",
     "     * 严禁写「张嘴说话」「诉说着什么」「大喊」「聊了几句」这类没有原话的虚指！",
     "     * MiniMax H3 会把引号里的文字当成画面上要画出来的字。对白一旦写成 “……” 「……」 \"……\"，就容易把台词画进画面。声音要保留，成片字幕后期再叠。",
-    "     * 有对白的镜头：必须明确写出说话人、语气/情绪，并给说话人稳定编号 (S1)/(S2)。原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
+    "     * 有对白的镜头：必须明确写出说话人姓名、声线质感/情绪（严格贴合该角色的「声线设定」以保持跨镜头声音一致），并给说话人稳定编号 (S1)/(S2)。原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
     "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配该镜实际 durationSec（约 3~4.5 个汉字/秒，避免台词过长说不完或过短留白过多），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
     "     * 知识讲解、情绪转折、人物互动优先给短对白；纯动作、过场、空镜、书写或操作过程可以无对白。",
     "     * 无对白的镜头：严禁出现任何说话、旁白或口播词，直接用纯视觉动词描写画面动作，并另起一句只写客观环境底噪与细微物理音效（如「室内安静，只有窗外细雨声与挂钟滴答声。」），不要写「无对白」「无背景音」等否定指令，也不要把挠头/抓耳等肢体动作写成口语拟声词，防止模型把动作指令读成人声。",
@@ -174,9 +181,9 @@ export async function generateEpisodeStoryboardWithAssets(
     "4. 项目级基础视觉素材（newProjectAssets 与每镜 projectAssetIds / projectAssetNames）：",
     "   - 分类：scene（核心场景/地点）、prop（核心道具/物件）、element（标志/特效/载具等特殊视觉元素）。",
     "   - 优先复用用户提供的「项目已有素材」：直接把已有素材 id 填入对应镜头的 projectAssetIds，严禁在 newProjectAssets 里重复建档。",
-    "   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并为每个新增素材写清 description（视觉设定）和给 Gemini 用的 16:9 纯净参考图 imagePrompt（无人物无文字无水印）。",
+    `   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并为每个新增素材写清 description（视觉设定）和给 Gemini 用的 ${ar.promptLabel}纯净参考图 imagePrompt（无人物无文字无水印）。`,
     "   - 每个镜头用 projectAssetIds（已有素材 ID）和 projectAssetNames（对应已有或新增素材的名称）标注本镜用到的素材。",
-    '严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "16:9 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。',
+    `严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "${ar.label} 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。`,
   ].join("\n");
 
   const characterLines =
@@ -185,6 +192,7 @@ export async function generateEpisodeStoryboardWithAssets(
           const details = [
             c.summary?.trim() ? `简介：${c.summary.trim()}` : null,
             c.description.trim() ? `设定：${c.description.trim()}` : null,
+            c.voiceProfile?.trim() ? `声线：${c.voiceProfile.trim()}` : null,
             c.outfit?.trim() ? `穿搭：${c.outfit.trim()}` : null,
           ]
             .filter(Boolean)

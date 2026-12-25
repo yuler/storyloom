@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   clampMiddleFramePosition,
+  describeAspectRatio,
   formatFrameAnchorLabel,
   type StoryboardShotKeyframe,
 } from "@storyloom/shared";
@@ -17,18 +18,25 @@ import {
   X,
   ZoomIn,
 } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
+import {
+  getCachedMediaDimensions,
+  setCachedMediaDimensions,
+  type MediaDimensions,
+} from "@/lib/mediaDimensions";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardKeyframeSlotProps {
   shotOrder: number;
   shotTitle: string;
   keyframe: StoryboardShotKeyframe;
+  targetAspect?: { width: number; height: number };
   showCopySingle: boolean;
   copiedSingle: boolean;
   uploading: boolean;
@@ -45,6 +53,7 @@ export function StoryboardKeyframeSlot({
   shotOrder,
   shotTitle,
   keyframe,
+  targetAspect,
   showCopySingle,
   copiedSingle,
   uploading,
@@ -61,6 +70,23 @@ export function StoryboardKeyframeSlot({
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [posStr, setPosStr] = useState(String(keyframe.position ?? 50));
   const [isDragging, setIsDragging] = useState(false);
+  const [mediaDims, setMediaDims] = useState<
+    { url: string; dims: MediaDimensions } | undefined
+  >(() => {
+    const cached = getCachedMediaDimensions(keyframe.assetUrl);
+    return keyframe.assetUrl && cached
+      ? { url: keyframe.assetUrl, dims: cached }
+      : undefined;
+  });
+  const targetInfo = describeAspectRatio(
+    targetAspect?.width,
+    targetAspect?.height
+  );
+  const isPortrait = targetInfo.orientation === "portrait";
+  const actualDims =
+    keyframe.assetUrl && mediaDims?.url === keyframe.assetUrl
+      ? mediaDims.dims
+      : getCachedMediaDimensions(keyframe.assetUrl);
   const pasteKey = useId();
 
   useEffect(() => {
@@ -145,63 +171,83 @@ export function StoryboardKeyframeSlot({
           className="hidden"
           onChange={handleFileChange}
         />
-        <div
-          role="button"
-          tabIndex={uploading ? -1 : 0}
-          onClick={openPreviewOrPicker}
-          onKeyDown={(e) => {
-            if ((e.key === "Enter" || e.key === " ") && !uploading) {
+        <div className="flex w-full justify-center">
+          <div
+            role="button"
+            tabIndex={uploading ? -1 : 0}
+            onClick={openPreviewOrPicker}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && !uploading) {
+                e.preventDefault();
+                openPreviewOrPicker();
+              }
+            }}
+            onPaste={handleSlotPaste}
+            onDragOver={(e) => {
               e.preventDefault();
-              openPreviewOrPicker();
-            }
-          }}
-          onPaste={handleSlotPaste}
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!uploading && !isDragging) setIsDragging(true);
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-              setIsDragging(false);
-            }
-          }}
-          onDrop={handleSlotDrop}
-          className={`group relative flex aspect-video w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
-            isDragging
-              ? "border-primary bg-primary/10 text-primary"
-              : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
-          }`}
-        >
-          {uploading ? (
-            <div className="flex flex-col items-center gap-1">
-              <Loader2 className="size-4 animate-spin text-primary" />
-              <span className="text-[10px]">上传中...</span>
-            </div>
-          ) : keyframe.assetUrl ? (
-            <>
-              <img
-                src={keyframe.assetUrl}
-                alt={`${shotTitle} ${roleLabel}`}
-                className="h-full w-full object-cover"
-              />
-              <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
-                <span className="flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                  <ZoomIn className="size-3" />
-                  放大
-                </span>
+              if (!uploading && !isDragging) setIsDragging(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDragging(false);
+              }
+            }}
+            onDrop={handleSlotDrop}
+            style={{
+              aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+            }}
+            className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+              isPortrait ? "h-56 max-w-full" : "w-full"
+            } ${
+              isDragging
+                ? "border-primary bg-primary/10 text-primary"
+                : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
+            }`}
+          >
+            {uploading ? (
+              <div className="flex flex-col items-center gap-1">
+                <Loader2 className="size-4 animate-spin text-primary" />
+                <span className="text-[10px]">上传中...</span>
               </div>
-            </>
-          ) : (
-            <div className="flex flex-col items-center gap-1 px-2 text-center">
-              <ImagePlus className="size-4 opacity-60" />
-              <span className="text-[10px]">点击/拖拽/粘贴{roleLabel}</span>
-            </div>
-          )}
+            ) : keyframe.assetUrl ? (
+              <>
+                <img
+                  src={keyframe.assetUrl}
+                  alt={`${shotTitle} ${roleLabel}`}
+                  onLoad={(e) => {
+                    const dims = setCachedMediaDimensions(
+                      keyframe.assetUrl,
+                      e.currentTarget.naturalWidth,
+                      e.currentTarget.naturalHeight
+                    );
+                    if (dims && keyframe.assetUrl) {
+                      setMediaDims({ url: keyframe.assetUrl, dims });
+                    }
+                  }}
+                  className="h-full w-full object-contain"
+                />
+                <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
+                  <span className="flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                    <ZoomIn className="size-3" />
+                    放大
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col items-center gap-1 px-2 text-center">
+                <ImagePlus className="size-4 opacity-60" />
+                <span className="text-[10px]">点击/拖拽/粘贴{roleLabel}</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {keyframe.assetUrl ? (
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>Ctrl+V 可替换</span>
+        <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+          <AspectRatioBadge
+            actual={actualDims}
+            target={{ width: targetInfo.width, height: targetInfo.height }}
+          />
+          {keyframe.assetUrl ? (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -224,8 +270,8 @@ export function StoryboardKeyframeSlot({
                 </button>
               )}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       <div className="flex min-w-0 flex-col space-y-1">

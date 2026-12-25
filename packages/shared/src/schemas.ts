@@ -172,6 +172,7 @@ export const CharacterSchema = z.object({
   name: z.string(),
   summary: z.string().default(""),
   description: z.string().default(""),
+  voiceProfile: z.string().default("").optional(),
   sortOrder: z.number().int().default(0).optional(),
   geminiPrompts: CharacterGeminiPromptsSchema.nullable().optional(),
   outfits: z.array(CharacterOutfitSchema).default([]),

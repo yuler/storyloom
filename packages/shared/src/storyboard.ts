@@ -1,3 +1,4 @@
+import { describeAspectRatio } from "./aspectRatio";
 import {
   getCharacterDefaultRefImage,
   resolveCharacterStyling,
@@ -562,8 +563,13 @@ export function buildGeminiShotCopy(
     frameRole?: FrameAnchorRole;
     projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>;
     projectAssetImageMap?: Readonly<Record<string, string>>;
+    aspectRatio?: { width?: number | null; height?: number | null };
   }
 ): string {
+  const ar = describeAspectRatio(
+    options?.aspectRatio?.width,
+    options?.aspectRatio?.height
+  );
   const parts: string[] = [];
   const refs = resolveStoryboardCharacterRefs(
     shot.characterIds,
@@ -600,15 +606,15 @@ export function buildGeminiShotCopy(
   parts.push(
     [
       isMultiFrame
-        ? `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，按时间顺序逐张生成 ${effectiveKeyframes.length} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（镜 ${shot.order}：${shot.title}）。`
-        : `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，生成 1 张独立的 16:9 横屏高清电影/动画成片截帧风格${singleRoleLabel}图（镜 ${shot.order}：${shot.title}）。`,
+        ? `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，按时间顺序逐张生成 ${effectiveKeyframes.length} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格关键帧图（镜 ${shot.order}：${shot.title}）。`
+        : `请根据以下分镜说明${hasRefImg ? "与随本消息附上的角色/场景/道具设定图" : ""}，生成 1 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格${singleRoleLabel}图（镜 ${shot.order}：${shot.title}）。`,
       `构图与画幅硬性要求：`,
       ...(isMultiFrame
         ? [
-            `0. 同镜多帧一致性与独立输出：这 ${effectiveKeyframes.length} 张图属于同一镜头的连续时间节点，必须严格保持完全一致的场景环境、道具布局、光影色调与角色发型服装，仅呈现动作、表情、人物位置或机位的自然演进；每张单独输出 1 张 16:9 满画幅图并在图前注明「镜 ${shot.order} 首帧 / 中间帧 / 尾帧」，严禁合并成多宫格或分屏图；`,
+            `0. 同镜多帧一致性与独立输出：这 ${effectiveKeyframes.length} 张图属于同一镜头的连续时间节点，必须严格保持完全一致的场景环境、道具布局、光影色调与角色发型服装，仅呈现动作、表情、人物位置或机位的自然演进；每张单独输出 1 张 ${ar.label} 满画幅图并在图前注明「镜 ${shot.order} 首帧 / 中间帧 / 尾帧」，严禁合并成多宫格或分屏图；`,
           ]
         : []),
-      `1. 满画幅无边框（full-bleed edge-to-edge）：画面内容与背景必须完整顶满 16:9 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
+      `1. 满画幅无边框（full-bleed edge-to-edge）：画面内容与背景必须完整顶满 ${ar.label} 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
       `2. 镜头感与视频衔接：按真实摄影机机位、镜头透视与浅景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出合理构图空间，避免正面呆板摆拍；`,
       `3. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景或多视图版式；不要拼图，不要在画面中出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号。`,
     ].join("\n")
@@ -657,8 +663,10 @@ export function buildGeminiStoryboardCopyAll(
   charactersById: ReadonlyMap<string, StoryboardCharacterLike>,
   styleContext?: string,
   projectCast?: readonly ProjectCastMember[],
-  projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>
+  projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>,
+  aspectRatio?: { width?: number | null; height?: number | null }
 ): string {
+  const ar = describeAspectRatio(aspectRatio?.width, aspectRatio?.height);
   const i2vShots = storyboard.shots.filter(
     (shot) => (shot.mode ?? "i2v") !== "ref2va"
   );
@@ -696,14 +704,14 @@ export function buildGeminiStoryboardCopyAll(
   parts.push(
     [
       hasMultiFrameShot
-        ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
-        : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 16:9 横屏高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
+        ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
+        : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
       `生成要求：`,
       `1. 每个关键帧单独输出 1 张满画幅图（共 ${totalImages} 张），绝对不要合并成多宫格或分屏拼图；`,
       hasMultiFrameShot
         ? `2. 每张图前请注明对应的镜号、帧位与标题（例如「镜 1 首帧：xxx」「镜 2 中间帧 50%：xxx」「镜 2 尾帧：xxx」），方便逐张核对回填；`
         : `2. 每张图前请注明对应的镜号与标题（例如「镜 1：xxx」），方便逐镜核对保存；`,
-      `3. 满画幅无边框（full-bleed edge-to-edge）：每张图的场景与背景必须完整顶满 16:9 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
+      `3. 满画幅无边框（full-bleed edge-to-edge）：每张图的场景与背景必须完整顶满 ${ar.label} 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
       `4. 镜头感与视频衔接：按真实摄影机机位、透视与景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出构图呼吸空间，避免正面呆板摆拍；`,
       `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景、多视图版式、文字标注或色卡；画面中不要出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号；`,
       hasMultiFrameShot

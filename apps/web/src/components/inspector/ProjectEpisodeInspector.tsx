@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
+  ASPECT_RATIO_PRESETS,
   DEFAULT_VIDEO_PARAMS,
+  matchAspectRatioPreset,
   resolveDefaults,
   type Character,
   type Episode,
@@ -10,11 +12,13 @@ import {
 } from "@storyloom/shared";
 import { Download, Sparkles } from "lucide-react";
 import { CharacterCastEditor } from "@/components/CharacterCastEditor";
+import { AspectRatioIcon } from "@/components/shared/AspectRatioBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 interface DefaultsEditorProps {
   values: VideoDefaults;
@@ -72,85 +76,128 @@ function DefaultsEditor({
     onChange(out);
   };
 
+  const effectiveWidth =
+    Number.parseInt(draft.width, 10) || placeholders.width;
+  const effectiveHeight =
+    Number.parseInt(draft.height, 10) || placeholders.height;
+  const activePreset = matchAspectRatioPreset(effectiveWidth, effectiveHeight);
+
+  const applyPreset = (width: number, height: number) => {
+    const nextDraft = {
+      ...draft,
+      width: String(width),
+      height: String(height),
+    };
+    setDraft(nextDraft);
+    commit(nextDraft);
+  };
+
   return (
-    <div className="grid grid-cols-2 gap-3">
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">宽度 (px)</Label>
-        <Input
-          type="number"
-          value={draft.width}
-          placeholder={String(placeholders.width)}
-          onChange={(e) => setDraft({ ...draft, width: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label className="text-xs text-muted-foreground">常用画幅比例</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {ASPECT_RATIO_PRESETS.map((preset) => {
+            const isActive = activePreset?.label === preset.label;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                title={`${preset.label} (${preset.width}×${preset.height})`}
+                onClick={() => applyPreset(preset.width, preset.height)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] transition-colors",
+                  isActive
+                    ? "border-primary bg-primary/10 font-medium text-primary"
+                    : "border-border bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                )}
+              >
+                <AspectRatioIcon width={preset.width} height={preset.height} />
+                <span>{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">高度 (px)</Label>
-        <Input
-          type="number"
-          value={draft.height}
-          placeholder={String(placeholders.height)}
-          onChange={(e) => setDraft({ ...draft, height: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">帧数</Label>
-        <Input
-          type="number"
-          value={draft.length}
-          placeholder={String(placeholders.length)}
-          onChange={(e) => setDraft({ ...draft, length: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">步数</Label>
-        <Input
-          type="number"
-          value={draft.steps}
-          placeholder={String(placeholders.steps)}
-          onChange={(e) => setDraft({ ...draft, steps: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">帧率 (fps)</Label>
-        <Input
-          type="number"
-          step="0.5"
-          value={draft.fps}
-          placeholder={String(placeholders.fps)}
-          onChange={(e) => setDraft({ ...draft, fps: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">GPU 回退链</Label>
-        <Input
-          value={draft.gpu}
-          placeholder={placeholders.gpu}
-          onChange={(e) => setDraft({ ...draft, gpu: e.target.value })}
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
-      </div>
-      <div className="col-span-2 space-y-1">
-        <Label className="text-xs text-muted-foreground">参考图尺寸</Label>
-        <Input
-          value={draft.ref_image_size}
-          placeholder="match（留空不传）"
-          onChange={(e) =>
-            setDraft({ ...draft, ref_image_size: e.target.value })
-          }
-          onBlur={() => commit()}
-          className="h-9 bg-background font-mono text-xs"
-        />
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">宽度 (px)</Label>
+          <Input
+            type="number"
+            value={draft.width}
+            placeholder={String(placeholders.width)}
+            onChange={(e) => setDraft({ ...draft, width: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">高度 (px)</Label>
+          <Input
+            type="number"
+            value={draft.height}
+            placeholder={String(placeholders.height)}
+            onChange={(e) => setDraft({ ...draft, height: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">帧数</Label>
+          <Input
+            type="number"
+            value={draft.length}
+            placeholder={String(placeholders.length)}
+            onChange={(e) => setDraft({ ...draft, length: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">步数</Label>
+          <Input
+            type="number"
+            value={draft.steps}
+            placeholder={String(placeholders.steps)}
+            onChange={(e) => setDraft({ ...draft, steps: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">帧率 (fps)</Label>
+          <Input
+            type="number"
+            step="0.5"
+            value={draft.fps}
+            placeholder={String(placeholders.fps)}
+            onChange={(e) => setDraft({ ...draft, fps: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">GPU 回退链</Label>
+          <Input
+            value={draft.gpu}
+            placeholder={placeholders.gpu}
+            onChange={(e) => setDraft({ ...draft, gpu: e.target.value })}
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
+        <div className="col-span-2 space-y-1">
+          <Label className="text-xs text-muted-foreground">参考图尺寸</Label>
+          <Input
+            value={draft.ref_image_size}
+            placeholder="match（留空不传）"
+            onChange={(e) =>
+              setDraft({ ...draft, ref_image_size: e.target.value })
+            }
+            onBlur={() => commit()}
+            className="h-9 bg-background font-mono text-xs"
+          />
+        </div>
       </div>
     </div>
   );

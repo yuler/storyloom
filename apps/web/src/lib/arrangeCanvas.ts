@@ -30,11 +30,23 @@ function estimateTextLines(text: string, charsPerLine = 18): number {
 
 function resolveNodeHeight(
   node: StoryFlowNode,
-  shotInfoById: Map<string, ShotLayoutInfo>
+  shotInfoById: Map<string, ShotLayoutInfo>,
+  aspectRatio?: { width: number; height: number }
 ): number {
   const measured = node.measured?.height;
   if (typeof measured === "number" && measured > 0) {
     return Math.ceil(measured);
+  }
+  if (aspectRatio && aspectRatio.width > 0 && aspectRatio.height > 0) {
+    const r = aspectRatio.width / aspectRatio.height;
+    if (node.type === "image") {
+      const innerW = r < 0.95 ? 124 : r <= 1.05 ? 140 : 172;
+      return Math.max(DEFAULT_NODE_HEIGHT, Math.ceil(innerW / r) + 74);
+    }
+    if (node.type === "video") {
+      const innerW = r < 0.95 ? 156 : r <= 1.05 ? 188 : 236;
+      return Math.max(DEFAULT_NODE_HEIGHT, Math.ceil(innerW / r) + 88);
+    }
   }
   if (node.type === "shot") {
     const info = shotInfoById.get(node.data.shotId);
@@ -61,7 +73,8 @@ export function arrangeCanvasNodes(
   shotsOrStoryboard?:
     | ReadonlyArray<ShotLayoutInfo>
     | EpisodeStoryboard
-    | null
+    | null,
+  aspectRatio?: { width: number; height: number }
 ): StoryFlowNode[] {
   const orderByShotId = new Map<string, number>();
   const shotInfoById = new Map<string, ShotLayoutInfo>();
@@ -143,13 +156,15 @@ export function arrangeCanvasNodes(
       .map((e) => byId.get(e.target))
       .filter((n): n is StoryFlowNode => n?.type === "video" && !placedVideos.has(n.id));
 
-    const shotH = resolveNodeHeight(shotNode, shotInfoById);
+    const shotH = resolveNodeHeight(shotNode, shotInfoById, aspectRatio);
     const maxImgH = linkedImages.reduce(
-      (max, img) => Math.max(max, resolveNodeHeight(img, shotInfoById)),
+      (max, img) =>
+        Math.max(max, resolveNodeHeight(img, shotInfoById, aspectRatio)),
       0
     );
     const maxVidH = linkedVideos.reduce(
-      (max, vid) => Math.max(max, resolveNodeHeight(vid, shotInfoById)),
+      (max, vid) =>
+        Math.max(max, resolveNodeHeight(vid, shotInfoById, aspectRatio)),
       0
     );
     const rowH = Math.max(shotH, maxImgH, maxVidH);
@@ -161,7 +176,7 @@ export function arrangeCanvasNodes(
     });
 
     linkedImages.forEach((img, imgIdx) => {
-      const imgH = resolveNodeHeight(img, shotInfoById);
+      const imgH = resolveNodeHeight(img, shotInfoById, aspectRatio);
       const x =
         shotX -
         IMAGE_TO_SHOT_OFFSET -
@@ -171,7 +186,7 @@ export function arrangeCanvasNodes(
 
     linkedVideos.forEach((vid, vidIdx) => {
       placedVideos.add(vid.id);
-      const vidH = resolveNodeHeight(vid, shotInfoById);
+      const vidH = resolveNodeHeight(vid, shotInfoById, aspectRatio);
       positions.set(vid.id, {
         x: videoX,
         y: Math.round(centerY - vidH / 2) + vidIdx * 24,

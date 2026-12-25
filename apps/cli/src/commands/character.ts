@@ -9,6 +9,7 @@ interface CharacterInfo {
   name: string;
   description?: string;
   summary?: string;
+  voiceProfile?: string;
   images?: Array<{ id: string; label: string; kind: string }>;
   geminiPrompts?: { items?: unknown[] } | null;
 }
@@ -56,12 +57,14 @@ export function registerCharacterCommands(
     .requiredOption("--name <name>", "Character name")
     .option("--description <text>", "Character description")
     .option("--summary <text>", "Short summary")
+    .option("--voice-profile <text>", "Consistent voice/timbre description for H3 audio")
     .option("--project <projectId>", "Auto-link the new character to this project's cast")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
+      if (opts.voiceProfile !== undefined) body.voiceProfile = opts.voiceProfile;
       if (opts.project !== undefined) body.projectId = opts.project;
       const data = await api.post<CharacterInfo>("/api/characters", body);
       emitResult(rt, data, () => `Created character ${data.id} (${data.name})`);
@@ -73,12 +76,14 @@ export function registerCharacterCommands(
     .option("--name <name>", "Character name")
     .option("--description <text>", "Character description")
     .option("--summary <text>", "Short summary")
+    .option("--voice-profile <text>", "Consistent voice/timbre description for H3 audio")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.name !== undefined) body.name = opts.name;
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
+      if (opts.voiceProfile !== undefined) body.voiceProfile = opts.voiceProfile;
       const data = await api.patch<CharacterInfo>(`/api/characters/${id}`, body);
       emitResult(rt, data, () => `Updated character ${data.id} (${data.name})`);
     });

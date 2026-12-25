@@ -333,6 +333,110 @@ describe("formatH3SpokenDialogue", () => {
       "旁白中文说：<d>[Chinese] 那年冬天，五个年轻人以为这只是一顿普通晚饭。</d>"
     );
   });
+
+  it("injects speaker voice profiles into overall_soundscape and reuses speaker IDs per character", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_voice_multi",
+        name: "Multi Voice",
+        prompt:
+          "小林激动大喊：<d>[Chinese] 你干嘛发群里！</d> 阿智冷静回应：<d>[Chinese] 已同步全员。</d> 小林崩溃：<d>[Chinese] 快撤回！</d>",
+        mode: "i2v",
+        seed: 7,
+        length: 96,
+        speakerVoices: [
+          {
+            name: "小林",
+            voiceProfile: "27岁年轻男性，清亮高亢快语速",
+            linked: true,
+          },
+          {
+            name: "阿智",
+            voiceProfile: "冷淡平直的电子AI合成音",
+            linked: true,
+          },
+          {
+            name: "王总",
+            voiceProfile: "40岁低沉浑厚中年男声",
+            linked: false,
+          },
+        ],
+      }
+    );
+
+    expect(resolved.prompt).toContain("小林激动大喊：(S1) <d>[Chinese] 你干嘛发群里！</d>");
+    expect(resolved.prompt).toContain("阿智冷静回应：(S2) <d>[Chinese] 已同步全员。</d>");
+    expect(resolved.prompt).toContain("小林崩溃：(S1) <d>[Chinese] 快撤回！</d>");
+    expect(resolved.prompt).toContain(
+      "Speaker voice profiles: (S1) 小林：27岁年轻男性，清亮高亢快语速；(S2) 阿智：冷淡平直的电子AI合成音。"
+    );
+    expect(resolved.prompt).not.toContain("王总");
+  });
+
+  it("falls back to single linked character voice and skips voice profiles on silent shots", () => {
+    const spoken = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_single_voice",
+        name: "Single Voice",
+        prompt: "他无奈叹气：<d>[Chinese] 又要加班。</d>",
+        mode: "i2v",
+        seed: 8,
+        length: 73,
+        speakerVoices: [
+          { name: "小林", voiceProfile: "清亮年轻男声", linked: true },
+          { name: "王总", voiceProfile: "低沉中年男声", linked: false },
+        ],
+      }
+    );
+    expect(spoken.prompt).toContain("(S1) <d>[Chinese] 又要加班。</d>");
+    expect(spoken.prompt).toContain("Speaker voice profiles: (S1) 小林：清亮年轻男声。");
+
+    const silent = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_silent_voice",
+        name: "Silent Voice",
+        prompt: "小林缓慢合上电脑，只有办公室空调低鸣。",
+        mode: "i2v",
+        seed: 9,
+        length: 73,
+        speakerVoices: [
+          { name: "小林", voiceProfile: "清亮年轻男声", linked: true },
+        ],
+      }
+    );
+    expect(silent.prompt).not.toContain("Speaker voice profiles:");
+    expect(silent.prompt).toContain("Silent of any speech");
+  });
+
+  it("binds voice profiles when existing (S1)/(S2) tags precede verbs before <d>", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_existing_tags",
+        name: "Existing Tags",
+        prompt:
+          "王总 (S3) 和小林 (S1) 异口同声大喊：<d>[Chinese] 快拔电源！！</d>",
+        mode: "i2v",
+        seed: 10,
+        length: 73,
+        speakerVoices: [
+          { name: "小林", voiceProfile: "清亮高亢青年男声", linked: true },
+          { name: "王总", voiceProfile: "低沉浑厚中年男声", linked: true },
+        ],
+      }
+    );
+
+    expect(resolved.prompt).toContain(
+      "Speaker voice profiles: (S3) 王总：低沉浑厚中年男声；(S1) 小林：清亮高亢青年男声。"
+    );
+  });
 });
 
 describe("JobSchema", () => {

@@ -52,6 +52,7 @@ export const BundleCharacterSchema = z.object({
   name: z.string(),
   summary: z.string().default(""),
   description: z.string().default(""),
+  voiceProfile: z.string().default(""),
   geminiPrompts: CharacterGeminiPromptsSchema.nullable().optional(),
   outfits: z.array(BundleCharacterOutfitSchema).default([]),
   images: z.array(BundleCharacterImageSchema).default([]),

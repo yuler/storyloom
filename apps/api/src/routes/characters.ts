@@ -16,6 +16,7 @@ import { characterImages, characters, projects } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
   generateCharacterGeminiPrompt,
+  generateCharacterVoiceProfile,
   refineAvatarHint,
 } from "../lib/deepseek";
 import { TextModelConfigError } from "../lib/textModel";
@@ -25,6 +26,7 @@ const createCharacterSchema = z.object({
   name: z.string().trim().min(1),
   summary: z.string().optional().default(""),
   description: z.string().optional().default(""),
+  voiceProfile: z.string().optional().default(""),
   projectId: z.string().trim().min(1).optional(),
 });
 
@@ -32,6 +34,7 @@ const updateCharacterSchema = z.object({
   name: z.string().trim().min(1).optional(),
   summary: z.string().optional(),
   description: z.string().optional(),
+  voiceProfile: z.string().optional(),
 });
 
 const reorderCharactersSchema = z.object({
@@ -106,6 +109,7 @@ function toCharacterDto(
     name: row.name,
     summary: row.summary,
     description: row.description,
+    voiceProfile: row.voiceProfile,
     sortOrder: row.sortOrder,
     geminiPrompts: parseGeminiPrompts(row.geminiPromptsJson),
     outfits: [],
@@ -203,6 +207,7 @@ export function createCharactersRoutes(
       name: parsed.data.name,
       summary: parsed.data.summary,
       description: parsed.data.description,
+      voiceProfile: parsed.data.voiceProfile,
       sortOrder: (top ?? -1) + 1,
       createdAt: now,
       updatedAt: now,
@@ -467,6 +472,42 @@ export function createCharactersRoutes(
         return c.json({ error: err.message }, 503);
       }
       const message = err instanceof Error ? err.message : "优化描述失败";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/:id/generate-voice-profile", async (c) => {
+    const id = c.req.param("id");
+    const full = await loadCharacterFull(db, id);
+    if (!full) return c.json({ error: "Character not found" }, 404);
+
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = z
+      .object({
+        name: z.string().optional(),
+        summary: z.string().optional(),
+        description: z.string().optional(),
+        currentVoiceProfile: z.string().optional(),
+      })
+      .safeParse(rawBody);
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    try {
+      const voiceProfile = await generateCharacterVoiceProfile(
+        {
+          name: parsed.data.name?.trim() || full.name,
+          summary: parsed.data.summary ?? full.summary,
+          description: parsed.data.description ?? full.description,
+          currentVoiceProfile: parsed.data.currentVoiceProfile ?? full.voiceProfile,
+        },
+        fetchImpl
+      );
+      return c.json({ voiceProfile });
+    } catch (err) {
+      if (err instanceof TextModelConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message = err instanceof Error ? err.message : "生成声线设定失败";
       return c.json({ error: message }, 502);
     }
   });

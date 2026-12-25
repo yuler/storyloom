@@ -120,5 +120,7 @@ export interface GenerationView {
   assetUrl: string | null;
   mode: string;
   seed: number;
+  width?: number | null;
+  height?: number | null;
   createdAt: string;
 }

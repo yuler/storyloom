@@ -1,9 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { describeAspectRatio } from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Film, Loader2, Play } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
+import {
+  getCachedMediaDimensions,
+  setCachedMediaDimensions,
+  type MediaDimensions,
+} from "@/lib/mediaDimensions";
 import {
   isEditableEventTarget,
   isMediaFile,
@@ -15,6 +22,7 @@ import {
   useCanvasActions,
   useCanvasGenerations,
   useCanvasQueue,
+  useCanvasVideoDefaults,
   useCanvasVideoMeta,
   useIsNodeSelected,
 } from "../CanvasContext";
@@ -25,6 +33,7 @@ export const VideoNode = memo(function VideoNode({
   selected: flowSelected,
 }: NodeProps<VideoFlowNode>) {
   const { updateNodeData } = useCanvasActions();
+  const videoDefaults = useCanvasVideoDefaults();
   const isNodeSelected = useIsNodeSelected(id);
   const selected = flowSelected || isNodeSelected;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,12 +59,33 @@ export const VideoNode = memo(function VideoNode({
     (active?.status === "queued" || active?.status === "running");
   const queue = useCanvasQueue(!showUploaded && active?.status === "running");
 
-  // Real length of the displayed video, read from its metadata.
+  // Real length & natural dimensions of the displayed video, read from its metadata.
   const [durationInfo, setDurationInfo] = useState<{ url: string; sec: number }>();
+  const [videoDims, setVideoDims] = useState<
+    { url: string; dims: MediaDimensions } | undefined
+  >();
   const durationLabel =
     displayUrl && durationInfo?.url === displayUrl
       ? `${String(Math.round(durationInfo.sec)).padStart(2, "0")}s`
       : undefined;
+
+  const targetAspect = describeAspectRatio(
+    videoDefaults.width,
+    videoDefaults.height
+  );
+  const nodeWidthClass =
+    targetAspect.orientation === "portrait"
+      ? "w-44"
+      : targetAspect.orientation === "square"
+        ? "w-52"
+        : "w-64";
+
+  const actualDims: MediaDimensions | undefined =
+    (displayUrl && videoDims?.url === displayUrl ? videoDims.dims : undefined) ??
+    getCachedMediaDimensions(displayUrl) ??
+    (!showUploaded && active?.width && active?.height
+      ? { width: active.width, height: active.height }
+      : undefined);
 
   // Reset manual playback state when the active video source changes.
   useEffect(() => {
@@ -144,7 +174,7 @@ export const VideoNode = memo(function VideoNode({
         setDragging(false);
         void handleUpload(e.dataTransfer.files?.[0]);
       }}
-      className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+      className={`${nodeWidthClass} overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
         dragging
           ? "border-primary ring-2 ring-primary/40"
           : selected
@@ -191,7 +221,12 @@ export const VideoNode = memo(function VideoNode({
       />
 
       <div className="space-y-2 p-2.5">
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-zinc-950">
+        <div
+          style={{
+            aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+          }}
+          className="relative w-full overflow-hidden rounded-lg bg-zinc-950"
+        >
           {durationLabel && (
             <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white tabular-nums">
               {durationLabel}
@@ -210,6 +245,14 @@ export const VideoNode = memo(function VideoNode({
                   const sec = e.currentTarget.duration;
                   if (Number.isFinite(sec)) {
                     setDurationInfo({ url: displayUrl, sec });
+                  }
+                  const dims = setCachedMediaDimensions(
+                    displayUrl,
+                    e.currentTarget.videoWidth,
+                    e.currentTarget.videoHeight
+                  );
+                  if (dims) {
+                    setVideoDims({ url: displayUrl, dims });
                   }
                 }}
                 onEnded={() => {
@@ -236,7 +279,7 @@ export const VideoNode = memo(function VideoNode({
                     loading="lazy"
                     decoding="async"
                     draggable={false}
-                    className="size-full object-cover opacity-80 transition-opacity group-hover:opacity-95"
+                    className="size-full object-contain opacity-85 transition-opacity group-hover:opacity-100"
                   />
                 )}
                 <span className="absolute flex size-9 items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-[2px] transition-transform group-hover:scale-105 group-hover:bg-black/75">
@@ -266,26 +309,27 @@ export const VideoNode = memo(function VideoNode({
           )}
         </div>
 
-        {(versions.length > 0 || data.assetUrl) && versions.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1">
-            {versions.map((ver) => (
-              <button
-                key={ver.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  updateNodeData(id, { activeVersionId: ver.id });
-                }}
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                  !showUploaded && ver.id === active?.id
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {ver.label}
-              </button>
-            ))}
-            {data.assetUrl && (
+            {versions.length > 0 &&
+              versions.map((ver) => (
+                <button
+                  key={ver.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateNodeData(id, { activeVersionId: ver.id });
+                  }}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                    !showUploaded && ver.id === active?.id
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {ver.label}
+                </button>
+              ))}
+            {versions.length > 0 && data.assetUrl && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -302,7 +346,11 @@ export const VideoNode = memo(function VideoNode({
               </button>
             )}
           </div>
-        )}
+          <AspectRatioBadge
+            actual={actualDims}
+            target={{ width: targetAspect.width, height: targetAspect.height }}
+          />
+        </div>
       </div>
     </div>
   );

@@ -35,8 +35,8 @@ export interface CanvasContextValue {
    * Flow selection is disabled while the canvas is locked.
    */
   selectedNodeId: string | null;
-  /** Episode-resolved fps and default frame count, for shot durations. */
-  videoDefaults: { fps: number; length: number };
+  /** Episode-resolved video defaults (dimensions, fps, frame count). */
+  videoDefaults: { width: number; height: number; fps: number; length: number };
   /** Project cast + episode storyboard styling for default character portraits. */
   characterRefsContext?: ResolveNodeImagesContext;
 }
@@ -143,7 +143,12 @@ export function useCanvasQueue(enabled: boolean): QueueSnapshot | undefined {
   return useCanvasSelector((s) => (enabled ? s.queue : undefined));
 }
 
-export function useCanvasVideoDefaults(): { fps: number; length: number } {
+export function useCanvasVideoDefaults(): {
+  width: number;
+  height: number;
+  fps: number;
+  length: number;
+} {
   return useCanvasSelector((s) => s.videoDefaults);
 }
 

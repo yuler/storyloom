@@ -268,6 +268,7 @@ export function ShotInspector({
           projectCast: project.cast,
           episodeStoryboard: episode.storyboard,
         }}
+        targetAspect={{ width: resolved.width, height: resolved.height }}
         highlightedNodeId={highlightedNodeId}
         onHighlightNode={onHighlightNode}
         onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}

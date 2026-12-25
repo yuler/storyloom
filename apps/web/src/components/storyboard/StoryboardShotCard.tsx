@@ -45,6 +45,7 @@ import { StoryboardKeyframeSlot } from "./StoryboardKeyframeSlot";
 interface StoryboardShotCardProps {
   shot: StoryboardShotPlan;
   fps: number;
+  targetAspect?: { width: number; height: number };
   allCharacters: Character[];
   charactersById: ReadonlyMap<string, Character>;
   allProjectAssets?: ProjectAsset[];
@@ -76,6 +77,7 @@ interface StoryboardShotCardProps {
 export function StoryboardShotCard({
   shot,
   fps,
+  targetAspect,
   allCharacters,
   charactersById,
   allProjectAssets = [],
@@ -528,6 +530,7 @@ export function StoryboardShotCard({
                   shotOrder={shot.order}
                   shotTitle={shot.title}
                   keyframe={kf}
+                  targetAspect={targetAspect}
                   showCopySingle={keyframes.length > 1}
                   copiedSingle={copiedKey === slotKey}
                   uploading={uploadingFrameKey === slotKey}

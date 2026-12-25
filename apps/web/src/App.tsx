@@ -12,6 +12,7 @@ import type {
 } from "@storyloom/shared";
 import {
   collectStoryboardProjectAssetIds,
+  DEFAULT_VIDEO_PARAMS,
   pickProjectAssetImage,
   resolveDefaults,
 } from "@storyloom/shared";
@@ -692,7 +693,12 @@ function WorkspaceView() {
 
   const handleUpdateCharacter = async (
     id: string,
-    patch: { name?: string; summary?: string; description?: string }
+    patch: {
+      name?: string;
+      summary?: string;
+      description?: string;
+      voiceProfile?: string;
+    }
   ) => {
     const updated = await api.characters.update(id, patch);
     upsertCharacterCache(updated);
@@ -866,7 +872,12 @@ function WorkspaceView() {
     const resolved = activeProject
       ? resolveDefaults(activeProject, activeEpisode)
       : null;
-    return { fps: resolved?.fps ?? 24, length: resolved?.length ?? 0 };
+    return {
+      width: resolved?.width ?? DEFAULT_VIDEO_PARAMS.width,
+      height: resolved?.height ?? DEFAULT_VIDEO_PARAMS.height,
+      fps: resolved?.fps ?? 24,
+      length: resolved?.length ?? 0,
+    };
   }, [activeProject, activeEpisode]);
 
   const handleSelectCanvasNode = useCallback((nodeId: string | null) => {
@@ -1235,7 +1246,11 @@ function WorkspaceView() {
                         const arranged = arrangeCanvasNodes(
                           canvas.nodes,
                           canvas.edges,
-                          activeEpisode.shots
+                          activeEpisode.shots,
+                          {
+                            width: videoDefaults.width,
+                            height: videoDefaults.height,
+                          }
                         );
                         void canvas.replaceCanvas(arranged, canvas.edges);
                         toast.add({

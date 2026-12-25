@@ -248,10 +248,12 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
       .orderBy(desc(generations.createdAt));
     return c.json(
       rows.map(({ generation, asset }) => {
-        const params = parseJson<{ mode?: string; seed?: number }>(
-          generation.paramsSnapshotJson,
-          {}
-        );
+        const params = parseJson<{
+          mode?: string;
+          seed?: number;
+          width?: number;
+          height?: number;
+        }>(generation.paramsSnapshotJson, {});
         return {
           id: generation.id,
           shotId: generation.shotId,
@@ -261,6 +263,8 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
           assetUrl: asset ? toAssetDto(asset).url : null,
           mode: params.mode ?? "",
           seed: params.seed ?? 0,
+          width: typeof params.width === "number" ? params.width : null,
+          height: typeof params.height === "number" ? params.height : null,
           createdAt: generation.createdAt,
         };
       })

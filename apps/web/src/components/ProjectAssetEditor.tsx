@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  describeAspectRatio,
   PROJECT_ASSET_KIND_LABELS,
   type ProjectAsset,
   type ProjectAssetKind,
@@ -22,6 +23,7 @@ const KIND_OPTIONS: ProjectAssetKind[] = ["scene", "prop", "element"];
 
 export interface ProjectAssetEditorProps {
   asset: ProjectAsset;
+  targetAspect?: { width: number; height: number };
   uploading: boolean;
   copied: boolean;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
@@ -40,6 +42,7 @@ export interface ProjectAssetEditorProps {
 
 export function ProjectAssetEditor({
   asset,
+  targetAspect,
   uploading,
   copied,
   fileInputRef,
@@ -53,6 +56,10 @@ export function ProjectAssetEditor({
   const [name, setName] = useState(asset.name);
   const [description, setDescription] = useState(asset.description);
   const [imagePrompt, setImagePrompt] = useState(asset.imagePrompt);
+  const targetInfo = describeAspectRatio(
+    targetAspect?.width,
+    targetAspect?.height
+  );
 
   return (
     <div className="space-y-4">
@@ -133,7 +140,7 @@ export function ProjectAssetEditor({
             if (imagePrompt !== asset.imagePrompt) onUpdate({ imagePrompt });
           }}
           rows={3}
-          placeholder="给 Gemini 生成 16:9 纯净参考图的出图描述..."
+          placeholder={`给 Gemini 生成 ${targetInfo.label} 纯净参考图的出图描述...`}
           className="text-xs"
         />
       </div>
@@ -184,7 +191,16 @@ export function ProjectAssetEditor({
                   img.isDefault ? "ring-2 ring-primary" : ""
                 }`}
               >
-                <div className="aspect-video bg-muted">
+                <div
+                  style={{
+                    aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+                  }}
+                  className={`mx-auto bg-muted ${
+                    targetInfo.orientation === "portrait"
+                      ? "h-56 max-w-full"
+                      : "w-full"
+                  }`}
+                >
                   {img.assetUrl && (
                     <img
                       src={img.assetUrl}

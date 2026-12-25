@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AVATAR_RANDOM_PROMPTS,
   DEFAULT_AVATAR_PROMPT,
+  VOICE_PROFILE_PRESETS,
   getCharacterAvatarImage,
   type Character,
   type CharacterImage,
@@ -13,12 +14,16 @@ import {
   ChevronRight,
   ClipboardPaste,
   Copy,
+  Loader2,
+  Mic,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   ZoomIn,
 } from "lucide-react";
+import { api } from "@/lib/api";
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
@@ -36,7 +41,12 @@ interface CharacterProfileCardProps {
   textModelConfigured: boolean;
   onSaveProfile: (
     id: string,
-    patch: { name: string; summary: string; description: string }
+    patch: {
+      name: string;
+      summary: string;
+      description: string;
+      voiceProfile: string;
+    }
   ) => Promise<void>;
   onUploadAvatar: (characterId: string, file: File) => Promise<void>;
   onDeleteAvatar: (characterId: string, imageId: string) => void;
@@ -66,6 +76,9 @@ export function CharacterProfileCard({
   const [name, setName] = useState(character.name);
   const [summary, setSummary] = useState(character.summary);
   const [description, setDescription] = useState(character.description);
+  const [voiceProfile, setVoiceProfile] = useState(character.voiceProfile ?? "");
+  const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -83,6 +96,8 @@ export function CharacterProfileCard({
     setName(character.name);
     setSummary(character.summary);
     setDescription(character.description);
+    setVoiceProfile(character.voiceProfile ?? "");
+    setVoiceError(null);
     setSaveError(null);
     setJustSaved(false);
     setAvatarError(null);
@@ -93,12 +108,14 @@ export function CharacterProfileCard({
     character.name,
     character.summary,
     character.description,
+    character.voiceProfile,
   ]);
 
   const isDirty =
     name !== character.name ||
     summary !== character.summary ||
-    description !== character.description;
+    description !== character.description ||
+    voiceProfile !== (character.voiceProfile ?? "");
 
   const handleSave = async () => {
     const trimmedName = name.trim();
@@ -113,6 +130,7 @@ export function CharacterProfileCard({
         name: trimmedName,
         summary: summary.trim(),
         description,
+        voiceProfile: voiceProfile.trim(),
       });
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 1800);
@@ -123,10 +141,30 @@ export function CharacterProfileCard({
     }
   };
 
+  const handleGenerateVoice = async () => {
+    setVoiceError(null);
+    setVoiceGenerating(true);
+    try {
+      const res = await api.characters.generateVoiceProfile(character.id, {
+        name: name.trim() || character.name,
+        summary: summary.trim(),
+        description,
+        currentVoiceProfile: voiceProfile.trim(),
+      });
+      setVoiceProfile(res.voiceProfile);
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : "生成声线设定失败");
+    } finally {
+      setVoiceGenerating(false);
+    }
+  };
+
   const handleReset = () => {
     setName(character.name);
     setSummary(character.summary);
     setDescription(character.description);
+    setVoiceProfile(character.voiceProfile ?? "");
+    setVoiceError(null);
     setSaveError(null);
   };
 
@@ -471,6 +509,62 @@ export function CharacterProfileCard({
                   : "max-h-48 overflow-y-auto text-xs leading-relaxed"
               }
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label
+                htmlFor="char-voice"
+                className="flex items-center gap-1 text-xs text-muted-foreground"
+              >
+                <Mic className="size-3" />
+                <span>声音设定（H3 跨镜头人声一致）</span>
+              </Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!textModelConfigured || voiceGenerating}
+                title={
+                  textModelConfigured
+                    ? "根据角色名与设定，用 AI 生成高辨识度声线描述"
+                    : "请先配置文本模型 API Key"
+                }
+                onClick={() => void handleGenerateVoice()}
+                className="h-6 gap-1 px-2 text-[11px]"
+              >
+                {voiceGenerating ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3" />
+                )}
+                {voiceGenerating ? "生成中..." : "AI 生成声线"}
+              </Button>
+            </div>
+            <Textarea
+              id="char-voice"
+              rows={2}
+              value={voiceProfile}
+              onChange={(e) => setVoiceProfile(e.target.value)}
+              placeholder="描述年龄性别、音色质感、语速与情绪特点（如：27岁年轻男性，清亮偏高亢，语速快、带吐槽叹气尾音）..."
+              className="text-xs leading-relaxed"
+            />
+            <div className="flex flex-wrap items-center gap-1">
+              {VOICE_PROFILE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setVoiceProfile(preset.text)}
+                  title={preset.text}
+                  className="rounded-full border bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-foreground"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            {voiceError && (
+              <p className="text-[11px] text-destructive">{voiceError}</p>
+            )}
           </div>
 
           {saveError && (

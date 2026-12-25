@@ -134,6 +134,13 @@
       "when": 1798085500000,
       "tag": "0018_machine_id",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798085600000,
+      "tag": "0019_character_voice_profile",
+      "breakpoints": true
     }
   ]
 }

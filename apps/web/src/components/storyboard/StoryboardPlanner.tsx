@@ -140,6 +140,7 @@ export function StoryboardPlanner({
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
   const resolved = resolveDefaults(project, episode);
+  const targetAspect = { width: resolved.width, height: resolved.height };
   const queryClient = useQueryClient();
 
   const projectAssetsQuery = useQuery({
@@ -402,7 +403,8 @@ export function StoryboardPlanner({
       charactersById,
       styleContext,
       project.cast,
-      projectAssetsById
+      projectAssetsById,
+      targetAspect
     );
     if (!text) return;
     void copyText("__all__", text);
@@ -467,7 +469,8 @@ export function StoryboardPlanner({
     const text = buildGeminiProjectAssetsBatchPrompt(
       targets,
       styleContext,
-      story
+      story,
+      targetAspect
     );
     if (!text) return;
     void copyText("__assets_prompt__", text);
@@ -896,6 +899,7 @@ export function StoryboardPlanner({
               allProjectAssets={allProjectAssets}
               selectedAssetIds={selectedAssetIds}
               resolvedRefs={episodeGemini.projectAssetRefs}
+              targetAspect={targetAspect}
               extracting={extractingAssets}
               uploadingAssetId={uploadingAssetId}
               copiedKey={copiedKey}
@@ -981,6 +985,7 @@ export function StoryboardPlanner({
                         key={shot.id}
                         shot={shot}
                         fps={resolved.fps}
+                        targetAspect={targetAspect}
                         allCharacters={characters}
                         charactersById={charactersById}
                         allProjectAssets={allProjectAssets}
@@ -1068,6 +1073,7 @@ export function StoryboardPlanner({
                                 projectAssetsById,
                                 projectAssetImageMap:
                                   storyboard?.projectAssetImageMap,
+                                aspectRatio: targetAspect,
                                 ...(frameRole ? { frameRole } : {}),
                               }
                             )
@@ -1141,6 +1147,7 @@ export function StoryboardPlanner({
         open={backfillDialogOpen}
         onOpenChange={setBackfillDialogOpen}
         shots={i2vShots}
+        targetAspect={targetAspect}
         batchUploading={batchUploading}
         onUploadShotImage={handleSingleUpload}
         onClearShotImage={(shotId, frameRole) =>
