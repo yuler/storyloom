@@ -333,6 +333,14 @@ function updateActionButtons(): void {
   let canSend = !isBusy && apiOnline && selectedCount > 0;
 
   if (isCharacter) {
+    const useFull = selectedCount > CHARACTER_FIXED_IMAGE_COUNT;
+    els.characterSlotBadge.textContent = useFull
+      ? "3 真实照 + 1 头像 + 4 定妆照"
+      : "1 头像 + 4 定妆照";
+    els.characterSlotBadge.title = useFull
+      ? "直接覆盖：前 3 张真实照 + 第 4 张头像 + 后 4 张定妆照"
+      : "直接覆盖：第 1 张头像 + 后 4 张定妆照（选 8 张则含 3 张真实照）";
+
     if (!prefs.characterId) {
       canSend = false;
     } else if (totalCount > 0 && !isValidCharacterSelectionCount(selectedCount)) {

@@ -32,6 +32,7 @@ export function getPopupElements() {
     zeroEmptyBanner: document.getElementById("zero-empty-banner") as HTMLElement,
     switchOverwriteBtn: document.getElementById("switch-overwrite-btn") as HTMLButtonElement,
     characterSelect: document.getElementById("character-select") as HTMLSelectElement,
+    characterSlotBadge: document.getElementById("character-slot-badge") as HTMLElement,
     targetWarn: document.getElementById("target-warn") as HTMLElement,
     resetMapBtn: document.getElementById("reset-map-btn") as HTMLButtonElement,
     invertSelBtn: document.getElementById("invert-sel-btn") as HTMLButtonElement,
