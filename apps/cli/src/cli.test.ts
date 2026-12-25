@@ -11,10 +11,10 @@ describe("Storyloom CLI", () => {
   let dbCtx: DbContext;
   let appFetch: typeof fetch;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tempDir = mkdtempSync(join(tmpdir(), "storyloom-cli-test-"));
     process.env.STORYLOOM_HOME = tempDir;
-    dbCtx = createDb(join(tempDir, "db.sqlite"));
+    dbCtx = await createDb(join(tempDir, "db.sqlite"));
     const app = createApp(dbCtx.db);
     appFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -24,7 +24,7 @@ describe("Storyloom CLI", () => {
   });
 
   afterEach(() => {
-    dbCtx.sqlite.close();
+    dbCtx.close();
     rmSync(tempDir, { recursive: true, force: true });
   });
 

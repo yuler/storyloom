@@ -431,6 +431,7 @@ export type RunStatus = z.infer<typeof RunStatusSchema>;
 export const RunSchema = z.object({
   id: z.string(),
   sessionName: z.string(),
+  machineId: z.string().nullable().optional(),
   gpu: z.string().nullable().optional(),
   cuBefore: z.number().nullable().optional(),
   cuAfter: z.number().nullable().optional(),

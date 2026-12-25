@@ -14,17 +14,17 @@ describe("Project Assets API", () => {
     }
   });
 
-  function setup() {
+  async function setup() {
     const dir = mkdtempSync(path.join(os.tmpdir(), "storyloom-pas-"));
     dirs.push(dir);
     process.env.STORYLOOM_DATA_DIR = dir;
-    const { db } = createDb(path.join(dir, "db.sqlite"));
+    const { db } = await createDb(path.join(dir, "db.sqlite"));
     const app = createApp(db);
     return { app };
   }
 
   test("CRUD project assets, upload multiple image versions, switch default, and filter by episode", async () => {
-    const { app } = setup();
+    const { app } = await setup();
 
     const prjRes = await app.request("/api/projects", {
       method: "POST",

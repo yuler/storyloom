@@ -149,7 +149,7 @@ export async function recordColabShotRun(
   db: AppDb,
   input: RecordColabShotRunInput
 ): Promise<void> {
-  const context = db
+  const [context] = await db
     .select({
       shotName: shots.name,
       episodeId: episodes.id,
@@ -161,7 +161,7 @@ export async function recordColabShotRun(
     .leftJoin(episodes, eq(shots.episodeId, episodes.id))
     .leftJoin(projects, eq(episodes.projectId, projects.id))
     .where(eq(shots.id, input.shotId))
-    .get();
+    .limit(1);
 
   const renderSec = input.renderSec ?? null;
   const totalSec = input.totalSec ?? null;
@@ -228,7 +228,7 @@ export async function applyRemoteMetricsToRun(
   }
 
   for (const [generationId, elapsedSec] of parsed.shotElapsedSec.entries()) {
-    const existing = db
+    const [existing] = await db
       .select()
       .from(colabShotRuns)
       .where(
@@ -237,7 +237,7 @@ export async function applyRemoteMetricsToRun(
           eq(colabShotRuns.generationId, generationId)
         )
       )
-      .get();
+      .limit(1);
     if (!existing) continue;
     const effectiveRate = existing.ratePerHour ?? ratePerHour;
     const patch: Partial<typeof colabShotRuns.$inferInsert> = {

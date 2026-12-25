@@ -156,7 +156,7 @@ export function createUsageRoutes(db: AppDb) {
   const app = new Hono();
   app.route("/colab", createColabUsageRoutes(db));
 
-  app.get("/", (c) => {
+  app.get("/", async (c) => {
     const rangeParsed = UsageRangeSchema.safeParse(c.req.query("range") ?? "7d");
     const range: UsageRange = rangeParsed.success ? rangeParsed.data : "7d";
 
@@ -191,12 +191,11 @@ export function createUsageRoutes(db: AppDb) {
           ? conditions[0]
           : and(...conditions);
 
-    const rows = db
+    const rows = await db
       .select()
       .from(textModelCalls)
       .where(whereClause)
-      .orderBy(desc(textModelCalls.createdAt), desc(sql`rowid`))
-      .all();
+      .orderBy(desc(textModelCalls.createdAt), desc(sql`rowid`));
 
     const summary: UsageSummary = {
       totalCalls: rows.length,

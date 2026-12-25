@@ -26,12 +26,12 @@ describe("colab usage API & telemetry", () => {
     }
   });
 
-  function setupApp() {
+  async function setupApp() {
     const dir = mkdtempSync(path.join(tmpdir(), "storyloom-colab-usage-test-"));
     tempDirs.push(dir);
-    const { db, sqlite } = createDb(path.join(dir, "test.sqlite"));
+    const { db, close } = await createDb(path.join(dir, "test.sqlite"));
     const app = createApp(db);
-    return { db, sqlite, app };
+    return { db, close, app };
   }
 
   it("computes per-shot CU from renderSec (or totalSec fallback) and parses remote metrics", () => {
@@ -56,40 +56,37 @@ describe("colab usage API & telemetry", () => {
   });
 
   it("aggregates shot KPIs, GPU x mode benchmarks, overhead breakdown, and dual views", async () => {
-    const { db, sqlite, app } = setupApp();
+    const { db, close, app } = await setupApp();
     try {
       const now = Date.now();
       const runStart = new Date(now - 600_000).toISOString();
       const runEnd = new Date(now - 60_000).toISOString();
 
-      db.insert(runs)
-        .values({
-          id: "run_1",
-          sessionName: "storyloom-run_1",
-          gpu: "L4",
-          gpuName: "NVIDIA L4",
-          vramGb: 22.5,
-          colabUser: "alice@example.com",
-          cuBefore: 100,
-          cuAfter: 99.7,
-          cuUsed: 0.3,
-          budget: 20,
-          ratePerHour: 1.8,
-          allocateSec: 15,
-          setupSec: 85,
-          setupComfyuiSec: 25,
-          downloadWeightsSec: 50,
-          startServerSec: 10,
-          idleSec: 60,
-          stopReason: "auto_done",
-          status: "completed",
-          createdAt: runStart,
-          endedAt: runEnd,
-        })
-        .run();
+      await db.insert(runs).values({
+        id: "run_1",
+        sessionName: "storyloom-run_1",
+        gpu: "L4",
+        gpuName: "NVIDIA L4",
+        vramGb: 22.5,
+        colabUser: "alice@example.com",
+        cuBefore: 100,
+        cuAfter: 99.7,
+        cuUsed: 0.3,
+        budget: 20,
+        ratePerHour: 1.8,
+        allocateSec: 15,
+        setupSec: 85,
+        setupComfyuiSec: 25,
+        downloadWeightsSec: 50,
+        startServerSec: 10,
+        idleSec: 60,
+        stopReason: "auto_done",
+        status: "completed",
+        createdAt: runStart,
+        endedAt: runEnd,
+      });
 
-      db.insert(colabShotRuns)
-        .values([
+      await db.insert(colabShotRuns).values([
           {
             id: "csr_1",
             runId: "run_1",
@@ -158,8 +155,7 @@ describe("colab usage API & telemetry", () => {
             ratePerHour: 1.8,
             estimatedCu: 0.0448,
           },
-        ])
-        .run();
+        ]);
 
       // Default shots view
       const resShots = await app.request("/api/usage/colab?range=today&view=shots");
@@ -196,17 +192,16 @@ describe("colab usage API & telemetry", () => {
       expect(sessBody.sessions[0]?.failedShots).toBe(1);
       expect(sessBody.sessions[0]?.wallSec).toBe(540);
     } finally {
-      sqlite.close();
+      close();
     }
   });
 
   it("filters by project/episode and apportions shared session CU", async () => {
-    const { db, sqlite, app } = setupApp();
+    const { db, close, app } = await setupApp();
     try {
       const now = Date.now();
       const iso = (ms: number) => new Date(now - ms).toISOString();
-      db.insert(runs)
-        .values([
+      await db.insert(runs).values([
           {
             id: "run_a",
             sessionName: "storyloom-run_a",
@@ -228,8 +223,7 @@ describe("colab usage API & telemetry", () => {
             createdAt: iso(800_000),
             endedAt: iso(700_000),
           },
-        ])
-        .run();
+        ]);
       const base = {
         runId: "run_a",
         gpu: "L4",
@@ -238,14 +232,12 @@ describe("colab usage API & telemetry", () => {
         refImageCount: 0,
         endedAt: iso(400_000),
       };
-      db.insert(colabShotRuns)
-        .values([
+      await db.insert(colabShotRuns).values([
           { ...base, id: "s1", projectId: "p1", projectName: "甲", episodeId: "e1", episodeName: "EP1", shotName: "a", renderSec: 300, estimatedCu: 0.15 },
           { ...base, id: "s2", projectId: "p1", projectName: "甲", episodeId: "e2", episodeName: "EP2", shotName: "b", renderSec: 100, estimatedCu: 0.05, status: "failed" },
           { ...base, id: "s3", projectId: "p2", projectName: "乙", episodeId: "e3", episodeName: "EP1", shotName: "c", renderSec: 100, estimatedCu: 0.05 },
           { ...base, id: "s4", runId: null, projectId: null, shotName: "orphan" },
-        ])
-        .run();
+        ]);
 
       const get = async (qs: string) =>
         (await (await app.request(`/api/usage/colab?range=today&${qs}`)).json()) as ColabUsageResponse;
@@ -279,84 +271,72 @@ describe("colab usage API & telemetry", () => {
       expect(none.shots.map((s) => s.id)).toEqual(["s4"]);
       expect(none.summary.totalSessions).toBe(0);
     } finally {
-      sqlite.close();
+      close();
     }
   });
 
-  it("idempotently backfills historical finished tasks into colab_shot_runs", () => {
-    const { db, sqlite } = setupApp();
+  it("idempotently backfills historical finished tasks into colab_shot_runs", async () => {
+    const { db, close } = await setupApp();
     try {
       const now = new Date().toISOString();
-      db.insert(projects)
-        .values({ id: "prj_h", name: "老项目", createdAt: now, updatedAt: now })
-        .run();
-      db.insert(episodes)
-        .values({
-          id: "ep_h",
-          projectId: "prj_h",
-          name: "EP01",
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-      db.insert(shots)
-        .values({
-          id: "sht_h",
-          episodeId: "ep_h",
-          name: "历史镜头",
+      await db.insert(projects).values({ id: "prj_h", name: "老项目", createdAt: now, updatedAt: now });
+      await db.insert(episodes).values({
+        id: "ep_h",
+        projectId: "prj_h",
+        name: "EP01",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.insert(shots).values({
+        id: "sht_h",
+        episodeId: "ep_h",
+        name: "历史镜头",
+        mode: "i2v",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.insert(runs).values({
+        id: "run_h",
+        sessionName: "storyloom-run_h",
+        gpu: "A100",
+        cuUsed: 1.2,
+        status: "completed",
+        createdAt: now,
+        endedAt: now,
+      });
+      await db.insert(generations).values({
+        id: "gen_h",
+        shotId: "sht_h",
+        status: "done",
+        paramsSnapshotJson: JSON.stringify({
+          shotName: "历史镜头",
           mode: "i2v",
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-      db.insert(runs)
-        .values({
-          id: "run_h",
-          sessionName: "storyloom-run_h",
+          prompt: "test",
+          width: 832,
+          height: 480,
+          length: 81,
+          steps: 20,
+          fps: 16,
           gpu: "A100",
-          cuUsed: 1.2,
-          status: "completed",
-          createdAt: now,
-          endedAt: now,
-        })
-        .run();
-      db.insert(generations)
-        .values({
-          id: "gen_h",
-          shotId: "sht_h",
-          status: "done",
-          paramsSnapshotJson: JSON.stringify({
-            shotName: "历史镜头",
-            mode: "i2v",
-            prompt: "test",
-            width: 832,
-            height: 480,
-            length: 81,
-            steps: 20,
-            fps: 16,
-            gpu: "A100",
-            seed: 7,
-            refImageAssetId: "ast_1",
-          }),
-          createdAt: now,
-        })
-        .run();
-      db.insert(tasks)
-        .values({
-          id: "tsk_h",
-          generationId: "gen_h",
-          runId: "run_h",
-          status: "done",
-          attempts: 1,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
+          seed: 7,
+          refImageAssetId: "ast_1",
+        }),
+        createdAt: now,
+      });
+      await db.insert(tasks).values({
+        id: "tsk_h",
+        generationId: "gen_h",
+        runId: "run_h",
+        status: "done",
+        attempts: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
 
-      backfillColabShotRuns(db);
-      backfillColabShotRuns(db); // idempotent
+      await backfillColabShotRuns(db);
+      await backfillColabShotRuns(db); // idempotent
 
-      const rows = db.select().from(colabShotRuns).all();
+      const rows = await db.select().from(colabShotRuns);
       expect(rows).toHaveLength(1);
       expect(rows[0]?.projectName).toBe("老项目");
       expect(rows[0]?.episodeName).toBe("EP01");
@@ -365,7 +345,7 @@ describe("colab usage API & telemetry", () => {
       expect(rows[0]?.mode).toBe("i2v");
       expect(rows[0]?.refImageCount).toBe(1);
     } finally {
-      sqlite.close();
+      close();
     }
   });
 });

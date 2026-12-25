@@ -8,8 +8,8 @@ import {
 } from "@storyloom/shared";
 import { asc, eq } from "drizzle-orm";
 import { strFromU8, unzipSync } from "fflate";
-import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
+import { getAssetStore } from "./assetStore";
 import { migrateLegacyStoryboards } from "../db/migrateStoryboard";
 import {
   assets,
@@ -75,7 +75,7 @@ export async function importEpisodeBundle(
   const manifest = parsed.data;
   const bundleAssetById = new Map(manifest.assets.map((a) => [a.id, a]));
   const assetIdMap = new Map<string, { id: string; url: string }>();
-  const assetsDir = getAssetsDir();
+  const assetStore = getAssetStore();
   const now = nowIso();
 
   async function importAsset(
@@ -103,7 +103,7 @@ export async function importEpisodeBundle(
       BUNDLE_MIME_TO_EXT[entry.mimeType] ||
       "";
     const relPath = `${newAssetId}${ext}`;
-    await Bun.write(path.join(assetsDir, relPath), fileBytes);
+    await assetStore.put(relPath, fileBytes, entry.mimeType);
 
     await db.insert(assets).values({
       id: newAssetId,

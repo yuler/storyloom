@@ -53,7 +53,7 @@ function sessionWallSec(createdAt: string, endedAt: string | null): number | nul
 export function createColabUsageRoutes(db: AppDb) {
   const app = new Hono();
 
-  app.get("/", (c) => {
+  app.get("/", async (c) => {
     const rangeParsed = UsageRangeSchema.safeParse(c.req.query("range") ?? "7d");
     const range: UsageRange = rangeParsed.success ? rangeParsed.data : "7d";
 
@@ -87,19 +87,17 @@ export function createColabUsageRoutes(db: AppDb) {
     const startDate = resolveRangeStart(range, now);
     const startIso = startDate ? startDate.toISOString() : null;
 
-    const allRangeShots = db
+    const allRangeShots = await db
       .select()
       .from(colabShotRuns)
       .where(startIso ? gte(colabShotRuns.endedAt, startIso) : undefined)
-      .orderBy(desc(colabShotRuns.endedAt), desc(sql`rowid`))
-      .all();
+      .orderBy(desc(colabShotRuns.endedAt), desc(sql`rowid`));
 
-    const allRangeSessions = db
+    const allRangeSessions = await db
       .select()
       .from(runs)
       .where(startIso ? gte(runs.createdAt, startIso) : undefined)
-      .orderBy(desc(runs.createdAt), desc(sql`rowid`))
-      .all();
+      .orderBy(desc(runs.createdAt), desc(sql`rowid`));
 
     // Available filter options across the selected time range
     const gpuSet = new Set<string>();

@@ -1,11 +1,10 @@
-import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets } from "../db/schema";
 import { saveUploadedFile, toAssetDto } from "../lib/assets";
+import { getAssetStore } from "../lib/assetStore";
 import {
   copyFileUrisToSystemClipboard,
   readFirstMediaFileFromSystemClipboard,
@@ -51,21 +50,20 @@ export function createAssetsRoutes(db: AppDb) {
       .where(inArray(assets.id, assetIds));
     const rowById = new Map(rows.map((r) => [r.id, r]));
 
-    const assetsDir = path.resolve(getAssetsDir());
+    const store = getAssetStore();
     const absPaths: string[] = [];
     for (const id of assetIds) {
       const row = rowById.get(id);
       if (!row) {
         return c.json({ error: `Asset not found: ${id}` }, 404);
       }
-      const absPath = path.resolve(assetsDir, row.relPath);
-      if (
-        absPath !== assetsDir &&
-        !absPath.startsWith(assetsDir + path.sep)
-      ) {
+      let absPath: string | null;
+      try {
+        absPath = await store.ensureLocalFile(row.relPath);
+      } catch {
         return c.json({ error: `Invalid asset path: ${id}` }, 400);
       }
-      if (!(await Bun.file(absPath).exists())) {
+      if (!absPath) {
         return c.json({ error: `Asset file missing on disk: ${id}` }, 404);
       }
       absPaths.push(absPath);
@@ -127,18 +125,14 @@ export function createAssetsRoutes(db: AppDb) {
     });
     if (!row) return c.json({ error: "Asset not found" }, 404);
 
-    const absPath = path.join(getAssetsDir(), row.relPath);
-    const bunFile = Bun.file(absPath);
-    if (!(await bunFile.exists())) {
+    const response = await getAssetStore().serveResponse(
+      row.relPath,
+      row.mimeType
+    );
+    if (!response) {
       return c.json({ error: "Asset file missing on disk" }, 404);
     }
-
-    return new Response(bunFile, {
-      headers: {
-        "Content-Type": row.mimeType,
-        "Cache-Control": "public, max-age=31536000, immutable",
-      },
-    });
+    return response;
   });
 
   return app;

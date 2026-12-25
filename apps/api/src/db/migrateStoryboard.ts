@@ -26,8 +26,8 @@ import { shotFieldsFromPlan } from "../lib/storyboardSync";
  * into the unified `shots` table + `canvas_json`, leaving `storyboard_json` with
  * episode-level planning metadata only (`shots: []`).
  */
-export function migrateLegacyStoryboards(db: AppDb): void {
-  const epRows = db.select().from(episodes).all();
+export async function migrateLegacyStoryboards(db: AppDb): Promise<void> {
+  const epRows = await db.select().from(episodes);
   if (epRows.length === 0) return;
 
   for (const ep of epRows) {
@@ -35,22 +35,21 @@ export function migrateLegacyStoryboards(db: AppDb): void {
     const sb = parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null);
     if (!sb || !Array.isArray(sb.shots) || sb.shots.length === 0) continue;
 
-    const project = db
+    const [project] = await db
       .select()
       .from(projects)
       .where(eq(projects.id, ep.projectId))
-      .get();
+      .limit(1);
     const resolved = resolveDefaults(
       { defaults: project ? parseJson(project.defaultsJson, {}) : {} },
       { defaults: parseJson(ep.defaultsJson, {}) }
     );
 
-    const existingShots = db
+    const existingShots = await db
       .select()
       .from(shots)
       .where(eq(shots.episodeId, ep.id))
-      .orderBy(asc(shots.sortOrder), asc(shots.createdAt))
-      .all();
+      .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
     const existingById = new Map(existingShots.map((s) => [s.id, s]));
 
     let canvas = parseJson<CanvasData>(ep.canvasJson, {
@@ -71,20 +70,20 @@ export function migrateLegacyStoryboards(db: AppDb): void {
       shot: typeof shots.$inferSelect;
     }> = [];
 
-    sortedPlans.forEach((plan, idx) => {
+    for (const [idx, plan] of sortedPlans.entries()) {
       const existing = plan.syncedShotId
         ? existingById.get(plan.syncedShotId)
         : undefined;
 
       if (existing) {
         handledShotIds.add(existing.id);
-        db.update(shots)
+        await db
+          .update(shots)
           .set({
             sortOrder: idx,
             imagePrompt: existing.imagePrompt || plan.imagePrompt || "",
           })
-          .where(eq(shots.id, existing.id))
-          .run();
+          .where(eq(shots.id, existing.id));
 
         if (!shotIdsOnCanvas.has(existing.id)) {
           pairsToAddToCanvas.push({ plan, shot: existing });
@@ -113,7 +112,7 @@ export function migrateLegacyStoryboards(db: AppDb): void {
             }
           }
         }
-        return;
+        continue;
       }
 
       const f = shotFieldsFromPlan(plan, resolved.fps);
@@ -128,39 +127,37 @@ export function migrateLegacyStoryboards(db: AppDb): void {
         createdAt: now,
         updatedAt: now,
       };
-      db.insert(shots).values(inserted).run();
+      await db.insert(shots).values(inserted);
       handledShotIds.add(inserted.id);
       pairsToAddToCanvas.push({ plan, shot: inserted });
-    });
+    }
 
     // Ensure any remaining manual shots get deterministic sortOrder after storyboard shots.
     let tailOrder = sortedPlans.length;
     for (const s of existingShots) {
       if (handledShotIds.has(s.id)) continue;
-      db.update(shots)
+      await db
+        .update(shots)
         .set({ sortOrder: tailOrder++ })
-        .where(eq(shots.id, s.id))
-        .run();
+        .where(eq(shots.id, s.id));
     }
 
     if (pairsToAddToCanvas.length > 0) {
       const charIds = collectStoryboardCharacterIds(sb);
       const charRows =
         charIds.length > 0
-          ? db
+          ? await db
               .select()
               .from(characters)
               .where(inArray(characters.id, charIds))
-              .all()
           : [];
       const imgRows =
         charIds.length > 0
-          ? db
+          ? await db
               .select()
               .from(characterImages)
               .where(inArray(characterImages.characterId, charIds))
               .orderBy(asc(characterImages.createdAt))
-              .all()
           : [];
       const charsById = new Map<string, StoryboardCharacterLike>();
       for (const ch of charRows) {
@@ -205,12 +202,12 @@ export function migrateLegacyStoryboards(db: AppDb): void {
       ...sb,
       shots: [],
     };
-    db.update(episodes)
+    await db
+      .update(episodes)
       .set({
         canvasJson: JSON.stringify(canvas),
         storyboardJson: JSON.stringify(strippedStoryboard),
       })
-      .where(eq(episodes.id, ep.id))
-      .run();
+      .where(eq(episodes.id, ep.id));
   }
 }

@@ -12,15 +12,15 @@ let dbCtx: DbContext;
 let app: ReturnType<typeof createApp>;
 const prevHome = process.env.STORYLOOM_HOME;
 
-beforeAll(() => {
+beforeAll(async () => {
   tmpDir = mkdtempSync(path.join(os.tmpdir(), "storyloom-canvas-images-"));
   process.env.STORYLOOM_HOME = tmpDir;
-  dbCtx = createDb();
+  dbCtx = await createDb();
   app = createApp(dbCtx.db);
 });
 
 afterAll(() => {
-  dbCtx.sqlite.close();
+  dbCtx.close();
   if (prevHome === undefined) {
     delete process.env.STORYLOOM_HOME;
   } else {

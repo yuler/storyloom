@@ -7,6 +7,7 @@ import { registerProjectCommands } from "./commands/project";
 import { registerProjectAssetCommands } from "./commands/projectAsset";
 import { registerQueueCommands } from "./commands/queue";
 import { registerShotCommands } from "./commands/shot";
+import { registerStorageCommands } from "./commands/storage";
 import { emitResult, shouldOutputJson } from "./io";
 
 export interface RunCliOptions {
@@ -95,6 +96,11 @@ export async function runCli(options: RunCliOptions): Promise<number> {
         textModelConfigured?: boolean;
         textModelProvider?: string;
         textModel?: string;
+        storage?: {
+          dbDriver?: string;
+          assetDriver?: string;
+          machineId?: string;
+        };
       }>("/api/health");
       emitResult(rt, data, () => {
         const provider = data.textModelProvider ?? "deepseek";
@@ -102,7 +108,10 @@ export async function runCli(options: RunCliOptions): Promise<number> {
         const status = data.textModelConfigured
           ? "configured"
           : "not configured";
-        return `API OK (text model: ${provider}${model}, ${status})`;
+        const storage = data.storage
+          ? `, db: ${data.storage.dbDriver ?? "local"}, assets: ${data.storage.assetDriver ?? "local"}`
+          : "";
+        return `API OK (text model: ${provider}${model}, ${status}${storage})`;
       });
     });
 
@@ -113,6 +122,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
   registerCharacterCommands(program, getCtx);
   registerAssetCommands(program, getCtx);
   registerQueueCommands(program, getCtx);
+  registerStorageCommands(program, getCtx);
 
   try {
     await program.parseAsync(options.argv, { from: "user" });

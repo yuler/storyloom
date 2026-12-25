@@ -1,5 +1,3 @@
-import { copyFileSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import path from "node:path";
 import {
   GenerationParamsSchema,
   type ActiveSessionView,
@@ -9,10 +7,11 @@ import {
   type QueueTaskView,
   type Run,
 } from "@storyloom/shared";
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
-import { getAssetsDir } from "../config";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { getMachineId } from "../config";
 import type { AppDb } from "../db";
 import { assets, episodes, generations, projects, runs, shots, tasks } from "../db/schema";
+import { getAssetStore } from "../lib/assetStore";
 import { newId, nowIso, parseJson } from "../lib/ids";
 
 export type TaskRow = typeof tasks.$inferSelect;
@@ -23,32 +22,33 @@ export function toRun(row: RunRow): Run {
   return { ...row, status: row.status as Run["status"] };
 }
 
-function moveFile(from: string, to: string) {
-  try {
-    renameSync(from, to);
-  } catch {
-    copyFileSync(from, to);
-    rmSync(from, { force: true });
-  }
-}
-
-export async function recoverStaleTasks(db: AppDb): Promise<void> {
-  const stale = await db.select().from(tasks).where(eq(tasks.status, "running"));
+export async function recoverStaleTasks(
+  db: AppDb,
+  machineId: string = getMachineId()
+): Promise<void> {
+  const sameOrLegacyTask = or(eq(tasks.machineId, machineId), isNull(tasks.machineId));
+  const stale = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.status, "running"), sameOrLegacyTask));
   if (stale.length > 0) {
     const ids = stale.map((t) => t.id);
     await db
       .update(tasks)
-      .set({ status: "queued", runId: null, updatedAt: nowIso() })
+      .set({ status: "queued", runId: null, machineId: null, updatedAt: nowIso() })
       .where(inArray(tasks.id, ids));
     await db
       .update(generations)
       .set({ status: "queued" })
       .where(inArray(generations.id, stale.map((t) => t.generationId)));
   }
+  const sameOrLegacyRun = or(eq(runs.machineId, machineId), isNull(runs.machineId));
   await db
     .update(runs)
     .set({ status: "stopped", stopReason: "recovered", endedAt: nowIso() })
-    .where(or(eq(runs.status, "running"), eq(runs.status, "idle")));
+    .where(
+      and(or(eq(runs.status, "running"), eq(runs.status, "idle")), sameOrLegacyRun)
+    );
 }
 
 export async function buildQueueSnapshot(
@@ -136,14 +136,15 @@ export async function finishShotTask(
 ): Promise<void> {
   const assetId = newId("ast");
   const relPath = `${assetId}.mp4`;
-  mkdirSync(getAssetsDir(), { recursive: true });
-  moveFile(clipPath, path.join(getAssetsDir(), relPath));
+  const size = await getAssetStore().putFromFile(relPath, clipPath, "video/mp4", {
+    move: true,
+  });
   const now = nowIso();
   await db.insert(assets).values({
     id: assetId,
     filename: `${row.params.shotName || row.generation.id}.mp4`,
     mimeType: "video/mp4",
-    size: statSync(path.join(getAssetsDir(), relPath)).size,
+    size,
     relPath,
     createdAt: now,
   });
@@ -215,10 +216,11 @@ export async function findOrCreateAdoptedRun(
     orderBy: [desc(runs.createdAt)],
   });
   const now = nowIso();
+  const machineId = getMachineId();
   if (existing) {
     await db
       .update(runs)
-      .set({ status: "idle", endedAt: null, gpu })
+      .set({ status: "idle", endedAt: null, gpu, machineId })
       .where(eq(runs.id, existing.id));
     return {
       runId: existing.id,
@@ -232,6 +234,7 @@ export async function findOrCreateAdoptedRun(
   await db.insert(runs).values({
     id: runId,
     sessionName: name,
+    machineId,
     gpu,
     cuBefore: balance,
     cuAfter: null,
@@ -250,10 +253,12 @@ export function newRunningRunRow(p: {
   sessionName: string;
   budget: number | null;
   createdAt: string;
+  machineId?: string;
 }): RunRow {
   return {
     id: p.id,
     sessionName: p.sessionName,
+    machineId: p.machineId ?? getMachineId(),
     gpu: null,
     gpuName: null,
     vramGb: null,
@@ -372,7 +377,13 @@ export async function claimQueuedBatch(db: AppDb, runId: string) {
 
   await db
     .update(tasks)
-    .set({ status: "running", runId, attempts: 1, updatedAt: nowIso() })
+    .set({
+      status: "running",
+      runId,
+      machineId: getMachineId(),
+      attempts: 1,
+      updatedAt: nowIso(),
+    })
     .where(inArray(tasks.id, rows.map((r) => r.task.id)));
   await db
     .update(generations)

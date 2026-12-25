@@ -24,10 +24,10 @@ const json = (method: string, body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-beforeAll(() => {
+beforeAll(async () => {
   tmpDir = mkdtempSync(path.join(os.tmpdir(), "storyloom-queue-"));
   process.env.STORYLOOM_HOME = tmpDir;
-  ctx = createDb();
+  ctx = await createDb();
   dryState = createDryRunState({ balance: 100 });
   scheduler = new Scheduler(ctx.db, {
     defaultBudget: 5,
@@ -61,7 +61,7 @@ afterEach(async () => {
 
 afterAll(() => {
   scheduler.dispose();
-  ctx.sqlite.close();
+  ctx.close();
   if (prevHome === undefined) delete process.env.STORYLOOM_HOME;
   else process.env.STORYLOOM_HOME = prevHome;
   rmSync(tmpDir, { recursive: true, force: true });
@@ -415,7 +415,7 @@ describe("persistent session & queue", () => {
   it("recover() requeues tasks left running by a crash", async () => {
     const { shotIds } = await seedEpisode(1);
     await post("/api/queue/enqueue", { shotIds });
-    ctx.sqlite.exec("UPDATE tasks SET status='running' WHERE status='queued'");
+    ctx.sqlite!.exec("UPDATE tasks SET status='running' WHERE status='queued'");
     await scheduler.recover();
     const snap = await scheduler.snapshot();
     expect(snap.tasks.some((t) => t.status === "queued")).toBe(true);
@@ -452,7 +452,7 @@ describe("persistent session & queue", () => {
     // First enqueue keeps the initial unused seed.
     await post("/api/queue/enqueue", { shotIds: [shotId] });
     expect(await listSeeds()).toEqual([12345]);
-    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+    ctx.sqlite!.exec("UPDATE tasks SET status='done'");
 
     // Second enqueue with same seed auto-rolls a new seed and persists it to shots.seed.
     await post("/api/queue/enqueue", { shotIds: [shotId] });
@@ -464,14 +464,14 @@ describe("persistent session & queue", () => {
       await app.request(`/api/episodes/${episodeId}`)
     ).json()) as { shots: Array<{ id: string; seed: number }> };
     expect(epData.shots.find((s) => s.id === shotId)?.seed).toBe(secondSeed);
-    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+    ctx.sqlite!.exec("UPDATE tasks SET status='done'");
 
     // Manually choosing a fresh unused seed is respected on the next enqueue.
     await app.request(`/api/shots/${shotId}`, json("PATCH", { seed: 67890 }));
     await post("/api/queue/enqueue", { shotIds: [shotId] });
     const afterThird = await listSeeds();
     expect(afterThird).toContain(67890);
-    ctx.sqlite.exec("UPDATE tasks SET status='done'");
+    ctx.sqlite!.exec("UPDATE tasks SET status='done'");
 
     // Locking the seed preserves it even when it was already used in a prior generation.
     await app.request(`/api/shots/${shotId}`, json("PATCH", { seedLocked: true }));
@@ -514,9 +514,9 @@ describe("persistent session & queue", () => {
       { shotIds }
     );
     const [waiting, finished, queued] = enq.data.queued;
-    ctx.sqlite.query("update tasks set status='running' where id=?").run(waiting.taskId);
-    ctx.sqlite.query("update tasks set status='done' where id=?").run(finished.taskId);
-    ctx.sqlite.query("update generations set status='done' where id=?").run(finished.generationId);
+    ctx.sqlite!.query("update tasks set status='running' where id=?").run(waiting.taskId);
+    ctx.sqlite!.query("update tasks set status='done' where id=?").run(finished.taskId);
+    ctx.sqlite!.query("update generations set status='done' where id=?").run(finished.generationId);
 
     // A claimed-but-not-current task can be removed (its generation goes with it).
     expect((await app.request(`/api/queue/tasks/${waiting.taskId}`, json("DELETE"))).status).toBe(200);
@@ -531,7 +531,7 @@ describe("persistent session & queue", () => {
     expect(ids).not.toContain(waiting.taskId);
     expect(ids).not.toContain(finished.taskId);
     // The finished generation (and its history row) is still there.
-    const gen = ctx.sqlite
+    const gen = ctx.sqlite!
       .query("select count(*) as n from generations where id=?")
       .get(finished.generationId) as { n: number };
     expect(gen.n).toBe(1);
@@ -545,10 +545,10 @@ describe("persistent session & queue", () => {
       { shotIds }
     );
     const [doneItem, failedItem] = enq.data.queued;
-    ctx.sqlite.query("update tasks set status='done' where id=?").run(doneItem.taskId);
-    ctx.sqlite.query("update generations set status='done' where id=?").run(doneItem.generationId);
-    ctx.sqlite.query("update tasks set status='failed', error='boom' where id=?").run(failedItem.taskId);
-    ctx.sqlite.query("update generations set status='failed', error='boom' where id=?").run(failedItem.generationId);
+    ctx.sqlite!.query("update tasks set status='done' where id=?").run(doneItem.taskId);
+    ctx.sqlite!.query("update generations set status='done' where id=?").run(doneItem.generationId);
+    ctx.sqlite!.query("update tasks set status='failed', error='boom' where id=?").run(failedItem.taskId);
+    ctx.sqlite!.query("update generations set status='failed', error='boom' where id=?").run(failedItem.generationId);
 
     // Retry the failed task: old failed task is dismissed, new queued task is created for the same shot.
     const retried = await post<{ queued: Array<{ taskId: string; generationId: string; shotId: string }> }>(

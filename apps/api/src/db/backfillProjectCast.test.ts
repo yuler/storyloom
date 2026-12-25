@@ -14,15 +14,15 @@ let app: ReturnType<typeof createApp>;
 const prevHome = process.env.STORYLOOM_HOME;
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-beforeAll(() => {
+beforeAll(async () => {
   tmpDir = mkdtempSync(path.join(os.tmpdir(), "storyloom-cast-test-"));
   process.env.STORYLOOM_HOME = tmpDir;
-  dbCtx = createDb();
+  dbCtx = await createDb();
   app = createApp(dbCtx.db);
 });
 
 afterAll(() => {
-  dbCtx.sqlite.close();
+  dbCtx.close();
   if (prevHome === undefined) {
     delete process.env.STORYLOOM_HOME;
   } else {
@@ -156,9 +156,9 @@ describe("Project cast endpoints & backfill", () => {
       .set({ castJson: "[]" })
       .where(eq(projects.id, project.id));
 
-    backfillProjectCast(dbCtx.db);
+    await backfillProjectCast(dbCtx.db);
     // Run twice to verify idempotency
-    backfillProjectCast(dbCtx.db);
+    await backfillProjectCast(dbCtx.db);
 
     const after = (await (
       await app.request(`/api/projects/${project.id}`)

@@ -9,10 +9,14 @@
     "build": "tsc --noEmit && bun build src/index.ts --outdir dist --target bun",
     "clean": "rm -rf dist *.tsbuildinfo",
     "db:generate": "drizzle-kit generate",
+    "storage:status": "bun src/scripts/storageSync.ts status",
+    "storage:push": "bun src/scripts/storageSync.ts push",
+    "storage:pull": "bun src/scripts/storageSync.ts pull",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "@storyloom/colab": "workspace:*",
     "@storyloom/shared": "workspace:*",
     "drizzle-orm": "^0.41.0",

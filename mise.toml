@@ -57,6 +57,21 @@ description = "Typecheck API"
 dir = "apps/api"
 run = "bun run typecheck"
 
+[tasks."storage:status"]
+description = "Show active DB and asset storage drivers (local vs Turso/S3)"
+dir = "apps/api"
+run = "bun run storage:status"
+
+[tasks."storage:push"]
+description = "Push local SQLite and assets to configured Turso/S3 (supports -- --dry-run --scope all|db|assets)"
+dir = "apps/api"
+run = "bun src/scripts/storageSync.ts push"
+
+[tasks."storage:pull"]
+description = "Pull cloud Turso/S3 data into local SQLite and assets (supports -- --dry-run --scope all|db|assets)"
+dir = "apps/api"
+run = "bun src/scripts/storageSync.ts pull"
+
 [tasks."web:dev"]
 description = "Start Web dev server"
 dir = "apps/web"

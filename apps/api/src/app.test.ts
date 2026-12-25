@@ -10,15 +10,15 @@ let dbCtx: DbContext;
 let app: ReturnType<typeof createApp>;
 const prevHome = process.env.STORYLOOM_HOME;
 
-beforeAll(() => {
+beforeAll(async () => {
   tmpDir = mkdtempSync(path.join(os.tmpdir(), "storyloom-test-"));
   process.env.STORYLOOM_HOME = tmpDir;
-  dbCtx = createDb();
+  dbCtx = await createDb();
   app = createApp(dbCtx.db);
 });
 
 afterAll(() => {
-  dbCtx.sqlite.close();
+  dbCtx.close();
   if (prevHome === undefined) {
     delete process.env.STORYLOOM_HOME;
   } else {
@@ -638,7 +638,7 @@ describe("Storyloom REST API", () => {
 
       // 4. Regenerating storyboard keeps shots that already have a generated video
       const keptId = generated.createdShots[0].id;
-      dbCtx.sqlite
+      dbCtx.sqlite!
         .query(
           "insert into generations (id, shot_id, status, params_snapshot_json, created_at) values (?, ?, 'done', '{}', ?)"
         )

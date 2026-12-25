@@ -13,11 +13,11 @@ import { createDb, type DbContext } from "../db";
 let tmpDirs: string[] = [];
 const prevHome = process.env.STORYLOOM_HOME;
 
-function makeWorkspace() {
+async function makeWorkspace() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "storyloom-bundle-test-"));
   tmpDirs.push(dir);
   process.env.STORYLOOM_HOME = dir;
-  const dbCtx: DbContext = createDb();
+  const dbCtx: DbContext = await createDb();
   const app = createApp(dbCtx.db);
   return { dir, dbCtx, app };
 }
@@ -55,7 +55,7 @@ async function uploadDummyPng(
 
 describe("Episode bundle export & import", () => {
   it("exports zip without real photos or video versions, reuses existing characters, and creates missing ones in fresh workspace", async () => {
-    const ws1 = makeWorkspace();
+    const ws1 = await makeWorkspace();
     const json = { "Content-Type": "application/json" };
 
     // 1. Create a character with two portrait images and a private real photo
@@ -270,10 +270,10 @@ describe("Episode bundle export & import", () => {
     expect(fetchedAsset.status).toBe(200);
     expect(await fetchedAsset.text()).toBe("CANVAS-SCENE");
 
-    ws1.dbCtx.sqlite.close();
+    ws1.dbCtx.close();
 
     // 5. Import into a FRESH workspace -> should create character, outfits, and images
-    const ws2 = makeWorkspace();
+    const ws2 = await makeWorkspace();
     const proj2 = (await (
       await ws2.app.request("/api/projects", {
         method: "POST",
@@ -332,6 +332,6 @@ describe("Episode bundle export & import", () => {
     );
     expect(badRes.status).toBe(400);
 
-    ws2.dbCtx.sqlite.close();
+    ws2.dbCtx.close();
   });
 });

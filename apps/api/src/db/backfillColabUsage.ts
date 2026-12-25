@@ -35,17 +35,14 @@ function countRefImages(params: {
  * Idempotently backfill `colab_shot_runs` from historical finished `tasks`
  * so existing render history shows up immediately in the Colab Usage dashboard.
  */
-export function backfillColabShotRuns(db: AppDb): void {
+export async function backfillColabShotRuns(db: AppDb): Promise<void> {
   const existingTaskIds = new Set(
-    db
-      .select({ taskId: colabShotRuns.taskId })
-      .from(colabShotRuns)
-      .all()
+    (await db.select({ taskId: colabShotRuns.taskId }).from(colabShotRuns))
       .map((r) => r.taskId)
       .filter((id): id is string => Boolean(id))
   );
 
-  const historical = db
+  const historical = await db
     .select({
       task: tasks,
       generation: generations,
@@ -62,8 +59,7 @@ export function backfillColabShotRuns(db: AppDb): void {
     .leftJoin(projects, eq(episodes.projectId, projects.id))
     .leftJoin(runs, eq(tasks.runId, runs.id))
     .leftJoin(assets, eq(generations.assetId, assets.id))
-    .where(inArray(tasks.status, ["done", "failed", "skipped"]))
-    .all();
+    .where(inArray(tasks.status, ["done", "failed", "skipped"]));
 
   const toInsert: Array<typeof colabShotRuns.$inferInsert> = [];
   for (const row of historical) {
@@ -110,6 +106,6 @@ export function backfillColabShotRuns(db: AppDb): void {
   }
 
   if (toInsert.length > 0) {
-    db.insert(colabShotRuns).values(toInsert).run();
+    await db.insert(colabShotRuns).values(toInsert);
   }
 }

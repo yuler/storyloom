@@ -65,7 +65,8 @@ export function createDbTextModelUsageRecorder(
         })
       : null;
 
-    db.insert(textModelCalls)
+    void db
+      .insert(textModelCalls)
       .values({
         id: newId("tmc"),
         provider: entry.provider,
@@ -80,6 +81,11 @@ export function createDbTextModelUsageRecorder(
         durationMs: Math.max(0, Math.round(entry.durationMs)),
         createdAt: entry.createdAt ?? nowIso(),
       })
-      .run();
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes("closed database")) {
+          console.warn("[text-model-usage] failed to record call:", err);
+        }
+      });
   };
 }

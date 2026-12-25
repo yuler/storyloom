@@ -147,6 +147,7 @@ export const generations = sqliteTable("generations", {
 export const runs = sqliteTable("runs", {
   id: text("id").primaryKey(),
   sessionName: text("session_name").notNull(),
+  machineId: text("machine_id"),
   gpu: text("gpu"),
   gpuName: text("gpu_name"),
   vramGb: real("vram_gb"),
@@ -210,6 +211,7 @@ export const tasks = sqliteTable("tasks", {
     .notNull()
     .references(() => generations.id, { onDelete: "cascade" }),
   runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
+  machineId: text("machine_id"),
   status: text("status").notNull().default("queued"),
   attempts: integer("attempts").notNull().default(0),
   error: text("error"),

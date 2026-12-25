@@ -39,12 +39,12 @@ describe("text model pricing & usage API", () => {
     }
   });
 
-  function setupApp() {
+  async function setupApp() {
     const dir = mkdtempSync(path.join(tmpdir(), "storyloom-usage-test-"));
     tempDirs.push(dir);
-    const { db, sqlite } = createDb(path.join(dir, "test.sqlite"));
+    const { db, close } = await createDb(path.join(dir, "test.sqlite"));
     const app = createApp(db);
-    return { db, sqlite, app };
+    return { db, close, app };
   }
 
   it("estimates CNY cost for DeepSeek, Gemini (USD -> CNY), and returns null for unknown models", () => {
@@ -82,7 +82,7 @@ describe("text model pricing & usage API", () => {
   });
 
   it("records DeepSeek, Gemini, and failed calls via requestTextJson and queries them via GET /api/usage", async () => {
-    const { sqlite, app } = setupApp();
+    const { close, app } = await setupApp();
     try {
       // 1. DeepSeek success call
       process.env.TEXT_MODEL_PROVIDER = "deepseek";
@@ -176,31 +176,29 @@ describe("text model pricing & usage API", () => {
       expect(dsBody.summary.totalCalls).toBe(1);
       expect(dsBody.items[0]?.action).toBe("storyboard_generate");
     } finally {
-      sqlite.close();
+      close();
     }
   });
 
   it("paginates call records cleanly", async () => {
-    const { db, sqlite, app } = setupApp();
+    const { db, close, app } = await setupApp();
     try {
       const now = Date.now();
       for (let i = 0; i < 25; i++) {
-        db.insert(textModelCalls)
-          .values({
-            id: `tmc_${i}`,
-            provider: i % 2 === 0 ? "deepseek" : "google",
-            model: i % 2 === 0 ? "deepseek-chat" : "gemini-3-flash-preview",
-            action: "shot_refine",
-            status: "success",
-            error: null,
-            inputTokens: 1000 + i,
-            outputTokens: 200,
-            cachedTokens: 0,
-            estimatedCostCny: 0.005,
-            durationMs: 420,
-            createdAt: new Date(now - i * 1000).toISOString(),
-          })
-          .run();
+        await db.insert(textModelCalls).values({
+          id: `tmc_${i}`,
+          provider: i % 2 === 0 ? "deepseek" : "google",
+          model: i % 2 === 0 ? "deepseek-chat" : "gemini-3-flash-preview",
+          action: "shot_refine",
+          status: "success",
+          error: null,
+          inputTokens: 1000 + i,
+          outputTokens: 200,
+          cachedTokens: 0,
+          estimatedCostCny: 0.005,
+          durationMs: 420,
+          createdAt: new Date(now - i * 1000).toISOString(),
+        });
       }
 
       const p1 = (await (
@@ -222,7 +220,7 @@ describe("text model pricing & usage API", () => {
       expect(p2.items).toHaveLength(5);
       expect(p2.items[0]?.id).toBe("tmc_20");
     } finally {
-      sqlite.close();
+      close();
     }
   });
 });

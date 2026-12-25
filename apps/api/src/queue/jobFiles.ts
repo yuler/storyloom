@@ -7,9 +7,9 @@ import {
   type JobItem,
 } from "@storyloom/shared";
 import { inArray } from "drizzle-orm";
-import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets } from "../db/schema";
+import { getAssetStore } from "../lib/assetStore";
 
 /**
  * Create `<runDir>/refs/*` (copies of the referenced assets) and `job.json`.
@@ -34,11 +34,16 @@ export async function writeRunFiles(
   const assetRows = assetIds.length
     ? await db.select().from(assets).where(inArray(assets.id, assetIds))
     : [];
+  const assetStore = getAssetStore();
   const relByAsset = new Map<string, string>();
   mkdirSync(path.join(runDir, "refs"), { recursive: true });
   for (const row of assetRows) {
     const rel = `refs/${row.id}${path.extname(row.relPath)}`;
-    copyFileSync(path.join(getAssetsDir(), row.relPath), path.join(runDir, rel));
+    const localPath = await assetStore.ensureLocalFile(row.relPath);
+    if (!localPath) {
+      throw new Error(`参考图资源文件不存在: ${row.id}`);
+    }
+    copyFileSync(localPath, path.join(runDir, rel));
     relByAsset.set(row.id, rel);
   }
   const refPath = (assetId: string) => {

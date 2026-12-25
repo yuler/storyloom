@@ -10,9 +10,10 @@ import {
   type StitchTransition,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
-import { getAssetsDir } from "../config";
+import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets, episodes, generations, shots } from "../db/schema";
+import { getAssetStore } from "./assetStore";
 import { newId, nowIso, parseJson } from "./ids";
 
 export interface ResolvedClip {
@@ -458,7 +459,7 @@ export async function stitchEpisode(
       : [];
   const assetById = new Map(assetRows.map((a) => [a.id, a]));
 
-  const assetsDir = getAssetsDir();
+  const assetStore = getAssetStore();
   const resolvedClips: ResolvedClip[] = [];
   const skipped: SkippedShot[] = [];
 
@@ -481,8 +482,8 @@ export async function stitchEpisode(
       continue;
     }
 
-    const filePath = path.join(assetsDir, asset.relPath);
-    if (!fs.existsSync(filePath)) {
+    const filePath = await assetStore.ensureLocalFile(asset.relPath);
+    if (!filePath) {
       skipped.push({ shotId: shot.id, shotName: shot.name, reason: "视频文件不存在" });
       continue;
     }
@@ -516,75 +517,90 @@ export async function stitchEpisode(
   const srtContent = buildSrt(cues);
   const hasSubtitles = srtContent.trim().length > 0;
   const now = nowIso();
+  const stitchTmpDir = path.join(getRunsDir(), `stitch-${newId("st")}`);
+  fs.mkdirSync(stitchTmpDir, { recursive: true });
 
   let srtAssetId: string | null = null;
   let srtUrl: string | null = null;
   let srtAbsPath: string | null = null;
 
-  if (hasSubtitles) {
-    srtAssetId = newId("ast");
-    const srtRelPath = `${srtAssetId}.srt`;
-    srtAbsPath = path.join(assetsDir, srtRelPath);
-    await Bun.write(srtAbsPath, srtContent);
-    const srtStat = fs.statSync(srtAbsPath);
+  try {
+    if (hasSubtitles) {
+      srtAssetId = newId("ast");
+      const srtRelPath = `${srtAssetId}.srt`;
+      srtAbsPath = path.join(stitchTmpDir, srtRelPath);
+      await Bun.write(srtAbsPath, srtContent);
+      const srtSize = await assetStore.putFromFile(
+        srtRelPath,
+        srtAbsPath,
+        "application/x-subrip"
+      );
+      await db.insert(assets).values({
+        id: srtAssetId,
+        filename: `${ep.name}-subtitles.srt`,
+        mimeType: "application/x-subrip",
+        size: srtSize,
+        relPath: srtRelPath,
+        createdAt: now,
+      });
+      srtUrl = `/api/assets/${srtAssetId}/file`;
+    }
+
+    const videoAssetId = newId("ast");
+    const videoRelPath = `${videoAssetId}.mp4`;
+    const videoTmpPath = path.join(stitchTmpDir, videoRelPath);
+
+    await runFfmpegStitch({
+      clips: probedClips,
+      outVideoPath: videoTmpPath,
+      srtPath: srtAbsPath,
+      muteAudio: req.muteAudio,
+      burnSubtitles: req.burnSubtitles && hasSubtitles,
+      transition: req.transition,
+      effectiveTransSec,
+    });
+
+    const videoSize = await assetStore.putFromFile(
+      videoRelPath,
+      videoTmpPath,
+      "video/mp4",
+      { move: true }
+    );
+    const suffix = req.muteAudio ? "-muted" : "";
     await db.insert(assets).values({
-      id: srtAssetId,
-      filename: `${ep.name}-subtitles.srt`,
-      mimeType: "application/x-subrip",
-      size: srtStat.size,
-      relPath: srtRelPath,
+      id: videoAssetId,
+      filename: `${ep.name}-stitched${suffix}.mp4`,
+      mimeType: "video/mp4",
+      size: videoSize,
+      relPath: videoRelPath,
       createdAt: now,
     });
-    srtUrl = `/api/assets/${srtAssetId}/file`;
+
+    const exportInfo: EpisodeExport = {
+      videoAssetId,
+      videoUrl: `/api/assets/${videoAssetId}/file`,
+      srtAssetId,
+      srtUrl,
+      durationSec: Math.round(totalDurationSec * 100) / 100,
+      clipCount: probedClips.length,
+      skippedCount: skipped.length,
+      muteAudio: req.muteAudio,
+      burnSubtitles: req.burnSubtitles && hasSubtitles,
+      transition: req.transition,
+      transitionSec: effectiveTransSec,
+      createdAt: now,
+    };
+
+    await db
+      .update(episodes)
+      .set({
+        lastExportJson: JSON.stringify(exportInfo),
+        updatedAt: now,
+      })
+      .where(eq(episodes.id, episodeId));
+
+    return { exportInfo, skipped };
+  } finally {
+    fs.rmSync(stitchTmpDir, { recursive: true, force: true });
   }
-
-  const videoAssetId = newId("ast");
-  const videoRelPath = `${videoAssetId}.mp4`;
-  const videoAbsPath = path.join(assetsDir, videoRelPath);
-
-  await runFfmpegStitch({
-    clips: probedClips,
-    outVideoPath: videoAbsPath,
-    srtPath: srtAbsPath,
-    muteAudio: req.muteAudio,
-    burnSubtitles: req.burnSubtitles && hasSubtitles,
-    transition: req.transition,
-    effectiveTransSec,
-  });
-
-  const videoStat = fs.statSync(videoAbsPath);
-  const suffix = req.muteAudio ? "-muted" : "";
-  await db.insert(assets).values({
-    id: videoAssetId,
-    filename: `${ep.name}-stitched${suffix}.mp4`,
-    mimeType: "video/mp4",
-    size: videoStat.size,
-    relPath: videoRelPath,
-    createdAt: now,
-  });
-
-  const exportInfo: EpisodeExport = {
-    videoAssetId,
-    videoUrl: `/api/assets/${videoAssetId}/file`,
-    srtAssetId,
-    srtUrl,
-    durationSec: Math.round(totalDurationSec * 100) / 100,
-    clipCount: probedClips.length,
-    skippedCount: skipped.length,
-    muteAudio: req.muteAudio,
-    burnSubtitles: req.burnSubtitles && hasSubtitles,
-    transition: req.transition,
-    transitionSec: effectiveTransSec,
-    createdAt: now,
-  };
-
-  await db
-    .update(episodes)
-    .set({
-      lastExportJson: JSON.stringify(exportInfo),
-      updatedAt: now,
-    })
-    .where(eq(episodes.id, episodeId));
-
-  return { exportInfo, skipped };
 }

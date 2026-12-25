@@ -15,8 +15,8 @@ import {
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { strToU8, zipSync, type Zippable } from "fflate";
-import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
+import { getAssetStore } from "./assetStore";
 import {
   assets,
   characterImages,
@@ -206,14 +206,11 @@ export async function exportEpisodeBundle(
   const usedZipPaths = new Set<string>(["manifest.json", "storyboard.md"]);
   const bundleAssets: BundleAssetEntry[] = [];
   const exportedAssetIds = new Set<string>();
-  const assetsDir = getAssetsDir();
+  const assetStore = getAssetStore();
 
   for (const row of assetRows) {
-    const absPath = path.join(assetsDir, row.relPath);
-    const file = Bun.file(absPath);
-    if (!(await file.exists())) continue;
-
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = await assetStore.readBytes(row.relPath);
+    if (!bytes) continue;
     const ext =
       path.extname(row.filename).toLowerCase() ||
       path.extname(row.relPath).toLowerCase() ||

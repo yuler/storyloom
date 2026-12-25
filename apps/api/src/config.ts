@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 let envLoaded = false;
@@ -24,7 +25,7 @@ function parseEnvContent(content: string): Record<string, string> {
 }
 
 export function loadEnvFiles(): void {
-  if (envLoaded) return;
+  if (envLoaded || process.env.NODE_ENV === "test") return;
   envLoaded = true;
 
   const apiDir = path.resolve(import.meta.dir, "..");
@@ -135,6 +136,112 @@ export function getAssetsDir(): string {
 /** Scratch space for in-flight Colab runs (git-ignored). */
 export function getRunsDir(): string {
   return path.join(getStoryloomHome(), ".tmp", "runs");
+}
+
+/** Local on-demand cache for cloud assets (git-ignored). */
+export function getAssetCacheDir(): string {
+  return path.join(getStoryloomHome(), ".tmp", "cache");
+}
+
+export function getMachineId(): string {
+  loadEnvFiles();
+  return process.env.STORYLOOM_MACHINE_ID?.trim() || os.hostname() || "local";
+}
+
+export type DatabaseConfig =
+  | { driver: "local"; dbPath: string }
+  | { driver: "turso"; url: string; authToken?: string };
+
+export function getDatabaseConfig(dbPathOverride?: string): DatabaseConfig {
+  if (dbPathOverride) {
+    return { driver: "local", dbPath: dbPathOverride };
+  }
+  loadEnvFiles();
+  const url = process.env.TURSO_DATABASE_URL?.trim() || "";
+  const authToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+
+  if (!url && authToken) {
+    throw new Error(
+      "TURSO_AUTH_TOKEN is set without TURSO_DATABASE_URL. Set TURSO_DATABASE_URL or unset TURSO_AUTH_TOKEN to use local SQLite."
+    );
+  }
+  if (url) {
+    if (!/^(?:libsql|https?|wss?):\/\//i.test(url)) {
+      throw new Error(
+        `Invalid TURSO_DATABASE_URL "${url}": expected libsql://, https://, or http:// URL.`
+      );
+    }
+    return { driver: "turso", url, authToken };
+  }
+  return { driver: "local", dbPath: getDbPath() };
+}
+
+export type AssetStorageConfig =
+  | { driver: "local"; assetsDir: string }
+  | {
+      driver: "s3";
+      endpoint: string;
+      bucket: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      region: string;
+      prefix: string;
+      publicUrl?: string;
+      cacheDir: string;
+      cacheMaxBytes: number;
+    };
+
+function normalizeS3Prefix(raw: string | undefined): string {
+  if (!raw) return "";
+  const cleaned = raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  return cleaned ? `${cleaned}/` : "";
+}
+
+export function getAssetStorageConfig(): AssetStorageConfig {
+  loadEnvFiles();
+  const endpoint = process.env.S3_ENDPOINT?.trim() || "";
+  const bucket = process.env.S3_BUCKET?.trim() || "";
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim() || "";
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim() || "";
+
+  const anyConfigured = Boolean(
+    endpoint || bucket || accessKeyId || secretAccessKey
+  );
+  if (!anyConfigured) {
+    return { driver: "local", assetsDir: getAssetsDir() };
+  }
+
+  const missing: string[] = [];
+  if (!endpoint) missing.push("S3_ENDPOINT");
+  if (!bucket) missing.push("S3_BUCKET");
+  if (!accessKeyId) missing.push("S3_ACCESS_KEY_ID");
+  if (!secretAccessKey) missing.push("S3_SECRET_ACCESS_KEY");
+  if (missing.length > 0) {
+    throw new Error(
+      `Incomplete S3 storage configuration: missing ${missing.join(", ")}.`
+    );
+  }
+
+  const region = process.env.S3_REGION?.trim() || "auto";
+  const prefix = normalizeS3Prefix(process.env.S3_PREFIX);
+  const publicUrl =
+    process.env.S3_PUBLIC_URL?.trim().replace(/\/+$/, "") || undefined;
+  const rawCacheMb = Number(process.env.S3_CACHE_MAX_MB?.trim() || "2048");
+  const cacheMaxMb =
+    Number.isFinite(rawCacheMb) && rawCacheMb > 0 ? rawCacheMb : 2048;
+
+  return {
+    driver: "s3",
+    endpoint,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    region,
+    prefix,
+    publicUrl,
+    cacheDir: getAssetCacheDir(),
+    cacheMaxBytes: Math.round(cacheMaxMb * 1024 * 1024),
+  };
 }
 
 export function ensureDataDirs(): void {

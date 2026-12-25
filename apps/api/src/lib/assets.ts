@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { Asset } from "@storyloom/shared";
-import { getAssetsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets } from "../db/schema";
+import { getAssetStore } from "./assetStore";
 import { newId, nowIso } from "./ids";
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -32,15 +32,15 @@ export async function saveUploadedFile(db: AppDb, file: File): Promise<Asset> {
   const extFromName = path.extname(originalName).toLowerCase();
   const ext = extFromName || MIME_TO_EXT[file.type] || "";
   const relPath = `${id}${ext}`;
-  const absPath = path.join(getAssetsDir(), relPath);
+  const mimeType = file.type || "application/octet-stream";
 
   const bytes = await file.arrayBuffer();
-  await Bun.write(absPath, bytes);
+  await getAssetStore().put(relPath, bytes, mimeType);
 
   const row = {
     id,
     filename: originalName,
-    mimeType: file.type || "application/octet-stream",
+    mimeType,
     size: bytes.byteLength,
     relPath,
     createdAt: nowIso(),

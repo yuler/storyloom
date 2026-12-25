@@ -20,20 +20,16 @@ interface PartialCanvas {
  * One-time idempotent backfill: ensures every character referenced by any
  * episode's storyboard or canvas is included in its parent project's `castJson`.
  */
-export function backfillProjectCast(db: AppDb): void {
-  const allProjects = db.select().from(projects).all();
+export async function backfillProjectCast(db: AppDb): Promise<void> {
+  const allProjects = await db.select().from(projects);
   if (allProjects.length === 0) return;
 
   const validCharacterIds = new Set(
-    db
-      .select({ id: characters.id })
-      .from(characters)
-      .all()
-      .map((c) => c.id)
+    (await db.select({ id: characters.id }).from(characters)).map((c) => c.id)
   );
   if (validCharacterIds.size === 0) return;
 
-  const allEpisodes = db.select().from(episodes).all();
+  const allEpisodes = await db.select().from(episodes);
   const episodesByProject = new Map<string, typeof allEpisodes>();
   for (const ep of allEpisodes) {
     const list = episodesByProject.get(ep.projectId) ?? [];
@@ -78,10 +74,10 @@ export function backfillProjectCast(db: AppDb): void {
 
     if (additions.length > 0) {
       const merged = [...existingCast, ...additions];
-      db.update(projects)
+      await db
+        .update(projects)
         .set({ castJson: JSON.stringify(merged) })
-        .where(eq(projects.id, project.id))
-        .run();
+        .where(eq(projects.id, project.id));
     }
   }
 }

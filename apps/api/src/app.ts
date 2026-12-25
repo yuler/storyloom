@@ -19,6 +19,10 @@ import {
   createQueueRoutes,
 } from "./routes/queue";
 import { createShotsRoutes } from "./routes/shots";
+import {
+  createStorageRoutes,
+  getStorageStatusSnapshot,
+} from "./routes/storage";
 import { createUsageRoutes } from "./routes/usage";
 import { createScheduler, type Scheduler } from "./queue";
 
@@ -77,8 +81,10 @@ export function createApp(db: AppDb, options?: AppOptions) {
       textModelConfigured: Boolean(textModel.apiKey),
       textModelProvider: textModel.provider,
       textModel: textModel.model,
+      storage: getStorageStatusSnapshot(),
     });
   });
+  app.route("/api/storage", createStorageRoutes());
   app.route("/api/assets", createAssetsRoutes(db));
   app.route("/api/characters", createCharactersRoutes(db, options?.fetchImpl));
   app.route("/api/projects", createProjectsRoutes(db));
