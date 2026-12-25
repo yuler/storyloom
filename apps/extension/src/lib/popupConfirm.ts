@@ -1,5 +1,9 @@
 import { CANVAS_ONLY_KEY } from "./mapping.ts";
-import type { EpisodeShotOption, StoryloomCharacter } from "./types.ts";
+import type {
+  CharacterImageKind,
+  EpisodeShotOption,
+  StoryloomCharacter,
+} from "./types.ts";
 
 /**
  * `chrome.storage` is undefined when the loaded manifest lacks the `storage`
@@ -44,6 +48,34 @@ export function findOverwrittenShotLabels(params: {
 
 export function characterHasAvatar(character: StoryloomCharacter): boolean {
   return (character.images ?? []).some((img) => img.kind === "avatar");
+}
+
+const CHARACTER_KIND_LABELS: Record<CharacterImageKind, string> = {
+  real: "真实照",
+  avatar: "头像",
+  portrait: "定妆照",
+};
+
+/**
+ * Summarizes existing images on `character` that will be overwritten by uploading `kinds`,
+ * e.g. ["3 张真实照", "1 张头像", "4 张定妆照"]. Empty array when nothing will be overwritten.
+ */
+export function findOverwrittenCharacterImageParts(
+  character: StoryloomCharacter,
+  kinds: readonly CharacterImageKind[],
+): string[] {
+  const images = character.images ?? [];
+  const parts: string[] = [];
+  for (const kind of kinds) {
+    const count = images.filter((img) => {
+      const normalized = img.kind === "outfit" ? "portrait" : img.kind;
+      return normalized === kind;
+    }).length;
+    if (count > 0) {
+      parts.push(`${count} 张${CHARACTER_KIND_LABELS[kind]}`);
+    }
+  }
+  return parts;
 }
 
 export interface ConfirmBar {

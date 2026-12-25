@@ -16,6 +16,7 @@ import {
 import { buildArchiveFilename } from "./lib/naming.ts";
 import {
   createConfirmBar,
+  findOverwrittenCharacterImageParts,
   findOverwrittenShotLabels,
   isExtensionStorageAvailable,
   shotStateChanged,
@@ -716,29 +717,39 @@ function setBusy(busy: boolean): void {
  * content. Stays busy while asking so the selection cannot change underneath.
  */
 async function confirmOverwriteIfNeeded(selected: ExtractedImage[]): Promise<boolean> {
-  if (prefs.targetMode === "project_assets" || prefs.targetMode === "character") {
-    return true;
-  }
+  if (prefs.targetMode === "project_assets") return true;
 
   const client = new StoryloomClient(prefs.apiUrl);
   setBusy(true);
   setStatus("正在检查目标是否已有内容...");
   let message = "";
   try {
-    const fresh = extractEpisodeShotOptions(await client.getEpisode(prefs.episodeId));
-    if (shotStateChanged(episodeShots, fresh)) {
-      setBusy(false);
-      await loadEpisodeShots(prefs.episodeId);
-      setStatus("镜头状态已变化，请检查分配后再发送。", "error");
-      return false;
-    }
-    const labels = findOverwrittenShotLabels({
-      orderedSelectedIndices: selected.map((img) => img.index),
-      assignments: getEffectiveEpisodeMap(),
-      shots: fresh,
-    });
-    if (labels.length > 0) {
-      message = `将覆盖 ${labels.length} 个已有图的镜头：${labels.join("、")}。确认覆盖？`;
+    if (prefs.targetMode === "project") {
+      const fresh = extractEpisodeShotOptions(await client.getEpisode(prefs.episodeId));
+      if (shotStateChanged(episodeShots, fresh)) {
+        setBusy(false);
+        await loadEpisodeShots(prefs.episodeId);
+        setStatus("镜头状态已变化，请检查分配后再发送。", "error");
+        return false;
+      }
+      const labels = findOverwrittenShotLabels({
+        orderedSelectedIndices: selected.map((img) => img.index),
+        assignments: getEffectiveEpisodeMap(),
+        shots: fresh,
+      });
+      if (labels.length > 0) {
+        message = `将覆盖 ${labels.length} 个已有图的镜头：${labels.join("、")}。确认覆盖？`;
+      }
+    } else {
+      const character = await client.getCharacter(prefs.characterId);
+      const kinds =
+        selected.length === CHARACTER_FULL_IMAGE_COUNT
+          ? (["real", "avatar", "portrait"] as const)
+          : (["avatar", "portrait"] as const);
+      const overwritten = findOverwrittenCharacterImageParts(character, kinds);
+      if (overwritten.length > 0) {
+        message = `角色「${character.name}」已有 ${overwritten.join("、")}，将被直接覆盖。确认覆盖？`;
+      }
     }
   } catch (err) {
     setBusy(false);

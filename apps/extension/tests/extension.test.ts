@@ -26,6 +26,7 @@ import {
   computeEpisodeAssignments,
   extractEpisodeShotOptions,
 } from "../src/lib/mapping.ts";
+import { findOverwrittenCharacterImageParts } from "../src/lib/popupConfirm.ts";
 import { buildUploadPlan } from "../src/lib/popupTransfer.ts";
 import {
   buildThumbTargetOptions,
@@ -710,5 +711,31 @@ describe("selection & assignment UI helpers", () => {
       { value: "sb:2", label: "镜 02 · 覆盖" },
       { value: CANVAS_ONLY_KEY, label: "仅画布" },
     ]);
+  });
+
+  test("findOverwrittenCharacterImageParts summarizes existing images for target kinds", () => {
+    const character = {
+      id: "chr_1",
+      name: "小林",
+      images: [
+        { id: "1", kind: "real" },
+        { id: "2", kind: "real" },
+        { id: "3", kind: "avatar" },
+        { id: "4", kind: "portrait" },
+      ],
+    };
+    expect(
+      findOverwrittenCharacterImageParts(character, ["real", "avatar", "portrait"]),
+    ).toEqual(["2 张真实照", "1 张头像", "1 张定妆照"]);
+    expect(
+      findOverwrittenCharacterImageParts(character, ["avatar", "portrait"]),
+    ).toEqual(["1 张头像", "1 张定妆照"]);
+    expect(
+      findOverwrittenCharacterImageParts({ id: "chr_2", name: "新角色", images: [] }, [
+        "real",
+        "avatar",
+        "portrait",
+      ]),
+    ).toEqual([]);
   });
 });
