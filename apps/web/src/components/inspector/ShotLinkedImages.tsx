@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { listShotLinkedImages } from "@/lib/shotImages";
 import type { StoryFlowNode } from "@/types/canvas";
 
@@ -21,6 +22,7 @@ interface ShotLinkedImagesProps {
   nodes: StoryFlowNode[];
   edges: Edge[];
   charactersById: Map<string, Character>;
+  characterRefsContext?: ResolveNodeImagesContext;
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
   onUpdateEdgeFrameAnchor?: (
@@ -35,6 +37,7 @@ export function ShotLinkedImages({
   nodes,
   edges,
   charactersById,
+  characterRefsContext,
   highlightedNodeId,
   onHighlightNode,
   onUpdateEdgeFrameAnchor,
@@ -43,7 +46,8 @@ export function ShotLinkedImages({
     shotNodeId,
     nodes,
     edges,
-    charactersById
+    charactersById,
+    characterRefsContext
   );
 
   return (

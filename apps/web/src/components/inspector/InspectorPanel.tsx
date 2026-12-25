@@ -12,7 +12,7 @@ import type {
   VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal, X } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
 import { Button } from "@/components/ui/button";
 import { countShotRefImages } from "@/lib/characterRefs";
@@ -83,6 +83,7 @@ interface InspectorPanelProps {
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
+  onClose?: () => void;
 }
 
 export function InspectorPanel({
@@ -111,6 +112,7 @@ export function InspectorPanel({
   onDeleteNode,
   highlightedNodeId,
   onHighlightNode,
+  onClose,
 }: InspectorPanelProps) {
   const renderContent = () => {
     if (!selection) {
@@ -183,6 +185,10 @@ export function InspectorPanel({
         const shot = shotsById.get(node.data.shotId);
         if (!shot) return null;
         const inferred = inferShotMode(node.id, nodes, edges);
+        const characterRefsContext = {
+          projectCast: activeProject.cast,
+          episodeStoryboard: activeEpisode.storyboard,
+        };
         return (
           <ShotInspector
             project={activeProject}
@@ -194,7 +200,8 @@ export function InspectorPanel({
               node.id,
               nodes,
               edges,
-              charactersById
+              charactersById,
+              characterRefsContext
             )}
             nodes={nodes}
             edges={edges}
@@ -231,6 +238,10 @@ export function InspectorPanel({
             character={char}
             nodeImageIds={node.data.imageIds}
             nodeImageId={node.data.imageId}
+            characterRefsContext={{
+              projectCast: activeProject?.cast,
+              episodeStoryboard: activeEpisode?.storyboard,
+            }}
             onSelectNodeImages={(imageIds) =>
               onUpdateNodeData(node.id, { imageIds, imageId: undefined })
             }
@@ -274,10 +285,23 @@ export function InspectorPanel({
   };
 
   return (
-    <aside className="flex h-full w-64 xl:w-72 2xl:w-80 shrink-0 flex-col border-l bg-card">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4 text-sm font-semibold">
-        <SlidersHorizontal className="size-4 text-primary" />
-        属性面板
+    <aside className="flex h-full w-64 xl:w-72 2xl:w-80 shrink-0 flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/10">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4 text-sm font-semibold">
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="size-4 text-primary" />
+          属性面板
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            title="隐藏属性面板"
+            aria-label="隐藏属性面板"
+            className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">{renderContent()}</div>

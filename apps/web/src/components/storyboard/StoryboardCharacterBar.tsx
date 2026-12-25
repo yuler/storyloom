@@ -7,17 +7,12 @@ import {
   type StoryboardCharacterRef,
 } from "@storyloom/shared";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Files,
-  Image as ImageIcon,
-  Loader2,
   Users,
   ZoomIn,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -38,17 +33,12 @@ export interface StoryboardPreviewImage {
 interface StoryboardCharacterBarProps {
   refs: StoryboardCharacterRef[];
   allSlots: StoryboardCharacterImageSlot[];
-  totalRefImageCount?: number;
   charactersById: ReadonlyMap<string, Character>;
   projectCast?: readonly ProjectCastMember[];
   characterStylingMap?: Readonly<Record<string, CharacterStyling>>;
-  copiedKey: string | null;
-  busyKey: string | null;
   /** Shared with the project-asset bar so both collapse together. */
   collapsed: boolean;
   onToggleCollapsed: () => void;
-  onCopySheet: () => void;
-  onCopyFiles: () => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
   onSelectStyling: (
     characterId: string,
@@ -59,22 +49,16 @@ interface StoryboardCharacterBarProps {
 export function StoryboardCharacterBar({
   refs,
   allSlots,
-  totalRefImageCount,
   charactersById,
   projectCast,
   characterStylingMap,
-  copiedKey,
-  busyKey,
   collapsed,
   onToggleCollapsed,
-  onCopySheet,
-  onCopyFiles,
   onPreviewImage,
   onSelectStyling,
 }: StoryboardCharacterBarProps) {
   const scrollRef = useHorizontalWheel<HTMLDivElement>();
-  const imageCount =
-    totalRefImageCount ?? allSlots.filter((s) => !s.isShotOverride).length;
+  const imageCount = allSlots.filter((s) => !s.isShotOverride).length;
   if (refs.length === 0 && imageCount === 0) return null;
   const castByCharId = new Map(
     (projectCast ?? []).map((m) => [m.characterId, m])
@@ -102,50 +86,6 @@ export function StoryboardCharacterBar({
           <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
             共 {imageCount} 张图
           </Badge>
-          <span className={collapsed ? "hidden" : "text-[11px] text-muted-foreground"}>
-            ① 先复制人物图贴给 Gemini → ② 再复制完整 Prompt 发送，定妆编号自动对应（点击图片可放大查看）
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={imageCount === 0 || busyKey !== null}
-            className="h-7 gap-1.5 px-2.5 text-[11px]"
-            onClick={onCopySheet}
-          >
-            {busyKey === "__sheet__" ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : copiedKey === "__sheet__" ? (
-              <Check className="size-3 text-emerald-600" />
-            ) : (
-              <ImageIcon className="size-3" />
-            )}
-            {copiedKey === "__sheet__"
-              ? "已复制参考合图"
-              : "一键复制参考合图"}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={imageCount === 0 || busyKey !== null}
-            className="h-7 gap-1.5 px-2.5 text-[11px]"
-            onClick={onCopyFiles}
-            title="写入系统多文件剪贴板（Windows / Linux 支持多图；macOS 多图请使用「一键复制人物参考合图」）"
-          >
-            {busyKey === "__files__" ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : copiedKey === "__files__" ? (
-              <Check className="size-3 text-emerald-600" />
-            ) : (
-              <Files className="size-3" />
-            )}
-            {copiedKey === "__files__" ? "已复制多张原图" : "复制多张原图"}
-          </Button>
         </div>
       </div>
 

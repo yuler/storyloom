@@ -216,7 +216,8 @@ export function buildStoryboardCanvasSync<
   );
   for (const charId of storyboard.characterIds) {
     if (!shotReferencedCharIds.has(charId)) {
-      ensureCharNode(charId, resolveRefImageId(charId, null));
+      // No shot override -> omit imageIds so the node dynamically inherits episode/project styling.
+      ensureCharNode(charId, null);
     }
   }
 
@@ -298,8 +299,15 @@ export function buildStoryboardCanvasSync<
     const shotOverrides = getShotPortraitOverrides(plan);
     for (const charId of plan.characterIds) {
       const overrideId = shotOverrides[charId] ?? null;
-      const imageId = resolveRefImageId(charId, overrideId);
-      const charNodeId = ensureCharNode(charId, imageId);
+      const defaultImageId = resolveRefImageId(charId, null);
+      const overrideImageId = overrideId
+        ? resolveRefImageId(charId, overrideId)
+        : null;
+      const explicitImageId =
+        overrideImageId && overrideImageId !== defaultImageId
+          ? overrideImageId
+          : null;
+      const charNodeId = ensureCharNode(charId, explicitImageId);
       baseEdges.push({
         id: makeId("e"),
         source: charNodeId,
@@ -899,8 +907,13 @@ export function setShotCharactersOnCanvas<
   for (const charId of characterIds) {
     if (seenCharIds.has(charId)) continue;
     seenCharIds.add(charId);
-    const imageId = resolveImageId(charId);
-    const key = `${charId}::${imageId ?? ""}`;
+    const overrideId = portraitOverrides?.[charId] ?? null;
+    const defaultImageId = resolveImageId(charId);
+    const explicitImageId =
+      overrideId && defaultImageId && overrideId === defaultImageId
+        ? defaultImageId
+        : null;
+    const key = `${charId}::${explicitImageId ?? ""}`;
     let charNodeId = charNodeIdByKey.get(key);
     if (!charNodeId) {
       charNodeId = makeId("n_chr");
@@ -908,8 +921,8 @@ export function setShotCharactersOnCanvas<
         id: charNodeId,
         type: "character",
         position: { x: CHAR_X, y: nextCharY },
-        data: imageId
-          ? { characterId: charId, imageIds: [imageId] }
+        data: explicitImageId
+          ? { characterId: charId, imageIds: [explicitImageId] }
           : { characterId: charId },
       });
       charNodeIdByKey.set(key, charNodeId);

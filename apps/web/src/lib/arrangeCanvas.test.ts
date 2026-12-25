@@ -84,4 +84,30 @@ describe("arrangeCanvasNodes", () => {
     expect(pos.s2).toEqual({ x: 1140, y: 350 });
     expect(pos.v2).toEqual({ x: 1480, y: 350 });
   });
+
+  it("vertically centers image/shot/video per row and expands row gap for tall shot nodes", () => {
+    const nodes: StoryFlowNode[] = [
+      { id: "i1", type: "image", position: { x: 0, y: 0 }, measured: { width: 180, height: 180 }, data: {} },
+      { id: "s1", type: "shot", position: { x: 0, y: 0 }, measured: { width: 256, height: 340 }, data: { shotId: "sht_1" } },
+      { id: "v1", type: "video", position: { x: 0, y: 0 }, measured: { width: 256, height: 200 }, data: {} },
+      { id: "s2", type: "shot", position: { x: 0, y: 0 }, measured: { width: 256, height: 200 }, data: { shotId: "sht_2" } },
+    ];
+    const edges: Edge[] = [
+      { id: "e1", source: "i1", target: "s1" },
+      { id: "e2", source: "s1", target: "v1" },
+    ];
+
+    const arranged = arrangeCanvasNodes(nodes, edges, [
+      { id: "sht_1", sortOrder: 0 },
+      { id: "sht_2", sortOrder: 1 },
+    ]);
+    const pos = Object.fromEntries(arranged.map((n) => [n.id, n.position]));
+
+    // Row 1 height = 340 (center = 80 + 170 = 250)
+    expect(pos.s1.y).toBe(80);
+    expect(pos.i1.y).toBe(160); // 250 - 90
+    expect(pos.v1.y).toBe(150); // 250 - 100
+    // Row 2 starts after 340 + 60 = 400 -> 480 (no overlap)
+    expect(pos.s2.y).toBe(480);
+  });
 });

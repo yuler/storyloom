@@ -6,6 +6,8 @@ import {
 } from "@storyloom/shared";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ImagePlus,
   Loader2,
@@ -56,6 +58,7 @@ export function StoryboardKeyframeSlot({
 }: StoryboardKeyframeSlotProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState(keyframe.prompt);
+  const [promptExpanded, setPromptExpanded] = useState(false);
   const [posStr, setPosStr] = useState(String(keyframe.position ?? 50));
   const [isDragging, setIsDragging] = useState(false);
   const pasteKey = useId();
@@ -258,6 +261,24 @@ export function StoryboardKeyframeSlot({
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((v) => !v)}
+              title={promptExpanded ? "收起提示词" : "展开完整提示词"}
+              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              {promptExpanded ? (
+                <>
+                  <ChevronUp className="size-2.5" />
+                  收起
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-2.5" />
+                  展开
+                </>
+              )}
+            </button>
             {showCopySingle && onCopySinglePrompt && (
               <button
                 type="button"
@@ -291,22 +312,44 @@ export function StoryboardKeyframeSlot({
           </div>
         </div>
 
-        <Textarea
-          rows={isFirst ? 4 : 3}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onBlur={commitPrompt}
-          className={
-            isFirst
-              ? "min-h-[82px] flex-1 text-xs leading-snug"
-              : "min-h-[64px] flex-1 text-xs leading-snug"
-          }
-          placeholder={
-            isFirst
-              ? "静态构图、角色外观、场景光线..."
-              : "承接首帧场景与穿搭，描写此时间节点的姿态、表情与机位变化..."
-          }
-        />
+        {promptExpanded ? (
+          <Textarea
+            autoFocus
+            rows={isFirst ? 4 : 3}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onBlur={commitPrompt}
+            className={
+              isFirst
+                ? "min-h-[82px] flex-1 text-xs leading-snug"
+                : "min-h-[64px] flex-1 text-xs leading-snug"
+            }
+            placeholder={
+              isFirst
+                ? "静态构图、角色外观、场景光线..."
+                : "承接首帧场景与穿搭，描写此时间节点的姿态、表情与机位变化..."
+            }
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setPromptExpanded(true)}
+            title="点击展开查看或编辑完整 Prompt"
+            className="w-full flex-1 rounded-lg border border-input bg-muted/20 px-2.5 py-1.5 text-left text-xs leading-snug text-foreground/90 transition hover:border-primary/50 hover:bg-muted/40"
+          >
+            <p className="line-clamp-3 whitespace-pre-wrap break-words">
+              {prompt.trim() ? (
+                prompt
+              ) : (
+                <span className="italic text-muted-foreground">
+                  {isFirst
+                    ? "静态构图、角色外观、场景光线..."
+                    : "承接首帧场景与穿搭，描写此时间节点的姿态、表情与机位变化..."}
+                </span>
+              )}
+            </p>
+          </button>
+        )}
       </div>
     </div>
   );

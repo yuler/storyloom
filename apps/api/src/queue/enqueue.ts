@@ -3,8 +3,10 @@ import {
   readImageEdgeAnchor,
   resolveShot,
   type CanvasData,
+  type EpisodeStoryboard,
   type GenerationMiddleFrame,
   type GenerationParams,
+  type ProjectCastMember,
   type ShotMode,
 } from "@storyloom/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -38,23 +40,54 @@ export interface EnqueueResult {
   skipped: EnqueueSkip[];
 }
 
-/** Asset ids a character node sends as ref_images: explicit selection, else default image. */
+/**
+ * Asset ids a character node sends as ref_images:
+ * explicit node selection -> episode styling -> project cast -> default portrait -> character default.
+ */
 function characterNodeAssetIds(
   data: Record<string, unknown>,
-  images: Array<typeof characterImages.$inferSelect>
+  images: Array<typeof characterImages.$inferSelect>,
+  context?: {
+    projectCast?: ReadonlyArray<ProjectCastMember>;
+    episodeStoryboard?: Pick<
+      EpisodeStoryboard,
+      "characterStylingMap" | "characterImageMap"
+    > | null;
+  }
 ): string[] {
-  const own = images.filter((img) => img.characterId === data.characterId);
+  const charId = typeof data.characterId === "string" ? data.characterId : "";
+  const own = images.filter((img) => img.characterId === charId);
   const selected = (
     (data.imageIds as string[] | undefined) ??
     (data.imageId ? [data.imageId as string] : [])
   )
     .map((id) => own.find((img) => img.id === id))
     .filter((img): img is NonNullable<typeof img> => Boolean(img));
-  const picked =
-    selected.length > 0
-      ? selected
-      : [own.find((img) => img.isDefault) ?? own[0]].filter(Boolean);
-  return picked.map((img) => img!.assetId);
+  if (selected.length > 0) {
+    return selected.map((img) => img.assetId);
+  }
+
+  const portraits = own.filter((img) => img.kind === "portrait");
+  const findPortrait = (id?: string | null) =>
+    id ? (portraits.find((img) => img.id === id) ?? null) : null;
+
+  const epStyling = context?.episodeStoryboard?.characterStylingMap?.[charId];
+  const cast = context?.projectCast?.find((m) => m.characterId === charId);
+  const legacyId = context?.episodeStoryboard?.characterImageMap?.[charId];
+  const legacyImg = legacyId ? (own.find((img) => img.id === legacyId) ?? null) : null;
+
+  const fallback =
+    findPortrait(epStyling?.portraitImageId) ??
+    findPortrait(epStyling?.outfitImageId) ??
+    findPortrait(cast?.portraitImageId) ??
+    findPortrait(cast?.outfitImageId) ??
+    (legacyImg?.kind === "portrait" ? legacyImg : null) ??
+    portraits.find((img) => img.isDefault) ??
+    portraits[0] ??
+    own.find((img) => img.isDefault) ??
+    own[0];
+
+  return fallback ? [fallback.assetId] : [];
 }
 
 /**
@@ -167,8 +200,19 @@ export async function enqueueShots(
             )
           )
       : [];
+    const projectCast = parseJson<ProjectCastMember[]>(project.castJson, []);
+    const episodeStoryboard = episode.storyboardJson
+      ? parseJson<EpisodeStoryboard | null>(episode.storyboardJson, null)
+      : null;
     const refImageAssetIds = [
-      ...new Set(charNodes.flatMap((n) => characterNodeAssetIds(n.data, allImages))),
+      ...new Set(
+        charNodes.flatMap((n) =>
+          characterNodeAssetIds(n.data, allImages, {
+            projectCast,
+            episodeStoryboard,
+          })
+        )
+      ),
     ].slice(0, MAX_SHOT_REF_IMAGES);
 
     if (shot.mode === "i2v" && !firstFrameAssetId) {

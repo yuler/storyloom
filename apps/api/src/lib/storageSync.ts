@@ -1,8 +1,8 @@
 import {
-  getAssetStorageConfig,
   getAssetsDir,
   getDatabaseConfig,
   getDbPath,
+  getS3AssetStorageConfig,
 } from "../config";
 import { createDb, type AppDb, type DbContext } from "../db";
 import {
@@ -254,12 +254,12 @@ export async function runStorageSync(options: {
   const dryRun = Boolean(options.dryRun);
 
   const dbCfg = getDatabaseConfig();
-  const assetCfg = getAssetStorageConfig();
+  const s3Cfg = getS3AssetStorageConfig();
 
   let scope: "all" | "db" | "assets";
   if (requestedScope === "auto") {
     const hasDb = dbCfg.driver === "turso";
-    const hasAssets = assetCfg.driver === "s3";
+    const hasAssets = s3Cfg !== null;
     if (!hasDb && !hasAssets) {
       throw new Error(
         "No cloud storage backend is configured. Set TURSO_DATABASE_URL and/or S3_* variables in .env."
@@ -278,7 +278,7 @@ export async function runStorageSync(options: {
       "Cloud database (TURSO_DATABASE_URL) is not configured. Configure Turso or pass --scope assets."
     );
   }
-  if (needAssets && assetCfg.driver !== "s3") {
+  if (needAssets && !s3Cfg) {
     throw new Error(
       "Cloud S3 storage (S3_ENDPOINT/S3_BUCKET/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY) is not configured. Configure S3 or pass --scope db."
     );
@@ -302,11 +302,11 @@ export async function runStorageSync(options: {
     }
 
     let assetsResult: AssetsSyncSummary | null = null;
-    if (needAssets && assetCfg.driver === "s3") {
+    if (needAssets && s3Cfg) {
       const localStore = createLocalAssetStore(
         options.localAssetsDir ?? getAssetsDir()
       );
-      const remoteStore = createS3AssetStore(assetCfg);
+      const remoteStore = createS3AssetStore(s3Cfg);
       const sourceDb =
         direction === "push"
           ? localCtx.db

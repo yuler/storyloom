@@ -17,6 +17,7 @@ interface QueueTaskListProps {
   tasks: QueueTaskView[];
   currentGenerationId: string | null;
   busy?: boolean;
+  layout?: "horizontal" | "vertical";
   onCancel: (taskId: string) => void;
   onRetry: (taskId: string) => void;
   /** Full desired order of the draggable (not yet rendering) tasks. */
@@ -29,13 +30,14 @@ interface DropTarget {
 }
 
 /**
- * Fixed-width task chips wrapped like a grid. Tasks that have not started
- * rendering can be dragged to jump the queue.
+ * Task list (horizontal wrapped chips or vertical list). Tasks that have not
+ * started rendering can be dragged to jump the queue.
  */
 export function QueueTaskList({
   tasks,
   currentGenerationId,
   busy,
+  layout = "vertical",
   onCancel,
   onRetry,
   onReorder,
@@ -44,6 +46,7 @@ export function QueueTaskList({
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [optimistic, setOptimistic] = useState<string[] | null>(null);
 
+  const vertical = layout === "vertical";
   const isCurrent = (t: QueueTaskView) => t.generationId === currentGenerationId;
   const isDraggable = (t: QueueTaskView) =>
     t.status === "queued" || (t.status === "running" && !isCurrent(t));
@@ -73,7 +76,7 @@ export function QueueTaskList({
   };
 
   return (
-    <ul className="flex flex-wrap gap-1.5">
+    <ul className={cn("flex gap-1.5", vertical ? "flex-col" : "flex-wrap")}>
       {display.map((t) => {
         const current = isCurrent(t);
         const draggable = isDraggable(t);
@@ -94,7 +97,9 @@ export function QueueTaskList({
               if (!dragId || !draggable || dragId === t.id) return;
               e.preventDefault();
               const rect = e.currentTarget.getBoundingClientRect();
-              const after = e.clientX > rect.left + rect.width / 2;
+              const after = vertical
+                ? e.clientY > rect.top + rect.height / 2
+                : e.clientX > rect.left + rect.width / 2;
               if (drop?.id !== t.id || drop.after !== after) setDrop({ id: t.id, after });
             }}
             onDrop={(e) => {
@@ -103,15 +108,20 @@ export function QueueTaskList({
             }}
             onDragEnd={endDrag}
             className={cn(
-              "relative flex w-60 shrink-0 items-center gap-1.5 rounded-md border bg-card px-2 py-1.5",
+              "relative flex items-center gap-1.5 rounded-md border bg-card px-2 py-1.5 text-xs",
+              vertical ? "w-full" : "w-60 shrink-0",
               draggable && "cursor-grab active:cursor-grabbing",
               current && "border-blue-500/60 bg-blue-500/10",
               t.status === "done" && "border-emerald-500/30 bg-emerald-500/5",
               dragId === t.id && "opacity-40",
               drop?.id === t.id &&
-                (drop.after
-                  ? "shadow-[2px_0_0_0_var(--color-primary)]"
-                  : "shadow-[-2px_0_0_0_var(--color-primary)]")
+                (vertical
+                  ? drop.after
+                    ? "shadow-[0_2px_0_0_var(--color-primary)]"
+                    : "shadow-[0_-2px_0_0_var(--color-primary)]"
+                  : drop.after
+                    ? "shadow-[2px_0_0_0_var(--color-primary)]"
+                    : "shadow-[-2px_0_0_0_var(--color-primary)]")
             )}
           >
             {draggable && (

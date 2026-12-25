@@ -7,6 +7,7 @@ import {
   Clock,
   Cpu,
   ListVideo,
+  Pause,
   Play,
   Plus,
   Power,
@@ -14,12 +15,15 @@ import {
   RefreshCw,
   Square,
   Terminal,
+  Trash2,
   User,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -31,6 +35,7 @@ import { ActiveSessionBanner } from "./ActiveSessionBanner";
 import { QueueTaskList } from "./QueueTaskList";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const PHASE_LABEL: Record<string, string> = {
   allocate: "分配 GPU",
@@ -60,6 +65,31 @@ function formatCountdown(deadlineIso: string | null, nowMs: number): string | nu
   return `${min}:${String(sec).padStart(2, "0")}`;
 }
 
+/** Colorful Google Colab interlocking CO loops icon. */
+function ColabIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M4.54 9.46a4.5 4.5 0 0 1 6.36 0l1.1 1.1-1.98 1.98-1.1-1.1a1.7 1.7 0 1 0 0 2.4l1.1-1.1 1.98 1.98-1.1 1.1a4.5 4.5 0 1 1-6.36-6.36Z"
+        fill="#F9AB00"
+      />
+      <path
+        d="M19.46 9.46a4.5 4.5 0 0 0-6.36 0l-1.1 1.1 1.98 1.98 1.1-1.1a1.7 1.7 0 1 1 0 2.4l-1.1-1.1-1.98 1.98 1.1 1.1a4.5 4.5 0 1 0 6.36-6.36Z"
+        fill="#E37400"
+      />
+      <path
+        d="M10.9 10.56 12 9.46l1.1 1.1-1.1 1.1-1.1-1.1Z"
+        fill="#F9AB00"
+      />
+    </svg>
+  );
+}
+
 interface QueuePanelProps {
   queue: QueueSnapshot | undefined;
   onEnqueueAll?: () => void;
@@ -70,6 +100,7 @@ export function QueuePanel({
   onEnqueueAll,
 }: QueuePanelProps) {
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
+  const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
   const [gpu, setGpu] = useState("A100");
   const gpuLabel =
     GPU_OPTIONS.find((opt) => opt.value === gpu)?.label ?? gpu;
@@ -82,7 +113,8 @@ export function QueuePanel({
 
   const tasks = queue?.tasks ?? [];
   const logs = queue?.logs ?? [];
-  const queuedCount = tasks.filter((t) => t.status === "queued").length;
+  const queuedTasks = tasks.filter((t) => t.status === "queued");
+  const queuedCount = queuedTasks.length;
   const finishedCount = tasks.filter(
     (t) => t.status === "done" || t.status === "failed" || t.status === "skipped"
   ).length;
@@ -95,11 +127,12 @@ export function QueuePanel({
     tasks.find(
       (t) => t.status === "running" && t.generationId === queue?.currentGenerationId
     ) ?? null;
-  const waitingCount = tasks.filter(
+  const waitingTasks = tasks.filter(
     (t) =>
       t.status === "queued" ||
       (t.status === "running" && t.generationId !== currentTask?.generationId)
-  ).length;
+  );
+  const waitingCount = waitingTasks.length;
   const queueBadgeLabel = currentTask
     ? waitingCount > 0
       ? `1 生成中 · ${waitingCount} 排队`
@@ -119,6 +152,15 @@ export function QueuePanel({
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, [session?.idleDeadlineAt]);
+
+  useEffect(() => {
+    if (!taskDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTaskDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [taskDrawerOpen]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -196,7 +238,12 @@ export function QueuePanel({
   );
 
   const sessionSummary = (() => {
-    if (!session) return "Colab 未连接";
+    if (!session) {
+      if (run) {
+        return `Colab 未连接 · 最近一次：${run.sessionName} · ${run.status}${run.cuUsed ? ` · ${run.cuUsed} CU` : ""}`;
+      }
+      return "Colab 未连接";
+    }
     const alloc = session.alloc;
     if (session.status === "creating") {
       if (alloc?.state === "trying") {
@@ -254,14 +301,10 @@ export function QueuePanel({
       )}
 
       <div className="flex min-h-12 items-center justify-between gap-3 px-4 py-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-            <ListVideo className="size-4 shrink-0 text-primary" />
-            <span className="shrink-0 font-semibold">渲染队列</span>
-
-            <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
-              {queueBadgeLabel}
-            </Badge>
+            <ColabIcon className="size-5 shrink-0" />
+            <span className="shrink-0 font-semibold">Colab 渲染</span>
 
             <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
             {showGpuBadge && sessionSpec && (
@@ -293,8 +336,6 @@ export function QueuePanel({
                 ))}
               </span>
             )}
-
-            {autoStopToggle}
 
             {session && session.budget != null && session.status !== "stopping" && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
@@ -339,103 +380,139 @@ export function QueuePanel({
                 <RefreshCw className="size-3" />
               </button>
             </span>
+
+            <span className="hidden h-3.5 w-px bg-border sm:inline-block" />
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!session ? (
+                <>
+                  <Select
+                    value={gpu}
+                    onValueChange={(value) => {
+                      if (value) setGpu(value);
+                    }}
+                    disabled={busy}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="选择 GPU"
+                      className="h-7 bg-background px-2 text-xs"
+                    >
+                      <SelectValue>{gpuLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {GPU_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <label
+                    className="hidden items-center gap-1 text-[11px] text-muted-foreground xl:inline-flex"
+                    title="Session 预算 (CU)，留空不限"
+                  >
+                    <span>预算</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      value={budget}
+                      placeholder="不限"
+                      onChange={(e) => setBudget(e.target.value)}
+                      className="h-7 w-16 px-1.5 text-xs"
+                    />
+                  </label>
+                  <label
+                    className="hidden items-center gap-1 text-[11px] text-muted-foreground xl:inline-flex"
+                    title="空闲自动关机时间（分钟）"
+                  >
+                    <span>空闲</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={idleMin}
+                      onChange={(e) => setIdleMin(e.target.value)}
+                      className="h-7 w-14 px-1.5 text-xs"
+                    />
+                    <span>分</span>
+                  </label>
+                  <Button
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    disabled={busy}
+                    onClick={() => void createSession()}
+                  >
+                    <Power className="size-3" />
+                    创建 Session
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {running && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      disabled={busy}
+                      onClick={() => void act(() => api.queue.stop())}
+                    >
+                      <Square className="size-3" />
+                      停止渲染
+                    </Button>
+                  )}
+                  {session.status === "ready" && queuedCount > 0 && (
+                    <Button
+                      size="sm"
+                      className="h-7 gap-1 px-2.5 text-xs"
+                      disabled={busy}
+                      onClick={() => void act(() => api.queue.start())}
+                    >
+                      <Play className="size-3 fill-current" />
+                      继续渲染
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    disabled={busy || session.status === "stopping"}
+                    onClick={() =>
+                      void confirm({
+                        title:
+                          session.status === "creating"
+                            ? "取消创建 Session"
+                            : "结束 Colab Session",
+                        description:
+                          session.status === "creating"
+                            ? "确定要取消正在创建的 Colab GPU 会话吗？"
+                            : `确定要结束当前 Colab 会话「${session.name}」并释放 GPU 吗？正在渲染的任务将被中断并退回队列。`,
+                        confirmLabel:
+                          session.status === "creating" ? "确认取消" : "确认结束",
+                      }).then((ok) => {
+                        if (ok) void act(() => api.queue.stopSession());
+                      })
+                    }
+                  >
+                    <PowerOff className="size-3" />
+                    {session.status === "creating" ? "取消创建" : "结束 Session"}
+                  </Button>
+                </>
+              )}
+              {autoStopToggle}
+            </div>
           </div>
 
           <div
-            className="truncate pl-6 text-[11px] text-muted-foreground"
+            className="flex items-center gap-2 truncate text-[11px] text-muted-foreground"
             title={sessionSummary}
           >
-            {sessionSummary}
+            <span className="truncate">{sessionSummary}</span>
+            {error && <span className="shrink-0 text-destructive">{error}</span>}
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {!session ? (
-            <>
-              <Select
-                value={gpu}
-                onValueChange={(value) => {
-                  if (value) setGpu(value);
-                }}
-                disabled={busy}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label="选择 GPU"
-                  className="h-7 bg-background px-2 text-xs"
-                >
-                  <SelectValue>{gpuLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {GPU_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                size="sm"
-                className="h-7 gap-1 px-2.5 text-xs"
-                disabled={busy}
-                onClick={() => void createSession()}
-              >
-                <Power className="size-3" />
-                创建 Session
-              </Button>
-            </>
-          ) : (
-            <>
-              {running && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 px-2.5 text-xs"
-                  disabled={busy}
-                  onClick={() => void act(() => api.queue.stop())}
-                >
-                  <Square className="size-3" />
-                  停止渲染
-                </Button>
-              )}
-              {session.status === "ready" && queuedCount > 0 && (
-                <Button
-                  size="sm"
-                  className="h-7 gap-1 px-2.5 text-xs"
-                  disabled={busy}
-                  onClick={() => void act(() => api.queue.start())}
-                >
-                  <Play className="size-3 fill-current" />
-                  继续渲染
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="destructive"
-                className="h-7 gap-1 px-2.5 text-xs"
-                disabled={busy || session.status === "stopping"}
-                onClick={() =>
-                  void confirm({
-                    title:
-                      session.status === "creating"
-                        ? "取消创建 Session"
-                        : "结束 Colab Session",
-                    description:
-                      session.status === "creating"
-                        ? "确定要取消正在创建的 Colab GPU 会话吗？"
-                        : `确定要结束当前 Colab 会话「${session.name}」并释放 GPU 吗？正在渲染的任务将被中断并退回队列。`,
-                    confirmLabel:
-                      session.status === "creating" ? "确认取消" : "确认结束",
-                  }).then((ok) => {
-                    if (ok) void act(() => api.queue.stopSession());
-                  })
-                }
-              >
-                <PowerOff className="size-3" />
-                {session.status === "creating" ? "取消创建" : "结束 Session"}
-              </Button>
-            </>
-          )}
 
           {onEnqueueAll && (
             <Button
@@ -444,18 +521,32 @@ export function QueuePanel({
               className="h-7 gap-1 px-2.5 text-xs"
               onClick={onEnqueueAll}
             >
-              <ListVideo className="size-3" />
+              <Plus className="size-3" />
               全部入队
             </Button>
           )}
 
           <Button
+            size="sm"
+            variant={taskDrawerOpen ? "default" : "secondary"}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            aria-expanded={taskDrawerOpen}
+            title="点击展开/收起右侧任务队列窗口"
+            onClick={() => setTaskDrawerOpen((v) => !v)}
+          >
+            <ListVideo className="size-3.5" />
+            <span>队列 · {queueBadgeLabel}</span>
+          </Button>
+
+          <Button
             variant="ghost"
             size="sm"
-            className="h-7 gap-1 px-2.5 text-xs"
+            className="h-7 gap-1 px-2 text-xs"
+            title={expanded ? "收起 Colab 日志" : "展开 Colab 日志"}
             onClick={() => setExpanded((v) => !v)}
           >
-            {expanded ? "收起" : "展开"}
+            <Terminal className="size-3.5" />
+            <span>{expanded ? "收起日志" : "日志"}</span>
             {expanded ? (
               <ChevronDown className="size-3.5" />
             ) : (
@@ -465,121 +556,134 @@ export function QueuePanel({
         </div>
       </div>
 
+      {/* Floating right-hand task queue drawer */}
+      <div
+        className={cn(
+          "pointer-events-none fixed bottom-16 right-3 top-[4.5rem] z-40 flex transition-opacity duration-200",
+          taskDrawerOpen ? "opacity-100" : "opacity-0"
+        )}
+        aria-hidden={!taskDrawerOpen}
+      >
+        <aside
+          className={cn(
+            "flex h-full w-80 flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/15 transition-transform duration-200 ease-out",
+            taskDrawerOpen
+              ? "pointer-events-auto translate-x-0"
+              : "pointer-events-none translate-x-4"
+          )}
+          inert={!taskDrawerOpen}
+        >
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3.5 text-sm font-semibold">
+            <div className="flex items-center gap-2">
+              <ListVideo className="size-4 text-primary" />
+              <span>任务队列</span>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
+                {queueBadgeLabel}
+              </Badge>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTaskDrawerOpen(false)}
+              title="关闭任务队列"
+              aria-label="关闭任务队列"
+              className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+
+          {(running ||
+            (session?.status === "ready" && queuedCount > 0) ||
+            waitingTasks.length > 0 ||
+            finishedCount > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-3 py-2">
+              {running ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 px-2 text-xs"
+                  disabled={busy}
+                  onClick={() => void act(() => api.queue.stop())}
+                >
+                  <Pause className="size-3" />
+                  一键暂停
+                </Button>
+              ) : (
+                session?.status === "ready" &&
+                queuedCount > 0 && (
+                  <Button
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    disabled={busy}
+                    onClick={() => void act(() => api.queue.start())}
+                  >
+                    <Play className="size-3 fill-current" />
+                    继续渲染
+                  </Button>
+                )
+              )}
+
+              {waitingTasks.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+                  disabled={busy}
+                  title="移除全部排队中的任务"
+                  onClick={() =>
+                    void act(() =>
+                      Promise.all(waitingTasks.map((t) => api.queue.cancelTask(t.id)))
+                    )
+                  }
+                >
+                  <Trash2 className="size-3" />
+                  一键清除 ({waitingTasks.length})
+                </Button>
+              )}
+
+              {finishedCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-7 px-2 text-[11px] text-muted-foreground"
+                  disabled={busy}
+                  onClick={() => void act(() => api.queue.clearFinished())}
+                >
+                  清已完成 ({finishedCount})
+                </Button>
+              )}
+            </div>
+          )}
+
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="p-3">
+              {tasks.length === 0 ? (
+                <p className="py-8 text-center text-xs leading-relaxed text-muted-foreground">
+                  队列为空。创建并预热 Session 后，在分镜节点上点「生成」或点「全部入队」即可开始渲染。
+                </p>
+              ) : (
+                <QueueTaskList
+                  tasks={tasks}
+                  currentGenerationId={queue?.currentGenerationId ?? null}
+                  busy={busy}
+                  layout="vertical"
+                  onCancel={(id) => void act(() => api.queue.cancelTask(id))}
+                  onRetry={(id) => void act(() => api.queue.retryTask(id))}
+                  onReorder={(ids) => act(() => api.queue.reorderTasks(ids))}
+                />
+              )}
+            </div>
+          </ScrollArea>
+        </aside>
+      </div>
+
       <div
         className={`grid transition-[grid-template-rows] duration-300 ease-out ${
           expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
         }`}
       >
         <div className="min-h-0 overflow-hidden" inert={!expanded}>
-          <div className="max-h-[min(26rem,50vh)] space-y-3 overflow-y-auto border-t bg-muted/20 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <span className="text-muted-foreground">GPU</span>
-              <Select
-                value={gpu}
-                onValueChange={(value) => {
-                  if (value) setGpu(value);
-                }}
-                disabled={Boolean(session) || busy}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label="选择 GPU"
-                  className="h-7 bg-background px-2 text-xs"
-                >
-                  <SelectValue>{gpuLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {GPU_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <label className="flex items-center gap-1.5">
-              <span className="text-muted-foreground">Session 预算 (CU)</span>
-              <Input
-                type="number"
-                min={0}
-                step="0.5"
-                value={budget}
-                placeholder="留空不限"
-                onChange={(e) => setBudget(e.target.value)}
-                disabled={Boolean(session)}
-                className="h-7 w-24 text-xs"
-              />
-            </label>
-
-            <label className="flex items-center gap-1.5">
-              <span className="text-muted-foreground">空闲关机 (分)</span>
-              <Input
-                type="number"
-                min={1}
-                value={idleMin}
-                onChange={(e) => setIdleMin(e.target.value)}
-                disabled={Boolean(session)}
-                className="h-7 w-16 text-xs"
-              />
-            </label>
-
-            {session?.status === "ready" && (
-              <div className="inline-flex items-center gap-1">
-                {EXTEND_STEPS_MIN.map((m) => (
-                  <Button
-                    key={m}
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 px-2 text-xs"
-                    disabled={busy}
-                    title={`空闲倒计时追加 ${m} 分钟`}
-                    onClick={() => void act(() => api.queue.extendSession(m))}
-                  >
-                    <Clock className="size-3" />
-                    +{m}m
-                  </Button>
-                ))}
-              </div>
-            )}
-
-            {autoStopToggle}
-
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2 text-xs"
-              disabled={busy}
-              onClick={() => void act(() => api.queue.sync())}
-            >
-              <RefreshCw className="size-3" />
-              刷新余额与会话
-            </Button>
-
-            <span className="text-muted-foreground">
-              余额：{queue?.balance != null ? `${queue.balance} CU` : "--"}
-              {queue?.ratePerHour ? ` · ${queue.ratePerHour} CU/hr` : ""}
-            </span>
-
-            {session ? (
-              <span className="text-muted-foreground">
-                当前：{session.name}
-                {session.adopted ? " (已接管)" : ""}
-                {session.budget != null ? ` · 预算 ${session.budget} CU` : " · 不限预算"}
-                {session.budget != null && <span className="ml-1.5">{budgetButton}</span>}
-              </span>
-            ) : (
-              run && (
-                <span className="text-muted-foreground">
-                  最近一次：{run.sessionName} · {run.status}
-                  {run.cuUsed ? ` · ${run.cuUsed} CU` : ""}
-                </span>
-              )
-            )}
-            {error && <span className="text-destructive">{error}</span>}
-          </div>
-
+          <div className="max-h-[min(22rem,45vh)] space-y-3 overflow-y-auto border-t bg-muted/20 px-4 py-3 text-xs">
           {session && (session.status === "ready" || session.status === "rendering") && (
             <ActiveSessionBanner session={session} />
           )}
@@ -690,36 +794,6 @@ export function QueuePanel({
             </div>
           )}
 
-          {finishedCount > 0 && (
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span>已完成 / 失败 {finishedCount} 个</span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 px-2 text-[11px]"
-                disabled={busy}
-                onClick={() => void act(() => api.queue.clearFinished())}
-              >
-                清除已完成
-              </Button>
-            </div>
-          )}
-
-          {tasks.length === 0 ? (
-            <p className="text-muted-foreground">
-              队列为空。先点击「创建 Session」申请并预热 GPU，就绪后在分镜节点上点「生成」即可立即出片调试。
-            </p>
-          ) : (
-            <QueueTaskList
-              tasks={tasks}
-              currentGenerationId={queue?.currentGenerationId ?? null}
-              busy={busy}
-              onCancel={(id) => void act(() => api.queue.cancelTask(id))}
-              onRetry={(id) => void act(() => api.queue.retryTask(id))}
-              onReorder={(ids) => act(() => api.queue.reorderTasks(ids))}
-            />
-          )}
-
           <div className="space-y-1">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
@@ -735,7 +809,7 @@ export function QueuePanel({
             </div>
             <div
               ref={logBoxRef}
-              className="max-h-40 overflow-y-auto rounded border bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200"
+              className="h-44 overflow-y-auto rounded border bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200"
             >
               {logs.length === 0 ? (
                 <div className="text-zinc-500">暂无日志输出</div>

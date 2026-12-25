@@ -26,6 +26,7 @@ import {
   ChevronRight,
   Copy,
   Film,
+  Image as ImageIcon,
   Images,
   LayoutGrid,
   ListOrdered,
@@ -776,6 +777,48 @@ export function StoryboardPlanner({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    disabled={
+                      episodeGemini.allImageSlots.length === 0 ||
+                      busyCopyKey !== null
+                    }
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={() =>
+                      void handleCopyCharacterSheet(
+                        episodeGemini.allImageSlots,
+                        "__sheet__"
+                      )
+                    }
+                  >
+                    {busyCopyKey === "__sheet__" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : copiedKey === "__sheet__" ? (
+                      <Check className="size-3.5 text-emerald-600" />
+                    ) : (
+                      <ImageIcon className="size-3.5" />
+                    )}
+                    {copiedKey === "__sheet__"
+                      ? "已复制参考合图"
+                      : (() => {
+                          const charCount = episodeGemini.allSlots.length;
+                          const assetCount =
+                            episodeGemini.allProjectAssetSlots.length;
+                          if (charCount > 0 && assetCount > 0) {
+                            return `一键复制参考合图（${charCount} 人物 + ${assetCount} 素材）`;
+                          }
+                          if (charCount > 0) {
+                            return `一键复制参考合图（${charCount} 人物）`;
+                          }
+                          if (assetCount > 0) {
+                            return `一键复制参考合图（${assetCount} 素材）`;
+                          }
+                          return "一键复制参考合图（0）";
+                        })()}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
                     disabled={i2vShots.length === 0}
                     className="h-8 gap-1.5 text-xs"
                     onClick={handleCopyAllPrompt}
@@ -839,23 +882,11 @@ export function StoryboardPlanner({
               <StoryboardCharacterBar
                 refs={episodeGemini.refs}
                 allSlots={episodeGemini.allSlots}
-                totalRefImageCount={episodeGemini.allImageSlots.length}
                 charactersById={charactersById}
                 projectCast={project.cast}
                 characterStylingMap={characterStylingMap}
-                copiedKey={copiedKey}
-                busyKey={busyCopyKey}
                 collapsed={refsCollapsed}
                 onToggleCollapsed={toggleRefsCollapsed}
-                onCopySheet={() =>
-                  void handleCopyCharacterSheet(
-                    episodeGemini.allImageSlots,
-                    "__sheet__"
-                  )
-                }
-                onCopyFiles={() =>
-                  void handleCopyCharacterFiles(episodeGemini.allImageSlots)
-                }
                 onPreviewImage={setPreviewImage}
                 onSelectStyling={handleChangeCharacterStyling}
               />

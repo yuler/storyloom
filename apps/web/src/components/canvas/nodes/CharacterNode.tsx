@@ -8,6 +8,7 @@ import { resolveNodeImages } from "@/lib/characterRefs";
 import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 import {
   useCanvasCharacter,
+  useCanvasCharacterRefsContext,
   useIsNodeHighlighted,
   useIsNodeSelected,
 } from "../CanvasContext";
@@ -18,10 +19,11 @@ export const CharacterNode = memo(function CharacterNode({
   selected: flowSelected,
 }: NodeProps<CharacterFlowNode>) {
   const character = useCanvasCharacter(data.characterId);
+  const characterRefsContext = useCanvasCharacterRefsContext();
   const isNodeSelected = useIsNodeSelected(id);
   const highlighted = useIsNodeHighlighted(id);
   const selected = flowSelected || isNodeSelected;
-  const chosen = resolveNodeImages(character, data);
+  const chosen = resolveNodeImages(character, data, characterRefsContext);
   const chosenImage = chosen[0];
 
   return (

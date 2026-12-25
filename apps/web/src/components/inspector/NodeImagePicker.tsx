@@ -8,13 +8,18 @@ import {
 import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { resolveNodeImages } from "@/lib/characterRefs";
+import {
+  describeNodeDefaultSource,
+  resolveNodeImages,
+  type ResolveNodeImagesContext,
+} from "@/lib/characterRefs";
 import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 
 interface NodeImagePickerProps {
   character: Character;
   imageIds?: string[];
   imageId?: string;
+  characterRefsContext?: ResolveNodeImagesContext;
   onChange: (imageIds: string[] | undefined) => void;
 }
 
@@ -22,10 +27,19 @@ export function NodeImagePicker({
   character,
   imageIds,
   imageId,
+  characterRefsContext,
   onChange,
 }: NodeImagePickerProps) {
   const [showOther, setShowOther] = useState(false);
-  const selected = resolveNodeImages(character, { imageIds, imageId });
+  const selected = resolveNodeImages(
+    character,
+    { imageIds, imageId },
+    characterRefsContext
+  );
+  const defaultSourceLabel = describeNodeDefaultSource(
+    character,
+    characterRefsContext
+  );
   const selectedIds = new Set(selected.map((img) => img.id));
   const followingDefault = imageIds === undefined && !imageId;
   const full = selected.length >= MAX_SHOT_REF_IMAGES;
@@ -129,7 +143,7 @@ export function NodeImagePicker({
 
       {followingDefault && (
         <p className="text-[10px] text-muted-foreground">
-          当前跟随角色默认参考图，点击图片可改为自选。
+          当前跟随{defaultSourceLabel}，点击图片可改为节点自选。
         </p>
       )}
     </div>

@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Clapperboard, Lock, Play } from "lucide-react";
+import { Clapperboard, Lock, Play, Subtitles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ShotFlowNode } from "@/types/canvas";
@@ -25,8 +25,115 @@ export const ShotNode = memo(function ShotNode({
   const shot = useCanvasShot(data.shotId);
   const videoDefaults = useCanvasVideoDefaults();
   const isNodeSelected = useIsNodeSelected(id);
-  const { enqueueShots } = useCanvasActions();
+  const { enqueueShots, updateShotPrompt, updateShotSubtitle } = useCanvasActions();
   const selected = flowSelected || isNodeSelected;
+  const [draft, setDraft] = useState(shot?.prompt ?? "");
+  const [subtitleDraft, setSubtitleDraft] = useState(shot?.subtitle ?? "");
+  const [isTextareaFocused, setIsTextareaFocused] = useState(false);
+  const [isSubtitleFocused, setIsSubtitleFocused] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const subtitleTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingAutoFocusRef = useRef<"prompt" | "subtitle" | null>(null);
+  const lastCommittedRef = useRef(shot?.prompt ?? "");
+  const lastCommittedSubtitleRef = useRef(shot?.subtitle ?? "");
+  const debounceRef = useRef<number | null>(null);
+  const subtitleDebounceRef = useRef<number | null>(null);
+
+  const isEditing =
+    Boolean(shot) && (selected || isTextareaFocused || isSubtitleFocused);
+
+  // Sync external prompt changes (e.g. from the inspector) when not actively typing.
+  useEffect(() => {
+    const next = shot?.prompt ?? "";
+    lastCommittedRef.current = next;
+    if (!isTextareaFocused) {
+      setDraft(next);
+    }
+  }, [shot?.prompt, isTextareaFocused]);
+
+  useEffect(() => {
+    const next = shot?.subtitle ?? "";
+    lastCommittedSubtitleRef.current = next;
+    if (!isSubtitleFocused) {
+      setSubtitleDraft(next);
+    }
+  }, [shot?.subtitle, isSubtitleFocused]);
+
+  const commitDraft = useCallback(
+    (value: string) => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      if (!shot || value === lastCommittedRef.current) return;
+      lastCommittedRef.current = value;
+      updateShotPrompt(data.shotId, value);
+    },
+    [shot, data.shotId, updateShotPrompt]
+  );
+
+  const commitSubtitle = useCallback(
+    (value: string) => {
+      if (subtitleDebounceRef.current !== null) {
+        window.clearTimeout(subtitleDebounceRef.current);
+        subtitleDebounceRef.current = null;
+      }
+      if (!shot || value === lastCommittedSubtitleRef.current) return;
+      lastCommittedSubtitleRef.current = value;
+      updateShotSubtitle(data.shotId, value);
+    },
+    [shot, data.shotId, updateShotSubtitle]
+  );
+
+  // Flush any pending edit when leaving edit mode or unmounting.
+  useEffect(() => {
+    if (!isEditing) {
+      commitDraft(draft);
+      commitSubtitle(subtitleDraft);
+    }
+  }, [isEditing, draft, subtitleDraft, commitDraft, commitSubtitle]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+      }
+      if (subtitleDebounceRef.current !== null) {
+        window.clearTimeout(subtitleDebounceRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-size textareas to fit full text without internal scrollbars.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!isEditing || !el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 48)}px`;
+  }, [isEditing, draft]);
+
+  useLayoutEffect(() => {
+    const el = subtitleTextareaRef.current;
+    if (!isEditing || !el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
+  }, [isEditing, subtitleDraft]);
+
+  // Focus textarea if user clicked directly on the prompt or subtitle text to start editing.
+  useEffect(() => {
+    if (!isEditing || !pendingAutoFocusRef.current) return;
+    const target =
+      pendingAutoFocusRef.current === "subtitle"
+        ? subtitleTextareaRef.current
+        : textareaRef.current;
+    pendingAutoFocusRef.current = null;
+    if (target) {
+      target.focus();
+      const len = target.value.length;
+      target.setSelectionRange(len, len);
+    }
+  }, [isEditing]);
+
   // Planned duration = frames / fps (shot length falls back to episode default).
   const frames = shot ? (shot.length ?? videoDefaults.length) : 0;
   const durationLabel =
@@ -63,15 +170,115 @@ export const ShotNode = memo(function ShotNode({
       </div>
 
       <div className="space-y-2 p-2.5">
-        <p className="line-clamp-3 min-h-[3rem] text-xs leading-relaxed text-foreground/90">
-          {shot?.prompt ? (
-            shot.prompt
-          ) : (
-            <span className="italic text-muted-foreground">
-              点击在右侧面板编写分镜 prompt...
-            </span>
-          )}
-        </p>
+        {isEditing ? (
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            placeholder="编写分镜 prompt..."
+            rows={3}
+            className="nodrag nowheel block min-h-[3rem] w-full resize-none overflow-hidden rounded-md border border-input bg-background/80 px-1.5 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+            onClick={(e) => e.stopPropagation()}
+            onFocus={() => setIsTextareaFocused(true)}
+            onBlur={() => {
+              setIsTextareaFocused(false);
+              commitDraft(draft);
+            }}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDraft(next);
+              if (debounceRef.current !== null) {
+                window.clearTimeout(debounceRef.current);
+              }
+              debounceRef.current = window.setTimeout(() => {
+                commitDraft(next);
+              }, 400);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+                return;
+              }
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                commitDraft(draft);
+                e.currentTarget.blur();
+                return;
+              }
+              e.stopPropagation();
+            }}
+          />
+        ) : (
+          <p
+            className="min-h-[3rem] cursor-text whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90"
+            onClick={() => {
+              pendingAutoFocusRef.current = "prompt";
+            }}
+          >
+            {shot?.prompt ? (
+              shot.prompt
+            ) : (
+              <span className="italic text-muted-foreground">
+                点击编写分镜 prompt...
+              </span>
+            )}
+          </p>
+        )}
+
+        {isEditing ? (
+          <div className="space-y-1 rounded-md border border-border/70 bg-muted/35 p-1.5">
+            <div className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
+              <Subtitles className="size-3 shrink-0" />
+              <span>字幕</span>
+            </div>
+            <textarea
+              ref={subtitleTextareaRef}
+              value={subtitleDraft}
+              placeholder="台词字幕（无对白可留空）..."
+              rows={1}
+              className="nodrag nowheel block min-h-[1.75rem] w-full resize-none overflow-hidden rounded border border-input bg-background/80 px-1.5 py-1 text-[11px] leading-snug text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+              onClick={(e) => e.stopPropagation()}
+              onFocus={() => setIsSubtitleFocused(true)}
+              onBlur={() => {
+                setIsSubtitleFocused(false);
+                commitSubtitle(subtitleDraft);
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSubtitleDraft(next);
+                if (subtitleDebounceRef.current !== null) {
+                  window.clearTimeout(subtitleDebounceRef.current);
+                }
+                subtitleDebounceRef.current = window.setTimeout(() => {
+                  commitSubtitle(next);
+                }, 400);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                  return;
+                }
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  commitSubtitle(subtitleDraft);
+                  e.currentTarget.blur();
+                  return;
+                }
+                e.stopPropagation();
+              }}
+            />
+          </div>
+        ) : shot?.subtitle?.trim() ? (
+          <div
+            className="flex cursor-text items-start gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-[11px] leading-snug text-foreground/85"
+            title="点击编辑台词字幕"
+            onClick={() => {
+              pendingAutoFocusRef.current = "subtitle";
+            }}
+          >
+            <Subtitles className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+              {shot.subtitle}
+            </p>
+          </div>
+        ) : null}
 
         <div className="flex items-center justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
@@ -90,6 +297,8 @@ export const ShotNode = memo(function ShotNode({
             disabled={!shot}
             onClick={(e) => {
               e.stopPropagation();
+              commitDraft(draft);
+              commitSubtitle(subtitleDraft);
               enqueueShots([data.shotId]);
             }}
           >

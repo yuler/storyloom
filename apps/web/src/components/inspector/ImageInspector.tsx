@@ -151,7 +151,7 @@ export function ImageInspector({
           <img
             src={node.data.assetUrl}
             alt={node.data.label || "图片"}
-            className="w-full object-contain"
+            className="max-h-72 w-full object-contain"
           />
         </button>
       ) : (

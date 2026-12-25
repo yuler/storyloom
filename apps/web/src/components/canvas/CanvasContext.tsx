@@ -14,6 +14,7 @@ import {
   type Shot,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
+import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import type { StoryFlowNode } from "@/types/canvas";
 
 export interface CanvasContextValue {
@@ -22,6 +23,8 @@ export interface CanvasContextValue {
   nodes: StoryFlowNode[];
   edges: Edge[];
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  updateShotPrompt: (shotId: string, prompt: string) => void;
+  updateShotSubtitle: (shotId: string, subtitle: string) => void;
   generationsByShotId: Map<string, GenerationView[]>;
   queue: QueueSnapshot | undefined;
   /** Queue a generation for these shots (does not start the run). */
@@ -34,6 +37,8 @@ export interface CanvasContextValue {
   selectedNodeId: string | null;
   /** Episode-resolved fps and default frame count, for shot durations. */
   videoDefaults: { fps: number; length: number };
+  /** Project cast + episode storyboard styling for default character portraits. */
+  characterRefsContext?: ResolveNodeImagesContext;
 }
 
 export interface VideoNodeMeta {
@@ -142,19 +147,33 @@ export function useCanvasVideoDefaults(): { fps: number; length: number } {
   return useCanvasSelector((s) => s.videoDefaults);
 }
 
+export function useCanvasCharacterRefsContext():
+  | ResolveNodeImagesContext
+  | undefined {
+  return useCanvasSelector((s) => s.characterRefsContext);
+}
+
 export function useCanvasActions(): {
   updateNodeData: CanvasContextValue["updateNodeData"];
+  updateShotPrompt: CanvasContextValue["updateShotPrompt"];
+  updateShotSubtitle: CanvasContextValue["updateShotSubtitle"];
   enqueueShots: CanvasContextValue["enqueueShots"];
 } {
   const store = useCanvasStore();
   const actionsRef = useRef<{
     updateNodeData: CanvasContextValue["updateNodeData"];
+    updateShotPrompt: CanvasContextValue["updateShotPrompt"];
+    updateShotSubtitle: CanvasContextValue["updateShotSubtitle"];
     enqueueShots: CanvasContextValue["enqueueShots"];
   } | null>(null);
   if (!actionsRef.current) {
     actionsRef.current = {
       updateNodeData: (nodeId, patch) =>
         store.getState().updateNodeData(nodeId, patch),
+      updateShotPrompt: (shotId, prompt) =>
+        store.getState().updateShotPrompt(shotId, prompt),
+      updateShotSubtitle: (shotId, subtitle) =>
+        store.getState().updateShotSubtitle(shotId, subtitle),
       enqueueShots: (shotIds) => store.getState().enqueueShots(shotIds),
     };
   }

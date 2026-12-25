@@ -10,7 +10,11 @@ import type {
   ShotMode,
   VideoDefaults,
 } from "@storyloom/shared";
-import { resolveDefaults } from "@storyloom/shared";
+import {
+  collectStoryboardProjectAssetIds,
+  pickProjectAssetImage,
+  resolveDefaults,
+} from "@storyloom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ReactFlowProvider } from "@xyflow/react";
 import {
@@ -34,7 +38,6 @@ import { ProjectsLobby } from "@/components/ProjectsLobby";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar, type SidebarSection } from "@/components/Sidebar";
 import {
-  InspectorExpandButton,
   SidebarExpandButton,
   SidebarToggleProvider,
 } from "@/components/SidebarToggle";
@@ -46,6 +49,7 @@ import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
 import { arrangeCanvasNodes } from "@/lib/arrangeCanvas";
+import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
@@ -133,10 +137,7 @@ function WorkspaceView() {
     "storyloom:sidebarCollapsed",
     false
   );
-  const [inspectorCollapsed, setInspectorCollapsed] = usePersistedBool(
-    "storyloom:inspectorCollapsed",
-    false
-  );
+  const [episodeInspectorOpen, setEpisodeInspectorOpen] = useState(false);
   const [stitchOpen, setStitchOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const queue = useQueue();
@@ -160,6 +161,7 @@ function WorkspaceView() {
   useEffect(() => {
     setSelectedNodeId(null);
     setHighlightedNodeId(null);
+    setEpisodeInspectorOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -870,7 +872,45 @@ function WorkspaceView() {
   const handleSelectCanvasNode = useCallback((nodeId: string | null) => {
     setSelectedNodeId(nodeId);
     setHighlightedNodeId(null);
+    setEpisodeInspectorOpen(false);
   }, []);
+
+  const hasSelectedCanvasNode = Boolean(
+    selectedNodeId && canvas.nodes.some((n) => n.id === selectedNodeId)
+  );
+  const inspectorOpen =
+    activeSection === "episode" &&
+    !storyboardOpen &&
+    (hasSelectedCanvasNode || episodeInspectorOpen);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      setSelectedNodeId(null);
+      setEpisodeInspectorOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectorOpen]);
+
+  const characterRefsContext = useMemo(
+    () => ({
+      projectCast: activeProject?.cast ?? null,
+      episodeStoryboard: activeEpisode?.storyboard ?? null,
+    }),
+    [activeProject?.cast, activeEpisode?.storyboard]
+  );
 
   const canvasContextValue = useMemo(
     () => ({
@@ -879,12 +919,17 @@ function WorkspaceView() {
       nodes: canvas.nodes,
       edges: canvas.edges,
       updateNodeData: canvas.updateNodeData,
+      updateShotPrompt: (shotId: string, prompt: string) =>
+        handleUpdateShot(shotId, { prompt }),
+      updateShotSubtitle: (shotId: string, subtitle: string) =>
+        handleUpdateShot(shotId, { subtitle }),
       generationsByShotId,
       queue,
       enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
       highlightedNodeId,
       selectedNodeId,
       videoDefaults,
+      characterRefsContext,
     }),
     [
       charactersById,
@@ -892,12 +937,14 @@ function WorkspaceView() {
       canvas.nodes,
       canvas.edges,
       canvas.updateNodeData,
+      handleUpdateShot,
       generationsByShotId,
       queue,
       handleEnqueue,
       highlightedNodeId,
       selectedNodeId,
       videoDefaults,
+      characterRefsContext,
     ]
   );
 
@@ -909,6 +956,40 @@ function WorkspaceView() {
         : null,
     [activeEpisodeId, activeProject]
   );
+
+  const projectAssetsQuery = useQuery({
+    queryKey: ["projectAssets", activeProject?.id],
+    queryFn: () => api.projectAssets.list(activeProject!.id),
+    enabled: Boolean(
+      activeProject?.id && activeSection === "episode" && !storyboardOpen
+    ),
+  });
+
+  const canvasProjectAssets = useMemo(() => {
+    const allAssets = projectAssetsQuery.data ?? [];
+    if (!activeEpisode || allAssets.length === 0) return [];
+    const byId = new Map(allAssets.map((a) => [a.id, a]));
+    const sbIds = activeEpisode.storyboard
+      ? collectStoryboardProjectAssetIds(activeEpisode.storyboard)
+      : [];
+    const shotIds = activeEpisode.shots.flatMap((s) => s.projectAssetIds ?? []);
+    const orderedIds = Array.from(new Set([...sbIds, ...shotIds]));
+    const imageMap = activeEpisode.storyboard?.projectAssetImageMap;
+    return orderedIds
+      .map((id) => byId.get(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .map((asset) => {
+        const picked = pickProjectAssetImage(asset, imageMap?.[asset.id]);
+        return {
+          projectAssetId: asset.id,
+          name: asset.name,
+          kind: asset.kind,
+          summary: asset.description || undefined,
+          imageUrl: picked?.assetUrl,
+          imageLabel: picked?.label,
+        };
+      });
+  }, [activeEpisode, projectAssetsQuery.data]);
   const isEpisodeLoading =
     activeSection === "episode" &&
     (projectsQuery.isPending ||
@@ -987,11 +1068,9 @@ function WorkspaceView() {
           value={{
             collapsed: sidebarCollapsed,
             expand: () => setSidebarCollapsed(false),
-            inspectorCollapsed,
-            expandInspector: () => setInspectorCollapsed(false),
           }}
         >
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {isUsagePage ? (
               <UsageDashboard />
             ) : isLobbyPage ? (
@@ -1120,6 +1199,7 @@ function WorkspaceView() {
                       isLoading={!activeEpisode || episodeQuery.isPending}
                       nodes={canvas.nodes}
                       edges={canvas.edges}
+                      projectAssets={canvasProjectAssets}
                       initialViewport={canvas.initialViewport}
                       saveStatus={canvas.saveStatus}
                       onNodesChange={canvas.onNodesChange}
@@ -1133,6 +1213,9 @@ function WorkspaceView() {
                       highlightNonce={highlightNonce}
                       onInspectEpisode={() => {
                         setSelectedNodeId(null);
+                        setEpisodeInspectorOpen((prev) =>
+                          selectedNodeId ? true : !prev
+                        );
                       }}
                       onOpenStoryboard={() => {
                         const targetEpId = activeEpisode?.id ?? activeEpisodeId;
@@ -1189,7 +1272,6 @@ function WorkspaceView() {
                 className="relative flex flex-1 flex-col items-center justify-center gap-2.5 bg-background p-8 text-center"
               >
                 <SidebarExpandButton className="absolute left-4 top-4" />
-                <InspectorExpandButton className="absolute right-4 top-4" />
                 <Loader2 className="size-5 animate-spin text-primary" />
                 <span className="text-xs font-medium text-muted-foreground">
                   {storyboardOpen ? "加载分镜中..." : "加载画布中..."}
@@ -1198,95 +1280,108 @@ function WorkspaceView() {
             ) : (
               <div className="relative flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
                 <SidebarExpandButton className="absolute left-4 top-4" />
-                <InspectorExpandButton className="absolute right-4 top-4" />
                 <p className="text-sm font-medium">还没有打开的分集画布</p>
                 <p className="text-xs text-muted-foreground">
                   在左侧「项目」中创建一个项目和分集，即可开始搭建分镜画布。
                 </p>
               </div>
             )}
+
+            {activeSection === "episode" && !storyboardOpen && (
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-x-0 bottom-3 top-[4.5rem] z-30 flex justify-end px-3 transition-opacity duration-200",
+                  inspectorOpen ? "opacity-100" : "opacity-0"
+                )}
+                aria-hidden={!inspectorOpen}
+              >
+                <div
+                  className={cn(
+                    "flex h-full transition-transform duration-200 ease-out",
+                    inspectorOpen
+                      ? "pointer-events-auto translate-x-0"
+                      : "pointer-events-none translate-x-4"
+                  )}
+                  inert={!inspectorOpen}
+                >
+                  <InspectorPanel
+                    activeTab="projects"
+                    selection={selection}
+                    projects={projects}
+                    activeProject={activeProject}
+                    activeEpisode={activeEpisode}
+                    charactersById={charactersById}
+                    shotsById={shotsById}
+                    generationsByShotId={generationsByShotId}
+                    queue={queue}
+                    nodes={canvas.nodes}
+                    edges={canvas.edges}
+                    textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                    onUpdateProject={handleUpdateProject}
+                    onUpdateEpisode={handleUpdateEpisode}
+                    onOpenStoryboard={() => {
+                      if (!activeProject || !activeEpisodeId) return;
+                      setSelectedNodeId(null);
+                      setEpisodeInspectorOpen(false);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisodeId, "storyboard")
+                      );
+                    }}
+                    onExportEpisode={handleExportEpisodeBundle}
+                    onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
+                    onUpdateShot={handleUpdateShot}
+                    onOpenCharacter={(charId) => {
+                      if (activeProject) {
+                        handleSelectProjectCharacter(activeProject.id, charId);
+                      } else {
+                        handleSelectGlobalCharacter(charId);
+                      }
+                    }}
+                    onUpdateNodeData={canvas.updateNodeData}
+                    onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
+                    onDeleteGeneration={async (generationId) => {
+                      await api.generations.delete(generationId);
+                      void queryClient.invalidateQueries({
+                        queryKey: ["generations"],
+                      });
+                      void queryClient.invalidateQueries({ queryKey: ["queue"] });
+                    }}
+                    highlightedNodeId={highlightedNodeId}
+                    onHighlightNode={(nodeId) => {
+                      setHighlightedNodeId(nodeId);
+                      setHighlightNonce((n) => n + 1);
+                    }}
+                    onDeleteNode={(nodeId) => {
+                      const target = canvas.nodes.find((n) => n.id === nodeId);
+                      const shot =
+                        target?.type === "shot"
+                          ? shotsById.get(target.data.shotId)
+                          : null;
+                      const desc =
+                        target?.type === "shot"
+                          ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
+                          : "确定要从画布移除该节点吗？";
+                      void confirm({
+                        title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
+                        description: desc,
+                        confirmLabel: "确认删除",
+                      }).then((ok) => {
+                        if (!ok) return;
+                        canvas.deleteNodeById(nodeId);
+                        if (selectedNodeId === nodeId) setSelectedNodeId(null);
+                        if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
+                      });
+                    }}
+                    onClose={() => {
+                      setSelectedNodeId(null);
+                      setEpisodeInspectorOpen(false);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </main>
         </SidebarToggleProvider>
-
-        {activeSection === "episode" && !storyboardOpen && (
-          <CollapsiblePane
-            side="right"
-            storageKey="storyloom:inspectorCollapsed"
-            label="属性面板"
-            collapsed={inspectorCollapsed}
-            onCollapsedChange={setInspectorCollapsed}
-            externalExpandHandle
-          >
-            <InspectorPanel
-              activeTab="projects"
-              selection={selection}
-              projects={projects}
-              activeProject={activeProject}
-              activeEpisode={activeEpisode}
-              charactersById={charactersById}
-              shotsById={shotsById}
-              generationsByShotId={generationsByShotId}
-              queue={queue}
-              nodes={canvas.nodes}
-              edges={canvas.edges}
-              textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-              onUpdateProject={handleUpdateProject}
-              onUpdateEpisode={handleUpdateEpisode}
-              onOpenStoryboard={() => {
-                if (!activeProject || !activeEpisodeId) return;
-                setSelectedNodeId(null);
-                navigate(
-                  episodePath(activeProject.id, activeEpisodeId, "storyboard")
-                );
-              }}
-              onExportEpisode={handleExportEpisodeBundle}
-              onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
-              onUpdateShot={handleUpdateShot}
-              onOpenCharacter={(charId) => {
-                if (activeProject) {
-                  handleSelectProjectCharacter(activeProject.id, charId);
-                } else {
-                  handleSelectGlobalCharacter(charId);
-                }
-              }}
-              onUpdateNodeData={canvas.updateNodeData}
-              onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
-              onDeleteGeneration={async (generationId) => {
-                await api.generations.delete(generationId);
-                void queryClient.invalidateQueries({
-                  queryKey: ["generations"],
-                });
-                void queryClient.invalidateQueries({ queryKey: ["queue"] });
-              }}
-              highlightedNodeId={highlightedNodeId}
-              onHighlightNode={(nodeId) => {
-                setHighlightedNodeId(nodeId);
-                setHighlightNonce((n) => n + 1);
-              }}
-              onDeleteNode={(nodeId) => {
-                const target = canvas.nodes.find((n) => n.id === nodeId);
-                const shot =
-                  target?.type === "shot"
-                    ? shotsById.get(target.data.shotId)
-                    : null;
-                const desc =
-                  target?.type === "shot"
-                    ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
-                    : "确定要从画布移除该节点吗？";
-                void confirm({
-                  title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
-                  description: desc,
-                  confirmLabel: "确认删除",
-                }).then((ok) => {
-                  if (!ok) return;
-                  canvas.deleteNodeById(nodeId);
-                  if (selectedNodeId === nodeId) setSelectedNodeId(null);
-                  if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
-                });
-              }}
-            />
-          </CollapsiblePane>
-        )}
       </div>
 
       <QueuePanel

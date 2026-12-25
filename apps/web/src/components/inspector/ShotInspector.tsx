@@ -264,6 +264,10 @@ export function ShotInspector({
         nodes={nodes}
         edges={edges}
         charactersById={charactersById}
+        characterRefsContext={{
+          projectCast: project.cast,
+          episodeStoryboard: episode.storyboard,
+        }}
         highlightedNodeId={highlightedNodeId}
         onHighlightNode={onHighlightNode}
         onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}

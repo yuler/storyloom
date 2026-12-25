@@ -2,6 +2,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,6 +15,8 @@ import {
   ReactFlow,
   type Connection,
   type Edge,
+  type Node,
+  type NodeChange,
   type NodeTypes,
   type OnEdgesChange,
   type OnNodesChange,
@@ -39,21 +42,26 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import {
-  InspectorExpandButton,
-  SidebarExpandButton,
-} from "@/components/SidebarToggle";
+import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { Button } from "@/components/ui/button";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
 import { isValidStoryloomConnection } from "./canvasRules";
 import { CharacterNode } from "./nodes/CharacterNode";
 import { ImageNode } from "./nodes/ImageNode";
+import {
+  ProjectAssetNode,
+  type ProjectAssetFlowNode,
+  type ProjectAssetNodeData,
+} from "./nodes/ProjectAssetNode";
 import { ShotNode } from "./nodes/ShotNode";
 import { VideoNode } from "./nodes/VideoNode";
+
+const VIRTUAL_ASSET_PREFIX = "v_asset_";
 
 const NODE_TYPES: NodeTypes = {
   character: CharacterNode,
   image: ImageNode,
+  projectAsset: ProjectAssetNode,
   shot: ShotNode,
   video: VideoNode,
 };
@@ -64,6 +72,8 @@ interface StoryCanvasProps {
   isLoading?: boolean;
   nodes: StoryFlowNode[];
   edges: Edge[];
+  /** Episode-linked project assets displayed as isolated read-only cards above the graph. */
+  projectAssets?: ProjectAssetNodeData[];
   initialViewport?: Viewport;
   saveStatus: "saved" | "saving" | "dirty";
   onNodesChange: OnNodesChange<StoryFlowNode>;
@@ -93,6 +103,7 @@ export function StoryCanvas({
   isLoading = false,
   nodes,
   edges,
+  projectAssets = [],
   initialViewport,
   saveStatus,
   onNodesChange,
@@ -185,8 +196,62 @@ export function StoryCanvas({
   );
 
   const handleNodeClick = useCallback(
-    (_: React.MouseEvent, node: StoryFlowNode) => onSelectNode(node.id),
+    (_: React.MouseEvent, node: Node) => {
+      if (node.id.startsWith(VIRTUAL_ASSET_PREFIX)) return;
+      onSelectNode(node.id);
+    },
     [onSelectNode]
+  );
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      const persisted = changes.filter(
+        (c) => !("id" in c && typeof c.id === "string" && c.id.startsWith(VIRTUAL_ASSET_PREFIX))
+      ) as Parameters<OnNodesChange<StoryFlowNode>>[0];
+      if (persisted.length > 0) {
+        onNodesChange(persisted);
+      }
+    },
+    [onNodesChange]
+  );
+
+  const handleNodesDelete = useCallback(
+    (deleted: Node[]) => {
+      const persisted = deleted.filter(
+        (n) => !n.id.startsWith(VIRTUAL_ASSET_PREFIX)
+      ) as StoryFlowNode[];
+      if (persisted.length > 0) {
+        onNodesDelete(persisted);
+      }
+    },
+    [onNodesDelete]
+  );
+
+  const assetNodes = useMemo<ProjectAssetFlowNode[]>(() => {
+    if (projectAssets.length === 0) return [];
+    const anchorX =
+      nodes.length > 0
+        ? Math.min(...nodes.map((n) => n.position.x))
+        : 80;
+    const anchorY =
+      nodes.length > 0
+        ? Math.min(...nodes.map((n) => n.position.y)) - 230
+        : 40;
+    return projectAssets.map((asset, idx) => ({
+      id: `${VIRTUAL_ASSET_PREFIX}${asset.projectAssetId}`,
+      type: "projectAsset",
+      position: { x: anchorX + idx * 232, y: anchorY },
+      data: asset,
+      draggable: false,
+      connectable: false,
+      selectable: false,
+      deletable: false,
+    }));
+  }, [projectAssets, nodes]);
+
+  const flowNodes = useMemo<Node[]>(
+    () => (assetNodes.length > 0 ? [...assetNodes, ...nodes] : nodes),
+    [assetNodes, nodes]
   );
 
   const handlePaneClick = useCallback(
@@ -295,33 +360,33 @@ export function StoryCanvas({
             <span>批量生成</span>
           </Button>
         </div>
-        <InspectorExpandButton />
       </header>
 
       <div className="relative min-h-0 flex-1">
         {flowMounted && (
           <ReactFlow
             minZoom={0.05}
+            proOptions={{ hideAttribution: true }}
             onlyRenderVisibleElements
             nodesDraggable={!locked}
             nodesConnectable={!locked}
             elementsSelectable={!locked}
-            nodes={nodes}
+            nodes={flowNodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
             defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
             onInit={handleFlowInit}
-            onNodesChange={onNodesChange}
+            onNodesChange={handleNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onNodesDelete={onNodesDelete}
+            onNodesDelete={handleNodesDelete}
             onEdgesDelete={onEdgesDelete}
             isValidConnection={isValidConnection}
             onNodeClick={handleNodeClick}
             onPaneClick={handlePaneClick}
             onMoveEnd={handleMoveEnd}
             deleteKeyCode={["Backspace", "Delete"]}
-            fitView={!initialViewport && nodes.length > 0}
+            fitView={!initialViewport && flowNodes.length > 0}
           >
             <Background
               variant={BackgroundVariant.Dots}

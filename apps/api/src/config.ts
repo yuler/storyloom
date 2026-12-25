@@ -176,20 +176,24 @@ export function getDatabaseConfig(dbPathOverride?: string): DatabaseConfig {
   return { driver: "local", dbPath: getDbPath() };
 }
 
+export type StorageProvider = "local" | "s3";
+
+export interface S3AssetStorageConfig {
+  driver: "s3";
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  prefix: string;
+  publicUrl?: string;
+  cacheDir: string;
+  cacheMaxBytes: number;
+}
+
 export type AssetStorageConfig =
   | { driver: "local"; assetsDir: string }
-  | {
-      driver: "s3";
-      endpoint: string;
-      bucket: string;
-      accessKeyId: string;
-      secretAccessKey: string;
-      region: string;
-      prefix: string;
-      publicUrl?: string;
-      cacheDir: string;
-      cacheMaxBytes: number;
-    };
+  | S3AssetStorageConfig;
 
 function normalizeS3Prefix(raw: string | undefined): string {
   if (!raw) return "";
@@ -197,7 +201,12 @@ function normalizeS3Prefix(raw: string | undefined): string {
   return cleaned ? `${cleaned}/` : "";
 }
 
-export function getAssetStorageConfig(): AssetStorageConfig {
+/**
+ * Parse S3/R2 credentials directly from environment, independent of
+ * STORAGE_PROVIDER. Used by storage push/pull sync (which always targets S3)
+ * and by getAssetStorageConfig() when STORAGE_PROVIDER=s3.
+ */
+export function getS3AssetStorageConfig(): S3AssetStorageConfig | null {
   loadEnvFiles();
   const endpoint = process.env.S3_ENDPOINT?.trim() || "";
   const bucket = process.env.S3_BUCKET?.trim() || "";
@@ -208,7 +217,7 @@ export function getAssetStorageConfig(): AssetStorageConfig {
     endpoint || bucket || accessKeyId || secretAccessKey
   );
   if (!anyConfigured) {
-    return { driver: "local", assetsDir: getAssetsDir() };
+    return null;
   }
 
   const missing: string[] = [];
@@ -242,6 +251,28 @@ export function getAssetStorageConfig(): AssetStorageConfig {
     cacheDir: getAssetCacheDir(),
     cacheMaxBytes: Math.round(cacheMaxMb * 1024 * 1024),
   };
+}
+
+export function getAssetStorageConfig(): AssetStorageConfig {
+  loadEnvFiles();
+  const rawProvider = process.env.STORAGE_PROVIDER?.trim().toLowerCase() || "";
+  if (rawProvider !== "" && rawProvider !== "local" && rawProvider !== "s3") {
+    throw new Error(
+      `Invalid STORAGE_PROVIDER "${process.env.STORAGE_PROVIDER}": expected "local" or "s3".`
+    );
+  }
+  const provider: StorageProvider = rawProvider === "s3" ? "s3" : "local";
+  if (provider === "local") {
+    return { driver: "local", assetsDir: getAssetsDir() };
+  }
+
+  const s3Cfg = getS3AssetStorageConfig();
+  if (!s3Cfg) {
+    throw new Error(
+      "STORAGE_PROVIDER=s3 requires S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY."
+    );
+  }
+  return s3Cfg;
 }
 
 export function ensureDataDirs(): void {

@@ -1,13 +1,10 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SidebarToggleValue {
   collapsed: boolean;
   expand: () => void;
-  /** Right-hand inspector pane; omitted when the current view has none. */
-  inspectorCollapsed?: boolean;
-  expandInspector?: () => void;
 }
 
 const SidebarToggleContext = createContext<SidebarToggleValue | null>(null);
@@ -46,24 +43,6 @@ export function SidebarExpandButton({ className }: { className?: string }) {
       className={cn(HANDLE_CLASS, className)}
     >
       <ChevronRight className="size-3.5" />
-    </button>
-  );
-}
-
-/** Expand handle for the collapsed inspector, rendered at the end of the header. */
-export function InspectorExpandButton({ className }: { className?: string }) {
-  const ctx = useContext(SidebarToggleContext);
-  if (!ctx?.inspectorCollapsed || !ctx.expandInspector) return null;
-  return (
-    <button
-      type="button"
-      title="展开属性面板"
-      aria-label="展开属性面板"
-      aria-expanded={false}
-      onClick={ctx.expandInspector}
-      className={cn(HANDLE_CLASS, className)}
-    >
-      <ChevronLeft className="size-3.5" />
     </button>
   );
 }

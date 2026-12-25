@@ -4,7 +4,10 @@ import {
   type FrameAnchorRole,
 } from "@storyloom/shared";
 import type { StoryFlowNode } from "@/types/canvas";
-import { resolveNodeImages } from "./characterRefs";
+import {
+  resolveNodeImages,
+  type ResolveNodeImagesContext,
+} from "./characterRefs";
 
 export interface ShotLinkedImage {
   nodeId: string;
@@ -26,7 +29,8 @@ export function listShotLinkedImages(
     target: string;
     data?: Record<string, unknown>;
   }>,
-  charactersById: ReadonlyMap<string, Character>
+  charactersById: ReadonlyMap<string, Character>,
+  characterRefsContext?: ResolveNodeImagesContext
 ): ShotLinkedImage[] {
   const frames: ShotLinkedImage[] = [];
   const refs: ShotLinkedImage[] = [];
@@ -49,7 +53,7 @@ export function listShotLinkedImages(
     }
     if (src?.type !== "character") continue;
     const character = charactersById.get(src.data.characterId);
-    const images = resolveNodeImages(character, src.data);
+    const images = resolveNodeImages(character, src.data, characterRefsContext);
     if (images.length === 0) {
       refs.push({
         nodeId: src.id,

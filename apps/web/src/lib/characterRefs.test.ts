@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Character } from "@storyloom/shared";
-import { resolveNodeImages } from "./characterRefs";
+import { describeNodeDefaultSource, resolveNodeImages } from "./characterRefs";
 
 const img = (id: string, isDefault = false) => ({
   id,
@@ -29,5 +29,27 @@ describe("resolveNodeImages", () => {
 
   it("supports the legacy single imageId", () => {
     expect(resolveNodeImages(character, { imageId: "i1" }).map((i) => i.id)).toEqual(["i1"]);
+  });
+
+  it("inherits project cast and episode styling when following default", () => {
+    const projectCtx = {
+      projectCast: [{ characterId: "c1", portraitImageId: "i1" }],
+    };
+    expect(resolveNodeImages(character, {}, projectCtx).map((i) => i.id)).toEqual(["i1"]);
+    expect(describeNodeDefaultSource(character, projectCtx)).toBe("项目默认（i1）");
+
+    const episodeCtx = {
+      projectCast: [{ characterId: "c1", portraitImageId: "i1" }],
+      episodeStoryboard: {
+        characterStylingMap: { c1: { portraitImageId: "i3" } },
+      },
+    };
+    expect(resolveNodeImages(character, {}, episodeCtx).map((i) => i.id)).toEqual(["i3"]);
+    expect(describeNodeDefaultSource(character, episodeCtx)).toBe("本集定妆（i3）");
+
+    // Explicit node selection still wins over episode/project defaults
+    expect(
+      resolveNodeImages(character, { imageIds: ["i2"] }, episodeCtx).map((i) => i.id)
+    ).toEqual(["i2"]);
   });
 });

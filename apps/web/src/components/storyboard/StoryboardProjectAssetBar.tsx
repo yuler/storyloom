@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
   PROJECT_ASSET_KIND_LABELS,
   type ProjectAsset,
+  type ProjectAssetKind,
   type StoryboardProjectAssetRef,
 } from "@storyloom/shared";
 import {
@@ -59,12 +60,29 @@ export function StoryboardProjectAssetBar({
 }: StoryboardProjectAssetBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadTargetIdRef = useRef<string | null>(null);
-  const chipsScrollRef = useHorizontalWheel<HTMLDivElement>();
   const cardsScrollRef = useHorizontalWheel<HTMLDivElement>();
+  const [kindFilter, setKindFilter] = useState<"all" | ProjectAssetKind>("all");
 
-  const selectedSet = new Set(selectedAssetIds);
   const missingRefs = resolvedRefs.filter((r) => !r.image?.assetUrl);
   const readyCount = resolvedRefs.length - missingRefs.length;
+  const countByKind: Record<ProjectAssetKind, number> = {
+    scene: 0,
+    prop: 0,
+    element: 0,
+  };
+  for (const r of resolvedRefs) {
+    countByKind[r.projectAsset.kind] += 1;
+  }
+  const visibleRefs =
+    kindFilter === "all"
+      ? resolvedRefs
+      : resolvedRefs.filter((r) => r.projectAsset.kind === kindFilter);
+  const KIND_TABS: Array<{ key: "all" | ProjectAssetKind; label: string; count: number }> = [
+    { key: "all", label: "全部", count: resolvedRefs.length },
+    { key: "scene", label: PROJECT_ASSET_KIND_LABELS.scene, count: countByKind.scene },
+    { key: "prop", label: PROJECT_ASSET_KIND_LABELS.prop, count: countByKind.prop },
+    { key: "element", label: PROJECT_ASSET_KIND_LABELS.element, count: countByKind.element },
+  ];
 
   return (
     <div className="min-w-0 flex-1 basis-0 space-y-2 bg-muted/20 px-4 py-2.5">
@@ -149,30 +167,24 @@ export function StoryboardProjectAssetBar({
         </div>
       </div>
 
-      {/* Quick toggle chips for all assets in the project library */}
-      {!collapsed && allProjectAssets.length > 0 && (
-        <div ref={chipsScrollRef} className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {allProjectAssets.map((asset) => {
-            const active = selectedSet.has(asset.id);
-            const hasImg = asset.images.length > 0;
+      {/* Quick kind filter tabs: 全部 / 场景 / 道具 / 元素 */}
+      {!collapsed && resolvedRefs.length > 0 && (
+        <div className="flex items-center gap-1.5">
+          {KIND_TABS.map((tab) => {
+            const active = kindFilter === tab.key;
             return (
               <button
-                key={asset.id}
+                key={tab.key}
                 type="button"
-                onClick={() => onToggleAsset(asset.id)}
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] transition ${
+                onClick={() => setKindFilter(tab.key)}
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] transition ${
                   active
                     ? "border-primary bg-primary/10 font-medium text-primary"
                     : "border-border bg-background text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <span className="opacity-70">
-                  {PROJECT_ASSET_KIND_LABELS[asset.kind]}
-                </span>
-                <span>{asset.name}</span>
-                {!hasImg && (
-                  <span className="size-1.5 rounded-full bg-amber-500" title="待补图" />
-                )}
+                <span>{tab.label}</span>
+                <span className="tabular-nums opacity-70">{tab.count}</span>
               </button>
             );
           })}
@@ -181,8 +193,13 @@ export function StoryboardProjectAssetBar({
 
       {/* Selected asset visual thumbnails with sequential 图 N badges */}
       {!collapsed && resolvedRefs.length > 0 && (
+        visibleRefs.length === 0 ? (
+          <p className="py-2 text-[11px] text-muted-foreground">
+            本集暂无「{PROJECT_ASSET_KIND_LABELS[kindFilter as ProjectAssetKind]}」类素材。
+          </p>
+        ) : (
         <div ref={cardsScrollRef} className="flex gap-2 overflow-x-auto pb-1">
-          {resolvedRefs.map((ref) => {
+          {visibleRefs.map((ref) => {
             const { projectAsset, image, imageIndex } = ref;
             const kindLabel = PROJECT_ASSET_KIND_LABELS[projectAsset.kind];
             const isUploading = uploadingAssetId === projectAsset.id;
@@ -257,6 +274,7 @@ export function StoryboardProjectAssetBar({
             );
           })}
         </div>
+        )
       )}
 
       <input

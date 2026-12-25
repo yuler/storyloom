@@ -3,7 +3,11 @@ import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { getAssetStorageConfig, getDatabaseConfig } from "../config";
+import {
+  getAssetStorageConfig,
+  getDatabaseConfig,
+  getS3AssetStorageConfig,
+} from "../config";
 import { createDb } from "../db";
 import { assets, episodes, generations, projects, runs, shots, tasks } from "../db/schema";
 import { recoverStaleTasks } from "../queue/store";
@@ -17,6 +21,7 @@ import { syncAssetFiles, syncDatabases } from "./storageSync";
 const ENV_KEYS = [
   "TURSO_DATABASE_URL",
   "TURSO_AUTH_TOKEN",
+  "STORAGE_PROVIDER",
   "S3_ENDPOINT",
   "S3_BUCKET",
   "S3_ACCESS_KEY_ID",
@@ -98,20 +103,44 @@ describe("Storage & DB config validation", () => {
     for (const k of ENV_KEYS) delete process.env[k];
     expect(getDatabaseConfig().driver).toBe("local");
     expect(getAssetStorageConfig().driver).toBe("local");
+    expect(getS3AssetStorageConfig()).toBeNull();
   });
 
-  it("fails fast on incomplete Turso or S3 configuration", () => {
+  it("defaults runtime asset storage to local even when S3_* vars are set, while S3 config remains available for sync", () => {
+    for (const k of ENV_KEYS) delete process.env[k];
+    process.env.S3_ENDPOINT = "https://acct.r2.cloudflarestorage.com";
+    process.env.S3_BUCKET = "my-bucket";
+    process.env.S3_ACCESS_KEY_ID = "ak";
+    process.env.S3_SECRET_ACCESS_KEY = "sk";
+    process.env.S3_PREFIX = "/storyloom/";
+
+    expect(getAssetStorageConfig().driver).toBe("local");
+    const s3 = getS3AssetStorageConfig();
+    expect(s3?.driver).toBe("s3");
+    expect(s3?.prefix).toBe("storyloom/");
+    expect(s3?.region).toBe("auto");
+  });
+
+  it("fails fast on invalid STORAGE_PROVIDER or incomplete Turso/S3 configuration", () => {
     for (const k of ENV_KEYS) delete process.env[k];
     process.env.TURSO_AUTH_TOKEN = "secret";
     expect(() => getDatabaseConfig()).toThrow("TURSO_AUTH_TOKEN");
 
     delete process.env.TURSO_AUTH_TOKEN;
+    process.env.STORAGE_PROVIDER = "invalid";
+    expect(() => getAssetStorageConfig()).toThrow("STORAGE_PROVIDER");
+
+    process.env.STORAGE_PROVIDER = "s3";
+    expect(() => getAssetStorageConfig()).toThrow("STORAGE_PROVIDER=s3");
+
     process.env.S3_BUCKET = "storyloom";
     expect(() => getAssetStorageConfig()).toThrow("S3_ENDPOINT");
+    expect(() => getS3AssetStorageConfig()).toThrow("S3_ENDPOINT");
   });
 
-  it("allows enabling S3 and Turso independently", () => {
+  it("enables S3 runtime driver when STORAGE_PROVIDER=s3", () => {
     for (const k of ENV_KEYS) delete process.env[k];
+    process.env.STORAGE_PROVIDER = "s3";
     process.env.S3_ENDPOINT = "https://acct.r2.cloudflarestorage.com";
     process.env.S3_BUCKET = "my-bucket";
     process.env.S3_ACCESS_KEY_ID = "ak";

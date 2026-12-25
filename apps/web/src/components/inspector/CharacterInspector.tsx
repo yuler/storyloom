@@ -6,12 +6,14 @@ import { ExternalLink, Trash2 } from "lucide-react";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { NodeImagePicker } from "./NodeImagePicker";
 
 interface CharacterInspectorProps {
   character: Character;
   nodeImageIds?: string[];
   nodeImageId?: string;
+  characterRefsContext?: ResolveNodeImagesContext;
   onSelectNodeImages?: (imageIds: string[] | undefined) => void;
   onRemoveNode?: () => void;
   onOpenCharacter?: (characterId: string) => void;
@@ -21,6 +23,7 @@ export function CharacterInspector({
   character,
   nodeImageIds,
   nodeImageId,
+  characterRefsContext,
   onSelectNodeImages,
   onRemoveNode,
   onOpenCharacter,
@@ -78,6 +81,7 @@ export function CharacterInspector({
           character={character}
           imageIds={nodeImageIds}
           imageId={nodeImageId}
+          characterRefsContext={characterRefsContext}
           onChange={onSelectNodeImages}
         />
       )}

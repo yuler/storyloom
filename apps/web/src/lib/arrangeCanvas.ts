@@ -12,26 +12,63 @@ const IMAGE_X = 380;
 const IMAGE_COL_STEP = 220;
 const IMAGE_TO_SHOT_OFFSET = 320;
 const SHOT_TO_VIDEO_OFFSET = 340;
-const ROW_HEIGHT = 270;
-const CHAR_ROW_HEIGHT = 240;
+const DEFAULT_NODE_HEIGHT = 210;
+const ROW_GAP = 60;
+const CHAR_ROW_GAP = 40;
 const START_Y = 80;
+
+type ShotLayoutInfo = Pick<Shot, "id" | "sortOrder"> & {
+  prompt?: string;
+  subtitle?: string;
+};
+
+function estimateTextLines(text: string, charsPerLine = 18): number {
+  return text
+    .split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+}
+
+function resolveNodeHeight(
+  node: StoryFlowNode,
+  shotInfoById: Map<string, ShotLayoutInfo>
+): number {
+  const measured = node.measured?.height;
+  if (typeof measured === "number" && measured > 0) {
+    return Math.ceil(measured);
+  }
+  if (node.type === "shot") {
+    const info = shotInfoById.get(node.data.shotId);
+    if (info?.prompt) {
+      const promptLines = estimateTextLines(info.prompt, 18);
+      const promptHeight = Math.max(48, promptLines * 20);
+      const subText = info.subtitle?.trim();
+      const subtitleHeight = subText ? estimateTextLines(subText, 18) * 18 + 24 : 0;
+      return Math.max(DEFAULT_NODE_HEIGHT, promptHeight + subtitleHeight + 96);
+    }
+  }
+  return DEFAULT_NODE_HEIGHT;
+}
 
 /**
  * Re-lay out canvas nodes in shot sortOrder (falling back to legacy storyboard order
  * or current Y order) without altering node data or edges.
+ * Rows size dynamically to the tallest node (using measured or estimated height)
+ * and vertically center image, shot, and video nodes within each row.
  */
 export function arrangeCanvasNodes(
   nodes: StoryFlowNode[],
   edges: Edge[],
   shotsOrStoryboard?:
-    | ReadonlyArray<Pick<Shot, "id" | "sortOrder">>
+    | ReadonlyArray<ShotLayoutInfo>
     | EpisodeStoryboard
     | null
 ): StoryFlowNode[] {
   const orderByShotId = new Map<string, number>();
+  const shotInfoById = new Map<string, ShotLayoutInfo>();
   if (Array.isArray(shotsOrStoryboard)) {
     shotsOrStoryboard.forEach((shot, idx) => {
       orderByShotId.set(shot.id, shot.sortOrder ?? idx);
+      shotInfoById.set(shot.id, shot);
     });
   } else if (shotsOrStoryboard && "shots" in shotsOrStoryboard) {
     for (const plan of shotsOrStoryboard.shots ?? []) {
@@ -57,8 +94,11 @@ export function arrangeCanvasNodes(
   const characterNodes = nodes
     .filter((n) => n.type === "character")
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
-  characterNodes.forEach((n, idx) => {
-    positions.set(n.id, { x: CHAR_X, y: START_Y + idx * CHAR_ROW_HEIGHT });
+  let nextCharY = START_Y;
+  characterNodes.forEach((n) => {
+    positions.set(n.id, { x: CHAR_X, y: nextCharY });
+    const h = n.measured?.height && n.measured.height > 0 ? Math.ceil(n.measured.height) : 200;
+    nextCharY += h + CHAR_ROW_GAP;
   });
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -97,29 +137,48 @@ export function arrangeCanvasNodes(
 
   let nextRowY = START_Y;
   shotNodes.forEach((shotNode) => {
-    const y = nextRowY;
-    positions.set(shotNode.id, { x: shotX, y });
-
     const linkedImages = linkedImagesByShot.get(shotNode.id) ?? [];
+    const linkedVideos = edges
+      .filter((e) => e.source === shotNode.id)
+      .map((e) => byId.get(e.target))
+      .filter((n): n is StoryFlowNode => n?.type === "video" && !placedVideos.has(n.id));
+
+    const shotH = resolveNodeHeight(shotNode, shotInfoById);
+    const maxImgH = linkedImages.reduce(
+      (max, img) => Math.max(max, resolveNodeHeight(img, shotInfoById)),
+      0
+    );
+    const maxVidH = linkedVideos.reduce(
+      (max, vid) => Math.max(max, resolveNodeHeight(vid, shotInfoById)),
+      0
+    );
+    const rowH = Math.max(shotH, maxImgH, maxVidH);
+    const centerY = nextRowY + rowH / 2;
+
+    positions.set(shotNode.id, {
+      x: shotX,
+      y: Math.round(centerY - shotH / 2),
+    });
+
     linkedImages.forEach((img, imgIdx) => {
+      const imgH = resolveNodeHeight(img, shotInfoById);
       const x =
         shotX -
         IMAGE_TO_SHOT_OFFSET -
         (linkedImages.length - 1 - imgIdx) * IMAGE_COL_STEP;
-      positions.set(img.id, { x, y });
+      positions.set(img.id, { x, y: Math.round(centerY - imgH / 2) });
     });
 
-    const linkedVideos = edges
-      .filter((e) => e.source === shotNode.id)
-      .map((e) => byId.get(e.target))
-      .filter((n): n is StoryFlowNode => n?.type === "video");
     linkedVideos.forEach((vid, vidIdx) => {
-      if (placedVideos.has(vid.id)) return;
       placedVideos.add(vid.id);
-      positions.set(vid.id, { x: videoX, y: y + vidIdx * 24 });
+      const vidH = resolveNodeHeight(vid, shotInfoById);
+      positions.set(vid.id, {
+        x: videoX,
+        y: Math.round(centerY - vidH / 2) + vidIdx * 24,
+      });
     });
 
-    nextRowY += ROW_HEIGHT;
+    nextRowY += rowH + ROW_GAP;
   });
 
   // Place any standalone image/video nodes neatly below the last shot row.
@@ -128,7 +187,7 @@ export function arrangeCanvasNodes(
     if (positions.has(n.id)) continue;
     const x = n.type === "image" ? IMAGE_X : n.type === "video" ? videoX : shotX;
     positions.set(n.id, { x, y: extraY });
-    extraY += ROW_HEIGHT;
+    extraY += resolveNodeHeight(n, shotInfoById) + ROW_GAP;
   }
 
   return nodes.map((n) => {
