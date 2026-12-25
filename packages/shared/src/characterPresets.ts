@@ -7,6 +7,13 @@ export interface PortraitPreset {
   text: string;
 }
 
+/** 真实照片的视角/构图预设（用于纯 AI 角色先生成真实参考照）。 */
+export interface RealPhotoPreset {
+  id: string;
+  label: string;
+  text: string;
+}
+
 /**
  * 4 个默认风格按「真人 / 2D 正常比例 / Q 版 / 3D」拉开差异，避免风格互相撞车。
  * 文案针对 Gemini Nano Banana Pro（Gemini 3 Pro Image）优化：自然语言叙述 + 关键英文术语。
@@ -49,6 +56,112 @@ export const NO_TEXT_PROMPT_RULE =
 /** 直接复制到 Gemini 使用的 prompt 开头：配合一键复制的真实照片与人物简介。 */
 export const GEMINI_PROMPT_LEAD =
   "参考我附上的真实照片和下方的人物简介，";
+
+/** 无真实照片时（纯 AI 角色），头像与定妆照衔接前序生成的真实照片的引导语。 */
+export const GEMINI_GENERATED_REAL_LEAD =
+  "参考上方生成的真实照片和角色基本信息，";
+
+/** 真实照片 Prompt 区域的备注。 */
+export const REAL_PHOTO_PROMPT_NOTE =
+  "已针对 Gemini Nano Banana Pro 优化，建议 3:4 竖版，最多 3 张";
+
+/**
+ * 真实照片的 3 个视角预设（对应 MAX_REAL_IMAGES = 3）：
+ * 默认勾选全部 3 张（正面半身、四分之三侧面、自然全身），一次补齐多角度真实参考照。
+ */
+export const REAL_PHOTO_PRESETS: readonly RealPhotoPreset[] = [
+  {
+    id: "front",
+    label: "正面半身生活照",
+    text: `根据上方角色基本信息，生成该角色的真实生活照（photorealistic candid portrait），3:4 竖版正面半身构图。人物自然面向镜头，五官、年龄、性别、发型、发色、气质与日常穿搭严格契合角色设定。85mm portrait 镜头质感，真实自然皮肤纹理与发丝细节，柔和自然光，生活化的真实日常环境虚化背景，不要证件照感、不要影棚摆拍感、不要任何插画或动漫感。${NO_TEXT_PROMPT_RULE}`,
+  },
+  {
+    id: "side",
+    label: "四分之三侧面生活照",
+    text: `根据上方角色基本信息，生成该角色的真实生活照（photorealistic candid portrait），3:4 竖版四分之三侧面半身构图。保持与正面照完全一致的脸型、五官、发型、发色与穿搭，人物自然微侧身，清晰展现侧脸轮廓、鼻梁下颌线条与发丝细节。50mm 镜头自然光抓拍质感，真实皮肤与衣物材质，生活化背景适度虚化，不要插画或动漫感。${NO_TEXT_PROMPT_RULE}`,
+  },
+  {
+    id: "full",
+    label: "自然全身照",
+    text: `根据上方角色基本信息，生成该角色的真实全身生活照（photorealistic full-body candid photo），3:4 竖版全身构图。保持与正面照完全一致的五官、发型、气质与穿搭，人物自然站立于契合角色背景的日常场景中，清晰展现身高比例、体型姿态与完整日常服装细节。自然环境光，真实相机摄影质感，不要棚拍摆拍感、不要插画或动漫感。${NO_TEXT_PROMPT_RULE}`,
+  },
+];
+
+/** 默认勾选全部 3 张真实照片。 */
+export const DEFAULT_REAL_PHOTO_PRESET_IDS: readonly string[] =
+  REAL_PHOTO_PRESETS.map((p) => p.id);
+
+const realPhotoKey = (presetId: string) => `real_${presetId}`;
+const REAL_PHOTO_PRESET_KEY_SET = new Set(
+  REAL_PHOTO_PRESETS.map((p) => realPhotoKey(p.id))
+);
+
+/** 按勾选的真实照预设 id（保持预设顺序）构造真实照片 Prompt 列表。 */
+export function buildRealPhotoPromptItems(
+  presetIds: readonly string[]
+): CharacterPromptItem[] {
+  return REAL_PHOTO_PRESETS.filter((p) => presetIds.includes(p.id)).map(
+    (preset) => ({
+      key: realPhotoKey(preset.id),
+      label: `真实照片 · ${preset.label}`,
+      kind: "real",
+      prompt: preset.text,
+    })
+  );
+}
+
+/** 默认真实照片 Prompt 列表（正面半身生活照）。 */
+export const DEFAULT_REAL_PHOTO_PROMPTS: readonly CharacterPromptItem[] =
+  buildRealPhotoPromptItems(DEFAULT_REAL_PHOTO_PRESET_IDS);
+
+export interface ResolvedRealPhotoPrompts {
+  items: CharacterPromptItem[];
+  selectedPresetIds: string[];
+  isCustom: boolean;
+}
+
+/**
+ * 解析角色的真实照片 Prompt 状态：
+ * - 若存在 CLI / Agent 写入的自定义真实照 Prompt（key 不属于内置预设），自定义优先；
+ * - 否则按勾选的内置预设返回（未勾选过时默认仅选中「正面半身生活照」）。
+ */
+export function resolveCharacterRealPhotoState(
+  character: Pick<Character, "geminiPrompts">
+): ResolvedRealPhotoPrompts {
+  const savedReal = (character.geminiPrompts?.items ?? []).filter(
+    (item) => item.kind === "real" && item.prompt.trim().length > 0
+  );
+  const hasCustom = savedReal.some(
+    (item) => !REAL_PHOTO_PRESET_KEY_SET.has(item.key)
+  );
+  if (hasCustom) {
+    return {
+      items: savedReal,
+      selectedPresetIds: [...DEFAULT_REAL_PHOTO_PRESET_IDS],
+      isCustom: true,
+    };
+  }
+
+  const savedKeys = new Set(savedReal.map((item) => item.key));
+  const ids = REAL_PHOTO_PRESETS.filter((p) =>
+    savedKeys.has(realPhotoKey(p.id))
+  ).map((p) => p.id);
+  const selectedPresetIds =
+    ids.length > 0 ? ids : [...DEFAULT_REAL_PHOTO_PRESET_IDS];
+
+  return {
+    items: buildRealPhotoPromptItems(selectedPresetIds),
+    selectedPresetIds,
+    isCustom: false,
+  };
+}
+
+/** 解析角色的真实照片 Prompt 列表。 */
+export function resolveCharacterRealPhotoPrompts(
+  character: Pick<Character, "geminiPrompts">
+): CharacterPromptItem[] {
+  return resolveCharacterRealPhotoState(character).items;
+}
 
 /** 头像 prompt 框的默认内容，无需 AI 即可复制到 Gemini。 */
 export const DEFAULT_AVATAR_PROMPT = `${GEMINI_PROMPT_LEAD}生成该角色的 1:1 方形 Q 版头像（chibi avatar），胸像居中构图：严格保持照片中人物的脸型、五官、发型和发色，让人一眼认出是同一个人；圆脸萌系，大眼睛，暖色柔光，奶油色渐变背景。${NO_TEXT_PROMPT_RULE}`;
@@ -174,27 +287,77 @@ export function buildCharacterProfileText(
     .join("\n");
 }
 
-/** 一键打包角色基本信息 + 所有 Prompt（1 头像 + N 定妆照），方便直接粘贴到 Gemini。 */
+/** 单条真实照片 Prompt 复制文本：自动附带角色基本信息，可直接贴进 Gemini。 */
+export function buildSingleRealPhotoCopyText(
+  character: Pick<Character, "name" | "summary" | "description">,
+  prompt: string
+): string {
+  const profile = buildCharacterProfileText(character);
+  const trimmed = prompt.trim();
+  if (!profile) return trimmed;
+  return ["【角色基本信息】", profile, "", trimmed].join("\n");
+}
+
+function adaptPromptForGeneratedRealPhoto(prompt: string): string {
+  if (prompt.startsWith(GEMINI_PROMPT_LEAD)) {
+    return `${GEMINI_GENERATED_REAL_LEAD}${prompt.slice(GEMINI_PROMPT_LEAD.length)}`;
+  }
+  return prompt;
+}
+
+/**
+ * 一键打包角色基本信息 + 所有 Prompt，方便直接粘贴到 Gemini：
+ * - 已有真实照片：1 头像 + N 定妆照（引导语参考已附上的真实照片）；
+ * - 尚无真实照片（纯 AI 角色）：先附真实照片 Prompt，再接 1 头像 + N 定妆照。
+ */
 export function buildAllCharacterPromptsText(character: Character): string {
   const profile = buildCharacterProfileText(character);
-  const avatarPrompt = resolveCharacterAvatarPrompt(character);
-  const portraitPrompts = resolveCharacterPortraitPrompts(character);
+  const hasRealPhotos = (character.images ?? []).some(
+    (img) => img.kind === "real"
+  );
+  const realPhotoPrompts = hasRealPhotos
+    ? []
+    : resolveCharacterRealPhotoPrompts(character);
+  const rawAvatarPrompt = resolveCharacterAvatarPrompt(character);
+  const rawPortraitPrompts = resolveCharacterPortraitPrompts(character);
+
+  const avatarPrompt = hasRealPhotos
+    ? rawAvatarPrompt
+    : adaptPromptForGeneratedRealPhoto(rawAvatarPrompt);
 
   const sections: string[] = [];
   let index = 1;
 
+  realPhotoPrompts.forEach((item, idx) => {
+    const suffix = item.label.startsWith("真实照片 · ")
+      ? ` · ${item.label.slice("真实照片 · ".length)}`
+      : item.label && item.label !== "真实照片"
+        ? ` · ${item.label}`
+        : "";
+    sections.push(
+      `${index++}. 【真实照片 ${idx + 1}${suffix}】\n${item.prompt}`
+    );
+  });
+
   sections.push(`${index++}. 【Q 版头像】\n${avatarPrompt}`);
 
-  portraitPrompts.forEach((item, idx) => {
+  rawPortraitPrompts.forEach((item, idx) => {
     const style = item.label.replace("定妆照 · ", "");
-    sections.push(`${index++}. 【人物定妆照 ${idx + 1} · ${style}】\n${item.prompt}`);
+    const prompt = hasRealPhotos
+      ? item.prompt
+      : adaptPromptForGeneratedRealPhoto(item.prompt);
+    sections.push(`${index++}. 【人物定妆照 ${idx + 1} · ${style}】\n${prompt}`);
   });
+
+  const leadInstruction = hasRealPhotos
+    ? `请参考我附上的角色真实照片和上方角色基本信息，依次生成以下共 ${sections.length} 张图片（每条单独生成一张图，保持角色五官与身份特征高度一致；${NO_TEXT_PROMPT_RULE}）：`
+    : `请根据上方角色基本信息，依次生成以下共 ${sections.length} 张图片：先生成真实照片确立该角色的长相、五官与外貌特征，再严格参考上方生成的真实照片，继续生成 Q 版头像与人物定妆照（每条单独生成一张图，保持角色五官与身份特征高度一致；${NO_TEXT_PROMPT_RULE}）：`;
 
   return [
     "【角色基本信息】",
     profile,
     "",
-    `请参考我附上的角色真实照片和上方角色基本信息，依次生成以下共 ${sections.length} 张图片（每条单独生成一张图，保持角色五官与身份特征高度一致；${NO_TEXT_PROMPT_RULE}）：`,
+    leadInstruction,
     "",
     sections.join("\n\n"),
   ].join("\n");

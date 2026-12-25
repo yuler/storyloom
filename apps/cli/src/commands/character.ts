@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { Command } from "commander";
 import type { ApiClient, CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
-import { emitResult, formatTable, parseCsv } from "../io";
+import { emitResult, formatTable, parseCsv, readTextInput } from "../io";
 
 interface CharacterInfo {
   id: string;
@@ -134,6 +134,58 @@ export function registerCharacterCommands(
         hint: opts.hint ?? "",
       });
       emitResult(rt, data);
+    });
+
+  // --- character prompt ---
+  const prompt = character
+    .command("prompt")
+    .description("Manage character Gemini prompts (real, avatar, portrait)");
+
+  prompt
+    .command("set <characterId>")
+    .description(
+      "Set a custom Gemini prompt for a character (replaces prompts of the target kind)"
+    )
+    .option("--kind <kind>", "Prompt kind (real, avatar, portrait)", "real")
+    .option("--prompt <text>", "Prompt text")
+    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("--label <label>", "Optional display label for this prompt")
+    .option("--key <key>", "Optional item key (defaults to kind)")
+    .action(async (characterId: string, opts) => {
+      const { rt, api } = getCtx();
+      const kind = String(opts.kind || "real");
+      if (kind !== "real" && kind !== "avatar" && kind !== "portrait") {
+        throw new Error(`Invalid --kind "${kind}". Expected real, avatar, or portrait.`);
+      }
+      let text = "";
+      if (opts.promptFile !== undefined) {
+        text = (await readTextInput(rt, opts.promptFile)).trim();
+      } else if (opts.prompt !== undefined) {
+        text = String(opts.prompt).trim();
+      }
+      if (!text) {
+        throw new Error("Provide --prompt <text> or --prompt-file <path>.");
+      }
+
+      const defaultLabels: Record<string, string> = {
+        real: "真实照片",
+        avatar: "Q 版头像",
+        portrait: "人物定妆照",
+      };
+      const item = {
+        key: opts.key?.trim() || kind,
+        label: opts.label?.trim() || defaultLabels[kind],
+        prompt: text,
+      };
+      const data = await api.put<CharacterInfo>(
+        `/api/characters/${characterId}/prompts`,
+        { kind, items: [item] }
+      );
+      emitResult(
+        rt,
+        data,
+        () => `Saved ${kind} prompt for character ${data.id} (${data.name})`
+      );
     });
 
   // --- character image ---

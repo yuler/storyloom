@@ -3,16 +3,18 @@ import { createLightboxController } from "./lib/lightbox.ts";
 import {
   CANVAS_ONLY_KEY,
   CHARACTER_FIXED_IMAGE_COUNT,
+  CHARACTER_FULL_IMAGE_COUNT,
   CHARACTER_SLOT_LABELS,
   computeCharacterAssignments,
   computeEpisodeAssignments,
+  defaultCharacterSelectionCount,
   extractEpisodeShotOptions,
   extractProjectAssetOptions,
+  isValidCharacterSelectionCount,
   type CharacterSlotRole,
 } from "./lib/mapping.ts";
 import { buildArchiveFilename } from "./lib/naming.ts";
 import {
-  characterHasAvatar,
   createConfirmBar,
   findOverwrittenShotLabels,
   isExtensionStorageAvailable,
@@ -333,9 +335,9 @@ function updateActionButtons(): void {
   if (isCharacter) {
     if (!prefs.characterId) {
       canSend = false;
-    } else if (totalCount > 0 && selectedCount !== CHARACTER_FIXED_IMAGE_COUNT) {
+    } else if (totalCount > 0 && !isValidCharacterSelectionCount(selectedCount)) {
       canSend = false;
-      warnMessage = `角色模式需选择 ${CHARACTER_FIXED_IMAGE_COUNT} 张图片（第 1 张头像 + 后 4 张定妆照），当前已选 ${selectedCount} 张。`;
+      warnMessage = `角色模式需选择 ${CHARACTER_FULL_IMAGE_COUNT} 张（3 真实照 + 1 头像 + 4 定妆照）或 ${CHARACTER_FIXED_IMAGE_COUNT} 张（1 头像 + 4 定妆照），当前已选 ${selectedCount} 张。`;
     }
   } else if (isAssets) {
     if (!prefs.projectId || projectAssetSlots.length === 0) {
@@ -665,7 +667,10 @@ async function runScan(): Promise<void> {
     const allIndices = result.images.map((img) => img.index);
     selectedIndices =
       prefs.targetMode === "character"
-        ? selectLastIndices(allIndices, CHARACTER_FIXED_IMAGE_COUNT)
+        ? selectLastIndices(
+            allIndices,
+            defaultCharacterSelectionCount(allIndices.length),
+          )
         : new Set(allIndices);
     const chatLabel = result.chatTitle || result.chatId || "Gemini 对话";
     els.subtitleEl.textContent = chatLabel;
@@ -703,34 +708,29 @@ function setBusy(busy: boolean): void {
  * content. Stays busy while asking so the selection cannot change underneath.
  */
 async function confirmOverwriteIfNeeded(selected: ExtractedImage[]): Promise<boolean> {
-  if (prefs.targetMode === "project_assets") return true;
+  if (prefs.targetMode === "project_assets" || prefs.targetMode === "character") {
+    return true;
+  }
 
   const client = new StoryloomClient(prefs.apiUrl);
   setBusy(true);
   setStatus("正在检查目标是否已有内容...");
   let message = "";
   try {
-    if (prefs.targetMode === "project") {
-      const fresh = extractEpisodeShotOptions(await client.getEpisode(prefs.episodeId));
-      if (shotStateChanged(episodeShots, fresh)) {
-        setBusy(false);
-        await loadEpisodeShots(prefs.episodeId);
-        setStatus("镜头状态已变化，请检查分配后再发送。", "error");
-        return false;
-      }
-      const labels = findOverwrittenShotLabels({
-        orderedSelectedIndices: selected.map((img) => img.index),
-        assignments: getEffectiveEpisodeMap(),
-        shots: fresh,
-      });
-      if (labels.length > 0) {
-        message = `将覆盖 ${labels.length} 个已有图的镜头：${labels.join("、")}。确认覆盖？`;
-      }
-    } else {
-      const character = await client.getCharacter(prefs.characterId);
-      if (characterHasAvatar(character)) {
-        message = `角色「${character.name}」已有头像，将被替换（定妆照为追加）。确认覆盖？`;
-      }
+    const fresh = extractEpisodeShotOptions(await client.getEpisode(prefs.episodeId));
+    if (shotStateChanged(episodeShots, fresh)) {
+      setBusy(false);
+      await loadEpisodeShots(prefs.episodeId);
+      setStatus("镜头状态已变化，请检查分配后再发送。", "error");
+      return false;
+    }
+    const labels = findOverwrittenShotLabels({
+      orderedSelectedIndices: selected.map((img) => img.index),
+      assignments: getEffectiveEpisodeMap(),
+      shots: fresh,
+    });
+    if (labels.length > 0) {
+      message = `将覆盖 ${labels.length} 个已有图的镜头：${labels.join("、")}。确认覆盖？`;
     }
   } catch (err) {
     setBusy(false);
@@ -748,7 +748,7 @@ async function confirmOverwriteIfNeeded(selected: ExtractedImage[]): Promise<boo
 async function handleSendToStoryloom(): Promise<void> {
   const selected = getSelectedImages();
   if (isBusy || !lastScan || !activeTabId || !apiOnline || selected.length === 0) return;
-  if (prefs.targetMode === "character" && selected.length !== CHARACTER_FIXED_IMAGE_COUNT) {
+  if (prefs.targetMode === "character" && !isValidCharacterSelectionCount(selected.length)) {
     return;
   }
 
@@ -893,11 +893,14 @@ function bindEvents(): void {
   els.modeCharBtn.addEventListener("click", () => {
     if (isBusy) return;
     prefs.targetMode = "character";
-    if (lastScan && selectedIndices.size > CHARACTER_FIXED_IMAGE_COUNT) {
-      const orderedSelected = lastScan.images
-        .map((img) => img.index)
-        .filter((idx) => selectedIndices.has(idx));
-      selectedIndices = selectLastIndices(orderedSelected, CHARACTER_FIXED_IMAGE_COUNT);
+    if (lastScan) {
+      const desired = defaultCharacterSelectionCount(lastScan.images.length);
+      if (selectedIndices.size > desired) {
+        const orderedSelected = lastScan.images
+          .map((img) => img.index)
+          .filter((idx) => selectedIndices.has(idx));
+        selectedIndices = selectLastIndices(orderedSelected, desired);
+      }
     }
     void savePreferences(prefs);
     updateActionButtons();

@@ -52,39 +52,51 @@ export async function generateCharacterGeminiPrompt(
   fetchImpl: typeof fetch = fetch
 ): Promise<CharacterPromptItem> {
   const isAvatar = input.target === "avatar";
+  const isReal = input.target === "real";
 
   const noTextHardConstraint =
     "HARD CONSTRAINT (HIGHEST PRIORITY — STRICTLY OVERRIDES ANY LAYOUT OR STYLE REQUIREMENT): The generated image must be a 100% clean image with ZERO text, labels, annotations, arrows, color swatches/palettes, watermarks, or borders. Even if the user's requirement mentions annotations (标注), color palettes (色卡), exploded callouts (拆解), or journal/scrapbook style (手账), omit all text/labels/arrows/swatches/borders and express details visually on the character instead. ALWAYS end the generated Chinese prompt with: 「画面中不要出现任何文字、标签、箭头、色卡、水印或边框。」";
 
-  const systemPrompt = isAvatar
+  const systemPrompt = isReal
     ? [
-        "You are an expert visual director crafting an image-generation prompt for Google Gemini Nano Banana Pro (Gemini 3 Pro Image) in gemini.app. Write descriptive natural-language sentences (not keyword lists), and keep key art-style / camera terms in English inside parentheses, e.g. chibi, cel-shading, photorealistic, 85mm portrait.",
-        "The user will attach 1-3 real reference photos of the character in Gemini. The prompt must instruct Gemini to preserve the character's recognizable identity, facial features, hairstyle, expression vibe, and signature traits from the attached reference photos, while transforming them into a cute, stylized Q-version / chibi anime avatar headshot (Q版头像).",
+        "You are an expert visual director crafting an image-generation prompt for Google Gemini Nano Banana Pro (Gemini 3 Pro Image) in gemini.app. Write descriptive natural-language sentences (not keyword lists), and keep key camera/photography terms in English inside parentheses, e.g. photorealistic candid portrait, 85mm portrait.",
+        "The character is newly created from a script with NO real reference photos yet. Write a prompt to generate a realistic, natural candid photograph (真实生活照) of this person based on the character profile so it can serve as the visual identity anchor for subsequent avatar and character design sheet generation.",
         "REQUIREMENTS:",
-        "- Composition: 1:1 square close-up portrait (head and shoulders / chest-up), centered, ideal as a profile avatar.",
-        "- Style: Cute, clean Q-style / semi-chibi anime illustration, clean linework, expressive eyes, NOT photorealistic.",
-        "- Background: Clean soft solid or subtle pastel gradient background with no clutter.",
+        "- Composition: 3:4 vertical natural candid portrait (front chest-up/half-body by default unless the user requirement specifies another angle), natural lighting, authentic everyday background with soft bokeh.",
+        "- Style: 100% photorealistic real-person photography, natural skin texture and hair strands, NOT studio ID photo, NOT illustration or anime.",
         noTextHardConstraint,
         "- Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
         'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
       ].join("\n")
-    : [
-        "You are an expert visual director crafting an image-generation prompt for Google Gemini Nano Banana Pro (Gemini 3 Pro Image) in gemini.app. Write descriptive natural-language sentences (not keyword lists), and keep key art-style / camera terms in English inside parentheses, e.g. chibi, cel-shading, photorealistic, 85mm portrait.",
-        "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to strictly preserve the character's recognizable identity, face shape, facial features, hairstyle, hair color, and key traits from the attached reference images, then render them in the art style given in the user requirement below.",
-        "ART STYLE: Follow the style in the requirement exactly. Only when it asks for a photorealistic / real-person (真人写实) look may the result be photographic; for every other style keep it a clearly illustrated or 3D-rendered character, NOT a photograph. Never blend styles.",
-        "LAYOUT: ONE single 16:9 landscape character design sheet (人物定妆照，方便直接作为参考图传给视频生成模型): full-body turnaround (front, side, back) on the left with consistent proportions, and 3 head close-up expressions (calm, happy, surprised) on the right, on a clean light-gray studio background with soft even lighting. Outfit, colors, and accessories must be 100% consistent across all views.",
-        "The user message contains a line starting with 「版式/画风要求」. Expand it into concrete, vivid instructions (subject to the hard constraint below). If it is absent, default to anime cel-shading with normal 7-head proportions.",
-        noTextHardConstraint,
-        "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
-        'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
-      ].join("\n");
+    : isAvatar
+      ? [
+          "You are an expert visual director crafting an image-generation prompt for Google Gemini Nano Banana Pro (Gemini 3 Pro Image) in gemini.app. Write descriptive natural-language sentences (not keyword lists), and keep key art-style / camera terms in English inside parentheses, e.g. chibi, cel-shading, photorealistic, 85mm portrait.",
+          "The user will attach 1-3 real reference photos of the character in Gemini. The prompt must instruct Gemini to preserve the character's recognizable identity, facial features, hairstyle, expression vibe, and signature traits from the attached reference photos, while transforming them into a cute, stylized Q-version / chibi anime avatar headshot (Q版头像).",
+          "REQUIREMENTS:",
+          "- Composition: 1:1 square close-up portrait (head and shoulders / chest-up), centered, ideal as a profile avatar.",
+          "- Style: Cute, clean Q-style / semi-chibi anime illustration, clean linework, expressive eyes, NOT photorealistic.",
+          "- Background: Clean soft solid or subtle pastel gradient background with no clutter.",
+          noTextHardConstraint,
+          "- Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+          'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+        ].join("\n")
+      : [
+          "You are an expert visual director crafting an image-generation prompt for Google Gemini Nano Banana Pro (Gemini 3 Pro Image) in gemini.app. Write descriptive natural-language sentences (not keyword lists), and keep key art-style / camera terms in English inside parentheses, e.g. chibi, cel-shading, photorealistic, 85mm portrait.",
+          "The user will attach 1-3 reference photos of the character in Gemini. The prompt must start by telling Gemini to strictly preserve the character's recognizable identity, face shape, facial features, hairstyle, hair color, and key traits from the attached reference images, then render them in the art style given in the user requirement below.",
+          "ART STYLE: Follow the style in the requirement exactly. Only when it asks for a photorealistic / real-person (真人写实) look may the result be photographic; for every other style keep it a clearly illustrated or 3D-rendered character, NOT a photograph. Never blend styles.",
+          "LAYOUT: ONE single 16:9 landscape character design sheet (人物定妆照，方便直接作为参考图传给视频生成模型): full-body turnaround (front, side, back) on the left with consistent proportions, and 3 head close-up expressions (calm, happy, surprised) on the right, on a clean light-gray studio background with soft even lighting. Outfit, colors, and accessories must be 100% consistent across all views.",
+          "The user message contains a line starting with 「版式/画风要求」. Expand it into concrete, vivid instructions (subject to the hard constraint below). If it is absent, default to anime cel-shading with normal 7-head proportions.",
+          noTextHardConstraint,
+          "Write the prompt in natural, vivid Chinese optimized for Gemini image generation.",
+          'Return ONLY valid JSON shaped as {"prompt": "..."}. No markdown fences, no extra commentary.',
+        ].join("\n");
 
   const userLines = [
     `角色名：${input.name}`,
     input.summary.trim() ? `角色简介：${input.summary.trim()}` : null,
     input.description.trim() ? `角色设定：${input.description.trim()}` : null,
     input.hint?.trim()
-      ? `${isAvatar ? "补充风格/要求" : "版式/画风要求"}：${input.hint.trim()}`
+      ? `${isAvatar || isReal ? "补充风格/要求" : "版式/画风要求"}：${input.hint.trim()}`
       : null,
   ].filter(Boolean);
 
@@ -101,7 +113,9 @@ export async function generateCharacterGeminiPrompt(
 
   return {
     key: input.itemKey?.trim() || input.target,
-    label: input.label?.trim() || (isAvatar ? "Q 版头像" : "人物定妆照"),
+    label:
+      input.label?.trim() ||
+      (isReal ? "真实照片" : isAvatar ? "Q 版头像" : "人物定妆照"),
     kind: input.target,
     prompt: validated.data.prompt,
   };

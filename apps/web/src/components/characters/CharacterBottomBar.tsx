@@ -3,6 +3,7 @@ import {
   buildAllCharacterPromptsText,
   buildCharacterProfileText,
   resolveCharacterPortraitPrompts,
+  resolveCharacterRealPhotoPrompts,
   type Character,
 } from "@storyloom/shared";
 import {
@@ -34,6 +35,10 @@ export function CharacterBottomBar({
   const realAssetIds = character.images
     .filter((i) => i.kind === "real")
     .map((i) => i.assetId);
+  const hasRealPhotos = realAssetIds.length > 0;
+  const realPromptCount = hasRealPhotos
+    ? 0
+    : resolveCharacterRealPhotoPrompts(character).length;
   const portraitCount = resolveCharacterPortraitPrompts(character).length;
   const profileText = buildCharacterProfileText(character);
 
@@ -152,7 +157,11 @@ export function CharacterBottomBar({
             variant="default"
             size="sm"
             onClick={() => void handleCopyAllPrompts()}
-            title="复制角色基本信息 + 1 头像 Prompt + 全部定妆照 Prompt"
+            title={
+              hasRealPhotos
+                ? "复制角色基本信息 + 1 头像 Prompt + 全部定妆照 Prompt"
+                : `当前暂无真实照片：自动打包角色基本信息 + ${realPromptCount} 条真实照片 Prompt + 1 头像 Prompt + ${portraitCount} 条定妆照 Prompt`
+            }
             className="h-8 gap-1.5 px-3 text-xs"
           >
             {promptsCopied ? (
@@ -162,7 +171,9 @@ export function CharacterBottomBar({
             )}
             {promptsCopied
               ? "已复制所有 Prompt"
-              : `2. 一键复制所有 Prompt（头像1 · 定妆${portraitCount}）`}
+              : hasRealPhotos
+                ? `2. 一键复制所有 Prompt（头像1 · 定妆${portraitCount}）`
+                : `2. 一键复制所有 Prompt（真实${realPromptCount} · 头像1 · 定妆${portraitCount}）`}
           </Button>
         </div>
 

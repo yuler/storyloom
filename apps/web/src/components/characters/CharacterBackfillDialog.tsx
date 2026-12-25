@@ -1,6 +1,12 @@
 import { useRef, useState } from "react";
-import type { Character, CharacterImage, CharacterImageKind } from "@storyloom/shared";
 import {
+  MAX_REAL_IMAGES,
+  type Character,
+  type CharacterImage,
+  type CharacterImageKind,
+} from "@storyloom/shared";
+import {
+  Camera,
   ClipboardPaste,
   Image as ImageIcon,
   Loader2,
@@ -38,6 +44,7 @@ interface BackfillSlotProps {
   icon: React.ReactNode;
   images: CharacterImage[];
   multiple: boolean;
+  maxCount?: number;
   onUploadFiles: (files: File[]) => Promise<void>;
   onDeleteImage: (imageId: string) => void;
   onPreviewImage: (image: CharacterImage) => void;
@@ -49,6 +56,7 @@ function BackfillSlot({
   icon,
   images,
   multiple,
+  maxCount,
   onUploadFiles,
   onDeleteImage,
   onPreviewImage,
@@ -58,14 +66,23 @@ function BackfillSlot({
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const remaining =
+    maxCount !== undefined ? Math.max(0, maxCount - images.length) : Infinity;
+  const atLimit = remaining === 0;
+
   const handleFiles = async (raw: FileList | File[] | null | undefined) => {
     if (!raw || raw.length === 0 || busy) return;
+    if (atLimit) {
+      setError(`最多 ${maxCount} 张，请先删除旧图后再上传`);
+      return;
+    }
     const files = Array.from(raw).filter((f) => f.type.startsWith("image/"));
     if (files.length === 0) {
       setError("请选择或粘贴图片文件");
       return;
     }
-    const chosen = multiple ? files : files.slice(0, 1);
+    const limit = multiple ? remaining : 1;
+    const chosen = Number.isFinite(limit) ? files.slice(0, limit) : files;
     setError(null);
     setBusy(true);
     try {
@@ -134,7 +151,9 @@ function BackfillSlot({
           {icon}
           <span className="text-xs font-semibold">{title}</span>
           <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
-            {images.length} 张
+            {maxCount !== undefined
+              ? `${images.length}/${maxCount} 张`
+              : `${images.length} 张`}
           </Badge>
           <span className="text-[11px] text-muted-foreground">{hint}</span>
         </div>
@@ -152,7 +171,7 @@ function BackfillSlot({
             type="button"
             variant="outline"
             size="xs"
-            disabled={busy}
+            disabled={busy || atLimit}
             onClick={() => void handlePasteButton()}
             className="h-7 gap-1 px-2 text-[11px]"
           >
@@ -167,7 +186,7 @@ function BackfillSlot({
             type="button"
             variant="outline"
             size="xs"
-            disabled={busy}
+            disabled={busy || atLimit}
             onClick={() => fileRef.current?.click()}
             className="h-7 gap-1 px-2 text-[11px]"
           >
@@ -234,6 +253,7 @@ export function CharacterBackfillDialog({
   onDeleteImage,
   onPreviewImage,
 }: CharacterBackfillDialogProps) {
+  const realImages = character.images.filter((i) => i.kind === "real");
   const avatarImages = character.images.filter((i) => i.kind === "avatar");
   const portraitImages = character.images.filter((i) => i.kind === "portrait");
 
@@ -250,6 +270,18 @@ export function CharacterBackfillDialog({
         </DialogHeader>
 
         <div className="space-y-3">
+          <BackfillSlot
+            title="真实照片"
+            hint={`最多 ${MAX_REAL_IMAGES} 张，支持多张同时粘贴或拖入`}
+            icon={<Camera className="size-4 text-primary" />}
+            images={realImages}
+            multiple
+            maxCount={MAX_REAL_IMAGES}
+            onUploadFiles={(files) => onUploadFiles("real", files)}
+            onDeleteImage={onDeleteImage}
+            onPreviewImage={onPreviewImage}
+          />
+
           <BackfillSlot
             title="Q 版头像"
             hint="1 张（新上传将替换旧头像）"

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  buildCharacterProfileText,
   getCharacterAvatarImage,
   getCharacterSubtitle,
   MAX_REAL_IMAGES,
@@ -164,8 +163,11 @@ export function CharacterWorkspace({
             />
 
             <CharacterRealPhotos
+              character={selectedCharacter}
               images={realImages}
-              profileText={buildCharacterProfileText(selectedCharacter)}
+              onSavePromptItems={(items) =>
+                onSavePromptGroup(selectedCharacter.id, "real", items)
+              }
               onUploadFiles={async (files) => {
                 for (const file of files) {
                   await onUploadImage(selectedCharacter.id, file, {

@@ -4,10 +4,16 @@ import {
   type FetchBinaryResult,
 } from "./downloader.ts";
 import { EXTRACTOR_VERSION } from "./extractor.ts";
-import { CANVAS_ONLY_KEY, CHARACTER_FIXED_IMAGE_COUNT } from "./mapping.ts";
+import {
+  CANVAS_ONLY_KEY,
+  CHARACTER_FIXED_IMAGE_COUNT,
+  CHARACTER_FULL_IMAGE_COUNT,
+  CHARACTER_REAL_IMAGE_COUNT,
+} from "./mapping.ts";
 import { normalizeArchiveFilename } from "./naming.ts";
 import { StoryloomClient, uploadImagesBatch, type UploadPlanItem } from "./storyloom.ts";
 import type {
+  CharacterImageKind,
   EpisodeShotOption,
   ExtractedImage,
   PopupPreferences,
@@ -44,14 +50,33 @@ export function buildUploadPlan(params: {
 }): UploadPlanItem[] {
   const { selected, prefs, episodeShots, episodeMap } = params;
   if (prefs.targetMode === "character") {
-    return selected.slice(0, CHARACTER_FIXED_IMAGE_COUNT).map((image, idx) => ({
-      image,
-      target: {
-        mode: "character",
-        characterId: prefs.characterId,
-        kind: idx === 0 ? "avatar" : "portrait",
-      },
-    }));
+    const withReal = selected.length === CHARACTER_FULL_IMAGE_COUNT;
+    const limit = withReal
+      ? CHARACTER_FULL_IMAGE_COUNT
+      : CHARACTER_FIXED_IMAGE_COUNT;
+    const seenKinds = new Set<CharacterImageKind>();
+    return selected.slice(0, limit).map((image, idx) => {
+      const kind: CharacterImageKind = withReal
+        ? idx < CHARACTER_REAL_IMAGE_COUNT
+          ? "real"
+          : idx === CHARACTER_REAL_IMAGE_COUNT
+            ? "avatar"
+            : "portrait"
+        : idx === 0
+          ? "avatar"
+          : "portrait";
+      const replace = !seenKinds.has(kind);
+      seenKinds.add(kind);
+      return {
+        image,
+        target: {
+          mode: "character",
+          characterId: prefs.characterId,
+          kind,
+          replace,
+        },
+      };
+    });
   }
 
   if (prefs.targetMode === "project_assets") {

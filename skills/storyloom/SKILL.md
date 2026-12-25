@@ -125,7 +125,7 @@ storyloom episode import-bundle <projectId> episode.zip
 | `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
 | `shot`          | `list`, `create`, `update`, `delete`                                                                         |
 | `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |
-| `character *`   | `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                                   |
+| `character *`   | `prompt set`, `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                     |
 | `asset`         | `upload`, `get`, `download`                                                                                  |
 | `queue`         | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`                     |
 | `session`       | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                                      |

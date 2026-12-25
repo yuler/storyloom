@@ -32,10 +32,26 @@ export function extractProjectAssetOptions(
 export const CANVAS_ONLY_KEY = "__canvas__";
 
 export const CHARACTER_FIXED_IMAGE_COUNT = 5;
+export const CHARACTER_REAL_IMAGE_COUNT = 3;
+export const CHARACTER_FULL_IMAGE_COUNT = 8;
 
-export type CharacterSlotRole = "avatar" | "portrait" | "overflow";
+export function isValidCharacterSelectionCount(count: number): boolean {
+  return (
+    count === CHARACTER_FIXED_IMAGE_COUNT ||
+    count === CHARACTER_FULL_IMAGE_COUNT
+  );
+}
+
+export function defaultCharacterSelectionCount(totalCount: number): number {
+  return totalCount >= CHARACTER_FULL_IMAGE_COUNT
+    ? CHARACTER_FULL_IMAGE_COUNT
+    : CHARACTER_FIXED_IMAGE_COUNT;
+}
+
+export type CharacterSlotRole = "real" | "avatar" | "portrait" | "overflow";
 
 export const CHARACTER_SLOT_LABELS: Record<CharacterSlotRole, string> = {
+  real: "真实照",
   avatar: "头像",
   portrait: "定妆照",
   overflow: "超出",
@@ -245,26 +261,38 @@ export function computeEpisodeAssignments(params: {
 }
 
 /**
- * Assigns fixed character roles to selected images in DOM order:
- * 1st selected -> avatar, 2nd..5th selected -> portrait, 6th+ selected -> overflow.
+ * Assigns character roles to selected images in DOM order:
+ * - When <= 5 images selected (5-image mode): 1st -> avatar, 2nd..5th -> portrait.
+ * - When > 5 images selected (8-image mode): 1st..3rd -> real, 4th -> avatar, 5th..8th -> portrait, 9th+ -> overflow.
  * Unselected images are omitted from the map.
  */
 export function computeCharacterAssignments(params: {
   images: readonly ExtractedImage[];
   selectedIndices: ReadonlySet<number>;
 }): Map<number, CharacterSlotRole> {
+  const orderedSelected = params.images.filter((img) =>
+    params.selectedIndices.has(img.index),
+  );
+  const withRealPhotos = orderedSelected.length > CHARACTER_FIXED_IMAGE_COUNT;
+
   const result = new Map<number, CharacterSlotRole>();
-  let slot = 0;
-  for (const img of params.images) {
-    if (!params.selectedIndices.has(img.index)) continue;
-    slot += 1;
-    if (slot === 1) {
+  orderedSelected.forEach((img, i) => {
+    const slot = i + 1;
+    if (withRealPhotos) {
+      if (slot <= CHARACTER_REAL_IMAGE_COUNT) {
+        result.set(img.index, "real");
+      } else if (slot === CHARACTER_REAL_IMAGE_COUNT + 1) {
+        result.set(img.index, "avatar");
+      } else if (slot <= CHARACTER_FULL_IMAGE_COUNT) {
+        result.set(img.index, "portrait");
+      } else {
+        result.set(img.index, "overflow");
+      }
+    } else if (slot === 1) {
       result.set(img.index, "avatar");
-    } else if (slot <= CHARACTER_FIXED_IMAGE_COUNT) {
-      result.set(img.index, "portrait");
     } else {
-      result.set(img.index, "overflow");
+      result.set(img.index, "portrait");
     }
-  }
+  });
   return result;
 }

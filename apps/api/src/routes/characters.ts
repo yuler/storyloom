@@ -7,7 +7,7 @@ import {
   MAX_REAL_IMAGES,
   resolveUploadedPortraitLabel,
 } from "@storyloom/shared";
-import { and, asc, eq, max } from "drizzle-orm";
+import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
@@ -448,23 +448,27 @@ export function createCharactersRoutes(
       return c.json({ error: "Invalid 'kind'" }, 400);
     }
     const kind = kindParsed.data;
+    const replaceExisting =
+      body.replace === "true" || body.replace === "1";
+
+    if (kind === "avatar" || replaceExisting) {
+      const kindsToDelete =
+        kind === "portrait" ? ["portrait", "outfit"] : [kind];
+      await db
+        .delete(characterImages)
+        .where(
+          and(
+            eq(characterImages.characterId, characterId),
+            inArray(characterImages.kind, kindsToDelete)
+          )
+        );
+    }
 
     if (
       kind === "real" &&
       (await countRealImages(db, characterId)) >= MAX_REAL_IMAGES
     ) {
       return c.json({ error: REAL_LIMIT_ERROR }, 400);
-    }
-
-    if (kind === "avatar") {
-      await db
-        .delete(characterImages)
-        .where(
-          and(
-            eq(characterImages.characterId, characterId),
-            eq(characterImages.kind, "avatar")
-          )
-        );
     }
 
     const currentImages = await db

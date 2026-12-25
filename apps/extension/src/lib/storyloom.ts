@@ -173,6 +173,7 @@ export class StoryloomClient {
     bytes: Uint8Array;
     contentType: string | null;
     filename: string;
+    replace?: boolean;
   }): Promise<void> {
     const form = new FormData();
     const mime = params.contentType?.split(";")[0]?.trim() || "image/png";
@@ -181,6 +182,9 @@ export class StoryloomClient {
     form.append("file", new Blob([copy], { type: mime }), params.filename);
     form.append("kind", params.kind);
     form.append("label", params.label);
+    if (params.replace) {
+      form.append("replace", "true");
+    }
 
     const res = await this.fetchImpl(
       `${this.baseUrl}/api/characters/${encodeURIComponent(params.characterId)}/images`,
@@ -282,6 +286,7 @@ export async function uploadImagesBatch(options: {
           bytes: result.bytes,
           contentType: result.contentType,
           filename,
+          replace: target.replace,
         });
       } else if (target.mode === "project_asset") {
         await client.uploadProjectAssetImage({

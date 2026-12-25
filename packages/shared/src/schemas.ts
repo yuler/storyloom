@@ -99,10 +99,15 @@ export const MAX_REFERENCE_IMAGES = MAX_REAL_IMAGES;
 /** 每个分镜（ref2va）最多接收的角色参考图数量 */
 export const MAX_SHOT_REF_IMAGES = 4;
 
-export const CharacterPromptTargetSchema = z.enum(["avatar", "portrait"]);
+export const CharacterPromptTargetSchema = z.enum([
+  "real",
+  "avatar",
+  "portrait",
+]);
 export type CharacterPromptTarget = z.infer<typeof CharacterPromptTargetSchema>;
 
 export const CHARACTER_PROMPT_SLOTS = [
+  { key: "real", label: "真实照片", kind: "real" },
   { key: "avatar", label: "Q 版头像", kind: "avatar" },
   { key: "portrait", label: "人物定妆照", kind: "portrait" },
 ] as const satisfies ReadonlyArray<{

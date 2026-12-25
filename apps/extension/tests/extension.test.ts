@@ -448,54 +448,102 @@ describe("episode shot and character mapping", () => {
     expect(overwriteFrom.get(3)).toBe("sb:2");
   });
 
-  test("assigns fixed character slots in DOM order (1st avatar, 2nd-5th portrait, 6th+ overflow)", () => {
-    const sevenImages = [1, 2, 3, 4, 5, 6, 7].map((index) => ({
+  test("assigns character slots in 5-image mode (1 avatar + 4 portrait) and 8-image mode (3 real + 1 avatar + 4 portrait + overflow)", () => {
+    const tenImages = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((index) => ({
       index,
       originalUrl: `https://example.com/${index}.png`,
       fullResUrl: `https://example.com/${index}.png`,
       alt: "",
     }));
-    const roles = computeCharacterAssignments({
-      images: sevenImages,
-      selectedIndices: new Set([2, 3, 4, 5, 6, 7]),
+
+    const roles5 = computeCharacterAssignments({
+      images: tenImages,
+      selectedIndices: new Set([2, 3, 4, 5, 6]),
     });
-    expect(roles.get(1)).toBeUndefined();
-    expect(roles.get(2)).toBe("avatar");
-    expect(roles.get(3)).toBe("portrait");
-    expect(roles.get(4)).toBe("portrait");
-    expect(roles.get(5)).toBe("portrait");
-    expect(roles.get(6)).toBe("portrait");
-    expect(roles.get(7)).toBe("overflow");
+    expect(roles5.get(1)).toBeUndefined();
+    expect(roles5.get(2)).toBe("avatar");
+    expect(roles5.get(3)).toBe("portrait");
+    expect(roles5.get(4)).toBe("portrait");
+    expect(roles5.get(5)).toBe("portrait");
+    expect(roles5.get(6)).toBe("portrait");
+
+    const roles9 = computeCharacterAssignments({
+      images: tenImages,
+      selectedIndices: new Set([2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    });
+    expect(roles9.get(2)).toBe("real");
+    expect(roles9.get(3)).toBe("real");
+    expect(roles9.get(4)).toBe("real");
+    expect(roles9.get(5)).toBe("avatar");
+    expect(roles9.get(6)).toBe("portrait");
+    expect(roles9.get(7)).toBe("portrait");
+    expect(roles9.get(8)).toBe("portrait");
+    expect(roles9.get(9)).toBe("portrait");
+    expect(roles9.get(10)).toBe("overflow");
   });
 
-  test("buildUploadPlan maps 5 selected images in character mode to 1 avatar + 4 portraits", () => {
+  test("buildUploadPlan maps 5 or 8 selected images in character mode with replace on first item per kind", () => {
+    const basePrefs = {
+      apiUrl: DEFAULT_STORYLOOM_API_URL,
+      targetMode: "character" as const,
+      characterId: "chr_1",
+      projectId: "",
+      episodeId: "",
+      fillStrategy: "overwrite_from" as const,
+      startShotKey: "",
+    };
+
     const fiveImages = [2, 3, 4, 5, 6].map((index) => ({
       index,
       originalUrl: `https://example.com/${index}.png`,
       fullResUrl: `https://example.com/${index}.png`,
       alt: "",
     }));
-    const plan = buildUploadPlan({
+    const plan5 = buildUploadPlan({
       selected: fiveImages,
-      prefs: {
-        apiUrl: DEFAULT_STORYLOOM_API_URL,
-        targetMode: "character",
-        characterId: "chr_1",
-        projectId: "",
-        episodeId: "",
-        fillStrategy: "overwrite_from",
-        startShotKey: "",
-      },
+      prefs: basePrefs,
       episodeShots: [],
       episodeMap: new Map(),
     });
-    expect(plan).toHaveLength(CHARACTER_FIXED_IMAGE_COUNT);
-    expect(plan.map((p) => (p.target.mode === "character" ? p.target.kind : ""))).toEqual([
-      "avatar",
-      "portrait",
-      "portrait",
-      "portrait",
-      "portrait",
+    expect(plan5).toHaveLength(CHARACTER_FIXED_IMAGE_COUNT);
+    expect(
+      plan5.map((p) =>
+        p.target.mode === "character" ? `${p.target.kind}:${Boolean(p.target.replace)}` : "",
+      ),
+    ).toEqual([
+      "avatar:true",
+      "portrait:true",
+      "portrait:false",
+      "portrait:false",
+      "portrait:false",
+    ]);
+
+    const eightImages = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => ({
+      index,
+      originalUrl: `https://example.com/${index}.png`,
+      fullResUrl: `https://example.com/${index}.png`,
+      alt: "",
+    }));
+    const plan8 = buildUploadPlan({
+      selected: eightImages,
+      prefs: basePrefs,
+      episodeShots: [],
+      episodeMap: new Map(),
+    });
+    expect(plan8).toHaveLength(8);
+    expect(
+      plan8.map((p) =>
+        p.target.mode === "character" ? `${p.target.kind}:${Boolean(p.target.replace)}` : "",
+      ),
+    ).toEqual([
+      "real:true",
+      "real:false",
+      "real:false",
+      "avatar:true",
+      "portrait:true",
+      "portrait:false",
+      "portrait:false",
+      "portrait:false",
     ]);
   });
 });

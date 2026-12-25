@@ -1,7 +1,10 @@
 import { useState } from "react";
 import {
   MAX_REAL_IMAGES,
+  buildCharacterProfileText,
+  type Character,
   type CharacterImage,
+  type CharacterPromptItem,
 } from "@storyloom/shared";
 import { Check, Files, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,11 +12,12 @@ import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage } from "@/lib/api";
 import { copySingleImageToClipboard } from "@/lib/characterSheet";
 import { CharacterImageDropzone } from "./CharacterImageDropzone";
+import { CharacterRealPhotoPromptPicker } from "./CharacterRealPhotoPromptPicker";
 
 interface CharacterRealPhotosProps {
+  character: Character;
   images: CharacterImage[];
-  /** 一键复制的人物简介文本（角色名 + 简介 + 描述）。 */
-  profileText: string;
+  onSavePromptItems: (items: CharacterPromptItem[]) => Promise<void>;
   onUploadFiles: (files: File[]) => Promise<void>;
   onRenameImage: (imageId: string, label: string) => void;
   onDeleteImage: (imageId: string) => void;
@@ -144,15 +148,18 @@ function CopyProfileButton({
   );
 }
 
-/** 真实照片：常驻在 tab 外，支持一次复制全部原图 / 单张复制，方便贴到 Gemini。 */
+/** 真实照片：支持上传已有真人照或用下方提示词在 Gemini 生成，支持一键复制原图与简介。 */
 export function CharacterRealPhotos({
+  character,
   images,
-  profileText,
+  onSavePromptItems,
   onUploadFiles,
   onRenameImage,
   onDeleteImage,
   onPreviewImage,
 }: CharacterRealPhotosProps) {
+  const profileText = buildCharacterProfileText(character);
+
   const showCopyError = (message: string) => {
     toast.add({ type: "error", title: "复制失败", description: message });
   };
@@ -168,10 +175,10 @@ export function CharacterRealPhotos({
   };
 
   return (
-    <section className="space-y-2 rounded-xl border bg-card p-5 transition-colors focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
+    <section className="rounded-xl border bg-card p-5 transition-colors focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
       <CharacterImageDropzone
         title="真实照片"
-        description="上传角色的真实参考照片（最多 3 张），用于带给 Gemini 生成 Q 版头像、定妆照与服装图。"
+        description="上传角色的真实参考照片，或使用下方提示词在 Gemini 生成（最多 3 张），用于生成 Q 版头像与定妆照。"
         images={images}
         maxCount={MAX_REAL_IMAGES}
         headerActions={
@@ -192,6 +199,13 @@ export function CharacterRealPhotos({
         onDeleteImage={onDeleteImage}
         onPreviewImage={onPreviewImage}
       />
+
+      <div className="mt-8">
+        <CharacterRealPhotoPromptPicker
+          character={character}
+          onSave={onSavePromptItems}
+        />
+      </div>
     </section>
   );
 }

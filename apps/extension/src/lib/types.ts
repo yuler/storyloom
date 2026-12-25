@@ -28,7 +28,7 @@ export interface FetchBlobResponse {
   error?: string;
 }
 
-export type CharacterImageKind = "portrait" | "avatar";
+export type CharacterImageKind = "real" | "portrait" | "avatar";
 
 export type ProjectAssetKind = "scene" | "prop" | "element";
 
@@ -126,6 +126,8 @@ export type UploadItemTarget =
       mode: "character";
       characterId: string;
       kind: CharacterImageKind;
+      /** Clear existing images of this kind before uploading (first item of each kind in a batch). */
+      replace?: boolean;
     }
   | {
       mode: "project_asset";
