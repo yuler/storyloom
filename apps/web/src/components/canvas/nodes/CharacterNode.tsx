@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { getCharacterSubtitle } from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { User } from "lucide-react";
@@ -5,18 +6,21 @@ import { Badge } from "@/components/ui/badge";
 import type { CharacterFlowNode } from "@/types/canvas";
 import { resolveNodeImages } from "@/lib/characterRefs";
 import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
-import { useCanvasContext } from "../CanvasContext";
+import {
+  useCanvasCharacter,
+  useIsNodeHighlighted,
+  useIsNodeSelected,
+} from "../CanvasContext";
 
-export function CharacterNode({
+export const CharacterNode = memo(function CharacterNode({
   id,
   data,
   selected: flowSelected,
 }: NodeProps<CharacterFlowNode>) {
-  const { charactersById, highlightedNodeId, selectedNodeId } =
-    useCanvasContext();
-  const selected = flowSelected || selectedNodeId === id;
-  const highlighted = highlightedNodeId === id;
-  const character = charactersById.get(data.characterId);
+  const character = useCanvasCharacter(data.characterId);
+  const isNodeSelected = useIsNodeSelected(id);
+  const highlighted = useIsNodeHighlighted(id);
+  const selected = flowSelected || isNodeSelected;
   const chosen = resolveNodeImages(character, data);
   const chosenImage = chosen[0];
 
@@ -55,6 +59,8 @@ export function CharacterNode({
                   key={img.id}
                   src={img.assetUrl}
                   alt={img.label}
+                  loading="lazy"
+                  decoding="async"
                   className={`w-full ${imageAspectClass(img)} ${imageFitClass(img)}`}
                   draggable={false}
                 />
@@ -64,6 +70,8 @@ export function CharacterNode({
             <img
               src={chosenImage.assetUrl}
               alt={character?.name ?? "角色"}
+              loading="lazy"
+              decoding="async"
               className={`size-full ${imageFitClass(chosenImage)}`}
               draggable={false}
             />
@@ -90,4 +98,4 @@ export function CharacterNode({
       />
     </div>
   );
-}
+});

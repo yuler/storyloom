@@ -21,6 +21,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
+import { Loader2 } from "lucide-react";
 import { CanvasProvider } from "@/components/canvas/CanvasContext";
 import { CollapsiblePane } from "@/components/CollapsiblePane";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
@@ -51,6 +52,16 @@ import type { SelectionTarget } from "@/types/canvas";
 
 const ACTIVE_EPISODE_KEY = "storyloom:activeEpisodeId";
 const ACTIVE_PROJECT_KEY = "storyloom:activeProjectId";
+
+type EpisodeView = "canvas" | "storyboard";
+
+function episodePath(
+  projectId: string,
+  episodeId: string,
+  view: EpisodeView = "canvas"
+): string {
+  return `/projects/${projectId}/episodes/${episodeId}/${view}`;
+}
 
 function summarizeSkipped(
   skipped: Array<{ shotName: string; reason: string }>
@@ -85,6 +96,12 @@ function WorkspaceView() {
   const isProjectCharacterPage = /^\/projects\/[^/]+\/characters\/[^/]+$/.test(
     location.pathname
   );
+  const isStoryboardPage =
+    /^\/projects\/[^/]+\/episodes\/[^/]+\/storyboard$/.test(location.pathname);
+  const isBareEpisodePage = /^\/projects\/[^/]+\/episodes\/[^/]+$/.test(
+    location.pathname
+  );
+  const storyboardOpen = isStoryboardPage;
 
   const activeSection: SidebarSection = isUsagePage
     ? "usage"
@@ -112,7 +129,6 @@ function WorkspaceView() {
     null
   );
   const [highlightNonce, setHighlightNonce] = useState(0);
-  const [storyboardOpen, setStoryboardOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedBool(
     "storyloom:sidebarCollapsed",
     false
@@ -144,8 +160,15 @@ function WorkspaceView() {
   useEffect(() => {
     setSelectedNodeId(null);
     setHighlightedNodeId(null);
-    setStoryboardOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (isBareEpisodePage && params.projectId && params.episodeId) {
+      navigate(episodePath(params.projectId, params.episodeId, "canvas"), {
+        replace: true,
+      });
+    }
+  }, [isBareEpisodePage, params.projectId, params.episodeId, navigate]);
 
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -197,7 +220,7 @@ function WorkspaceView() {
         allEps[0];
       if (targetEp) {
         navigate(
-          `/projects/${targetEp.projectId}/episodes/${targetEp.episodeId}`,
+          episodePath(targetEp.projectId, targetEp.episodeId, "canvas"),
           { replace: true }
         );
       } else if (activeProjs[0]) {
@@ -220,7 +243,7 @@ function WorkspaceView() {
       }
       const firstEp = proj.episodes.find((ep) => !ep.archivedAt);
       if (firstEp) {
-        navigate(`/projects/${proj.id}/episodes/${firstEp.id}`, {
+        navigate(episodePath(proj.id, firstEp.id, "canvas"), {
           replace: true,
         });
       } else {
@@ -410,7 +433,7 @@ function WorkspaceView() {
     if (firstEp) {
       setLastEpisodeId(firstEp.id);
       localStorage.setItem(ACTIVE_EPISODE_KEY, firstEp.id);
-      navigate(`/projects/${projectId}/episodes/${firstEp.id}`);
+      navigate(episodePath(projectId, firstEp.id, "canvas"));
     } else {
       navigate(`/projects/${projectId}/settings`);
     }
@@ -422,7 +445,9 @@ function WorkspaceView() {
     localStorage.setItem(ACTIVE_PROJECT_KEY, projectId);
     setLastEpisodeId(episodeId);
     localStorage.setItem(ACTIVE_EPISODE_KEY, episodeId);
-    navigate(`/projects/${projectId}/episodes/${episodeId}`);
+    navigate(
+      episodePath(projectId, episodeId, isStoryboardPage ? "storyboard" : "canvas")
+    );
   };
 
   const handleSelectProjectCharacter = (
@@ -452,7 +477,7 @@ function WorkspaceView() {
     if (firstEp) {
       setLastEpisodeId(firstEp.id);
       localStorage.setItem(ACTIVE_EPISODE_KEY, firstEp.id);
-      navigate(`/projects/${created.id}/episodes/${firstEp.id}`);
+      navigate(episodePath(created.id, firstEp.id, "canvas"));
     } else {
       navigate(`/projects/${created.id}/settings`);
     }
@@ -546,7 +571,7 @@ function WorkspaceView() {
       setSelectedNodeId(null);
       setLastEpisodeId(episode.id);
       localStorage.setItem(ACTIVE_EPISODE_KEY, episode.id);
-      navigate(`/projects/${projectId}/episodes/${episode.id}`);
+      navigate(episodePath(projectId, episode.id, "canvas"));
     } catch (err) {
       toast.add({
         type: "error",
@@ -561,7 +586,7 @@ function WorkspaceView() {
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
     setLastEpisodeId(created.id);
     localStorage.setItem(ACTIVE_EPISODE_KEY, created.id);
-    navigate(`/projects/${projectId}/episodes/${created.id}`);
+    navigate(episodePath(projectId, created.id, "canvas"));
   };
 
   const handleUpdateEpisode = (
@@ -842,10 +867,17 @@ function WorkspaceView() {
     return { fps: resolved?.fps ?? 24, length: resolved?.length ?? 0 };
   }, [activeProject, activeEpisode]);
 
+  const handleSelectCanvasNode = useCallback((nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    setHighlightedNodeId(null);
+  }, []);
+
   const canvasContextValue = useMemo(
     () => ({
       charactersById,
       shotsById,
+      nodes: canvas.nodes,
+      edges: canvas.edges,
       updateNodeData: canvas.updateNodeData,
       generationsByShotId,
       queue,
@@ -857,6 +889,8 @@ function WorkspaceView() {
     [
       charactersById,
       shotsById,
+      canvas.nodes,
+      canvas.edges,
       canvas.updateNodeData,
       generationsByShotId,
       queue,
@@ -866,6 +900,19 @@ function WorkspaceView() {
       videoDefaults,
     ]
   );
+
+  const activeEpisodeSummary = useMemo(
+    () =>
+      activeEpisodeId && activeProject
+        ? (activeProject.episodes.find((ep) => ep.id === activeEpisodeId) ??
+          null)
+        : null,
+    [activeEpisodeId, activeProject]
+  );
+  const isEpisodeLoading =
+    activeSection === "episode" &&
+    (projectsQuery.isPending ||
+      (Boolean(activeEpisodeId) && episodeQuery.isPending));
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
@@ -1008,45 +1055,69 @@ function WorkspaceView() {
                 onSetDefaultImage={handleSetDefaultCharacterImage}
                 onDeleteImage={handleDeleteCharacterImage}
               />
-            ) : activeEpisode && activeProject ? (
+            ) : activeProject && (activeEpisode || (isEpisodeLoading && activeEpisodeId)) ? (
               storyboardOpen ? (
-                <StoryboardPlanner
-                  project={activeProject}
-                  episode={activeEpisode}
-                  shotPlans={storyboard.shotPlans}
-                  characters={characters}
-                  charactersById={charactersById}
-                  canvasCharacterIds={canvasCharacterIds}
-                  textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-                  onBackToCanvas={() => setStoryboardOpen(false)}
-                  onInspectEpisode={() => {
-                    setSelectedNodeId(null);
-                    navigate(
-                      `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
-                    );
-                  }}
-                  onOpenStitch={() => setStitchOpen(true)}
-                  onGenerateStoryboard={storyboard.generateStoryboard}
-                  onSaveStoryboard={storyboard.saveStoryboard}
-                  onUpdateShotPlan={storyboard.updateShotPlan}
-                  onAddShot={storyboard.addShot}
-                  onDeleteShot={storyboard.deleteShot}
-                  onMoveShot={storyboard.moveShot}
-                  onUploadShotImage={storyboard.uploadShotImage}
-                  onClearShotImage={storyboard.clearShotImage}
-                  onBatchUploadImages={storyboard.batchUploadImages}
-                  onEnqueueEpisode={() =>
-                    void handleEnqueue({ episodeId: activeEpisode.id })
-                  }
-                  onAddProjectCharacters={handleAddProjectCharacters}
-                  onCreateCharacter={handleCreateCharacter}
-                />
+                activeEpisode ? (
+                  <StoryboardPlanner
+                    project={activeProject}
+                    episode={activeEpisode}
+                    shotPlans={storyboard.shotPlans}
+                    characters={characters}
+                    charactersById={charactersById}
+                    canvasCharacterIds={canvasCharacterIds}
+                    textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                    onBackToCanvas={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                    }}
+                    onInspectEpisode={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                    }}
+                    onOpenStitch={() => setStitchOpen(true)}
+                    onGenerateStoryboard={storyboard.generateStoryboard}
+                    onSaveStoryboard={storyboard.saveStoryboard}
+                    onUpdateShotPlan={storyboard.updateShotPlan}
+                    onAddShot={storyboard.addShot}
+                    onDeleteShot={storyboard.deleteShot}
+                    onMoveShot={storyboard.moveShot}
+                    onUploadShotImage={storyboard.uploadShotImage}
+                    onClearShotImage={storyboard.clearShotImage}
+                    onBatchUploadImages={storyboard.batchUploadImages}
+                    onEnqueueEpisode={() =>
+                      void handleEnqueue({ episodeId: activeEpisode.id })
+                    }
+                    onAddProjectCharacters={handleAddProjectCharacters}
+                    onCreateCharacter={handleCreateCharacter}
+                  />
+                ) : (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="relative flex flex-1 flex-col items-center justify-center gap-2.5 bg-background p-8 text-center"
+                  >
+                    <SidebarExpandButton className="absolute left-4 top-4" />
+                    <Loader2 className="size-5 animate-spin text-primary" />
+                    <span className="text-xs font-medium text-muted-foreground">
+                      加载分镜中...
+                    </span>
+                  </div>
+                )
               ) : (
-                <ReactFlowProvider key={activeEpisode.id}>
+                <ReactFlowProvider key={activeEpisode?.id ?? activeEpisodeId ?? "loading"}>
                   <CanvasProvider value={canvasContextValue}>
                     <StoryCanvas
-                      episodeName={activeEpisode.name}
+                      episodeName={
+                        activeEpisode?.name ??
+                        activeEpisodeSummary?.name ??
+                        "加载中..."
+                      }
                       projectName={activeProject.name}
+                      isLoading={!activeEpisode || episodeQuery.isPending}
                       nodes={canvas.nodes}
                       edges={canvas.edges}
                       initialViewport={canvas.initialViewport}
@@ -1057,27 +1128,27 @@ function WorkspaceView() {
                       onNodesDelete={canvas.onNodesDelete}
                       onEdgesDelete={canvas.onEdgesDelete}
                       onViewportChange={canvas.onViewportChange}
-                      onSelectNode={(nodeId) => {
-                        setSelectedNodeId(nodeId);
-                        setHighlightedNodeId(null);
-                      }}
+                      onSelectNode={handleSelectCanvasNode}
                       highlightedNodeId={highlightedNodeId}
                       highlightNonce={highlightNonce}
                       onInspectEpisode={() => {
                         setSelectedNodeId(null);
-                        navigate(
-                          `/projects/${activeProject.id}/episodes/${activeEpisode.id}`
-                        );
                       }}
                       onOpenStoryboard={() => {
+                        const targetEpId = activeEpisode?.id ?? activeEpisodeId;
+                        if (!targetEpId) return;
                         setSelectedNodeId(null);
-                        setStoryboardOpen(true);
+                        navigate(
+                          episodePath(activeProject.id, targetEpId, "storyboard")
+                        );
                       }}
                       onOpenStitch={() => setStitchOpen(true)}
-                      onEnqueueEpisode={() =>
-                        void handleEnqueue({ episodeId: activeEpisode.id })
-                      }
+                      onEnqueueEpisode={() => {
+                        if (!activeEpisode) return;
+                        void handleEnqueue({ episodeId: activeEpisode.id });
+                      }}
                       onArrangeCanvas={() => {
+                        if (!activeEpisode) return;
                         const arranged = arrangeCanvasNodes(
                           canvas.nodes,
                           canvas.edges,
@@ -1111,6 +1182,19 @@ function WorkspaceView() {
                   </CanvasProvider>
                 </ReactFlowProvider>
               )
+            ) : isEpisodeLoading ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="relative flex flex-1 flex-col items-center justify-center gap-2.5 bg-background p-8 text-center"
+              >
+                <SidebarExpandButton className="absolute left-4 top-4" />
+                <InspectorExpandButton className="absolute right-4 top-4" />
+                <Loader2 className="size-5 animate-spin text-primary" />
+                <span className="text-xs font-medium text-muted-foreground">
+                  {storyboardOpen ? "加载分镜中..." : "加载画布中..."}
+                </span>
+              </div>
             ) : (
               <div className="relative flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
                 <SidebarExpandButton className="absolute left-4 top-4" />
@@ -1149,8 +1233,11 @@ function WorkspaceView() {
               onUpdateProject={handleUpdateProject}
               onUpdateEpisode={handleUpdateEpisode}
               onOpenStoryboard={() => {
+                if (!activeProject || !activeEpisodeId) return;
                 setSelectedNodeId(null);
-                setStoryboardOpen(true);
+                navigate(
+                  episodePath(activeProject.id, activeEpisodeId, "storyboard")
+                );
               }}
               onExportEpisode={handleExportEpisodeBundle}
               onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
@@ -1239,6 +1326,14 @@ export function App() {
       <Route path="/projects/:projectId" element={<WorkspaceView />} />
       <Route
         path="/projects/:projectId/episodes/:episodeId"
+        element={<WorkspaceView />}
+      />
+      <Route
+        path="/projects/:projectId/episodes/:episodeId/canvas"
+        element={<WorkspaceView />}
+      />
+      <Route
+        path="/projects/:projectId/episodes/:episodeId/storyboard"
         element={<WorkspaceView />}
       />
       <Route

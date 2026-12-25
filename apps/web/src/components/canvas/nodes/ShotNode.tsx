@@ -1,9 +1,15 @@
+import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Clapperboard, Lock, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ShotFlowNode } from "@/types/canvas";
-import { useCanvasContext } from "../CanvasContext";
+import {
+  useCanvasActions,
+  useCanvasShot,
+  useCanvasVideoDefaults,
+  useIsNodeSelected,
+} from "../CanvasContext";
 
 const MODE_STYLE: Record<string, string> = {
   t2v: "bg-slate-500/15 text-slate-700 dark:text-slate-300",
@@ -11,15 +17,16 @@ const MODE_STYLE: Record<string, string> = {
   ref2va: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
 };
 
-export function ShotNode({
+export const ShotNode = memo(function ShotNode({
   id,
   data,
   selected: flowSelected,
 }: NodeProps<ShotFlowNode>) {
-  const { shotsById, enqueueShots, videoDefaults, selectedNodeId } =
-    useCanvasContext();
-  const selected = flowSelected || selectedNodeId === id;
-  const shot = shotsById.get(data.shotId);
+  const shot = useCanvasShot(data.shotId);
+  const videoDefaults = useCanvasVideoDefaults();
+  const isNodeSelected = useIsNodeSelected(id);
+  const { enqueueShots } = useCanvasActions();
+  const selected = flowSelected || isNodeSelected;
   // Planned duration = frames / fps (shot length falls back to episode default).
   const frames = shot ? (shot.length ?? videoDefaults.length) : 0;
   const durationLabel =
@@ -99,4 +106,4 @@ export function ShotNode({
       />
     </div>
   );
-}
+});

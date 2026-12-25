@@ -180,34 +180,33 @@ export function useEpisodeCanvas({
     setSaveStatus("saved");
   }, [episode]);
 
-  const scheduleSave = useCallback(
-    (nextNodes: StoryFlowNode[], nextEdges: Edge[], nextViewport?: Viewport) => {
-      const epId = hydratedIdRef.current;
-      if (!epId) return;
-      if (nextViewport) viewportRef.current = nextViewport;
+  const scheduleSave = useCallback((nextViewport?: Viewport) => {
+    const epId = hydratedIdRef.current;
+    if (!epId) return;
+    if (nextViewport) viewportRef.current = nextViewport;
 
+    if (saveStatusRef.current !== "dirty") {
       setSaveStatus("dirty");
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    }
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
 
+    saveTimerRef.current = setTimeout(async () => {
       const payload = toCanvasPayload(
-        nextNodes,
-        nextEdges,
+        latestStateRef.current.nodes,
+        latestStateRef.current.edges,
         viewportRef.current
       );
-      saveTimerRef.current = setTimeout(async () => {
-        setSaveStatus("saving");
-        try {
-          const res = await api.episodes.saveCanvas(epId, payload);
-          lastLocalSaveAtRef.current = res.updatedAt;
-          setSaveStatus("saved");
-        } catch (err) {
-          console.error("Failed to save canvas:", err);
-          setSaveStatus("dirty");
-        }
-      }, 450);
-    },
-    []
-  );
+      setSaveStatus("saving");
+      try {
+        const res = await api.episodes.saveCanvas(epId, payload);
+        lastLocalSaveAtRef.current = res.updatedAt;
+        setSaveStatus("saved");
+      } catch (err) {
+        console.error("Failed to save canvas:", err);
+        setSaveStatus("dirty");
+      }
+    }, 450);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -233,10 +232,15 @@ export function useEpisodeCanvas({
   const onNodesChange: OnNodesChange<StoryFlowNode> = useCallback(
     (changes) => {
       const nextNodes = applyNodeChanges(changes, latestStateRef.current.nodes);
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      const shouldPersist = changes.some((c) => c.type !== "select");
+      const shouldPersist = changes.some((c) => {
+        if (c.type === "select" || c.type === "dimensions") return false;
+        if (c.type === "position" && c.dragging === true) return false;
+        return true;
+      });
       if (shouldPersist) {
-        scheduleSave(nextNodes, latestStateRef.current.edges);
+        scheduleSave();
       }
     },
     [scheduleSave]
@@ -245,10 +249,11 @@ export function useEpisodeCanvas({
   const onEdgesChange: OnEdgesChange = useCallback(
     (changes) => {
       const nextEdges = applyEdgeChanges(changes, latestStateRef.current.edges);
+      latestStateRef.current = { ...latestStateRef.current, edges: nextEdges };
       setEdges(nextEdges);
       const shouldPersist = changes.some((c) => c.type !== "select");
       if (shouldPersist) {
-        scheduleSave(latestStateRef.current.nodes, nextEdges);
+        scheduleSave();
       }
     },
     [scheduleSave]
@@ -283,8 +288,9 @@ export function useEpisodeCanvas({
         addEdge({ ...connection, animated: false, ...(data ? { data } : {}) }, curEdges),
         curNodes
       );
+      latestStateRef.current = { nodes: curNodes, edges: nextEdges };
       setEdges(nextEdges);
-      scheduleSave(curNodes, nextEdges);
+      scheduleSave();
       syncInferredModes(curNodes, nextEdges);
     },
     [scheduleSave, syncInferredModes]
@@ -331,8 +337,9 @@ export function useEpisodeCanvas({
         }),
         curNodes
       );
+      latestStateRef.current = { nodes: curNodes, edges: nextEdges };
       setEdges(nextEdges);
-      scheduleSave(curNodes, nextEdges);
+      scheduleSave();
     },
     [scheduleSave]
   );
@@ -353,8 +360,9 @@ export function useEpisodeCanvas({
         }
       }
 
+      latestStateRef.current = { nodes: nextNodes, edges: nextEdges };
       syncInferredModes(nextNodes, nextEdges);
-      scheduleSave(nextNodes, nextEdges);
+      scheduleSave();
     },
     [onDeleteShot, scheduleSave, syncInferredModes]
   );
@@ -365,19 +373,25 @@ export function useEpisodeCanvas({
       const nextEdges = latestStateRef.current.edges.filter(
         (e) => !deletedIds.has(e.id)
       );
+      latestStateRef.current = { ...latestStateRef.current, edges: nextEdges };
       syncInferredModes(latestStateRef.current.nodes, nextEdges);
-      scheduleSave(latestStateRef.current.nodes, nextEdges);
+      scheduleSave();
     },
     [scheduleSave, syncInferredModes]
   );
 
   const onViewportChange = useCallback(
     (viewport: Viewport) => {
-      scheduleSave(
-        latestStateRef.current.nodes,
-        latestStateRef.current.edges,
-        viewport
-      );
+      const prev = viewportRef.current;
+      if (
+        prev &&
+        Math.round(prev.x) === Math.round(viewport.x) &&
+        Math.round(prev.y) === Math.round(viewport.y) &&
+        Math.abs(prev.zoom - viewport.zoom) < 0.001
+      ) {
+        return;
+      }
+      scheduleSave(viewport);
     },
     [scheduleSave]
   );
@@ -389,8 +403,9 @@ export function useEpisodeCanvas({
           ? ({ ...node, data: { ...node.data, ...patch } } as StoryFlowNode)
           : node
       );
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      scheduleSave(nextNodes, latestStateRef.current.edges);
+      scheduleSave();
     },
     [scheduleSave]
   );
@@ -405,13 +420,14 @@ export function useEpisodeCanvas({
       const nextEdges = latestStateRef.current.edges.filter(
         (e) => e.source !== nodeId && e.target !== nodeId
       );
+      latestStateRef.current = { nodes: nextNodes, edges: nextEdges };
       setNodes(nextNodes);
       setEdges(nextEdges);
       if (target.type === "shot") {
         void onDeleteShot(target.data.shotId);
       }
       syncInferredModes(nextNodes, nextEdges);
-      scheduleSave(nextNodes, nextEdges);
+      scheduleSave();
     },
     [onDeleteShot, scheduleSave, syncInferredModes]
   );
@@ -427,8 +443,9 @@ export function useEpisodeCanvas({
         data: { shotId: shot.id },
       };
       const nextNodes = [...latestStateRef.current.nodes, newNode];
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      scheduleSave(nextNodes, latestStateRef.current.edges);
+      scheduleSave();
       return newNode.id;
     },
     [episode, onCreateShot, scheduleSave]
@@ -443,8 +460,9 @@ export function useEpisodeCanvas({
         data: {},
       };
       const nextNodes = [...latestStateRef.current.nodes, newNode];
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      scheduleSave(nextNodes, latestStateRef.current.edges);
+      scheduleSave();
       return newNode.id;
     },
     [scheduleSave]
@@ -459,8 +477,9 @@ export function useEpisodeCanvas({
         data: { label: "视频输出" },
       };
       const nextNodes = [...latestStateRef.current.nodes, newNode];
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      scheduleSave(nextNodes, latestStateRef.current.edges);
+      scheduleSave();
       return newNode.id;
     },
     [scheduleSave]
@@ -475,8 +494,9 @@ export function useEpisodeCanvas({
         data: { characterId },
       };
       const nextNodes = [...latestStateRef.current.nodes, newNode];
+      latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
-      scheduleSave(nextNodes, latestStateRef.current.edges);
+      scheduleSave();
       return newNode.id;
     },
     [scheduleSave]

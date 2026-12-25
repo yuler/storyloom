@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Image as ImageIcon, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,17 +10,21 @@ import {
 } from "@/lib/mediaClipboard";
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { ImageFlowNode } from "@/types/canvas";
-import { useCanvasContext } from "../CanvasContext";
+import {
+  useCanvasActions,
+  useIsNodeHighlighted,
+  useIsNodeSelected,
+} from "../CanvasContext";
 
-export function ImageNode({
+export const ImageNode = memo(function ImageNode({
   id,
   data,
   selected: flowSelected,
 }: NodeProps<ImageFlowNode>) {
-  const { updateNodeData, highlightedNodeId, selectedNodeId } =
-    useCanvasContext();
-  const selected = flowSelected || selectedNodeId === id;
-  const highlighted = highlightedNodeId === id;
+  const { updateNodeData } = useCanvasActions();
+  const isNodeSelected = useIsNodeSelected(id);
+  const highlighted = useIsNodeHighlighted(id);
+  const selected = flowSelected || isNodeSelected;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -150,6 +154,8 @@ export function ImageNode({
             <img
               src={data.assetUrl}
               alt={data.label || data.filename || "图片"}
+              loading="lazy"
+              decoding="async"
               className="size-full object-cover"
               draggable={false}
             />
@@ -182,4 +188,4 @@ export function ImageNode({
       />
     </div>
   );
-}
+});

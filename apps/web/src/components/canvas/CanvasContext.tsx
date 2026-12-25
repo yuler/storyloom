@@ -1,14 +1,26 @@
-import { createContext, useContext } from "react";
-import type {
-  Character,
-  GenerationView,
-  QueueSnapshot,
-  Shot,
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  readImageEdgeAnchor,
+  type Character,
+  type GenerationView,
+  type QueueSnapshot,
+  type Shot,
 } from "@storyloom/shared";
+import type { Edge } from "@xyflow/react";
+import type { StoryFlowNode } from "@/types/canvas";
 
 export interface CanvasContextValue {
   charactersById: Map<string, Character>;
   shotsById: Map<string, Shot>;
+  nodes: StoryFlowNode[];
+  edges: Edge[];
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   generationsByShotId: Map<string, GenerationView[]>;
   queue: QueueSnapshot | undefined;
@@ -24,14 +36,186 @@ export interface CanvasContextValue {
   videoDefaults: { fps: number; length: number };
 }
 
-const CanvasContext = createContext<CanvasContextValue | null>(null);
+export interface VideoNodeMeta {
+  shotId?: string;
+  posterUrl?: string;
+}
 
-export const CanvasProvider = CanvasContext.Provider;
+interface CanvasStore {
+  getState: () => CanvasContextValue;
+  subscribe: (listener: () => void) => () => void;
+  setState: (next: CanvasContextValue) => void;
+}
 
-export function useCanvasContext(): CanvasContextValue {
-  const ctx = useContext(CanvasContext);
-  if (!ctx) {
-    throw new Error("useCanvasContext must be used inside CanvasProvider");
+function createCanvasStore(initial: CanvasContextValue): CanvasStore {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  return {
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setState: (next) => {
+      state = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+}
+
+const CanvasStoreContext = createContext<CanvasStore | null>(null);
+
+export function CanvasProvider({
+  value,
+  children,
+}: {
+  value: CanvasContextValue;
+  children: ReactNode;
+}) {
+  const storeRef = useRef<CanvasStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = createCanvasStore(value);
   }
-  return ctx;
+
+  useEffect(() => {
+    storeRef.current?.setState(value);
+  }, [value]);
+
+  return (
+    <CanvasStoreContext.Provider value={storeRef.current}>
+      {children}
+    </CanvasStoreContext.Provider>
+  );
+}
+
+function useCanvasStore(): CanvasStore {
+  const store = useContext(CanvasStoreContext);
+  if (!store) {
+    throw new Error("Canvas hooks must be used inside CanvasProvider");
+  }
+  return store;
+}
+
+function useCanvasSelector<T>(selector: (state: CanvasContextValue) => T): T {
+  const store = useCanvasStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getState()),
+    () => selector(store.getState())
+  );
+}
+
+export function useIsNodeSelected(nodeId: string): boolean {
+  return useCanvasSelector((s) => s.selectedNodeId === nodeId);
+}
+
+export function useIsNodeHighlighted(nodeId: string): boolean {
+  return useCanvasSelector((s) => s.highlightedNodeId === nodeId);
+}
+
+export function useCanvasCharacter(characterId: string): Character | undefined {
+  return useCanvasSelector((s) => s.charactersById.get(characterId));
+}
+
+export function useCanvasShot(shotId: string): Shot | undefined {
+  return useCanvasSelector((s) => s.shotsById.get(shotId));
+}
+
+export function useCanvasGenerations(
+  shotId: string | undefined
+): GenerationView[] | undefined {
+  return useCanvasSelector((s) =>
+    shotId ? s.generationsByShotId.get(shotId) : undefined
+  );
+}
+
+/** Subscribe to live queue snapshots only when the node actually displays queue status. */
+export function useCanvasQueue(enabled: boolean): QueueSnapshot | undefined {
+  return useCanvasSelector((s) => (enabled ? s.queue : undefined));
+}
+
+export function useCanvasVideoDefaults(): { fps: number; length: number } {
+  return useCanvasSelector((s) => s.videoDefaults);
+}
+
+export function useCanvasActions(): {
+  updateNodeData: CanvasContextValue["updateNodeData"];
+  enqueueShots: CanvasContextValue["enqueueShots"];
+} {
+  const store = useCanvasStore();
+  const actionsRef = useRef<{
+    updateNodeData: CanvasContextValue["updateNodeData"];
+    enqueueShots: CanvasContextValue["enqueueShots"];
+  } | null>(null);
+  if (!actionsRef.current) {
+    actionsRef.current = {
+      updateNodeData: (nodeId, patch) =>
+        store.getState().updateNodeData(nodeId, patch),
+      enqueueShots: (shotIds) => store.getState().enqueueShots(shotIds),
+    };
+  }
+  return actionsRef.current;
+}
+
+function resolveVideoMeta(
+  state: CanvasContextValue,
+  videoNodeId: string
+): VideoNodeMeta {
+  const incomingEdge = state.edges.find((e) => e.target === videoNodeId);
+  if (!incomingEdge) return {};
+  const shotNode = state.nodes.find((n) => n.id === incomingEdge.source);
+  if (!shotNode || shotNode.type !== "shot") return {};
+
+  const shotId = shotNode.data.shotId;
+  let firstFrameUrl: string | undefined;
+  let fallbackUrl: string | undefined;
+
+  for (const edge of state.edges) {
+    if (edge.target !== shotNode.id) continue;
+    const src = state.nodes.find((n) => n.id === edge.source);
+    if (!src || src.type !== "image" || !src.data.assetUrl) continue;
+    const anchor = readImageEdgeAnchor(
+      edge.data as Record<string, unknown> | undefined
+    );
+    if (anchor.role === "first") {
+      firstFrameUrl = src.data.assetUrl;
+      break;
+    }
+    if (!fallbackUrl) {
+      fallbackUrl = src.data.assetUrl;
+    }
+  }
+
+  return {
+    shotId,
+    posterUrl: firstFrameUrl ?? fallbackUrl,
+  };
+}
+
+/**
+ * Resolve upstream shot ID and first-frame poster URL for a VideoNode without
+ * re-rendering on pan/zoom or unrelated node position changes.
+ */
+export function useCanvasVideoMeta(videoNodeId: string): VideoNodeMeta {
+  const store = useCanvasStore();
+  const prevRef = useRef<VideoNodeMeta>({});
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const next = resolveVideoMeta(store.getState(), videoNodeId);
+      if (
+        prevRef.current.shotId === next.shotId &&
+        prevRef.current.posterUrl === next.posterUrl
+      ) {
+        return prevRef.current;
+      }
+      prevRef.current = next;
+      return next;
+    },
+    () => prevRef.current
+  );
 }

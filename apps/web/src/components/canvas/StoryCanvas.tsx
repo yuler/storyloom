@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Background,
   BackgroundVariant,
@@ -55,6 +61,7 @@ const NODE_TYPES: NodeTypes = {
 interface StoryCanvasProps {
   episodeName: string;
   projectName: string;
+  isLoading?: boolean;
   nodes: StoryFlowNode[];
   edges: Edge[];
   initialViewport?: Viewport;
@@ -83,6 +90,7 @@ interface StoryCanvasProps {
 export function StoryCanvas({
   episodeName,
   projectName,
+  isLoading = false,
   nodes,
   edges,
   initialViewport,
@@ -106,18 +114,48 @@ export function StoryCanvas({
 }: StoryCanvasProps) {
   const [showMap, setShowMap] = useState(false);
   const [locked, setLocked] = useState(true);
+  const [flowMounted, setFlowMounted] = useState(false);
+  const [flowReady, setFlowReady] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const edgesRef = useRef(edges);
+  edgesRef.current = edges;
   const { screenToFlowPosition, fitView } = useReactFlow();
 
+  // Defer mounting React Flow by two frames so the header + loading overlay paint first.
   useEffect(() => {
-    if (!highlightedNodeId) return;
+    if (isLoading) {
+      setFlowMounted(false);
+      setFlowReady(false);
+      return;
+    }
+    let cancelled = false;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled) return;
+        startTransition(() => {
+          setFlowMounted(true);
+        });
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+    };
+  }, [isLoading]);
+
+  useEffect(() => {
+    if (!highlightedNodeId || !flowReady) return;
     void fitView({
       nodes: [{ id: highlightedNodeId }],
       padding: { top: "18%", bottom: "22%", left: "18%", right: "18%" },
       duration: 280,
       maxZoom: 1.2,
     });
-  }, [highlightedNodeId, highlightNonce, fitView]);
+  }, [highlightedNodeId, highlightNonce, flowReady, fitView]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     if (e.dataTransfer.types.includes(CHARACTER_DND_MIME)) {
@@ -142,9 +180,31 @@ export function StoryCanvas({
 
   const isValidConnection = useCallback(
     (connection: Edge | Connection) =>
-      isValidStoryloomConnection(connection, nodes, edges),
-    [nodes, edges]
+      isValidStoryloomConnection(connection, nodesRef.current, edgesRef.current),
+    []
   );
+
+  const handleNodeClick = useCallback(
+    (_: React.MouseEvent, node: StoryFlowNode) => onSelectNode(node.id),
+    [onSelectNode]
+  );
+
+  const handlePaneClick = useCallback(
+    () => onSelectNode(null),
+    [onSelectNode]
+  );
+
+  const handleMoveEnd = useCallback(
+    (_: MouseEvent | TouchEvent | null, viewport: Viewport) =>
+      onViewportChange(viewport),
+    [onViewportChange]
+  );
+
+  const handleFlowInit = useCallback(() => {
+    setFlowReady(true);
+  }, []);
+
+  const showCanvasLoading = isLoading || !flowMounted || !flowReady;
 
   return (
     <div
@@ -219,12 +279,18 @@ export function StoryCanvas({
             variant="outline"
             size="sm"
             title="合成成片"
+            disabled={isLoading}
             onClick={onOpenStitch}
           >
             <Film className="text-emerald-600" />
             <span className="hidden @[480px]:inline">合成成片</span>
           </Button>
-          <Button size="sm" title="批量生成本集" onClick={onEnqueueEpisode}>
+          <Button
+            size="sm"
+            title="批量生成本集"
+            disabled={isLoading}
+            onClick={onEnqueueEpisode}
+          >
             <Play className="fill-current" />
             <span>批量生成</span>
           </Button>
@@ -232,92 +298,114 @@ export function StoryCanvas({
         <InspectorExpandButton />
       </header>
 
-      <div className="min-h-0 flex-1">
-        <ReactFlow
-          minZoom={0.05}
-          nodesDraggable={!locked}
-          nodesConnectable={!locked}
-          elementsSelectable={!locked}
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={NODE_TYPES}
-          defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onNodesDelete={onNodesDelete}
-          onEdgesDelete={onEdgesDelete}
-          isValidConnection={isValidConnection}
-          onNodeClick={(_, node) => onSelectNode(node.id)}
-          onPaneClick={() => onSelectNode(null)}
-          onMoveEnd={(_, viewport) => onViewportChange(viewport)}
-          deleteKeyCode={["Backspace", "Delete"]}
-          fitView={!initialViewport && nodes.length > 0}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1.15}
-            color="var(--canvas-dot)"
-          />
-          {showMap && (
-            <MiniMap
-              position="top-right"
-              pannable
-              zoomable
-              nodeColor="var(--primary)"
-              maskColor="rgba(129, 116, 195, 0.14)"
-              style={{ width: 148, height: 94 }}
-            />
-          )}
-          <Panel
-            position="bottom-center"
-            className="canvas-tools flex items-center gap-0.5 rounded-xl border bg-card p-1.5 shadow-lg shadow-indigo-950/10"
+      <div className="relative min-h-0 flex-1">
+        {flowMounted && (
+          <ReactFlow
+            minZoom={0.05}
+            onlyRenderVisibleElements
+            nodesDraggable={!locked}
+            nodesConnectable={!locked}
+            elementsSelectable={!locked}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            defaultViewport={initialViewport ?? { x: 0, y: 0, zoom: 1 }}
+            onInit={handleFlowInit}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodesDelete={onNodesDelete}
+            onEdgesDelete={onEdgesDelete}
+            isValidConnection={isValidConnection}
+            onNodeClick={handleNodeClick}
+            onPaneClick={handlePaneClick}
+            onMoveEnd={handleMoveEnd}
+            deleteKeyCode={["Backspace", "Delete"]}
+            fitView={!initialViewport && nodes.length > 0}
           >
-            {onArrangeCanvas && (
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={20}
+              size={1.15}
+              color="var(--canvas-dot)"
+            />
+            {showMap && (
+              <MiniMap
+                position="top-right"
+                pannable
+                zoomable
+                nodeColor="var(--primary)"
+                maskColor="rgba(129, 116, 195, 0.14)"
+                style={{ width: 148, height: 94 }}
+              />
+            )}
+            <Panel
+              position="bottom-center"
+              className="canvas-tools flex items-center gap-0.5 rounded-xl border bg-card p-1.5 shadow-lg shadow-indigo-950/10"
+            >
+              {onArrangeCanvas && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="按分镜顺序重排画布节点位置"
+                  onClick={onArrangeCanvas}
+                >
+                  <LayoutList />
+                  <span>整理</span>
+                </Button>
+              )}
+              {onClearCanvas && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="清空画布"
+                  disabled={nodes.length === 0}
+                  onClick={onClearCanvas}
+                >
+                  <Trash2 className="text-destructive" />
+                  <span>清空</span>
+                </Button>
+              )}
+              <ZoomTools />
               <Button
                 variant="ghost"
-                size="sm"
-                title="按分镜顺序重排画布节点位置"
-                onClick={onArrangeCanvas}
+                size="icon-sm"
+                title="小地图"
+                aria-pressed={showMap}
+                onClick={() => setShowMap(!showMap)}
               >
-                <LayoutList />
-                <span>整理</span>
+                <Map />
               </Button>
-            )}
-            {onClearCanvas && (
               <Button
                 variant="ghost"
-                size="sm"
-                title="清空画布"
-                disabled={nodes.length === 0}
-                onClick={onClearCanvas}
+                size="icon-sm"
+                title={locked ? "解锁节点" : "锁定节点"}
+                aria-pressed={locked}
+                onClick={() => setLocked(!locked)}
               >
-                <Trash2 className="text-destructive" />
-                <span>清空</span>
+                {locked ? <Lock /> : <Unlock />}
               </Button>
-            )}
-            <ZoomTools />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title="小地图"
-              aria-pressed={showMap}
-              onClick={() => setShowMap(!showMap)}
-            >
-              <Map />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title={locked ? "解锁节点" : "锁定节点"}
-              aria-pressed={locked}
-              onClick={() => setLocked(!locked)}
-            >
-              {locked ? <Lock /> : <Unlock />}
-            </Button>
-          </Panel>
-        </ReactFlow>
+            </Panel>
+          </ReactFlow>
+        )}
+
+        {showCanvasLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-background/95"
+            style={{
+              backgroundImage:
+                "radial-gradient(var(--canvas-dot) 1.15px, transparent 1.15px)",
+              backgroundSize: "20px 20px",
+            }}
+          >
+            <Loader2 className="size-5 animate-spin text-primary" />
+            <span className="text-xs font-medium text-muted-foreground">
+              加载画布中...
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

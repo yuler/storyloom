@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Film, Loader2, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
@@ -11,45 +11,58 @@ import {
 } from "@/lib/mediaClipboard";
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { VideoFlowNode } from "@/types/canvas";
-import { useCanvasContext } from "../CanvasContext";
+import {
+  useCanvasActions,
+  useCanvasGenerations,
+  useCanvasQueue,
+  useCanvasVideoMeta,
+  useIsNodeSelected,
+} from "../CanvasContext";
 
-export function VideoNode({
+export const VideoNode = memo(function VideoNode({
   id,
   data,
   selected: flowSelected,
 }: NodeProps<VideoFlowNode>) {
-  const { updateNodeData, generationsByShotId, queue, selectedNodeId } =
-    useCanvasContext();
-  const selected = flowSelected || selectedNodeId === id;
+  const { updateNodeData } = useCanvasActions();
+  const isNodeSelected = useIsNodeSelected(id);
+  const selected = flowSelected || isNodeSelected;
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [playerActive, setPlayerActive] = useState(false);
+  const [autoPlayRequested, setAutoPlayRequested] = useState(false);
   const labelRef = useRef(data.label);
   labelRef.current = data.label;
 
-  // The shot feeding this video node (shot -> video edge).
-  const shotId = useStore((s) => {
-    const edge = s.edges.find((e) => e.target === id);
-    const source = edge ? s.nodeLookup.get(edge.source) : undefined;
-    return source?.type === "shot" ? (source.data.shotId as string) : undefined;
-  });
-
-  const versions = labelGenerations(shotId ? generationsByShotId.get(shotId) : []);
+  // Upstream shot ID and first-frame poster URL (no React Flow store scan on pan/zoom).
+  const { shotId, posterUrl } = useCanvasVideoMeta(id);
+  const generations = useCanvasGenerations(shotId);
+  const versions = useMemo(() => labelGenerations(generations), [generations]);
   const active =
     versions.find((v) => v.id === data.activeVersionId) ?? versions.at(-1);
   const showUploaded =
     Boolean(data.assetUrl) &&
     (data.activeVersionId === "uploaded" || !active?.assetUrl);
   const displayUrl = showUploaded ? data.assetUrl : active?.assetUrl;
+  const inProgress =
+    !showUploaded &&
+    (active?.status === "queued" || active?.status === "running");
+  const queue = useCanvasQueue(!showUploaded && active?.status === "running");
+
   // Real length of the displayed video, read from its metadata.
   const [durationInfo, setDurationInfo] = useState<{ url: string; sec: number }>();
   const durationLabel =
     displayUrl && durationInfo?.url === displayUrl
       ? `${String(Math.round(durationInfo.sec)).padStart(2, "0")}s`
       : undefined;
-  const inProgress =
-    !showUploaded &&
-    (active?.status === "queued" || active?.status === "running");
+
+  // Reset manual playback state when the active video source changes.
+  useEffect(() => {
+    setAutoPlayRequested(false);
+  }, [displayUrl]);
+
+  const showNativeVideo = Boolean(displayUrl) && (selected || playerActive);
 
   const applyAsset = useCallback(
     (asset: { id: string; url: string; filename: string }) => {
@@ -185,17 +198,52 @@ export function VideoNode({
             </span>
           )}
           {displayUrl ? (
-            <video
-              key={displayUrl}
-              src={displayUrl}
-              controls
-              preload="metadata"
-              onLoadedMetadata={(e) => {
-                const sec = e.currentTarget.duration;
-                if (Number.isFinite(sec)) setDurationInfo({ url: displayUrl, sec });
-              }}
-              className="nodrag size-full object-contain"
-            />
+            showNativeVideo ? (
+              <video
+                key={displayUrl}
+                src={displayUrl}
+                poster={posterUrl}
+                controls
+                autoPlay={autoPlayRequested}
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  const sec = e.currentTarget.duration;
+                  if (Number.isFinite(sec)) {
+                    setDurationInfo({ url: displayUrl, sec });
+                  }
+                }}
+                onEnded={() => {
+                  setAutoPlayRequested(false);
+                  setPlayerActive(false);
+                }}
+                className="nodrag size-full object-contain"
+              />
+            ) : (
+              <button
+                type="button"
+                title="点击播放视频"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAutoPlayRequested(true);
+                  setPlayerActive(true);
+                }}
+                className="nodrag group relative flex size-full items-center justify-center overflow-hidden bg-zinc-950 text-white"
+              >
+                {posterUrl && (
+                  <img
+                    src={posterUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    className="size-full object-cover opacity-80 transition-opacity group-hover:opacity-95"
+                  />
+                )}
+                <span className="absolute flex size-9 items-center justify-center rounded-full bg-black/55 text-white shadow-md backdrop-blur-[2px] transition-transform group-hover:scale-105 group-hover:bg-black/75">
+                  <Play className="ml-0.5 size-4 fill-current" />
+                </span>
+              </button>
+            )
           ) : (
             <div className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center text-zinc-400">
               <div className="flex size-8 items-center justify-center rounded-full bg-white/10">
@@ -258,4 +306,4 @@ export function VideoNode({
       </div>
     </div>
   );
-}
+});
