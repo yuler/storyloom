@@ -26,6 +26,7 @@ export interface CreateCharacterInput {
   name: string;
   summary?: string;
   description?: string;
+  projectId?: string;
 }
 
 interface CreateProjectDialogProps {
@@ -34,6 +35,7 @@ interface CreateProjectDialogProps {
   characters: Character[];
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: CreateProjectInput) => Promise<void>;
+  onQuickCreateCharacter?: (data: CreateCharacterInput) => Promise<Character>;
 }
 
 export function CreateProjectDialog({
@@ -42,12 +44,15 @@ export function CreateProjectDialog({
   characters,
   onOpenChange,
   onSubmit,
+  onQuickCreateCharacter,
 }: CreateProjectDialogProps) {
   const [name, setName] = useState("");
   const [stylePrefix, setStylePrefix] = useState("");
   const [styleSuffix, setStyleSuffix] = useState("");
   const [cast, setCast] = useState<ProjectCastMember[]>([]);
-  const [showCast, setShowCast] = useState(false);
+  const [quickCharName, setQuickCharName] = useState("");
+  const [quickCharSummary, setQuickCharSummary] = useState("");
+  const [creatingQuickChar, setCreatingQuickChar] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,11 +62,36 @@ export function CreateProjectDialog({
       setStylePrefix("");
       setStyleSuffix("");
       setCast([]);
-      setShowCast(false);
+      setQuickCharName("");
+      setQuickCharSummary("");
+      setCreatingQuickChar(false);
       setError(null);
       setSubmitting(false);
     }
   }, [open]);
+
+  const handleQuickCreateChar = async () => {
+    if (!onQuickCreateCharacter || !quickCharName.trim()) return;
+    setError(null);
+    setCreatingQuickChar(true);
+    try {
+      const created = await onQuickCreateCharacter({
+        name: quickCharName.trim(),
+        summary: quickCharSummary.trim() || undefined,
+      });
+      setCast((prev) =>
+        prev.some((m) => m.characterId === created.id)
+          ? prev
+          : [...prev, { characterId: created.id }]
+      );
+      setQuickCharName("");
+      setQuickCharSummary("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "快捷新建角色失败");
+    } finally {
+      setCreatingQuickChar(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,32 +172,65 @@ export function CreateProjectDialog({
               />
             </div>
 
-            {characters.length > 0 && (
-              <div className="space-y-2 rounded-lg border p-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowCast((v) => !v)}
-                  className="flex w-full items-center justify-between text-left text-xs font-medium"
-                >
-                  <span>
-                    项目常驻角色与默认造型（可选
-                    {cast.length > 0 ? `，已选 ${cast.length} 人` : ""}）
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {showCast ? "收起" : "展开"}
-                  </span>
-                </button>
-                {showCast && (
-                  <div className="max-h-56 overflow-y-auto pt-1">
-                    <CharacterCastEditor
-                      characters={characters}
-                      cast={cast}
-                      onChange={setCast}
-                    />
-                  </div>
-                )}
+            <div className="space-y-2 rounded-lg border p-2.5">
+              <div className="flex items-center justify-between text-xs font-medium">
+                <span>
+                  项目角色与默认造型（可选
+                  {cast.length > 0 ? `，已选 ${cast.length} 人` : ""}）
+                </span>
               </div>
-            )}
+              {characters.length > 0 ? (
+                <div className="max-h-48 overflow-y-auto pt-0.5">
+                  <CharacterCastEditor
+                    characters={characters}
+                    cast={cast}
+                    onChange={setCast}
+                  />
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  全局角色库暂无角色，可在下方快捷新建，或创建项目后再添加。
+                </p>
+              )}
+              {onQuickCreateCharacter && (
+                <div className="flex items-center gap-1.5 border-t pt-2">
+                  <Input
+                    value={quickCharName}
+                    onChange={(e) => setQuickCharName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleQuickCreateChar();
+                      }
+                    }}
+                    placeholder="快捷新建角色名..."
+                    className="h-7 flex-1 text-xs"
+                  />
+                  <Input
+                    value={quickCharSummary}
+                    onChange={(e) => setQuickCharSummary(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleQuickCreateChar();
+                      }
+                    }}
+                    placeholder="简介（可选）"
+                    className="h-7 flex-1 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!quickCharName.trim() || creatingQuickChar}
+                    onClick={() => void handleQuickCreateChar()}
+                    className="h-7 shrink-0 px-2.5 text-xs"
+                  >
+                    {creatingQuickChar ? "添加中..." : "新建并加入"}
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
 
           <DialogFooter>
@@ -284,6 +347,7 @@ export function CreateEpisodeDialog({
 interface CreateCharacterDialogProps {
   open: boolean;
   defaultName: string;
+  projectName?: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: CreateCharacterInput) => Promise<void>;
 }
@@ -291,6 +355,7 @@ interface CreateCharacterDialogProps {
 export function CreateCharacterDialog({
   open,
   defaultName,
+  projectName,
   onOpenChange,
   onSubmit,
 }: CreateCharacterDialogProps) {
@@ -333,9 +398,13 @@ export function CreateCharacterDialog({
       <DialogContent className="sm:max-w-md">
         <form onSubmit={handleSubmit} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>新建角色</DialogTitle>
+            <DialogTitle>
+              {projectName ? `新建角色 · ${projectName}` : "新建角色"}
+            </DialogTitle>
             <DialogDescription>
-              创建全局角色后，可在角色详情中上传头像与多张人物定妆照，并拖入任意分集画布引用。
+              {projectName
+                ? `角色将存入全局角色库并自动关联到项目「${projectName}」，后续可直接拖入分集画布或在分镜策划中选用。`
+                : "创建全局角色后，可在角色详情中上传头像与多张人物定妆照，并在任意项目中引入复用。"}
             </DialogDescription>
           </DialogHeader>
 

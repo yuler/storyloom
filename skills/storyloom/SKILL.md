@@ -52,6 +52,9 @@ Irreversible commands requiring user confirmation:
 ```bash
 storyloom project list
 storyloom character list
+storyloom character create --name "林晓" --project <projectId>
+storyloom project cast add <projectId> <characterId>
+storyloom project cast remove <projectId> <characterId>
 storyloom episode get <episodeId>
 ```
 
@@ -93,6 +96,55 @@ storyloom episode sync-canvas <episodeId> --mode append
 ```
 
 Changes made through the CLI automatically trigger live refresh in any open Storyloom Web tab via `/api/events`.
+
+## Storyboard & Prompt Authoring Guidelines
+
+When drafting, rewriting, or editing storyboards/shots directly (instead of calling `episode storyboard generate`), follow the same rules used by Storyloom's built-in AI storyboard generator (`apps/api/src/lib/deepseekStoryboard.ts`) so MiniMax H3 video + audio and Gemini keyframes stay stable and well-paced:
+
+### 1. Shot Duration & Pacing (`durationSec`)
+
+- Every shot MUST be **3–10 seconds** (never exceed 10s; split longer beats into adjacent shots).
+- **Vary durations by rhythm** — never make every shot a uniform 5s:
+  - **3–4s**: quick reactions, visual gags, silent cutaways, transitions, single small actions.
+  - **4–6s**: standard dialogue or action beats.
+  - **7–10s**: full spoken delivery, multi-step physical actions, emotional/comedic escalations, or climax turns (pair with 2–3 keyframes and continuous camera/action motion).
+- If the user's script already marks explicit per-shot durations, preserve them (splitting only if > 10s).
+
+### 2. Mode Strategy (`mode`: `i2v` vs `ref2va`)
+
+- **`i2v` (default for dialogue & complex shots)**: Always prefer `i2v` for shots with Chinese spoken dialogue (a clean first keyframe anchors framing and strongly reduces H3 auto-burning subtitles), openings/transitions, scene establishment, complex multi-character framing, precise props/screens, and empty scene shots.
+- **`ref2va` (character-ref direct video, `imagePrompt: ""`, `keyframes: []`)**: Best for **silent** 1–2 character medium/close-up reaction or physical acting shots (never empty scenes).
+
+### 3. Multi-Keyframe Strategy (`keyframes`: `first` / `middle` / `last`)
+
+For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2–3 keyframes) to anchor H3 motion:
+- **3 keyframes (`first` + `middle` with `position: 40–60` + `last`)**: Use on ≥ 6s shots with 2+ sequential actions, comedic/plot turns, or climax beats (at least ~20%–30% of shots when an episode has ≥ 6 `i2v` shots).
+- **2 keyframes (`first` + `last`)**: Default for clear movement, expression/emotion shifts, prop state changes, push/pull framing changes, or precise landing poses (~40%–50%).
+- **1 keyframe (`first` only)**: Keep for 3–4s short shots, static atmosphere, single subtle action, or simple empty scenes (~25%–40%).
+- Keep `imagePrompt` identical to the `first` keyframe prompt, and order `keyframes` as `first` -> `middle` -> `last`.
+
+**Keyframe prompt rules (Gemini static stills)**:
+- Write as a full-bleed, borderless animated/film still frame (matching the project's aspect ratio, e.g., 16:9 or 9:16).
+- First frame MUST specify: (1) shot size, camera angle, and foreground/midground/background depth; (2) full environment & lighting mood; (3) characters caught mid-action with natural poses/framing (rule-of-thirds, room for motion/eyelines) and exact hair/outfit/accessories from character sheets.
+- Middle / last frames MUST explicitly inherit the same scene, lighting, and character appearance from the first frame, describing only the evolved framing, positions, poses, expressions, and prop states at that beat.
+- Never include camera motion, audio/dialogue, or any on-screen text, labels, arrows, color swatches, or watermarks.
+
+### 4. Video Prompt & Audio Rules (`videoPrompt` for MiniMax H3)
+
+- **Motion**: For `i2v`, pick up immediately from the first frame with camera movement, continuous character actions, and expression shifts that smoothly bridge `first -> middle -> last` without contradicting the ending frame. For `ref2va`, establish setting, time of day, shot size, and positions first.
+- **No lighting/color-temp words**: Never write lighting or color-temperature terms in `videoPrompt` (e.g., `冷蓝环境光`, `屏幕冷光`, `冷光`, `暖黄灯光`, `自然光`, `晨光`). State time of day (`白天`/`夜晚`/`清晨`) only; keep lighting strictly in `imagePrompt`.
+- **Every shot needs concrete audio, not forced dialogue**:
+  - **Spoken dialogue**: Specify speaker, tone/emotion, and a consistent speaker ID `(S1)`/`(S2)`/`(S3)`. Wrap the exact spoken line in `<d>[Chinese] ...</d>` — **NEVER wrap dialogue in quotes** (`“”`, `「」`, `""`), because H3 draws quoted text onto the video (quotes are only for real visible signs/labels). Never use vague placeholders like `张嘴说话` or `聊了几句`.
+    - Example: `小林 (S1) 崩溃大喊：<d>[Chinese] 我这周就改了三个错别字，你给我写成重构底层架构？！</d>`
+  - **Line length**: Match `durationSec` at **~3–4.5 Chinese characters per second**, plus concrete foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
+  - **Silent shots (no dialogue)**: Pure visual action + objective ambient/physical sound effects only (e.g., `室内安静，只有键盘敲击声和空调低鸣。`). Never write negative directives (`无对白`, `无背景音`), subtitle-trigger words (`讲解`, `解说`, `口播`, `旁白`), or spoken onomatopoeia for physical gestures.
+- **No subtitle/watermark mentions**: Never mention subtitles, captions, watermarks, or prohibitions like `不要字幕`. Avoid abstract four-character idioms next to phone/screen descriptions (which can trigger floating text bubbles).
+
+### 5. Subtitles (`subtitle`) & Project Assets (`projectAssetIds`)
+
+- `subtitle` MUST match the exact text inside `<d>` tags (`""` for silent shots; never prefix with `角色名：`).
+- For 6–10s shots with multiple lines or pauses, use shot-relative timestamps: `[0.2-3.6] 第一句\n[4.0-8.4] 第二句` (within `0~durationSec`).
+- Reuse existing project assets (`scene` / `prop` / `element`) via `projectAssetIds` before creating new ones; only create assets for recurring or visually critical scenes/props.
 
 ### 3. Edit Individual Shots
 

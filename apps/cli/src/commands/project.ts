@@ -110,4 +110,42 @@ export function registerProjectCommands(
       const data = await api.delete<{ ok: boolean }>(`/api/projects/${id}`);
       emitResult(rt, data, () => `Deleted project ${id}`);
     });
+
+  const cast = project
+    .command("cast")
+    .description("Manage characters linked to a project");
+
+  cast
+    .command("add <projectId> <characterId>")
+    .description("Link an existing global character to a project")
+    .option("--portrait <imageId>", "Optional default portrait image ID")
+    .action(async (projectId: string, characterId: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = { characterId };
+      if (opts.portrait !== undefined) body.portraitImageId = opts.portrait;
+      const data = await api.post<ProjectSummary>(
+        `/api/projects/${projectId}/cast`,
+        body
+      );
+      emitResult(
+        rt,
+        data,
+        () => `Linked character ${characterId} to project ${projectId}`
+      );
+    });
+
+  cast
+    .command("remove <projectId> <characterId>")
+    .description("Unlink a character from a project (keeps character in global library)")
+    .action(async (projectId: string, characterId: string) => {
+      const { rt, api } = getCtx();
+      const data = await api.delete<ProjectSummary>(
+        `/api/projects/${projectId}/cast/${characterId}`
+      );
+      emitResult(
+        rt,
+        data,
+        () => `Unlinked character ${characterId} from project ${projectId}`
+      );
+    });
 }

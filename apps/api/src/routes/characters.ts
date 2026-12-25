@@ -5,13 +5,14 @@ import {
   CharacterImageKindSchema,
   CharacterPromptTargetSchema,
   MAX_REAL_IMAGES,
+  type ProjectCastMember,
   resolveUploadedPortraitLabel,
 } from "@storyloom/shared";
 import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characterImages, characters } from "../db/schema";
+import { characterImages, characters, projects } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
   generateCharacterGeminiPrompt,
@@ -24,6 +25,7 @@ const createCharacterSchema = z.object({
   name: z.string().trim().min(1),
   summary: z.string().optional().default(""),
   description: z.string().optional().default(""),
+  projectId: z.string().trim().min(1).optional(),
 });
 
 const updateCharacterSchema = z.object({
@@ -181,6 +183,16 @@ export function createCharactersRoutes(
     const parsed = createCharacterSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+    let targetProject: typeof projects.$inferSelect | undefined;
+    if (parsed.data.projectId) {
+      targetProject = await db.query.projects.findFirst({
+        where: eq(projects.id, parsed.data.projectId),
+      });
+      if (!targetProject) {
+        return c.json({ error: "Project not found" }, 404);
+      }
+    }
+
     const now = nowIso();
     const id = newId("chr");
     const [{ top }] = await db
@@ -195,6 +207,20 @@ export function createCharactersRoutes(
       createdAt: now,
       updatedAt: now,
     });
+
+    if (targetProject) {
+      const prevCast = parseJson<ProjectCastMember[]>(
+        targetProject.castJson,
+        []
+      );
+      if (!prevCast.some((m) => m.characterId === id)) {
+        const nextCast: ProjectCastMember[] = [...prevCast, { characterId: id }];
+        await db
+          .update(projects)
+          .set({ castJson: JSON.stringify(nextCast), updatedAt: now })
+          .where(eq(projects.id, targetProject.id));
+      }
+    }
 
     const created = await loadCharacterFull(db, id);
     return c.json(created, 201);
@@ -248,6 +274,21 @@ export function createCharactersRoutes(
     });
     if (!existing) return c.json({ error: "Character not found" }, 404);
     await db.delete(characters).where(eq(characters.id, id));
+
+    // Clean removed character out of any project cast lists.
+    const allProjects = await db.select().from(projects);
+    const now = nowIso();
+    for (const proj of allProjects) {
+      const cast = parseJson<ProjectCastMember[]>(proj.castJson, []);
+      if (cast.some((m) => m.characterId === id)) {
+        const filtered = cast.filter((m) => m.characterId !== id);
+        await db
+          .update(projects)
+          .set({ castJson: JSON.stringify(filtered), updatedAt: now })
+          .where(eq(projects.id, proj.id));
+      }
+    }
+
     return c.json({ ok: true });
   });
 

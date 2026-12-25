@@ -27,8 +27,11 @@ import { StoryCanvas } from "@/components/canvas/StoryCanvas";
 import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
+import { ProjectAssetsView } from "@/components/ProjectAssetsView";
+import { ProjectSettingsPage } from "@/components/ProjectSettingsPage";
+import { ProjectsLobby } from "@/components/ProjectsLobby";
 import { QueuePanel } from "@/components/QueuePanel";
-import { Sidebar } from "@/components/Sidebar";
+import { Sidebar, type SidebarSection } from "@/components/Sidebar";
 import {
   InspectorExpandButton,
   SidebarExpandButton,
@@ -47,6 +50,7 @@ import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
 
 const ACTIVE_EPISODE_KEY = "storyloom:activeEpisodeId";
+const ACTIVE_PROJECT_KEY = "storyloom:activeProjectId";
 
 function summarizeSkipped(
   skipped: Array<{ shotName: string; reason: string }>
@@ -70,15 +74,39 @@ function WorkspaceView() {
   }>();
 
   const isUsagePage = location.pathname.startsWith("/usage");
-  const activeTab: "projects" | "characters" = location.pathname.startsWith(
-    "/characters"
-  )
-    ? "characters"
-    : "projects";
+  const isLobbyPage = location.pathname === "/projects";
+  const isGlobalCharactersPage = location.pathname.startsWith("/characters");
+  const isProjectAssetsPage = /^\/projects\/[^/]+\/assets$/.test(
+    location.pathname
+  );
+  const isProjectSettingsPage = /^\/projects\/[^/]+\/settings$/.test(
+    location.pathname
+  );
+  const isProjectCharacterPage = /^\/projects\/[^/]+\/characters\/[^/]+$/.test(
+    location.pathname
+  );
 
+  const activeSection: SidebarSection = isUsagePage
+    ? "usage"
+    : isGlobalCharactersPage
+      ? "characters"
+      : isLobbyPage
+        ? "lobby"
+        : isProjectAssetsPage
+          ? "project-assets"
+          : isProjectSettingsPage
+            ? "project-settings"
+            : isProjectCharacterPage
+              ? "project-character"
+              : "episode";
+
+  const [lastProjectId, setLastProjectId] = useState<string | null>(() =>
+    localStorage.getItem(ACTIVE_PROJECT_KEY)
+  );
   const [lastEpisodeId, setLastEpisodeId] = useState<string | null>(() =>
     localStorage.getItem(ACTIVE_EPISODE_KEY)
   );
+  const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(
     null
@@ -98,6 +126,13 @@ function WorkspaceView() {
   const queue = useQueue();
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
+
+  useEffect(() => {
+    if (params.projectId) {
+      setLastProjectId(params.projectId);
+      localStorage.setItem(ACTIVE_PROJECT_KEY, params.projectId);
+    }
+  }, [params.projectId]);
 
   useEffect(() => {
     if (params.episodeId) {
@@ -131,14 +166,13 @@ function WorkspaceView() {
   const characters = charactersQuery.data ?? [];
 
   useEffect(() => {
-    if (projects.length === 0) return;
-    const allEps = projects
-      .filter((p) => !p.archivedAt)
-      .flatMap((p) =>
-        p.episodes
-          .filter((ep) => !ep.archivedAt)
-          .map((ep) => ({ projectId: p.id, episodeId: ep.id }))
-      );
+    if (!projectsQuery.isFetched) return;
+    const activeProjs = projects.filter((p) => !p.archivedAt);
+    const allEps = activeProjs.flatMap((p) =>
+      p.episodes
+        .filter((ep) => !ep.archivedAt)
+        .map((ep) => ({ projectId: p.id, episodeId: ep.id }))
+    );
 
     if (
       lastEpisodeId &&
@@ -147,18 +181,61 @@ function WorkspaceView() {
       setLastEpisodeId(null);
       localStorage.removeItem(ACTIVE_EPISODE_KEY);
     }
+    if (
+      lastProjectId &&
+      !projects.some((p) => p.id === lastProjectId)
+    ) {
+      setLastProjectId(null);
+      localStorage.removeItem(ACTIVE_PROJECT_KEY);
+    }
 
-    if (location.pathname === "/projects") {
-      const target =
-        allEps.find((ep) => ep.episodeId === lastEpisodeId) ?? allEps[0];
-      if (target) {
+    // Root "/" enters last opened project/episode, or falls back to /projects lobby.
+    if (location.pathname === "/") {
+      const targetEp =
+        allEps.find((ep) => ep.episodeId === lastEpisodeId) ??
+        allEps.find((ep) => ep.projectId === lastProjectId) ??
+        allEps[0];
+      if (targetEp) {
         navigate(
-          `/projects/${target.projectId}/episodes/${target.episodeId}`,
+          `/projects/${targetEp.projectId}/episodes/${targetEp.episodeId}`,
           { replace: true }
         );
+      } else if (activeProjs[0]) {
+        navigate(`/projects/${activeProjs[0].id}/settings`, { replace: true });
+      } else {
+        navigate("/projects", { replace: true });
+      }
+      return;
+    }
+
+    // Bare "/projects/:projectId" enters its first active episode (or settings if none).
+    if (
+      params.projectId &&
+      location.pathname === `/projects/${params.projectId}`
+    ) {
+      const proj = projects.find((p) => p.id === params.projectId);
+      if (!proj) {
+        navigate("/projects", { replace: true });
+        return;
+      }
+      const firstEp = proj.episodes.find((ep) => !ep.archivedAt);
+      if (firstEp) {
+        navigate(`/projects/${proj.id}/episodes/${firstEp.id}`, {
+          replace: true,
+        });
+      } else {
+        navigate(`/projects/${proj.id}/settings`, { replace: true });
       }
     }
-  }, [projects, lastEpisodeId, location.pathname, navigate]);
+  }, [
+    projectsQuery.isFetched,
+    projects,
+    lastEpisodeId,
+    lastProjectId,
+    location.pathname,
+    params.projectId,
+    navigate,
+  ]);
 
   const episodeQuery = useQuery({
     queryKey: ["episode", activeEpisodeId],
@@ -180,11 +257,18 @@ function WorkspaceView() {
     }
     return map;
   }, [generationsQuery.data]);
-  const activeProject = useMemo(
-    () =>
-      projects.find((p) => p.id === activeEpisode?.projectId) ?? null,
-    [projects, activeEpisode]
-  );
+  const activeProject = useMemo(() => {
+    if (params.projectId) {
+      return projects.find((p) => p.id === params.projectId) ?? null;
+    }
+    if (activeEpisode?.projectId) {
+      return projects.find((p) => p.id === activeEpisode.projectId) ?? null;
+    }
+    if (lastProjectId) {
+      return projects.find((p) => p.id === lastProjectId) ?? null;
+    }
+    return projects.find((p) => !p.archivedAt) ?? null;
+  }, [projects, params.projectId, activeEpisode?.projectId, lastProjectId]);
 
   const selection: SelectionTarget = useMemo(() => {
     if (selectedNodeId) return { kind: "node", nodeId: selectedNodeId };
@@ -317,32 +401,39 @@ function WorkspaceView() {
     [canvas.nodes]
   );
 
-  const handleTabChange = (tab: "projects" | "characters") => {
-    setSelectedNodeId(null);
-    if (tab === "characters") {
-      navigate("/characters");
-      return;
-    }
-    if (activeProject && activeEpisode) {
-      navigate(`/projects/${activeProject.id}/episodes/${activeEpisode.id}`);
-    } else {
-      navigate("/projects");
-    }
-  };
-
   const handleSelectProject = (projectId: string) => {
     setSelectedNodeId(null);
-    navigate(`/projects/${projectId}`);
+    setLastProjectId(projectId);
+    localStorage.setItem(ACTIVE_PROJECT_KEY, projectId);
+    const proj = projects.find((p) => p.id === projectId);
+    const firstEp = proj?.episodes.find((ep) => !ep.archivedAt);
+    if (firstEp) {
+      setLastEpisodeId(firstEp.id);
+      localStorage.setItem(ACTIVE_EPISODE_KEY, firstEp.id);
+      navigate(`/projects/${projectId}/episodes/${firstEp.id}`);
+    } else {
+      navigate(`/projects/${projectId}/settings`);
+    }
   };
 
   const handleSelectEpisode = (projectId: string, episodeId: string) => {
     setSelectedNodeId(null);
+    setLastProjectId(projectId);
+    localStorage.setItem(ACTIVE_PROJECT_KEY, projectId);
     setLastEpisodeId(episodeId);
     localStorage.setItem(ACTIVE_EPISODE_KEY, episodeId);
     navigate(`/projects/${projectId}/episodes/${episodeId}`);
   };
 
-  const handleSelectCharacter = (characterId: string) => {
+  const handleSelectProjectCharacter = (
+    projectId: string,
+    characterId: string
+  ) => {
+    setSelectedNodeId(null);
+    navigate(`/projects/${projectId}/characters/${characterId}`);
+  };
+
+  const handleSelectGlobalCharacter = (characterId: string) => {
     setSelectedNodeId(null);
     navigate(`/characters/${characterId}`);
   };
@@ -356,12 +447,14 @@ function WorkspaceView() {
     const created = await api.projects.create(data);
     await queryClient.invalidateQueries({ queryKey: ["projects"] });
     const firstEp = created.episodes?.[0];
+    setLastProjectId(created.id);
+    localStorage.setItem(ACTIVE_PROJECT_KEY, created.id);
     if (firstEp) {
       setLastEpisodeId(firstEp.id);
       localStorage.setItem(ACTIVE_EPISODE_KEY, firstEp.id);
       navigate(`/projects/${created.id}/episodes/${firstEp.id}`);
     } else {
-      navigate(`/projects/${created.id}`);
+      navigate(`/projects/${created.id}/settings`);
     }
   };
 
@@ -531,10 +624,43 @@ function WorkspaceView() {
     name: string;
     summary?: string;
     description?: string;
+    projectId?: string;
   }) => {
     const created = await api.characters.create(data);
-    await queryClient.invalidateQueries({ queryKey: ["characters"] });
-    navigate(`/characters/${created.id}`);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["characters"] }),
+      ...(data.projectId
+        ? [queryClient.invalidateQueries({ queryKey: ["projects"] })]
+        : []),
+    ]);
+    return created;
+  };
+
+  const handleAddProjectCharacters = async (
+    projectId: string,
+    characterIds: string[]
+  ) => {
+    if (characterIds.length === 0) return;
+    await api.projects.addCast(projectId, {
+      members: characterIds.map((characterId) => ({ characterId })),
+    });
+    await queryClient.invalidateQueries({ queryKey: ["projects"] });
+  };
+
+  const handleRemoveProjectCharacter = async (
+    projectId: string,
+    characterId: string
+  ) => {
+    await api.projects.removeCast(projectId, characterId);
+    await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    toast.add({
+      type: "success",
+      title: "已从本项目移出角色",
+      description: "该角色仍保留在全局角色库中，可随时重新引入。",
+    });
+    if (isProjectCharacterPage && params.characterId === characterId) {
+      handleSelectProject(projectId);
+    }
   };
 
   const handleUpdateCharacter = async (
@@ -569,7 +695,10 @@ function WorkspaceView() {
     });
     if (!ok) return;
     await api.characters.delete(id);
-    await queryClient.invalidateQueries({ queryKey: ["characters"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["characters"] }),
+      queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    ]);
     if (params.characterId === id) {
       navigate("/characters", { replace: true });
     }
@@ -750,31 +879,58 @@ function WorkspaceView() {
           externalExpandHandle
         >
           <Sidebar
-            activeTab={activeTab}
-            onTabChange={handleTabChange}
-            isUsageActive={isUsagePage}
+            activeSection={activeSection}
+            projects={projects}
+            activeProject={activeProject}
+            characters={characters}
+            activeEpisodeId={activeEpisodeId}
+            activeCharacterId={params.characterId ?? null}
+            selection={selection}
+            createProjectDialogOpen={createProjectDialogOpen}
+            onCreateProjectDialogOpenChange={setCreateProjectDialogOpen}
+            onSelectProject={handleSelectProject}
+            onOpenLobby={() => {
+              setSelectedNodeId(null);
+              navigate("/projects");
+            }}
+            onSelectEpisode={handleSelectEpisode}
+            onSelectProjectCharacter={handleSelectProjectCharacter}
+            onOpenProjectAssets={(projectId) => {
+              setSelectedNodeId(null);
+              navigate(`/projects/${projectId}/assets`);
+            }}
+            onOpenProjectSettings={(projectId) => {
+              setSelectedNodeId(null);
+              navigate(`/projects/${projectId}/settings`);
+            }}
+            onOpenGlobalCharacters={() => {
+              setSelectedNodeId(null);
+              navigate("/characters");
+            }}
+            onSelectGlobalCharacter={handleSelectGlobalCharacter}
             onOpenUsage={() => {
               setSelectedNodeId(null);
               navigate("/usage");
             }}
-            projects={projects}
-            characters={characters}
-            activeEpisodeId={activeEpisodeId}
-            selection={selection}
-            onSelectEpisode={handleSelectEpisode}
-            onSelectProject={handleSelectProject}
-            onSelectCharacter={handleSelectCharacter}
             onCreateProject={handleCreateProject}
-            onDeleteProject={handleDeleteProject}
-            onUpdateProject={handleUpdateProject}
-            onArchiveProject={handleArchiveProject}
             onUpdateEpisode={handleUpdateEpisode}
             onArchiveEpisode={handleArchiveEpisode}
             onCreateEpisode={handleCreateEpisode}
             onExportEpisode={handleExportEpisodeBundle}
             onImportEpisodeBundle={handleImportEpisodeBundle}
             onDeleteEpisode={handleDeleteEpisode}
-            onCreateCharacter={handleCreateCharacter}
+            onCreateCharacter={async (data) => {
+              const created = await handleCreateCharacter(data);
+              if (data.projectId) {
+                navigate(`/projects/${data.projectId}/characters/${created.id}`);
+              } else if (isGlobalCharactersPage) {
+                navigate(`/characters/${created.id}`);
+              }
+              return created;
+            }}
+            onQuickCreateCharacter={handleCreateCharacter}
+            onAddProjectCharacters={handleAddProjectCharacters}
+            onRemoveProjectCharacter={handleRemoveProjectCharacter}
             onDeleteCharacter={handleDeleteCharacter}
             onReorderCharacters={handleReorderCharacters}
           />
@@ -791,7 +947,30 @@ function WorkspaceView() {
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {isUsagePage ? (
               <UsageDashboard />
-            ) : activeTab === "characters" ? (
+            ) : isLobbyPage ? (
+              <ProjectsLobby
+                projects={projects}
+                charactersById={charactersById}
+                onOpenProject={handleSelectProject}
+                onOpenProjectSettings={(projectId) => {
+                  setSelectedNodeId(null);
+                  navigate(`/projects/${projectId}/settings`);
+                }}
+                onCreateProject={() => setCreateProjectDialogOpen(true)}
+                onArchiveProject={handleArchiveProject}
+                onDeleteProject={handleDeleteProject}
+              />
+            ) : isProjectAssetsPage && activeProject ? (
+              <ProjectAssetsView project={activeProject} variant="page" />
+            ) : isProjectSettingsPage && activeProject ? (
+              <ProjectSettingsPage
+                project={activeProject}
+                characters={characters}
+                onUpdateProject={handleUpdateProject}
+                onArchiveProject={handleArchiveProject}
+                onDeleteProject={handleDeleteProject}
+              />
+            ) : isGlobalCharactersPage || isProjectCharacterPage ? (
               <CharacterWorkspace
                 characters={characters}
                 selectedCharacter={
@@ -800,10 +979,25 @@ function WorkspaceView() {
                     : null
                 }
                 textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-                onSelectCharacter={handleSelectCharacter}
+                backLabel={
+                  isProjectCharacterPage && activeProject
+                    ? `返回「${activeProject.name}」`
+                    : "全部角色"
+                }
+                onSelectCharacter={(charId) => {
+                  if (isProjectCharacterPage && activeProject) {
+                    handleSelectProjectCharacter(activeProject.id, charId);
+                  } else {
+                    handleSelectGlobalCharacter(charId);
+                  }
+                }}
                 onBackToOverview={() => {
                   setSelectedNodeId(null);
-                  navigate("/characters");
+                  if (isProjectCharacterPage && activeProject) {
+                    handleSelectProject(activeProject.id);
+                  } else {
+                    navigate("/characters");
+                  }
                 }}
                 onUpdateCharacter={handleUpdateCharacter}
                 onGeneratePrompts={handleGenerateCharacterPrompts}
@@ -844,6 +1038,8 @@ function WorkspaceView() {
                   onEnqueueEpisode={() =>
                     void handleEnqueue({ episodeId: activeEpisode.id })
                   }
+                  onAddProjectCharacters={handleAddProjectCharacters}
+                  onCreateCharacter={handleCreateCharacter}
                 />
               ) : (
                 <ReactFlowProvider key={activeEpisode.id}>
@@ -928,7 +1124,7 @@ function WorkspaceView() {
           </main>
         </SidebarToggleProvider>
 
-        {!isUsagePage && activeTab !== "characters" && !storyboardOpen && (
+        {activeSection === "episode" && !storyboardOpen && (
           <CollapsiblePane
             side="right"
             storageKey="storyloom:inspectorCollapsed"
@@ -938,7 +1134,7 @@ function WorkspaceView() {
             externalExpandHandle
           >
             <InspectorPanel
-              activeTab={activeTab}
+              activeTab="projects"
               selection={selection}
               projects={projects}
               activeProject={activeProject}
@@ -959,7 +1155,13 @@ function WorkspaceView() {
               onExportEpisode={handleExportEpisodeBundle}
               onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
               onUpdateShot={handleUpdateShot}
-              onOpenCharacter={handleSelectCharacter}
+              onOpenCharacter={(charId) => {
+                if (activeProject) {
+                  handleSelectProjectCharacter(activeProject.id, charId);
+                } else {
+                  handleSelectGlobalCharacter(charId);
+                }
+              }}
               onUpdateNodeData={canvas.updateNodeData}
               onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
               onDeleteGeneration={async (generationId) => {
@@ -1032,17 +1234,23 @@ function WorkspaceView() {
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/projects" replace />} />
+      <Route path="/" element={<WorkspaceView />} />
       <Route path="/projects" element={<WorkspaceView />} />
       <Route path="/projects/:projectId" element={<WorkspaceView />} />
       <Route
         path="/projects/:projectId/episodes/:episodeId"
         element={<WorkspaceView />}
       />
+      <Route
+        path="/projects/:projectId/characters/:characterId"
+        element={<WorkspaceView />}
+      />
+      <Route path="/projects/:projectId/assets" element={<WorkspaceView />} />
+      <Route path="/projects/:projectId/settings" element={<WorkspaceView />} />
       <Route path="/characters" element={<WorkspaceView />} />
       <Route path="/characters/:characterId" element={<WorkspaceView />} />
       <Route path="/usage" element={<WorkspaceView />} />
-      <Route path="*" element={<Navigate to="/projects" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

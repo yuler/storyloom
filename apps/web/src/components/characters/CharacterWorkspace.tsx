@@ -25,6 +25,7 @@ interface CharacterWorkspaceProps {
   characters: Character[];
   selectedCharacter: Character | null;
   textModelConfigured: boolean;
+  backLabel?: string;
   onSelectCharacter: (characterId: string) => void;
   onBackToOverview: () => void;
   onUpdateCharacter: (
@@ -64,6 +65,7 @@ export function CharacterWorkspace({
   characters,
   selectedCharacter,
   textModelConfigured,
+  backLabel = "全部角色",
   onSelectCharacter,
   onBackToOverview,
   onUpdateCharacter,
@@ -126,7 +128,7 @@ export function CharacterWorkspace({
               className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" />
-              全部角色
+              {backLabel}
             </Button>
             <span className="text-muted-foreground/40">/</span>
             <span className="text-xs font-semibold">

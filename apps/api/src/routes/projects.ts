@@ -3,12 +3,13 @@ import {
   ProjectCastMemberSchema,
   VideoDefaultsSchema,
   type EpisodeStoryboard,
+  type ProjectCastMember,
 } from "@storyloom/shared";
-import { asc, eq, max } from "drizzle-orm";
+import { asc, eq, inArray, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { episodes, projectAssets, projects, shots } from "../db/schema";
+import { characters, episodes, projectAssets, projects, shots } from "../db/schema";
 import { BundleError, importEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import {
@@ -185,6 +186,79 @@ export function createProjectsRoutes(db: AppDb) {
     if (!existing) return c.json({ error: "Project not found" }, 404);
     await db.delete(projects).where(eq(projects.id, id));
     return c.json({ ok: true });
+  });
+
+  app.post("/:id/cast", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+    });
+    if (!existing) return c.json({ error: "Project not found" }, 404);
+
+    const bodySchema = z.union([
+      ProjectCastMemberSchema,
+      z.object({ members: z.array(ProjectCastMemberSchema).min(1) }),
+    ]);
+    const parsed = bodySchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const incoming =
+      "members" in parsed.data ? parsed.data.members : [parsed.data];
+    const incomingIds = [...new Set(incoming.map((m) => m.characterId))];
+    const foundChars = await db
+      .select({ id: characters.id })
+      .from(characters)
+      .where(inArray(characters.id, incomingIds));
+    const foundSet = new Set(foundChars.map((ch) => ch.id));
+    const missing = incomingIds.filter((cid) => !foundSet.has(cid));
+    if (missing.length > 0) {
+      return c.json(
+        { error: `Character not found: ${missing.join(", ")}` },
+        404
+      );
+    }
+
+    const prevCast = parseJson<ProjectCastMember[]>(existing.castJson, []);
+    const nextCast = [...prevCast];
+    for (const member of incoming) {
+      const idx = nextCast.findIndex(
+        (m) => m.characterId === member.characterId
+      );
+      if (idx >= 0) {
+        nextCast[idx] = { ...nextCast[idx], ...member };
+      } else {
+        nextCast.push(member);
+      }
+    }
+
+    const now = nowIso();
+    const castJson = JSON.stringify(nextCast);
+    await db
+      .update(projects)
+      .set({ castJson, updatedAt: now })
+      .where(eq(projects.id, id));
+
+    return c.json(toProjectDto({ ...existing, castJson, updatedAt: now }));
+  });
+
+  app.delete("/:id/cast/:characterId", async (c) => {
+    const id = c.req.param("id");
+    const characterId = c.req.param("characterId");
+    const existing = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+    });
+    if (!existing) return c.json({ error: "Project not found" }, 404);
+
+    const prevCast = parseJson<ProjectCastMember[]>(existing.castJson, []);
+    const nextCast = prevCast.filter((m) => m.characterId !== characterId);
+    const now = nowIso();
+    const castJson = JSON.stringify(nextCast);
+    await db
+      .update(projects)
+      .set({ castJson, updatedAt: now })
+      .where(eq(projects.id, id));
+
+    return c.json(toProjectDto({ ...existing, castJson, updatedAt: now }));
   });
 
   app.post("/:id/episodes", async (c) => {

@@ -109,6 +109,18 @@ export const api = {
     ) => request<Project>(`/api/projects/${id}`, jsonInit("PATCH", data)),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+    addCast: (
+      projectId: string,
+      data: ProjectCastMember | { members: ProjectCastMember[] }
+    ) =>
+      request<Project>(
+        `/api/projects/${projectId}/cast`,
+        jsonInit("POST", data)
+      ),
+    removeCast: (projectId: string, characterId: string) =>
+      request<Project>(`/api/projects/${projectId}/cast/${characterId}`, {
+        method: "DELETE",
+      }),
   },
   projectAssets: {
     list: (
@@ -342,8 +354,12 @@ export const api = {
   },
   characters: {
     list: () => request<Character[]>("/api/characters"),
-    create: (data: { name: string; summary?: string; description?: string }) =>
-      request<Character>("/api/characters", jsonInit("POST", data)),
+    create: (data: {
+      name: string;
+      summary?: string;
+      description?: string;
+      projectId?: string;
+    }) => request<Character>("/api/characters", jsonInit("POST", data)),
     update: (
       id: string,
       data: { name?: string; summary?: string; description?: string }

@@ -16,6 +16,7 @@ import {
   Loader2,
   SlidersHorizontal,
   Sparkles,
+  UserPlus,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +63,7 @@ interface StoryboardFormSidebarProps {
     patch: Partial<CharacterStyling>
   ) => void;
   onClearCharacters: () => void;
+  onOpenAddCharacter?: () => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
   onGenerate: () => void;
 }
@@ -126,12 +128,33 @@ export function StoryboardFormSidebar({
   onToggleCharacter,
   onChangeCharacterStyling,
   onClearCharacters,
+  onOpenAddCharacter,
   onPreviewImage,
   onGenerate,
 }: StoryboardFormSidebarProps) {
   const projectCastByCharId = new Map(
     (project.cast ?? []).map((m) => [m.characterId, m])
   );
+  const charactersById = new Map(characters.map((c) => [c.id, c]));
+  const selectableCharacters: Array<{ character: Character; isLegacy: boolean }> =
+    [];
+  const seenCharIds = new Set<string>();
+  for (const member of project.cast ?? []) {
+    if (seenCharIds.has(member.characterId)) continue;
+    const ch = charactersById.get(member.characterId);
+    if (ch) {
+      seenCharIds.add(ch.id);
+      selectableCharacters.push({ character: ch, isLegacy: false });
+    }
+  }
+  for (const id of selectedCharIds) {
+    if (seenCharIds.has(id)) continue;
+    const ch = charactersById.get(id);
+    if (ch) {
+      seenCharIds.add(ch.id);
+      selectableCharacters.push({ character: ch, isLegacy: true });
+    }
+  }
   const storySnippet = story.trim().replace(/\s+/g, " ");
   const [preferCustomStyle, setPreferCustomStyle] = useState(false);
   const matchedStylePresetValue = resolveStyleHintPresetValue(styleHint);
@@ -393,29 +416,41 @@ export function StoryboardFormSidebar({
 
             {/* Col 2: Characters */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <Label className="flex items-center gap-1 text-xs">
                   <Users className="size-3.5" />
                   本集出场角色 ({selectedCharIds.length})
                 </Label>
-                {selectedCharIds.length > 0 && (
-                  <button
-                    type="button"
-                    className="text-[11px] text-muted-foreground hover:text-foreground"
-                    onClick={onClearCharacters}
-                  >
-                    清空
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {onOpenAddCharacter && (
+                    <button
+                      type="button"
+                      className="flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+                      onClick={onOpenAddCharacter}
+                    >
+                      <UserPlus className="size-3" />
+                      添加角色
+                    </button>
+                  )}
+                  {selectedCharIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-[11px] text-muted-foreground hover:text-foreground"
+                      onClick={onClearCharacters}
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {characters.length === 0 ? (
+              {selectableCharacters.length === 0 ? (
                 <p className="rounded-md border border-dashed px-2.5 py-2 text-[11px] text-muted-foreground">
-                  角色库暂无角色，可先在左侧「角色库」创建角色设定，或直接无角色生成。
+                  本项目暂未关联角色，点击上方「添加角色」引入或新建，或直接无角色生成。
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-2">
-                  {characters.map((ch) => {
+                  {selectableCharacters.map(({ character: ch, isLegacy }) => {
                     const active = selectedCharIds.includes(ch.id);
                     const thumb = getCharacterAvatarImage(ch);
                     const subtitle = getCharacterSubtitle(ch);
@@ -440,8 +475,15 @@ export function StoryboardFormSidebar({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium">
-                            {ch.name}
+                          <div className="flex items-center gap-1">
+                            <span className="truncate text-xs font-medium">
+                              {ch.name}
+                            </span>
+                            {isLegacy && (
+                              <span className="shrink-0 rounded bg-muted px-1 text-[9px] text-muted-foreground">
+                                已引用
+                              </span>
+                            )}
                           </div>
                           {subtitle && (
                             <div className="truncate text-[10px] text-muted-foreground">

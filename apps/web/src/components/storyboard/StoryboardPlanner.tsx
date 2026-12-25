@@ -48,6 +48,7 @@ import {
   slotsToSheetEntries,
 } from "@/lib/characterSheet";
 import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
+import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
 import {
   StoryboardCharacterBar,
@@ -100,6 +101,16 @@ interface StoryboardPlannerProps {
   ) => Promise<void>;
   onBatchUploadImages: (files: File[]) => Promise<void>;
   onEnqueueEpisode: () => void;
+  onAddProjectCharacters: (
+    projectId: string,
+    characterIds: string[]
+  ) => Promise<void>;
+  onCreateCharacter: (data: {
+    name: string;
+    summary?: string;
+    description?: string;
+    projectId?: string;
+  }) => Promise<Character>;
 }
 
 export function StoryboardPlanner({
@@ -123,6 +134,8 @@ export function StoryboardPlanner({
   onClearShotImage,
   onBatchUploadImages,
   onEnqueueEpisode,
+  onAddProjectCharacters,
+  onCreateCharacter,
 }: StoryboardPlannerProps) {
   const storyboard = episode.storyboard ?? null;
   const resolved = resolveDefaults(project, episode);
@@ -171,6 +184,7 @@ export function StoryboardPlanner({
     storyboard?.projectAssetIds ?? []
   );
   const [assetsDialogOpen, setAssetsDialogOpen] = useState(false);
+  const [charPickerOpen, setCharPickerOpen] = useState(false);
   const [refsCollapsed, setRefsCollapsed] = usePersistedBool(
     "storyloom:storyboardRefsCollapsed",
     false
@@ -1086,6 +1100,7 @@ export function StoryboardPlanner({
           onToggleCharacter={toggleCharacter}
           onChangeCharacterStyling={handleChangeCharacterStyling}
           onClearCharacters={() => setSelectedCharIds([])}
+          onOpenAddCharacter={() => setCharPickerOpen(true)}
           onPreviewImage={setPreviewImage}
           onGenerate={() => void handleGenerate()}
         />
@@ -1117,6 +1132,28 @@ export function StoryboardPlanner({
         open={assetsDialogOpen}
         onOpenChange={setAssetsDialogOpen}
         project={project}
+      />
+
+      <ProjectCharacterPickerDialog
+        open={charPickerOpen}
+        onOpenChange={setCharPickerOpen}
+        projectName={project.name}
+        allCharacters={characters}
+        existingCharacterIds={(project.cast ?? []).map((m) => m.characterId)}
+        onAddExisting={async (ids) => {
+          await onAddProjectCharacters(project.id, ids);
+          setSelectedCharIds((prev) => [...new Set([...prev, ...ids])]);
+        }}
+        onCreateNew={async (data) => {
+          const created = await onCreateCharacter({
+            ...data,
+            projectId: project.id,
+          });
+          setSelectedCharIds((prev) =>
+            prev.includes(created.id) ? prev : [...prev, created.id]
+          );
+          return created;
+        }}
       />
 
       {confirmDialog}

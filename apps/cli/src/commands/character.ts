@@ -52,15 +52,17 @@ export function registerCharacterCommands(
 
   character
     .command("create")
-    .description("Create a new character")
+    .description("Create a new character (optionally linking it to a project)")
     .requiredOption("--name <name>", "Character name")
     .option("--description <text>", "Character description")
     .option("--summary <text>", "Short summary")
+    .option("--project <projectId>", "Auto-link the new character to this project's cast")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
+      if (opts.project !== undefined) body.projectId = opts.project;
       const data = await api.post<CharacterInfo>("/api/characters", body);
       emitResult(rt, data, () => `Created character ${data.id} (${data.name})`);
     });
