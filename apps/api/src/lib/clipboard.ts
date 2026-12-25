@@ -51,27 +51,30 @@ export interface ClipboardDeps {
   ) => Promise<ClipboardCommandResult>;
 }
 
-const MAC_COPY_SINGLE_FILE_SCRIPT = `
+const MAC_COPY_FILES_SCRIPT = `
 ObjC.import("AppKit");
-function run(argv) {
-  const filePath = argv[0];
-  const isImage = argv[1] === "1";
-  const captionText = argv.length > 2 ? argv[2] : "";
+function decodeEnvB64(name) {
+  const env = $.NSProcessInfo.processInfo.environment;
+  const val = env.objectForKey($(name));
+  if (!val || val.isNil()) return "";
+  const data = $.NSData.alloc.initWithBase64EncodedStringOptions(val, 0);
+  if (!data || data.isNil()) return "";
+  const str = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+  return str && !str.isNil() ? ObjC.unwrap(str) : "";
+}
+function run() {
+  const rawPaths = decodeEnvB64("STORYLOOM_CLIPBOARD_PATHS_B64");
+  if (!rawPaths) return "fail";
+  const paths = JSON.parse(rawPaths);
+  if (!Array.isArray(paths) || paths.length === 0) return "fail";
+  const captionText = decodeEnvB64("STORYLOOM_CLIPBOARD_TEXT_B64");
   const pb = $.NSPasteboard.generalPasteboard;
   pb.clearContents;
   const arr = $.NSMutableArray.alloc.init;
-  let ok = false;
-  if (isImage) {
-    const img = $.NSImage.alloc.initWithContentsOfFile($(filePath));
-    if (img && !img.isNil()) {
-      arr.addObject(img);
-      ok = pb.writeObjects(arr);
-    }
+  for (let i = 0; i < paths.length; i++) {
+    arr.addObject($.NSURL.fileURLWithPath($(String(paths[i]))));
   }
-  if (!ok) {
-    arr.addObject($.NSURL.fileURLWithPath($(filePath)));
-    ok = pb.writeObjects(arr);
-  }
+  const ok = pb.writeObjects(arr);
   if (ok && captionText) {
     pb.setStringForType($(captionText), $.NSPasteboardTypeString);
   }
@@ -543,14 +546,6 @@ export async function copyFileUrisToSystemClipboard(
 
   try {
     if (deps.platform === "darwin") {
-      if (absPaths.length > 1) {
-        return {
-          ok: false,
-          unsupported: true,
-          error:
-            "macOS 暂不支持一次复制多张图片到剪贴板，请改用「一键复制人物参考合图」或单张复制",
-        };
-      }
       const osascriptPath = deps.which("osascript");
       if (!osascriptPath) {
         return {
@@ -560,21 +555,21 @@ export async function copyFileUrisToSystemClipboard(
             "未检测到 osascript，无法写入剪贴板（请改用「一键复制人物参考合图」）",
         };
       }
-      const singlePath = absPaths[0]!;
-      const ext = path.extname(singlePath).toLowerCase();
-      const isImage = ext in CLIPBOARD_IMAGE_MIME_BY_EXT;
-      const args = [
-        osascriptPath,
-        "-l",
-        "JavaScript",
-        "-e",
-        MAC_COPY_SINGLE_FILE_SCRIPT,
-        "--",
-        singlePath,
-        isImage ? "1" : "0",
-      ];
-      if (text) args.push(text);
-      const res = await deps.run(args);
+      const pathsB64 = Buffer.from(JSON.stringify(absPaths), "utf8").toString(
+        "base64"
+      );
+      const env: Record<string, string | undefined> = {
+        STORYLOOM_CLIPBOARD_PATHS_B64: pathsB64,
+      };
+      if (text) {
+        env.STORYLOOM_CLIPBOARD_TEXT_B64 = Buffer.from(text, "utf8").toString(
+          "base64"
+        );
+      }
+      const res = await deps.run(
+        [osascriptPath, "-l", "JavaScript", "-e", MAC_COPY_FILES_SCRIPT],
+        { env }
+      );
       const out = new TextDecoder().decode(res.stdout).trim();
       if (res.exitCode !== 0 || out !== "ok") {
         return {

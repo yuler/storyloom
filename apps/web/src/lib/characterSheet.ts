@@ -60,7 +60,9 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-async function writePngBlobToClipboard(blob: Blob): Promise<void> {
+async function writePngBlobToClipboard(
+  blob: Blob | Promise<Blob>
+): Promise<void> {
   if (
     typeof navigator === "undefined" ||
     !navigator.clipboard?.write ||
@@ -71,12 +73,7 @@ async function writePngBlobToClipboard(blob: Blob): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 }
 
-/**
- * Copy a single image URL to the browser clipboard as PNG.
- */
-export async function copySingleImageToClipboard(
-  imageUrl: string
-): Promise<void> {
+async function renderSingleImagePngBlob(imageUrl: string): Promise<Blob> {
   const img = await loadImage(imageUrl);
   const canvas = document.createElement("canvas");
   canvas.width = img.naturalWidth || img.width;
@@ -84,21 +81,20 @@ export async function copySingleImageToClipboard(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建 Canvas 绘图上下文");
   ctx.drawImage(img, 0, 0);
-  const blob = await canvasToPngBlob(canvas);
-  await writePngBlobToClipboard(blob);
+  return canvasToPngBlob(canvas);
 }
 
 /**
- * Stitch ordered character images into a single labeled PNG contact sheet
- * ("图 1：角色名", "图 2：角色名", ...) without cropping, and copy to clipboard.
+ * Copy a single image URL to the browser clipboard as PNG.
+ * Passes a Promise<Blob> directly to ClipboardItem so Safari preserves user activation.
  */
-export async function copyCharacterSheetToClipboard(
-  entries: readonly CharacterSheetEntry[]
-): Promise<void> {
-  if (entries.length === 0) {
-    throw new Error("当前没有可复制的角色图片");
-  }
+export function copySingleImageToClipboard(imageUrl: string): Promise<void> {
+  return writePngBlobToClipboard(renderSingleImagePngBlob(imageUrl));
+}
 
+async function renderCharacterSheetPngBlob(
+  entries: readonly CharacterSheetEntry[]
+): Promise<Blob> {
   const loaded = await Promise.all(
     entries.map(async (entry) => ({
       entry,
@@ -169,8 +165,21 @@ export async function copyCharacterSheetToClipboard(
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
   });
 
-  const blob = await canvasToPngBlob(canvas);
-  await writePngBlobToClipboard(blob);
+  return canvasToPngBlob(canvas);
+}
+
+/**
+ * Stitch ordered character images into a single labeled PNG contact sheet
+ * ("图 1：角色名", "图 2：角色名", ...) without cropping, and copy to clipboard.
+ * Passes a Promise<Blob> directly to ClipboardItem so Safari preserves user activation.
+ */
+export function copyCharacterSheetToClipboard(
+  entries: readonly CharacterSheetEntry[]
+): Promise<void> {
+  if (entries.length === 0) {
+    return Promise.reject(new Error("当前没有可复制的角色图片"));
+  }
+  return writePngBlobToClipboard(renderCharacterSheetPngBlob(entries));
 }
 
 /**

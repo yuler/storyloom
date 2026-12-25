@@ -42,13 +42,15 @@ describe("clipboard cross-platform support", () => {
   });
 
   describe("macOS (darwin)", () => {
-    test("writes a single image via osascript JXA", async () => {
+    test("writes a single file via osascript JXA with UTF-8 Base64 env", async () => {
       let capturedCmd: string[] = [];
+      let capturedEnv: Record<string, string | undefined> | undefined;
       const res = await copyFileUrisToSystemClipboard([pngPath], {
         platform: "darwin",
         which: (cmd) => (cmd === "osascript" ? "/usr/bin/osascript" : null),
-        run: async (cmd) => {
+        run: async (cmd, opts) => {
           capturedCmd = cmd;
+          capturedEnv = opts?.env;
           return okResult("ok\n");
         },
       });
@@ -60,46 +62,44 @@ describe("clipboard cross-platform support", () => {
         "JavaScript",
         "-e",
       ]);
-      expect(capturedCmd[5]).toBe("--");
-      expect(capturedCmd.slice(6)).toEqual([pngPath, "1"]);
+      const decodedPaths = JSON.parse(
+        Buffer.from(
+          capturedEnv?.STORYLOOM_CLIPBOARD_PATHS_B64 ?? "",
+          "base64"
+        ).toString("utf8")
+      );
+      expect(decodedPaths).toEqual([pngPath]);
+      expect(capturedEnv?.STORYLOOM_CLIPBOARD_TEXT_B64).toBeUndefined();
     });
 
-    test("passes optional caption text to osascript on macOS", async () => {
-      let capturedCmd: string[] = [];
+    test("writes multiple files and optional caption text via osascript on macOS", async () => {
+      let capturedEnv: Record<string, string | undefined> | undefined;
       const res = await copyFileUrisToSystemClipboard(
-        [pngPath],
+        [pngPath, mp4Path],
         {
           platform: "darwin",
           which: (cmd) => (cmd === "osascript" ? "/usr/bin/osascript" : null),
-          run: async (cmd) => {
-            capturedCmd = cmd;
+          run: async (_cmd, opts) => {
+            capturedEnv = opts?.env;
             return okResult("ok\n");
           },
         },
-        { text: "图1: 林深" }
+        { text: "图1: 林深 图2: 顾舟" }
       );
 
       expect(res).toEqual({ ok: true });
-      expect(capturedCmd.slice(6)).toEqual([pngPath, "1", "图1: 林深"]);
-    });
-
-    test("returns unsupported when copying multiple files on macOS", async () => {
-      let ran = false;
-      const res = await copyFileUrisToSystemClipboard([pngPath, mp4Path], {
-        platform: "darwin",
-        which: (cmd) => (cmd === "osascript" ? "/usr/bin/osascript" : null),
-        run: async () => {
-          ran = true;
-          return okResult("ok\n");
-        },
-      });
-
-      expect(ran).toBe(false);
-      expect(res.ok).toBe(false);
-      if (!res.ok) {
-        expect(res.unsupported).toBe(true);
-        expect(res.error).toContain("macOS");
-      }
+      const decodedPaths = JSON.parse(
+        Buffer.from(
+          capturedEnv?.STORYLOOM_CLIPBOARD_PATHS_B64 ?? "",
+          "base64"
+        ).toString("utf8")
+      );
+      expect(decodedPaths).toEqual([pngPath, mp4Path]);
+      const decodedText = Buffer.from(
+        capturedEnv?.STORYLOOM_CLIPBOARD_TEXT_B64 ?? "",
+        "base64"
+      ).toString("utf8");
+      expect(decodedText).toBe("图1: 林深 图2: 顾舟");
     });
 
     test("returns error when osascript fails", async () => {
