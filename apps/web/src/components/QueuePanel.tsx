@@ -7,6 +7,7 @@ import {
   Clock,
   Cpu,
   ListVideo,
+  Loader2,
   Pause,
   Play,
   Plus,
@@ -119,6 +120,8 @@ export function QueuePanel({
     (t) => t.status === "done" || t.status === "failed" || t.status === "skipped"
   ).length;
   const session = queue?.session ?? null;
+  const syncing = queue?.syncing ?? false;
+  const checkingSession = !queue || (!session && syncing);
   const autoStopWhenDone = queue?.autoStopWhenDone ?? false;
   const externalSessions = queue?.externalSessions ?? [];
   const running = queue?.running ?? false;
@@ -239,6 +242,9 @@ export function QueuePanel({
 
   const sessionSummary = (() => {
     if (!session) {
+      if (checkingSession) {
+        return "正在读取 Colab 账号可复用会话...";
+      }
       if (run) {
         return `Colab 未连接 · 最近一次：${run.sessionName} · ${run.status}${run.cuUsed ? ` · ${run.cuUsed} CU` : ""}`;
       }
@@ -262,6 +268,9 @@ export function QueuePanel({
       return `释放中 · ${session.gpu ?? ""}`;
     }
     if (session.status === "rendering") {
+      if (!currentTask && (session.phase === "upload" || session.phase === "setup")) {
+        return `复用会话校验中 · ${PHASE_LABEL[session.phase]}...`;
+      }
       const target = currentTask ? `「${currentTask.shotName}」` : "";
       const tail = latestLog ? ` · ${latestLog.line}` : "";
       return `渲染中${target} · 已用 ${session.cuUsed} CU${tail}`;
@@ -272,7 +281,9 @@ export function QueuePanel({
   })();
 
   const statusDotClass = !session
-    ? "bg-muted-foreground/50"
+    ? checkingSession
+      ? "bg-amber-500 animate-pulse"
+      : "bg-muted-foreground/50"
     : session.status === "ready"
       ? "bg-emerald-500"
       : session.status === "rendering"
@@ -291,10 +302,10 @@ export function QueuePanel({
             size="sm"
             variant="outline"
             className="h-6 gap-1 px-2 text-[11px]"
-            disabled={busy}
+            disabled={busy || syncing}
             onClick={() => void act(() => api.queue.sync())}
           >
-            <RefreshCw className="size-3" />
+            <RefreshCw className={cn("size-3", syncing && "animate-spin")} />
             重试同步
           </Button>
         </div>
@@ -314,7 +325,7 @@ export function QueuePanel({
               >
                 <Cpu className="size-3" />
                 {sessionSpec}
-                {session?.alloc?.recovered ? " · 已复用" : ""}
+                {session?.alloc?.recovered || session?.adopted ? " · 已复用" : ""}
               </Badge>
             )}
 
@@ -374,10 +385,10 @@ export function QueuePanel({
                 type="button"
                 title="刷新余额与会话状态"
                 className="rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50"
-                disabled={busy}
+                disabled={busy || syncing}
                 onClick={() => void act(() => api.queue.sync())}
               >
-                <RefreshCw className="size-3" />
+                <RefreshCw className={cn("size-3", syncing && "animate-spin")} />
               </button>
             </span>
 
@@ -385,6 +396,16 @@ export function QueuePanel({
 
             <div className="flex flex-wrap items-center gap-1.5">
               {!session ? (
+                checkingSession ? (
+                  <span
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border bg-muted/50 px-2.5 text-xs text-muted-foreground"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <Loader2 className="size-3.5 animate-spin text-primary" />
+                    <span>检测 Colab 可复用会话中...</span>
+                  </span>
+                ) : (
                 <>
                   <Select
                     value={gpu}
@@ -447,6 +468,7 @@ export function QueuePanel({
                     创建 Session
                   </Button>
                 </>
+                )
               ) : (
                 <>
                   {running && (

@@ -81,6 +81,8 @@ export interface ActiveSessionView {
 export interface QueueSnapshot {
   /** True while actively rendering shots on the session. */
   running: boolean;
+  /** True while querying Colab for active sessions and balance (`syncColab`). */
+  syncing: boolean;
   /** Current runner phase while creating, rendering, or stopping a session. */
   phase: RunnerPhaseName | null;
   /** Generation being rendered right now. */

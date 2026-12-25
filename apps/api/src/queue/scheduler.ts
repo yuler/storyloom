@@ -48,6 +48,8 @@ import { toSessionView } from "./sessionView";
 export class Scheduler {
   private session: ManagedSession | null = null;
   private externalSessions: ExternalColabSession[] = [];
+  private syncing = false;
+  private syncOp: Promise<{ balance: number | null; ratePerHour: number | null }> | null = null;
   private balance: number | null = null;
   private ratePerHour: number | null = null;
   private colabUser: string | null = null;
@@ -127,6 +129,7 @@ export class Scheduler {
     return buildQueueSnapshot(this.db, {
       session: this.session ? toSessionView(this.session) : null,
       externalSessions: this.externalSessions,
+      syncing: this.syncing,
       balance: this.balance,
       ratePerHour: this.ratePerHour,
       colabUser: this.colabUser,
@@ -141,6 +144,17 @@ export class Scheduler {
 
   /** Sync CU balance + active sessions from `colab usage` and `colab sessions`. */
   async syncColab(): Promise<{ balance: number | null; ratePerHour: number | null }> {
+    if (this.syncOp) return this.syncOp;
+    const op = this.runSyncColab().finally(() => {
+      if (this.syncOp === op) this.syncOp = null;
+    });
+    this.syncOp = op;
+    return op;
+  }
+
+  private async runSyncColab(): Promise<{ balance: number | null; ratePerHour: number | null }> {
+    this.syncing = true;
+    this.notify();
     const backend = this.options.createBackend({
       signal: new AbortController().signal,
       log: this.log,
@@ -179,6 +193,7 @@ export class Scheduler {
       }
 
       let adoptedEndpoint: string | null = null;
+      let justAdopted = false;
       if (!this.session) {
         const adoptable = pickAdoptable(liveSessions);
         if (adoptable) {
@@ -202,8 +217,7 @@ export class Scheduler {
           );
           this.armIdleTimer();
           this.log(`[session] Adopted existing Colab session ${localName} (${adoptable.gpu})`);
-          // After an API restart, stale running tasks were reset to queued: resume them.
-          this.onTasksEnqueued();
+          justAdopted = true;
         }
       }
 
@@ -212,10 +226,17 @@ export class Scheduler {
           (!this.session || s.name !== this.session.name) &&
           (!adoptedEndpoint || s.endpoint !== adoptedEndpoint)
       );
-      this.notify();
+      this.syncing = false;
+      if (justAdopted) {
+        // After an API restart, stale running tasks were reset to queued: resume them.
+        this.onTasksEnqueued();
+      } else {
+        this.notify();
+      }
       return { balance: this.balance, ratePerHour: this.ratePerHour };
     } catch (err) {
       this.colabError = (err as Error).message;
+      this.syncing = false;
       this.notify();
       throw err;
     }
@@ -553,7 +574,47 @@ export class Scheduler {
     let userStopped = false;
     let runnerErrored = false;
 
-    while (this.session && this.session.runId === runId && this.session.status === "rendering") {
+    if (
+      this.session &&
+      this.session.runId === runId &&
+      this.session.status === "rendering" &&
+      this.session.needsSetup
+    ) {
+      const setupBackend = this.options.createBackend({
+        signal: abort.signal,
+        log: this.log,
+      });
+      try {
+        this.log(`[session] Verifying worker & environment on adopted session ${this.session.name}...`);
+        this.session.phase = "upload";
+        this.notify();
+        await setupBackend.uploadWorker(this.session.name);
+        if (abort.signal.aborted) throw new AbortedError();
+        this.session.phase = "setup";
+        this.notify();
+        await setupBackend.phase(this.session.name, "setup");
+        if (this.session?.runId === runId) {
+          this.session.needsSetup = false;
+        }
+      } catch (err) {
+        if (err instanceof AbortedError || abort.signal.aborted) {
+          userStopped = true;
+        } else {
+          const message = (err as Error).message;
+          this.colabError = message;
+          this.log(`[session] Adopted session setup failed: ${message}`);
+          runnerErrored = true;
+        }
+      }
+    }
+
+    while (
+      !userStopped &&
+      !runnerErrored &&
+      this.session &&
+      this.session.runId === runId &&
+      this.session.status === "rendering"
+    ) {
       if (abort.signal.aborted) {
         userStopped = true;
         break;

@@ -41,6 +41,7 @@ export function buildAdoptedSession(
     idleSinceMs: Date.now(),
     accumulatedIdleSec: 0,
     adopted: true,
+    needsSetup: true,
     createAbort: null,
     renderAbort: null,
   };
@@ -77,6 +78,7 @@ export function buildCreatingSession(p: {
     idleSinceMs: null,
     accumulatedIdleSec: 0,
     adopted: false,
+    needsSetup: false,
     createAbort: p.createAbort,
     renderAbort: null,
   };

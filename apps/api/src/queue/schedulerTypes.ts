@@ -50,6 +50,8 @@ export interface ManagedSession {
   idleSinceMs: number | null;
   accumulatedIdleSec: number;
   adopted: boolean;
+  /** True for adopted sessions until uploadWorker + setup has been verified once. */
+  needsSetup: boolean;
   createAbort: AbortController | null;
   renderAbort: AbortController | null;
 }

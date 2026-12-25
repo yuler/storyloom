@@ -653,4 +653,125 @@ describe("persistent session & queue", () => {
       localScheduler.dispose();
     }
   });
+
+  it("syncColab exposes syncing state, coalesces concurrent calls, and resets on error", async () => {
+    let releaseList!: () => void;
+    let listGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    let listCalls = 0;
+    let shouldFail = false;
+    const localDry = createDryRunState({ balance: 150 });
+    const localScheduler = new Scheduler(ctx.db, {
+      defaultBudget: 10,
+      defaultIdleTimeoutMin: 30,
+      idleMinuteMs: 50,
+      log: () => {},
+      createBackend: ({ signal }) => {
+        const base = createDryRunBackend({
+          signal,
+          stepMs: 0,
+          ffmpeg: false,
+          state: localDry,
+        });
+        return {
+          ...base,
+          async listSessions() {
+            listCalls += 1;
+            await listGate;
+            if (shouldFail) throw new Error("colab auth expired");
+            return base.listSessions();
+          },
+        };
+      },
+    });
+
+    try {
+      const p1 = localScheduler.syncColab();
+      const p2 = localScheduler.syncColab();
+      const midSnap = await localScheduler.snapshot();
+      expect(midSnap.syncing).toBe(true);
+      expect(listCalls).toBe(1);
+
+      releaseList();
+      await Promise.all([p1, p2]);
+      const doneSnap = await localScheduler.snapshot();
+      expect(doneSnap.syncing).toBe(false);
+      expect(doneSnap.colabError).toBeNull();
+
+      shouldFail = true;
+      listGate = Promise.resolve();
+      await expect(localScheduler.syncColab()).rejects.toThrow("colab auth expired");
+      const errSnap = await localScheduler.snapshot();
+      expect(errSnap.syncing).toBe(false);
+      expect(errSnap.colabError).toContain("colab auth expired");
+    } finally {
+      localScheduler.dispose();
+    }
+  });
+
+  it("adopted session runs uploadWorker + setup once before first render only", async () => {
+    let uploadCalls = 0;
+    let setupCalls = 0;
+    const localDry = createDryRunState({ balance: 200 });
+    localDry.sessions.set("storyloom-adopt-setup", {
+      name: "storyloom-adopt-setup",
+      endpoint: "gpu-l4-s-adopt-setup",
+      gpu: "L4",
+      shape: "Standard",
+      variant: "GPU",
+      stoppable: true,
+    });
+    const localScheduler = new Scheduler(ctx.db, {
+      defaultBudget: 10,
+      defaultIdleTimeoutMin: 30,
+      idleMinuteMs: 50,
+      log: () => {},
+      createBackend: ({ signal }) => {
+        const base = createDryRunBackend({
+          signal,
+          stepMs: 0,
+          ffmpeg: false,
+          state: localDry,
+        });
+        return {
+          ...base,
+          async uploadWorker(session) {
+            uploadCalls += 1;
+            await base.uploadWorker(session);
+          },
+          async phase(session, action, shotId) {
+            if (action === "setup") setupCalls += 1;
+            await base.phase(session, action, shotId);
+          },
+        };
+      },
+    });
+
+    try {
+      await localScheduler.syncColab();
+      const adoptedSnap = await localScheduler.snapshot();
+      expect(adoptedSnap.session?.adopted).toBe(true);
+      expect(adoptedSnap.session?.status).toBe("ready");
+      expect(uploadCalls).toBe(0);
+      expect(setupCalls).toBe(0);
+
+      const { shotIds } = await seedEpisode(2);
+      await post("/api/queue/enqueue", { shotIds: [shotIds[0]] });
+      localScheduler.onTasksEnqueued();
+      await localScheduler.idle();
+      expect(uploadCalls).toBe(1);
+      expect(setupCalls).toBe(1);
+
+      await post("/api/queue/enqueue", { shotIds: [shotIds[1]] });
+      localScheduler.onTasksEnqueued();
+      await localScheduler.idle();
+      expect(uploadCalls).toBe(1);
+      expect(setupCalls).toBe(1);
+
+      await localScheduler.stopSession();
+    } finally {
+      localScheduler.dispose();
+    }
+  });
 });

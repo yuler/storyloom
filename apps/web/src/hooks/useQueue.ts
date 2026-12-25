@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataChangedEvent, QueueSnapshot } from "@storyloom/shared";
 import { api } from "@/lib/api";
@@ -14,6 +14,31 @@ function signature(s: QueueSnapshot): string {
 export function useQueue(): QueueSnapshot | undefined {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: QUEUE_KEY, queryFn: api.queue.get });
+  const mountSyncAttemptedRef = useRef(false);
+  const [mountSyncing, setMountSyncing] = useState(false);
+
+  const needsMountSync = Boolean(
+    query.data &&
+      !mountSyncAttemptedRef.current &&
+      !query.data.session &&
+      !query.data.syncing
+  );
+
+  useEffect(() => {
+    if (!query.data || mountSyncAttemptedRef.current) return;
+    mountSyncAttemptedRef.current = true;
+    if (!query.data.session && !query.data.syncing) {
+      setMountSyncing(true);
+      void api.queue
+        .sync()
+        .catch(() => {
+          // Errors are pushed back via SSE as `queue.colabError`.
+        })
+        .finally(() => {
+          setMountSyncing(false);
+        });
+    }
+  }, [query.data]);
 
   useEffect(() => {
     const source = new EventSource("/api/events");
@@ -63,5 +88,9 @@ export function useQueue(): QueueSnapshot | undefined {
     };
   }, [queryClient]);
 
+  if (!query.data) return undefined;
+  if (mountSyncing || needsMountSync) {
+    return { ...query.data, syncing: true };
+  }
   return query.data;
 }

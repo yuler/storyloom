@@ -56,6 +56,7 @@ export async function buildQueueSnapshot(
   state: {
     session: ActiveSessionView | null;
     externalSessions: ExternalColabSession[];
+    syncing: boolean;
     balance: number | null;
     ratePerHour: number | null;
     colabUser: string | null;
@@ -112,6 +113,7 @@ export async function buildQueueSnapshot(
 
   return {
     running: state.session?.status === "rendering",
+    syncing: state.syncing,
     phase: state.session?.phase ?? null,
     currentGenerationId: state.currentGenerationId,
     session: state.session,
