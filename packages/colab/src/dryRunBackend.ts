@@ -11,6 +11,8 @@ export interface DryRunState {
   rendered: Set<string>;
   /** Uploaded refs keyed by `<session>:<remoteName>` -> byte size. */
   uploadedRefs: Map<string, number>;
+  /** Uploaded per-shot specs keyed by `<session>:<shotId>` -> JSON string. */
+  uploadedShots: Map<string, string>;
   stopped: string[];
   /** Remote phases launched, e.g. "setup", "render:<shot>". */
   phases: string[];
@@ -24,6 +26,7 @@ export function createDryRunState(
     sessions: new Map((initial.sessions ?? []).map((s) => [s.name, s])),
     rendered: new Set<string>(),
     uploadedRefs: new Map<string, number>(),
+    uploadedShots: new Map<string, string>(),
     stopped: [],
     phases: [],
   };
@@ -153,6 +156,12 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
         state.uploadedRefs.set(key, upload.size);
       }
     },
+    async uploadShotSpec(session, shotId, shotJson) {
+      const key = `${session}:${shotId}`;
+      log(`[dry-run] upload shot spec ${shotId}.json`);
+      await sleep(stepMs, signal);
+      state.uploadedShots.set(key, shotJson);
+    },
     async uploadRef(session, upload) {
       const key = `${session}:${upload.name}`;
       if (state.uploadedRefs.get(key) === upload.size) {
@@ -201,6 +210,9 @@ export function createDryRunBackend(options: DryRunOptions = {}): ColabBackend &
       state.sessions.delete(session);
       for (const k of state.uploadedRefs.keys()) {
         if (k.startsWith(`${session}:`)) state.uploadedRefs.delete(k);
+      }
+      for (const k of state.uploadedShots.keys()) {
+        if (k.startsWith(`${session}:`)) state.uploadedShots.delete(k);
       }
       state.stopped.push(session);
     },

@@ -13,12 +13,59 @@ export interface PreparedRemoteJob {
   shotUploads: Record<string, Upload[]>;
 }
 
-/**
- * Validate refs, assign content-addressed remote names (`<sha256_16><ext>`),
- * and add the `remote_ref_name(s)` remote_worker.py expects.
- * Returns a copy of the job, deduplicated batch uploads, and per-shot upload deps.
- */
-export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
+export interface PreparedRemoteShot {
+  shot: Job["shots"][number];
+  uploads: Upload[];
+}
+
+function prepareShotWithRegistry(
+  shot: Job["shots"][number],
+  register: (relPath: string) => Upload
+): PreparedRemoteShot {
+  const out: Record<string, unknown> = { ...shot };
+  const deps: Upload[] = [];
+  const seenForShot = new Set<string>();
+  const addDep = (u: Upload) => {
+    if (!seenForShot.has(u.remote)) {
+      seenForShot.add(u.remote);
+      deps.push(u);
+    }
+  };
+
+  if (shot.mode === "i2v") {
+    if (!shot.ref_image) {
+      throw new Error(`Shot '${shot.id}' has mode=i2v but no 'ref_image'.`);
+    }
+    const u = register(shot.ref_image);
+    out.remote_ref_name = u.name;
+    addDep(u);
+    if (shot.last_frame) {
+      const lastUpload = register(shot.last_frame);
+      out.remote_last_frame_name = lastUpload.name;
+      addDep(lastUpload);
+    }
+    if (shot.middle_frames?.length) {
+      out.remote_middle_frames = shot.middle_frames.map((mf) => {
+        const midUpload = register(mf.image);
+        addDep(midUpload);
+        return { name: midUpload.name, position: mf.position };
+      });
+    }
+  } else if (shot.mode === "ref2va") {
+    if (!shot.ref_images?.length) {
+      throw new Error(`Shot '${shot.id}' has mode=ref2va but no 'ref_images'.`);
+    }
+    out.remote_ref_names = shot.ref_images.map((ref) => {
+      const u = register(ref);
+      addDep(u);
+      return u.name;
+    });
+  }
+
+  return { shot: out as Job["shots"][number], uploads: deps };
+}
+
+function createRefRegistry(baseDir: string) {
   const uploads: Upload[] = [];
   const byRemote = new Map<string, Upload>();
   const localCache = new Map<string, Upload>();
@@ -47,51 +94,34 @@ export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
     return entry;
   };
 
+  return { uploads, register };
+}
+
+/**
+ * Validate a single shot's refs, assign content-addressed remote names, and
+ * return the prepared shot payload + its deduplicated ref uploads.
+ */
+export function prepareRemoteShot(
+  shot: Job["shots"][number],
+  baseDir: string
+): PreparedRemoteShot {
+  const { register } = createRefRegistry(baseDir);
+  return prepareShotWithRegistry(shot, register);
+}
+
+/**
+ * Validate refs, assign content-addressed remote names (`<sha256_16><ext>`),
+ * and add the `remote_ref_name(s)` remote_worker.py expects.
+ * Returns a copy of the job, deduplicated batch uploads, and per-shot upload deps.
+ */
+export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
+  const { uploads, register } = createRefRegistry(baseDir);
   const shotUploads: Record<string, Upload[]> = {};
 
   const shots = job.shots.map((shot) => {
-    const out: Record<string, unknown> = { ...shot };
-    const deps: Upload[] = [];
-    const seenForShot = new Set<string>();
-    const addDep = (u: Upload) => {
-      if (!seenForShot.has(u.remote)) {
-        seenForShot.add(u.remote);
-        deps.push(u);
-      }
-    };
-
-    if (shot.mode === "i2v") {
-      if (!shot.ref_image) {
-        throw new Error(`Shot '${shot.id}' has mode=i2v but no 'ref_image'.`);
-      }
-      const u = register(shot.ref_image);
-      out.remote_ref_name = u.name;
-      addDep(u);
-      if (shot.last_frame) {
-        const lastUpload = register(shot.last_frame);
-        out.remote_last_frame_name = lastUpload.name;
-        addDep(lastUpload);
-      }
-      if (shot.middle_frames?.length) {
-        out.remote_middle_frames = shot.middle_frames.map((mf) => {
-          const midUpload = register(mf.image);
-          addDep(midUpload);
-          return { name: midUpload.name, position: mf.position };
-        });
-      }
-    } else if (shot.mode === "ref2va") {
-      if (!shot.ref_images?.length) {
-        throw new Error(`Shot '${shot.id}' has mode=ref2va but no 'ref_images'.`);
-      }
-      out.remote_ref_names = shot.ref_images.map((ref) => {
-        const u = register(ref);
-        addDep(u);
-        return u.name;
-      });
-    }
-
-    shotUploads[shot.id] = deps;
-    return out;
+    const prepared = prepareShotWithRegistry(shot, register);
+    shotUploads[shot.id] = prepared.uploads;
+    return prepared.shot;
   });
 
   return { job: { ...job, shots } as Job, uploads, shotUploads };

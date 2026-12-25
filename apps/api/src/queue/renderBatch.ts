@@ -1,16 +1,25 @@
 import { rmSync } from "node:fs";
 import path from "node:path";
 import type { GenerationParams, RunnerEvent, RunnerPhaseName } from "@storyloom/shared";
-import { renderShotsOnSession, type ColabBackend, type RunSummary } from "@storyloom/colab";
-import { asc, eq, inArray } from "drizzle-orm";
+import {
+  renderDynamicQueueOnSession,
+  type ColabBackend,
+  type DynamicShotSpec,
+  type RunSummary,
+} from "@storyloom/colab";
+import { eq } from "drizzle-orm";
 import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
-import { runs, tasks } from "../db/schema";
-import { gpuChain, writeRunFiles } from "./jobFiles";
+import { runs } from "../db/schema";
+import { gpuChain, prepareShotSpec } from "./jobFiles";
 import { applyRemoteMetricsToRun, recordColabShotRun } from "./colabMetrics";
 import {
+  claimNextQueuedTask,
+  countQueuedTasks,
   failShotTask,
   finishShotTask,
+  hasQueuedRef2vaTask,
+  peekQueuedTasks,
   settleUnfinishedTasks,
   type GenerationRow,
   type TaskRow,
@@ -26,16 +35,15 @@ export interface RenderBatchParams {
   ratePerHour?: number | null;
   cuBefore: number | null;
   budget: number | null;
-  /** Live budget lookup so "+5 CU" takes effect mid-batch; falls back to `budget`. */
+  /** Live budget lookup so "+5 CU" takes effect mid-run; falls back to `budget`. */
   getBudget?: () => number | null;
-  rows: Array<{
-    task: TaskRow;
-    generation: GenerationRow;
-    params: GenerationParams;
-  }>;
   backend: ColabBackend;
   signal: AbortSignal;
   log: (line: string) => void;
+  /** Register shot display name for log decoration as tasks are claimed. */
+  onRegisterShotName?: (generationId: string, shotName: string) => void;
+  /** Subscribe to queue mutations (enqueue / reorder / cancel) for live pre-upload reprioritization. */
+  subscribeQueueChange?: (onChange: () => void) => () => void;
   onPhase: (phase: RunnerPhaseName) => void;
   onShotStart: (generationId: string) => void;
   onShotSettle?: (generationId: string) => void;
@@ -47,10 +55,19 @@ export async function executeRenderBatch(
   p: RenderBatchParams
 ): Promise<RunSummary | null> {
   const batchDir = path.join(getRunsDir(), `${p.runId}-${Date.now()}`);
-  const taskByGeneration = new Map(p.rows.map((r) => [r.generation.id, r]));
+  const claimedRows: Array<{
+    task: TaskRow;
+    generation: GenerationRow;
+    params: GenerationParams;
+  }> = [];
+  const taskByGeneration = new Map<
+    string,
+    { task: TaskRow; generation: GenerationRow; params: GenerationParams }
+  >();
   const pending: Promise<unknown>[] = [];
   const patchRun = (patch: Partial<typeof runs.$inferInsert>) =>
     p.db.update(runs).set(patch).where(eq(runs.id, p.runId));
+  const jobMeta = { session: p.sessionName, gpu: gpuChain(p.gpu ?? "L4") };
 
   const onEvent = (e: RunnerEvent) => {
     const job = async () => {
@@ -60,12 +77,11 @@ export async function executeRenderBatch(
           break;
         case "shot_start": {
           p.onShotStart(e.shot_id);
-          const idx = p.rows.findIndex((r) => r.generation.id === e.shot_id);
-          if (idx >= 0) {
-            p.log(
-              `[task] 当前任务 ${idx + 1}/${p.rows.length}：${p.rows[idx].params.shotName || e.shot_id}`
-            );
-          }
+          const row = taskByGeneration.get(e.shot_id);
+          const label = row?.params.shotName || e.shot_id;
+          const remaining = await countQueuedTasks(p.db);
+          const suffix = remaining > 0 ? `（剩余排队 ${remaining} 个）` : "";
+          p.log(`[task] 开始渲染：${label}${suffix}`);
           break;
         }
         case "shot_done": {
@@ -138,34 +154,56 @@ export async function executeRenderBatch(
   let summary: RunSummary | null = null;
   let fatal: string | undefined;
   try {
-    const job = await writeRunFiles(
-      p.db,
-      batchDir,
-      { session: p.sessionName, gpu: gpuChain(p.gpu ?? "L4") },
-      p.rows.map((r) => ({ id: r.generation.id, params: r.params }))
-    );
-    summary = await renderShotsOnSession({
+    summary = await renderDynamicQueueOnSession({
       session: p.sessionName,
-      job,
-      baseDir: batchDir,
+      gpu: p.gpu,
       outDir: path.join(batchDir, "out"),
       backend: p.backend,
       sessionCuBefore: p.cuBefore,
       budgetCu: p.budget ?? undefined,
       getBudgetCu: () => (p.getBudget ? p.getBudget() : p.budget) ?? undefined,
-      // Honour drag-and-drop reordering of waiting tasks (earliest createdAt first).
-      pickNextShot: async (ids) => {
-        const rows = await p.db
-          .select({ generationId: tasks.generationId })
-          .from(tasks)
-          .where(inArray(tasks.generationId, ids))
-          .orderBy(asc(tasks.createdAt));
-        return rows[0]?.generationId;
+      claimNextShot: async (): Promise<DynamicShotSpec | null> => {
+        for (;;) {
+          if (p.signal.aborted) return null;
+          const row = await claimNextQueuedTask(p.db, p.runId);
+          if (!row) return null;
+          claimedRows.push(row);
+          taskByGeneration.set(row.generation.id, row);
+          p.onRegisterShotName?.(row.generation.id, row.params.shotName);
+          p.notify();
+          try {
+            return await prepareShotSpec(p.db, jobMeta, {
+              id: row.generation.id,
+              params: row.params,
+            });
+          } catch (err) {
+            const message = (err as Error).message;
+            p.log(`[error] 准备任务失败 (${row.params.shotName || row.generation.id}): ${message}`);
+            await failShotTask(p.db, row.task.id, row.generation.id, message);
+            p.notify();
+          }
+        }
       },
+      peekUpcomingShots: async (limit): Promise<DynamicShotSpec[]> => {
+        const upcoming = await peekQueuedTasks(p.db, limit);
+        const specs: DynamicShotSpec[] = [];
+        for (const row of upcoming) {
+          try {
+            specs.push(
+              await prepareShotSpec(p.db, jobMeta, {
+                id: row.generation.id,
+                params: row.params,
+              })
+            );
+          } catch {
+            // Invalid shot will be failed cleanly when claimed.
+          }
+        }
+        return specs;
+      },
+      hasQueuedRef2va: () => hasQueuedRef2vaTask(p.db),
+      subscribeQueueChange: p.subscribeQueueChange,
       signal: p.signal,
-      // A waiting task removed from the queue has no row left: skip its shot.
-      shouldSkip: async (id) =>
-        !(await p.db.query.tasks.findFirst({ where: eq(tasks.generationId, id) })),
       onEvent,
       log: p.log,
     });
@@ -176,7 +214,7 @@ export async function executeRenderBatch(
   await Promise.all(pending);
 
   const requeue = summary?.status === "aborted" || summary?.status === "budget";
-  await settleUnfinishedTasks(p.db, p.rows, requeue, fatal ?? summary?.error ?? "未完成");
+  await settleUnfinishedTasks(p.db, claimedRows, requeue, fatal ?? summary?.error ?? "未完成");
 
   if (summary?.remote) {
     await applyRemoteMetricsToRun(

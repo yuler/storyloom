@@ -31,6 +31,7 @@ class LazyRef2vaPrefetchTest(unittest.TestCase):
         self.patches = [
             mock.patch.object(remote_worker, "JOB_DIR", self.job_dir),
             mock.patch.object(remote_worker, "JOB_FILE", self.job_dir / "job.json"),
+            mock.patch.object(remote_worker, "SHOTS_DIR", self.job_dir / "shots"),
             mock.patch.object(remote_worker, "OUT_DIR", self.job_dir / "out"),
             mock.patch.object(remote_worker, "METRICS_FILE", self.job_dir / "remote_metrics.json"),
             mock.patch.object(remote_worker, "PREFETCH_LOCK_FILE", self.job_dir / "prefetch.lock"),
@@ -180,6 +181,36 @@ class LazyRef2vaPrefetchTest(unittest.TestCase):
                 dl.assert_not_called()
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def test_render_reads_per_shot_spec_and_honors_env_prefetch_flag(self) -> None:
+        self._write_metrics()
+        shots_dir = self.job_dir / "shots"
+        shots_dir.mkdir(parents=True, exist_ok=True)
+        (shots_dir / "s_dyn.json").write_text(
+            json.dumps(
+                {
+                    "defaults": {"width": 960, "height": 544},
+                    "shot": {"id": "s_dyn", "mode": "i2v", "prompt": "hi"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        with (
+            mock.patch.dict(remote_worker.os.environ, {"H3_PREFETCH_REF2VA": "1"}),
+            mock.patch.object(remote_worker, "download_weights", return_value=({}, 0.0)),
+            mock.patch.object(remote_worker, "ensure_comfyui_server", return_value=0.0),
+            mock.patch.object(
+                remote_worker,
+                "run_shot",
+                return_value={"id": "s_dyn", "mode": "i2v"},
+            ) as run_shot,
+            mock.patch.object(remote_worker.subprocess, "Popen") as popen,
+        ):
+            remote_worker.cmd_render("s_dyn")
+        run_shot.assert_called_once()
+        self.assertEqual(run_shot.call_args.args[0]["id"], "s_dyn")
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["env"]["H3_ACTION"], "prefetch")
 
 
 if __name__ == "__main__":

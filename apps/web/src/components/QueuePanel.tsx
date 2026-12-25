@@ -126,11 +126,7 @@ export function QueuePanel({
     tasks.find(
       (t) => t.status === "running" && t.generationId === queue?.currentGenerationId
     ) ?? null;
-  const waitingTasks = tasks.filter(
-    (t) =>
-      t.status === "queued" ||
-      (t.status === "running" && t.generationId !== currentTask?.generationId)
-  );
+  const waitingTasks = queuedTasks;
   const waitingCount = waitingTasks.length;
   const queueBadgeLabel = currentTask
     ? waitingCount > 0

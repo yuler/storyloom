@@ -31,6 +31,7 @@ from weights import (
 
 JOB_DIR = Path("/content/h3_job")
 JOB_FILE = JOB_DIR / "job.json"
+SHOTS_DIR = JOB_DIR / "shots"
 OUT_DIR = JOB_DIR / "out"
 METRICS_FILE = JOB_DIR / "remote_metrics.json"
 PREFETCH_LOCK_FILE = JOB_DIR / "prefetch.lock"
@@ -535,21 +536,40 @@ def cmd_prefetch() -> None:
         print("[prefetch] Weights ready.", flush=True)
 
 
-def cmd_render(shot_id: str) -> None:
+def _load_shot_spec(shot_id: str) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """Load a single shot spec from shots/<shot_id>.json if present, else job.json."""
+    shot_file = SHOTS_DIR / f"{shot_id}.json"
+    env_prefetch = os.environ.get("H3_PREFETCH_REF2VA", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    if shot_file.is_file():
+        payload = json.loads(shot_file.read_text(encoding="utf-8"))
+        shot = payload.get("shot", payload)
+        defaults = payload.get("defaults", {})
+        prefetch_ref2va = env_prefetch or bool(payload.get("prefetch_ref2va"))
+        return shot, defaults, prefetch_ref2va
+
     job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
-    if not METRICS_FILE.is_file():
-        cmd_setup()
-    state = json.loads(METRICS_FILE.read_text(encoding="utf-8"))
     defaults = job.get("defaults", {})
     job_shots = job.get("shots", [])
     shots = {s["id"]: s for s in job_shots}
     if shot_id not in shots:
         raise ValueError(f"Unknown shot_id '{shot_id}'. Available: {list(shots)}")
-
-    shot = shots[shot_id]
-    mode = shot.get("mode", "t2v").lower()
     job_modes = {s.get("mode", "t2v").lower() for s in job_shots}
-    if mode != "ref2va" and "ref2va" in job_modes:
+    prefetch_ref2va = env_prefetch or ("ref2va" in job_modes)
+    return shots[shot_id], defaults, prefetch_ref2va
+
+
+def cmd_render(shot_id: str) -> None:
+    if not METRICS_FILE.is_file():
+        cmd_setup()
+    state = json.loads(METRICS_FILE.read_text(encoding="utf-8"))
+    shot, defaults, prefetch_ref2va = _load_shot_spec(shot_id)
+
+    mode = shot.get("mode", "t2v").lower()
+    if mode != "ref2va" and prefetch_ref2va:
         _maybe_spawn_ref2va_prefetch(state["gpu"]["cuda_version"], "render")
     weights, _ = download_weights(state["gpu"]["cuda_version"], {mode}, quiet_if_cached=True)
     state["weights"] = weights

@@ -362,6 +362,81 @@ export async function dismissFinishedTasks(db: AppDb): Promise<number> {
   return rows.length;
 }
 
+/** Mark the single earliest queued task as running for this run and return it with parsed params. */
+export async function claimNextQueuedTask(db: AppDb, runId: string) {
+  const [next] = await db
+    .select({ task: tasks, generation: generations })
+    .from(tasks)
+    .innerJoin(generations, eq(tasks.generationId, generations.id))
+    .where(eq(tasks.status, "queued"))
+    .orderBy(asc(tasks.createdAt))
+    .limit(1);
+  if (!next) return null;
+
+  const params = GenerationParamsSchema.parse(
+    parseJson(next.generation.paramsSnapshotJson, {})
+  );
+  const now = nowIso();
+  await db
+    .update(tasks)
+    .set({
+      status: "running",
+      runId,
+      machineId: getMachineId(),
+      attempts: (next.task.attempts ?? 0) + 1,
+      updatedAt: now,
+    })
+    .where(eq(tasks.id, next.task.id));
+  await db
+    .update(generations)
+    .set({ status: "running" })
+    .where(eq(generations.id, next.generation.id));
+  return {
+    task: { ...next.task, status: "running", runId, updatedAt: now },
+    generation: { ...next.generation, status: "running" },
+    params,
+  };
+}
+
+/** Peek up to `limit` upcoming queued tasks in priority order (without claiming them). */
+export async function peekQueuedTasks(db: AppDb, limit: number) {
+  if (limit <= 0) return [];
+  const queued = await db
+    .select({ task: tasks, generation: generations })
+    .from(tasks)
+    .innerJoin(generations, eq(tasks.generationId, generations.id))
+    .where(eq(tasks.status, "queued"))
+    .orderBy(asc(tasks.createdAt))
+    .limit(limit);
+  return queued.map(({ task, generation }) => ({
+    task,
+    generation,
+    params: GenerationParamsSchema.parse(parseJson(generation.paramsSnapshotJson, {})),
+  }));
+}
+
+/** Return true if any queued task in the queue uses `ref2va` mode. */
+export async function hasQueuedRef2vaTask(db: AppDb): Promise<boolean> {
+  const queued = await db
+    .select({ paramsSnapshotJson: generations.paramsSnapshotJson })
+    .from(tasks)
+    .innerJoin(generations, eq(tasks.generationId, generations.id))
+    .where(eq(tasks.status, "queued"));
+  return queued.some((row) => {
+    const parsed = parseJson<{ mode?: string }>(row.paramsSnapshotJson, {});
+    return parsed.mode === "ref2va";
+  });
+}
+
+/** Count currently queued (not yet started) tasks. */
+export async function countQueuedTasks(db: AppDb): Promise<number> {
+  const rows = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.status, "queued"));
+  return rows.length;
+}
+
 /** Mark every queued task as running for this run and return them with parsed params. */
 export async function claimQueuedBatch(db: AppDb, runId: string) {
   const queued = await db

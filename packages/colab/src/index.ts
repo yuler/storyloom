@@ -10,8 +10,18 @@ export {
   type DryRunOptions,
   type DryRunState,
 } from "./dryRunBackend";
+export {
+  renderDynamicQueueOnSession,
+  type DynamicShotSpec,
+  type RenderDynamicQueueOptions,
+} from "./dynamicQueue";
 export { resolveColabBin } from "./exec";
-export { prepareRemoteJob, type PreparedRemoteJob } from "./prepareJob";
+export {
+  prepareRemoteJob,
+  prepareRemoteShot,
+  type PreparedRemoteJob,
+  type PreparedRemoteShot,
+} from "./prepareJob";
 export {
   runRenderPipeline,
   type RenderPipelineOptions,

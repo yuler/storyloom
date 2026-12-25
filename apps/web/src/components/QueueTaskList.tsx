@@ -50,8 +50,7 @@ export function QueueTaskList({
 
   const isList = layout === "list";
   const isCurrent = (t: QueueTaskView) => t.generationId === currentGenerationId;
-  const isDraggable = (t: QueueTaskView) =>
-    t.status === "queued" || (t.status === "running" && !isCurrent(t));
+  const isDraggable = (t: QueueTaskView) => t.status === "queued";
 
   // Draggable tasks swap places among their own slots; the rest keep theirs.
   const slotIds = tasks.filter(isDraggable).map((t) => t.id);
@@ -100,9 +99,7 @@ export function QueueTaskList({
         const isFirstWaiting = draggable && t.id === firstWaitingId;
         const statusText = current
           ? "生成中"
-          : t.status === "running" && currentGenerationId
-            ? "等待中"
-            : (STATUS_LABEL[t.status] ?? t.status);
+          : (STATUS_LABEL[t.status] ?? t.status);
         const fullTitle = `${t.projectName} / ${t.episodeName} / ${t.shotName}`;
 
         const badge = (

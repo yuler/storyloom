@@ -16,7 +16,7 @@ import { executeRenderBatch } from "./renderBatch";
 import {
   buildQueueSnapshot,
   cancelPendingTask,
-  claimQueuedBatch,
+  countQueuedTasks,
   dismissFinishedTasks,
   findOrCreateAdoptedRun,
   newRunningRunRow,
@@ -57,6 +57,7 @@ export class Scheduler {
   private autoStopWhenDone = false;
   private readonly logBuffer = new QueueLogBuffer();
   private listeners = new Set<(s: QueueSnapshot) => void>();
+  private queueChangeListeners = new Set<() => void>();
   private broadcastChain: Promise<void> = Promise.resolve();
   private createOp: Promise<void> | null = null;
   private kickOp: Promise<void> | null = null;
@@ -246,20 +247,33 @@ export class Scheduler {
     return (await this.syncColab()).balance;
   }
 
-  /** Remove a queued task, or a waiting one in the running batch (not rendering/downloading). */
+  private subscribeQueueChange(listener: () => void): () => void {
+    this.queueChangeListeners.add(listener);
+    return () => this.queueChangeListeners.delete(listener);
+  }
+
+  private emitQueueChange(): void {
+    for (const listener of this.queueChangeListeners) listener();
+  }
+
+  /** Remove a queued task, or a waiting one not currently rendering/downloading. */
   async cancelQueued(taskId: string): Promise<boolean> {
     const cancelled = await cancelPendingTask(
       this.db,
       taskId,
       this.activeGenerationIds
     );
-    if (cancelled) this.notify();
+    if (cancelled) {
+      this.emitQueueChange();
+      this.notify();
+    }
     return cancelled;
   }
 
   /** Drag-and-drop reorder of tasks that have not started rendering. */
   async reorderTasks(orderedIds: string[]): Promise<void> {
     await reorderPendingTasks(this.db, orderedIds, this.activeGenerationIds);
+    this.emitQueueChange();
     this.notify();
   }
 
@@ -504,6 +518,7 @@ export class Scheduler {
   }
 
   onTasksEnqueued(): void {
+    this.emitQueueChange();
     if (this.session?.status === "ready") {
       this.armIdleTimer();
       const op = this.kickRender().finally(() => {
@@ -620,13 +635,9 @@ export class Scheduler {
         break;
       }
 
-      const rows = await claimQueuedBatch(this.db, runId);
-      if (rows.length === 0) break;
-      this.notify();
+      if ((await countQueuedTasks(this.db)) === 0) break;
 
-      const nameById = new Map(
-        rows.map((r) => [r.generation.id, r.params.shotName] as const)
-      );
+      const nameById = new Map<string, string>();
       const batchLog = (line: string) =>
         this.log(decorateShotNames(line, nameById));
 
@@ -641,10 +652,13 @@ export class Scheduler {
         cuBefore: this.session.cuBefore,
         budget: this.session.budget,
         getBudget: () => this.session?.budget ?? null,
-        rows,
         backend: this.options.createBackend({ signal: abort.signal, log: batchLog }),
         signal: abort.signal,
         log: batchLog,
+        onRegisterShotName: (generationId, shotName) => {
+          nameById.set(generationId, shotName);
+        },
+        subscribeQueueChange: (listener) => this.subscribeQueueChange(listener),
         onPhase: (phase) => {
           if (this.session) this.session.phase = phase;
         },

@@ -16,6 +16,7 @@ import {
   ColabAuthError,
   type ColabBackend,
   type ColabSessionInfo,
+  type PhaseOptions,
   type RemoteAction,
   type RemoteInventory,
   type Upload,
@@ -99,8 +100,10 @@ export function createColabBackend(
         "import hashlib, json, pathlib",
         "job_dir = pathlib.Path(" + JSON.stringify(REMOTE_JOB_DIR) + ")",
         "refs_dir = job_dir / 'refs'",
+        "shots_dir = job_dir / 'shots'",
         "out_dir = job_dir / 'out'",
         "refs_dir.mkdir(parents=True, exist_ok=True)",
+        "shots_dir.mkdir(parents=True, exist_ok=True)",
         "refs = {p.name: p.stat().st_size for p in refs_dir.iterdir() if p.is_file()}",
         "out = [p.name for p in out_dir.iterdir() if p.is_file()] if out_dir.is_dir() else []",
         "worker = {}",
@@ -128,6 +131,7 @@ export function createColabBackend(
             out: Array.isArray(parsed.out)
               ? new Set(parsed.out.filter((x: unknown): x is string => typeof x === "string"))
               : new Set<string>(),
+            shots: new Set<string>(),
           };
         }
       } catch {
@@ -218,12 +222,17 @@ export function createColabBackend(
   async function runRemotePhase(
     session: string,
     action: RemoteAction,
-    shotId?: string
+    shotId?: string,
+    opts?: PhaseOptions
   ): Promise<void> {
     const tag = shotId ? `${action}_${shotId}` : action;
     const logFile = `${REMOTE_JOB_DIR}/${tag}.log`;
     const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
-    const env = [`H3_ACTION=${action}`, ...(shotId ? [`H3_SHOT_ID=${shotId}`] : [])];
+    const env = [
+      `H3_ACTION=${action}`,
+      ...(shotId ? [`H3_SHOT_ID=${shotId}`] : []),
+      ...(opts?.prefetchRef2va ? ["H3_PREFETCH_REF2VA=1"] : []),
+    ];
 
     const shellCmd = `PYTHONUNBUFFERED=1 ${env.join(" ")} python3 ${REMOTE_JOB_DIR}/remote_worker.py > ${logFile} 2>&1; rc=$?; echo $rc > ${rcFile}; printf '\\n${RC_SENTINEL_PREFIX}%s\\n' "$rc" >> ${logFile}`;
     const launchPy = [
@@ -458,6 +467,27 @@ export function createColabBackend(
         log(
           `[upload] 参考图 ${i + 1}/${uploads.length} ${upload.name}${uploaded ? "" : " (已缓存跳过)"}`
         );
+      }
+    },
+
+    async uploadShotSpec(session, shotId, shotJson) {
+      const inv = await ensureInventory(session);
+      const tmp = path.join(
+        process.env.TMPDIR ?? "/tmp",
+        `storyloom-shot-${shotId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.json`
+      );
+      await Bun.write(tmp, shotJson);
+      try {
+        await run([
+          "upload",
+          "-s",
+          session,
+          tmp,
+          `${REMOTE_JOB_DIR}/shots/${shotId}.json`,
+        ]);
+        inv.shots?.add(shotId);
+      } finally {
+        await Bun.file(tmp).delete().catch(() => {});
       }
     },
 

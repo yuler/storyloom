@@ -33,9 +33,16 @@ export interface RemoteInventory {
   worker: Record<string, string>;
   /** Remote clip filenames present inside `${REMOTE_JOB_DIR}/out/`. */
   out?: Set<string>;
+  /** Shot spec ids already uploaded to `${REMOTE_JOB_DIR}/shots/<id>.json`. */
+  shots?: Set<string>;
 }
 
 export type RemoteAction = "setup" | "render";
+
+export interface PhaseOptions {
+  /** Signal remote_worker to lazily spawn background ref2va weight prefetch. */
+  prefetchRef2va?: boolean;
+}
 
 export interface AllocateResult {
   /** True when an existing server-side assignment was recovered/reused. */
@@ -57,10 +64,17 @@ export interface ColabBackend {
   uploadWorker(session: string): Promise<void>;
   /** Create remote dirs, sync worker files, upload job.json, and optionally upload refs. */
   prepare(session: string, jobJson: string, uploads: Upload[]): Promise<void>;
+  /** Upload a single shot's spec to `${REMOTE_JOB_DIR}/shots/<shotId>.json`. */
+  uploadShotSpec?(session: string, shotId: string, shotJson: string): Promise<void>;
   /** Upload a single ref image if not already present with matching size; returns true if uploaded. */
   uploadRef(session: string, upload: Upload): Promise<boolean>;
   /** Run a remote_worker phase to completion; throws if it fails. */
-  phase(session: string, action: RemoteAction, shotId?: string): Promise<void>;
+  phase(
+    session: string,
+    action: RemoteAction,
+    shotId?: string,
+    opts?: PhaseOptions
+  ): Promise<void>;
   remoteClipExists(session: string, fileName: string): Promise<boolean>;
   download(session: string, fileName: string, localPath: string): Promise<void>;
   remoteMetrics(session: string): Promise<unknown>;

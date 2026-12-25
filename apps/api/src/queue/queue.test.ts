@@ -774,4 +774,94 @@ describe("persistent session & queue", () => {
       localScheduler.dispose();
     }
   });
+
+  it("executes a newly enqueued task promoted mid-render immediately after the current shot", async () => {
+    const { shotIds } = await seedEpisode(4);
+    const localDry = createDryRunState({ balance: 100 });
+    const renderOrder: string[] = [];
+    let releaseFirstShot!: () => void;
+    const firstShotGate = new Promise<void>((resolve) => {
+      releaseFirstShot = resolve;
+    });
+    let firstShotStarted!: () => void;
+    const waitFirstShotStarted = new Promise<void>((resolve) => {
+      firstShotStarted = resolve;
+    });
+
+    const localScheduler = new Scheduler(ctx.db, {
+      defaultBudget: 10,
+      defaultIdleTimeoutMin: 30,
+      idleMinuteMs: 50,
+      log: () => {},
+      createBackend: ({ signal }) => {
+        const base = createDryRunBackend({
+          signal,
+          stepMs: 0,
+          ffmpeg: false,
+          state: localDry,
+        });
+        return {
+          ...base,
+          async phase(session, action, shotId, opts) {
+            if (action === "render" && shotId) {
+              renderOrder.push(shotId);
+              if (renderOrder.length === 1) {
+                firstShotStarted();
+                await firstShotGate;
+              }
+            }
+            await base.phase(session, action, shotId, opts);
+          },
+        };
+      },
+    });
+    const localApp = createApp(ctx.db, { scheduler: localScheduler });
+    const localPost = async <T>(url: string, body?: unknown) => {
+      const res = await localApp.request(url, json("POST", body ?? {}));
+      return { status: res.status, data: (await res.json()) as T };
+    };
+
+    try {
+      // Enqueue first 3 shots and start rendering.
+      const enq1 = await localPost<{
+        queued: Array<{ taskId: string; generationId: string }>;
+      }>("/api/queue/enqueue", { shotIds: shotIds.slice(0, 3) });
+      const [t1, t2, t3] = enq1.data.queued;
+
+      await localPost("/api/queue/session", { gpu: "L4" });
+      await waitFirstShotStarted;
+
+      // Only the 1 active shot is `running`; unstarted shots stay `queued`.
+      const midSnap = (await (await localApp.request("/api/queue")).json()) as QueueSnapshot;
+      expect(midSnap.tasks.find((t) => t.id === t1.taskId)?.status).toBe("running");
+      expect(midSnap.tasks.find((t) => t.id === t2.taskId)?.status).toBe("queued");
+      expect(midSnap.tasks.find((t) => t.id === t3.taskId)?.status).toBe("queued");
+
+      // Enqueue shot 4 mid-render and promote it to the front!
+      const enq2 = await localPost<{
+        queued: Array<{ taskId: string; generationId: string }>;
+      }>("/api/queue/enqueue", { shotIds: [shotIds[3]] });
+      const [t4] = enq2.data.queued;
+
+      const reordered = await localPost("/api/queue/tasks/reorder", {
+        taskIds: [t4.taskId, t3.taskId, t2.taskId],
+      });
+      expect(reordered.status).toBe(200);
+
+      // Let shot 1 finish and wait for the rest to complete.
+      releaseFirstShot();
+      await localScheduler.idle();
+
+      expect(renderOrder).toEqual([
+        t1.generationId,
+        t4.generationId,
+        t3.generationId,
+        t2.generationId,
+      ]);
+
+      await localScheduler.stopSession();
+    } finally {
+      localScheduler.dispose();
+    }
+  });
 });
