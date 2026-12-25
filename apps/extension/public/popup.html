@@ -17,36 +17,10 @@
             alt="Storyloom"
             title="Storyloom Gemini 助手"
           />
-          <div class="mode-tabs" role="tablist" aria-label="目标类型">
-            <button
-              id="mode-project-btn"
-              class="mode-tab"
-              type="button"
-              role="tab"
-              aria-selected="true"
-            >
-              分镜
-            </button>
-            <button
-              id="mode-assets-btn"
-              class="mode-tab"
-              type="button"
-              role="tab"
-              aria-selected="false"
-            >
-              素材
-            </button>
-            <button
-              id="mode-character-btn"
-              class="mode-tab"
-              type="button"
-              role="tab"
-              aria-selected="false"
-            >
-              角色
-            </button>
+          <div class="select-field header-project-field">
+            <span class="select-prefix">项目</span>
+            <select id="project-select" class="select" aria-label="项目"></select>
           </div>
-          <span id="chat-subtitle" class="chat-chip" title="正在连接页面...">连接中...</span>
         </div>
 
         <div class="header-actions">
@@ -98,13 +72,42 @@
         <section class="target-bar">
           <div id="offline-hint" class="inline-banner" data-tone="warn" hidden></div>
 
+          <div class="mode-bar">
+            <div class="mode-tabs" role="tablist" aria-label="同步目标">
+              <button
+                id="mode-project-btn"
+                class="mode-tab"
+                type="button"
+                role="tab"
+                aria-selected="true"
+              >
+                分镜
+              </button>
+              <button
+                id="mode-assets-btn"
+                class="mode-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                素材
+              </button>
+              <button
+                id="mode-character-btn"
+                class="mode-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                角色
+              </button>
+            </div>
+            <span id="chat-subtitle" class="chat-chip" title="正在连接页面...">连接中...</span>
+          </div>
+
           <div id="project-fields" class="target-fields">
             <div class="target-row">
               <div class="select-field flex-1">
-                <span class="select-prefix">项目</span>
-                <select id="project-select" class="select" aria-label="项目"></select>
-              </div>
-              <div class="select-field flex-12">
                 <span class="select-prefix">剧集</span>
                 <select id="episode-select" class="select" aria-label="剧集"></select>
               </div>

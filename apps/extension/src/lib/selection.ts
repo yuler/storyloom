@@ -1,5 +1,9 @@
 import { CANVAS_ONLY_KEY } from "./mapping.ts";
-import type { EpisodeShotOption } from "./types.ts";
+import type {
+  EpisodeShotOption,
+  StoryloomCharacter,
+  StoryloomProject,
+} from "./types.ts";
 
 export type AssignmentTone = "shot" | "overwrite" | "canvas";
 
@@ -95,4 +99,30 @@ export function buildThumbTargetOptions(params: {
     }),
     { value: CANVAS_ONLY_KEY, label: "仅画布" },
   ];
+}
+
+export interface ProjectCharacterPartition {
+  projectCharacters: StoryloomCharacter[];
+  otherCharacters: StoryloomCharacter[];
+}
+
+export function partitionCharactersForProject(
+  characters: readonly StoryloomCharacter[],
+  project: Pick<StoryloomProject, "cast"> | null | undefined,
+): ProjectCharacterPartition {
+  const byId = new Map(characters.map((c) => [c.id, c]));
+  const projectCharacters: StoryloomCharacter[] = [];
+  const inProject = new Set<string>();
+
+  for (const member of project?.cast ?? []) {
+    if (inProject.has(member.characterId)) continue;
+    const ch = byId.get(member.characterId);
+    if (ch) {
+      inProject.add(ch.id);
+      projectCharacters.push(ch);
+    }
+  }
+
+  const otherCharacters = characters.filter((c) => !inProject.has(c.id));
+  return { projectCharacters, otherCharacters };
 }

@@ -101,6 +101,54 @@ export function populateSelect(
   return matched;
 }
 
+export interface SelectOptionGroup {
+  label: string;
+  items: Array<{ value: string; label: string }>;
+}
+
+export function populateGroupedSelect(
+  select: HTMLSelectElement,
+  groups: SelectOptionGroup[],
+  preferredValue: string,
+  emptyLabel: string,
+  isBusy: boolean,
+): string {
+  const nonEmptyGroups = groups.filter((g) => g.items.length > 0);
+  const allItems = nonEmptyGroups.flatMap((g) => g.items);
+
+  select.innerHTML = "";
+  if (allItems.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = emptyLabel;
+    select.appendChild(opt);
+    select.value = "";
+    select.disabled = true;
+    return "";
+  }
+
+  for (const group of nonEmptyGroups) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group.label;
+    for (const item of group.items) {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      optgroup.appendChild(opt);
+    }
+    select.appendChild(optgroup);
+  }
+
+  select.disabled = isBusy;
+  const matched = allItems.some((i) => i.value === preferredValue)
+    ? preferredValue
+    : allItems[0]!.value;
+  if (select.value !== matched) {
+    select.value = matched;
+  }
+  return matched;
+}
+
 export function renderFailureList(
   els: Pick<PopupElements, "failureBox" | "failureSummary" | "failureToggleBtn" | "failureList">,
   failures: DownloadFailure[],

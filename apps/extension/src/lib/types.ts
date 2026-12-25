@@ -63,6 +63,7 @@ export interface StoryloomProject {
   name: string;
   archivedAt?: string | null;
   episodes?: StoryloomEpisodeSummary[];
+  cast?: Array<{ characterId: string; portraitImageId?: string | null }>;
 }
 
 export interface StoryloomEpisodeDetail {

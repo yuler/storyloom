@@ -23,6 +23,7 @@ import {
 } from "./lib/popupConfirm.ts";
 import {
   getPopupElements,
+  populateGroupedSelect,
   populateSelect,
   populateThumbSelectOptions,
   renderFailureList,
@@ -37,6 +38,7 @@ import {
 import {
   buildThumbTargetOptions,
   invertSelection,
+  partitionCharactersForProject,
   selectLastIndices,
   toggleSelectionWithRange,
 } from "./lib/selection.ts";
@@ -404,14 +406,52 @@ async function persistFormCache(): Promise<void> {
   });
 }
 
-function hydrateFormSelectsFromState(): void {
-  prefs.characterId = populateSelect(
+function syncCharacterSelectForProject(options?: {
+  preferProjectFirst?: boolean;
+}): void {
+  const activeProject = projects.find((p) => p.id === prefs.projectId) ?? null;
+  const { projectCharacters, otherCharacters } = partitionCharactersForProject(
+    characters,
+    activeProject,
+  );
+  const preferred =
+    options?.preferProjectFirst &&
+    projectCharacters.length > 0 &&
+    !projectCharacters.some((c) => c.id === prefs.characterId)
+      ? projectCharacters[0]!.id
+      : prefs.characterId;
+
+  const groups =
+    projectCharacters.length > 0
+      ? [
+          {
+            label: `本项目角色 (${projectCharacters.length})`,
+            items: projectCharacters.map((c) => ({ value: c.id, label: c.name })),
+          },
+          {
+            label: `其他全局角色 (${otherCharacters.length})`,
+            items: otherCharacters.map((c) => ({ value: c.id, label: c.name })),
+          },
+        ]
+      : [
+          {
+            label: activeProject
+              ? `全局角色库（本项目暂未关联角色）`
+              : `全局角色库 (${otherCharacters.length})`,
+            items: otherCharacters.map((c) => ({ value: c.id, label: c.name })),
+          },
+        ];
+
+  prefs.characterId = populateGroupedSelect(
     els.characterSelect,
-    characters.map((c) => ({ value: c.id, label: c.name })),
-    prefs.characterId,
+    groups,
+    preferred,
     "暂无角色",
     isBusy,
   );
+}
+
+function hydrateFormSelectsFromState(): void {
   prefs.projectId = populateSelect(
     els.projectSelect,
     projects.map((p) => ({ value: p.id, label: p.name })),
@@ -419,6 +459,7 @@ function hydrateFormSelectsFromState(): void {
     "暂无项目",
     isBusy,
   );
+  syncCharacterSelectForProject();
   prefs.episodeId = populateSelect(
     els.episodeSelect,
     episodes.map((ep) => ({ value: ep.id, label: ep.name })),
@@ -607,13 +648,6 @@ async function refreshStoryloomConnection(): Promise<void> {
     ]);
     characters = charList;
     projects = projList.filter((p) => !p.archivedAt);
-    prefs.characterId = populateSelect(
-      els.characterSelect,
-      characters.map((c) => ({ value: c.id, label: c.name })),
-      prefs.characterId,
-      "暂无角色",
-      isBusy,
-    );
     prefs.projectId = populateSelect(
       els.projectSelect,
       projects.map((p) => ({ value: p.id, label: p.name })),
@@ -621,6 +655,7 @@ async function refreshStoryloomConnection(): Promise<void> {
       "暂无项目",
       isBusy,
     );
+    syncCharacterSelectForProject();
     await loadEpisodesForProject(prefs.projectId, { preserveOverrides: true });
     await savePreferences(prefs);
     await persistFormCache();
@@ -930,6 +965,7 @@ function bindEvents(): void {
     prefs.episodeId = "";
     prefs.assetEpisodeFilter = "";
     prefs.startShotKey = "";
+    syncCharacterSelectForProject({ preferProjectFirst: true });
     void savePreferences(prefs);
     void loadEpisodesForProject(prefs.projectId);
   });

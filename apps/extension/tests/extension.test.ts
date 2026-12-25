@@ -32,6 +32,7 @@ import {
   buildThumbTargetOptions,
   getAssignmentTone,
   invertSelection,
+  partitionCharactersForProject,
   selectLastIndices,
   toggleSelectionWithRange,
 } from "../src/lib/selection.ts";
@@ -737,5 +738,22 @@ describe("selection & assignment UI helpers", () => {
         "portrait",
       ]),
     ).toEqual([]);
+  });
+
+  test("partitions characters into project cast first and remaining global characters second", () => {
+    const all = [
+      { id: "c1", name: "林晓" },
+      { id: "c2", name: "阿强" },
+      { id: "c3", name: "橘猫" },
+    ];
+    const result = partitionCharactersForProject(all, {
+      cast: [{ characterId: "c3" }, { characterId: "c1" }, { characterId: "missing" }],
+    });
+    expect(result.projectCharacters.map((c) => c.id)).toEqual(["c3", "c1"]);
+    expect(result.otherCharacters.map((c) => c.id)).toEqual(["c2"]);
+
+    const emptyProject = partitionCharactersForProject(all, { cast: [] });
+    expect(emptyProject.projectCharacters).toEqual([]);
+    expect(emptyProject.otherCharacters.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
   });
 });
