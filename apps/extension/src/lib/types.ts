@@ -7,6 +7,8 @@ export interface ExtractedImage {
   fullResUrl: string;
   /** Optional alt text from the image element */
   alt: string;
+  /** 1-based model response turn index in DOM order (when detectable) */
+  turnIndex?: number;
 }
 
 export interface ScanResult {
@@ -17,9 +19,27 @@ export interface ScanResult {
   images: ExtractedImage[];
 }
 
+export interface InjectComposerFile {
+  name: string;
+  mimeType: string;
+  base64: string;
+}
+
+export interface InjectComposerResponse {
+  ok: boolean;
+  textInjected: boolean;
+  filesAttached: number;
+  error?: string;
+}
+
 export type ExtensionMessage =
   | { type: "SCAN_GEMINI_IMAGES_V2" }
-  | { type: "FETCH_BLOB_IMAGE"; url: string };
+  | { type: "FETCH_BLOB_IMAGE"; url: string }
+  | {
+      type: "INJECT_GEMINI_COMPOSER";
+      prompt: string;
+      files: InjectComposerFile[];
+    };
 
 export interface FetchBlobResponse {
   ok: boolean;
@@ -45,11 +65,20 @@ export type FrameAnchorRole = "first" | "middle" | "last";
 
 export type EpisodeFillStrategy = "skip_filled" | "overwrite_from";
 
+export interface StoryloomCharacterImage {
+  id: string;
+  kind: string;
+  label?: string;
+  isDefault?: boolean;
+  assetId?: string;
+  assetUrl?: string;
+}
+
 export interface StoryloomCharacter {
   id: string;
   name: string;
   summary?: string;
-  images?: Array<{ id: string; kind: string }>;
+  images?: StoryloomCharacterImage[];
 }
 
 export interface StoryloomEpisodeSummary {
@@ -82,16 +111,23 @@ export interface StoryloomEpisodeDetail {
     }>;
   };
   storyboard?: {
+    characterIds?: string[];
     shots?: Array<{
       id: string;
       order: number;
       title: string;
       mode?: string;
+      imagePrompt?: string;
+      characterIds?: string[];
+      projectAssetIds?: string[];
       imageAssetId?: string | null;
+      imageAssetUrl?: string | null;
       keyframes?: Array<{
         role: FrameAnchorRole;
         position?: number;
+        prompt?: string;
         assetId?: string | null;
+        assetUrl?: string | null;
       }>;
       syncedShotId?: string | null;
     }>;
@@ -100,6 +136,8 @@ export interface StoryloomEpisodeDetail {
     id: string;
     name: string;
     mode?: string;
+    imagePrompt?: string;
+    projectAssetIds?: string[];
     keyframePrompts?: Array<{
       role: FrameAnchorRole;
       position?: number;
@@ -108,6 +146,37 @@ export interface StoryloomEpisodeDetail {
     sortOrder?: number;
   }>;
 }
+
+export interface EpisodeKeyframeSlot extends EpisodeShotOption {
+  /** Base shot identifier used to link first/middle/last frames of the same shot */
+  shotGroupKey: string;
+  prompt: string;
+  assetUrl?: string;
+  firstFrameAssetUrl?: string;
+  firstFrameLabel?: string;
+  characterIds: string[];
+  projectAssetIds: string[];
+}
+
+export type ReferenceImageKind =
+  | "character"
+  | "project_asset"
+  | "first_frame"
+  | "current_image";
+
+export interface ReferenceImageCandidate {
+  id: string;
+  kind: ReferenceImageKind;
+  label: string;
+  sublabel?: string;
+  assetUrl: string;
+  defaultSelected: boolean;
+  /** Optional grouping key (e.g. characterId) so secondary images can be collapsed */
+  characterId?: string;
+  isSecondary?: boolean;
+}
+
+export type TopViewTab = "patch" | "capture";
 
 export interface EpisodeShotOption {
   /** Stable key for dropdown value (`sb:<id>`, `sht:<id>`, or with `::<role>`) */
@@ -147,6 +216,7 @@ export type TargetMode = "project" | "project_assets" | "character";
 
 export interface PopupPreferences {
   apiUrl: string;
+  topTab: TopViewTab;
   targetMode: TargetMode;
   characterId: string;
   projectId: string;

@@ -64,6 +64,89 @@
         扩展缺少存储权限，选择项无法保存。请到 chrome://extensions 点击本扩展的「重新加载」。
       </p>
 
+      <nav class="top-tabs" role="tablist" aria-label="功能模式">
+        <button
+          id="top-tab-patch"
+          class="top-tab"
+          type="button"
+          role="tab"
+          aria-selected="true"
+        >
+          补图投喂
+        </button>
+        <button
+          id="top-tab-capture"
+          class="top-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+        >
+          抓图回传
+        </button>
+      </nav>
+
+      <section id="patch-view" class="patch-view">
+        <div class="patch-toolbar">
+          <div class="select-field flex-1">
+            <span class="select-prefix">剧集</span>
+            <select id="patch-episode-select" class="select" aria-label="补图剧集"></select>
+          </div>
+          <div class="mode-tabs" role="tablist" aria-label="关键帧筛选">
+            <button id="patch-filter-all" class="mode-tab" type="button" role="tab" aria-selected="true">
+              全部 (0)
+            </button>
+            <button id="patch-filter-queue" class="mode-tab" type="button" role="tab" aria-selected="false">
+              待补 (0)
+            </button>
+          </div>
+          <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
+        </div>
+
+        <div id="patch-frame-list" class="patch-frame-list"></div>
+
+        <div class="patch-composer">
+          <div class="patch-composer-head">
+            <span id="patch-active-label" class="patch-active-label">未选择关键帧</span>
+            <div class="mode-tabs" role="tablist" aria-label="投喂模式">
+              <button id="patch-mode-single" class="mode-tab" type="button" role="tab" aria-selected="true">
+                单帧
+              </button>
+              <button id="patch-mode-batch" class="mode-tab" type="button" role="tab" aria-selected="false">
+                打包待补
+              </button>
+            </div>
+          </div>
+
+          <p id="patch-batch-warn" class="inline-banner" data-tone="warn" hidden></p>
+
+          <div class="patch-refs-bar">
+            <div class="patch-refs-head">
+              <span class="patch-refs-title">参考图</span>
+              <button id="patch-refs-more" class="link-btn" type="button" hidden>+ 更多角色图</button>
+            </div>
+            <div id="patch-refs-list" class="patch-refs-list"></div>
+          </div>
+
+          <textarea
+            id="patch-refine-input"
+            class="patch-refine-input"
+            rows="2"
+            placeholder="可选微调要求（如：给阿智加上黑框眼镜，保持两人坐姿）"
+          ></textarea>
+
+          <p id="patch-status" class="status" hidden></p>
+
+          <div class="patch-actions">
+            <button id="patch-inject-btn" class="primary-btn" type="button" disabled>
+              填入 Gemini
+            </button>
+            <button id="patch-grab-btn" class="secondary-btn patch-grab-btn" type="button" disabled>
+              抓取最新图回填
+            </button>
+          </div>
+        </div>
+      </section>
+
       <div id="notice-box" class="notice-wrap" hidden>
         <div id="notice-text" class="notice"></div>
       </div>
@@ -289,6 +372,44 @@
           <span id="lightbox-role-badge" class="lightbox-role-badge" hidden></span>
         </div>
         <span class="lightbox-keys">← → 切图 · Space 勾选 · Esc 关闭</span>
+      </div>
+    </div>
+
+    <div id="patch-preview-modal" class="lightbox" role="dialog" aria-modal="true" aria-label="关键帧对照预览" hidden>
+      <div class="lightbox-top">
+        <div class="lightbox-meta">
+          <span id="patch-preview-title" class="lightbox-counter">镜头 01</span>
+          <button id="patch-preview-queue-btn" class="lightbox-pill-btn" type="button">+ 加入待补</button>
+        </div>
+        <button id="patch-preview-close" class="lightbox-icon-btn" type="button" title="关闭 (Esc)">×</button>
+      </div>
+      <div class="patch-preview-body">
+        <div class="patch-preview-stage">
+          <button id="patch-preview-prev" class="lightbox-nav-btn" type="button" title="上一帧 (←)">‹</button>
+          <div class="lightbox-img-wrap">
+            <img id="patch-preview-img" class="lightbox-img" alt="当前关键帧" />
+            <div id="patch-preview-empty" class="patch-preview-empty" hidden>该帧暂无图片</div>
+          </div>
+          <button id="patch-preview-next" class="lightbox-nav-btn" type="button" title="下一帧 (→)">›</button>
+        </div>
+        <div id="patch-preview-prompt" class="patch-preview-prompt"></div>
+      </div>
+    </div>
+
+    <div id="patch-backfill-modal" class="backfill-modal" role="dialog" aria-modal="true" aria-label="核对并覆盖回填" hidden>
+      <div class="backfill-dialog">
+        <div class="backfill-header">
+          <div>
+            <div class="backfill-title">核对最新出图并回填</div>
+            <div id="patch-backfill-meta" class="backfill-meta"></div>
+          </div>
+          <button id="patch-backfill-cancel" class="icon-btn tiny-icon-btn" type="button" title="取消">×</button>
+        </div>
+        <p id="patch-backfill-warn" class="inline-banner" data-tone="warn" hidden></p>
+        <div id="patch-backfill-list" class="backfill-list"></div>
+        <div class="backfill-footer">
+          <button id="patch-backfill-confirm" class="primary-btn" type="button">确认覆盖回填</button>
+        </div>
       </div>
     </div>
 

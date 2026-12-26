@@ -9,6 +9,7 @@ import type {
 
 const STORAGE_KEY = "storyloom_ext_prefs_v1";
 const CACHE_KEY = "storyloom_ext_form_cache_v1";
+const PATCH_QUEUE_KEY = "storyloom_ext_patch_queues_v1";
 
 export interface FormOptionsCache {
   apiUrl: string;
@@ -20,6 +21,7 @@ export interface FormOptionsCache {
 
 export const DEFAULT_PREFERENCES: PopupPreferences = {
   apiUrl: DEFAULT_STORYLOOM_API_URL,
+  topTab: "patch",
   targetMode: "project",
   characterId: "",
   projectId: "",
@@ -38,6 +40,7 @@ export async function loadPreferences(): Promise<PopupPreferences> {
     }
     return {
       apiUrl: normalizeApiUrl(raw.apiUrl, DEFAULT_STORYLOOM_API_URL),
+      topTab: raw.topTab === "capture" ? "capture" : "patch",
       targetMode:
         raw.targetMode === "character" || raw.targetMode === "project_assets"
           ? raw.targetMode
@@ -86,6 +89,40 @@ export async function loadFormCache(apiUrl: string): Promise<FormOptionsCache | 
 export async function saveFormCache(cache: FormOptionsCache): Promise<void> {
   try {
     await chrome.storage.local.set({ [CACHE_KEY]: cache });
+  } catch {
+    // Ignore storage write failures
+  }
+}
+
+export async function loadPatchQueue(episodeId: string): Promise<string[]> {
+  if (!episodeId) return [];
+  try {
+    const result = await chrome.storage.local.get(PATCH_QUEUE_KEY);
+    const map = result?.[PATCH_QUEUE_KEY] as Record<string, unknown> | undefined;
+    const raw = map?.[episodeId];
+    return Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function savePatchQueue(
+  episodeId: string,
+  keys: readonly string[],
+): Promise<void> {
+  if (!episodeId) return;
+  try {
+    const result = await chrome.storage.local.get(PATCH_QUEUE_KEY);
+    const prev = (result?.[PATCH_QUEUE_KEY] as Record<string, string[]> | undefined) ?? {};
+    const next = { ...prev };
+    if (keys.length === 0) {
+      delete next[episodeId];
+    } else {
+      next[episodeId] = [...keys];
+    }
+    await chrome.storage.local.set({ [PATCH_QUEUE_KEY]: next });
   } catch {
     // Ignore storage write failures
   }

@@ -16,6 +16,8 @@ import type {
   CharacterImageKind,
   EpisodeShotOption,
   ExtractedImage,
+  InjectComposerFile,
+  InjectComposerResponse,
   PopupPreferences,
   ScanResult,
 } from "./types.ts";
@@ -40,6 +42,65 @@ export async function scanGeminiTab(tabId: number): Promise<ScanResult> {
   return (await chrome.tabs.sendMessage(tabId, {
     type: "SCAN_GEMINI_IMAGES_V2",
   })) as ScanResult;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function fetchAssetAsComposerFile(params: {
+  url: string;
+  filenamePrefix: string;
+}): Promise<InjectComposerFile> {
+  const res = await fetch(params.url);
+  if (!res.ok) {
+    throw new Error(`拉取参考图失败（HTTP ${res.status}）`);
+  }
+  const mimeType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+  const ext =
+    mimeType.includes("webp")
+      ? "webp"
+      : mimeType.includes("jpeg") || mimeType.includes("jpg")
+        ? "jpg"
+        : "png";
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return {
+    name: `${params.filenamePrefix}.${ext}`,
+    mimeType,
+    base64: uint8ArrayToBase64(bytes),
+  };
+}
+
+export async function injectGeminiTab(
+  tabId: number,
+  payload: { prompt: string; files: InjectComposerFile[] },
+): Promise<InjectComposerResponse> {
+  const message = {
+    type: "INJECT_GEMINI_COMPOSER" as const,
+    prompt: payload.prompt,
+    files: payload.files,
+  };
+  try {
+    const result = (await chrome.tabs.sendMessage(tabId, message)) as
+      | InjectComposerResponse
+      | undefined;
+    if (result && typeof result.ok === "boolean") {
+      return result;
+    }
+  } catch {
+    // Content script not injected yet or stale listener.
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  return (await chrome.tabs.sendMessage(tabId, message)) as InjectComposerResponse;
 }
 
 export function buildUploadPlan(params: {

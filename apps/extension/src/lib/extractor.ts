@@ -24,10 +24,14 @@ const EXCLUDED_ANCESTOR_SELECTORS = [
   "[role='banner']",
 ].join(", ");
 
-const MODEL_RESPONSE_SELECTORS = [
+const TURN_CONTAINER_SELECTORS = [
   "model-response",
   "response-container",
   "[data-response-id]",
+].join(", ");
+
+const MODEL_RESPONSE_SELECTORS = [
+  TURN_CONTAINER_SELECTORS,
   "generated-image",
   "ucs-generated-image",
   "single-image",
@@ -130,6 +134,8 @@ export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): Sc
   const allImages = Array.from(doc.querySelectorAll("img"));
 
   const seenKeys = new Set<string>();
+  const turnMap = new Map<unknown, number>();
+  let nextTurnIndex = 1;
   const images: ExtractedImage[] = [];
 
   for (const img of allImages) {
@@ -152,11 +158,24 @@ export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): Sc
     }
     seenKeys.add(key);
 
+    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
+    let turnIndex: number | undefined;
+    if (turnEl) {
+      let assigned = turnMap.get(turnEl);
+      if (assigned === undefined) {
+        assigned = nextTurnIndex;
+        nextTurnIndex += 1;
+        turnMap.set(turnEl, assigned);
+      }
+      turnIndex = assigned;
+    }
+
     images.push({
       index: images.length + 1,
       originalUrl: src,
       fullResUrl: upgradeToFullResUrl(src),
       alt: (img.alt ?? "").trim(),
+      ...(turnIndex !== undefined ? { turnIndex } : {}),
     });
   }
 

@@ -487,6 +487,7 @@ describe("episode shot and character mapping", () => {
   test("buildUploadPlan maps 5 or 8 selected images in character mode with replace on first item per kind", () => {
     const basePrefs = {
       apiUrl: DEFAULT_STORYLOOM_API_URL,
+      topTab: "capture" as const,
       targetMode: "character" as const,
       characterId: "chr_1",
       projectId: "",

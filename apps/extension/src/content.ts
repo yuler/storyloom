@@ -1,4 +1,5 @@
 import { extractGeminiModelImages } from "./lib/extractor.ts";
+import { injectIntoGeminiComposer } from "./lib/injector.ts";
 import type { ExtensionMessage, FetchBlobResponse } from "./lib/types.ts";
 
 const GLOBAL_LISTENER_FLAG = "__STORYLOOM_GEMINI_EXT_LISTENER__";
@@ -50,6 +51,15 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   if (message?.type === "FETCH_BLOB_IMAGE") {
     void fetchBlobAsBase64(message.url).then(sendResponse);
     return true;
+  }
+
+  if (message?.type === "INJECT_GEMINI_COMPOSER") {
+    const result = injectIntoGeminiComposer(document, {
+      prompt: message.prompt,
+      files: message.files ?? [],
+    });
+    sendResponse(result);
+    return false;
   }
 
   return false;

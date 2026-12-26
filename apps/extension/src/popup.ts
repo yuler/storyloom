@@ -35,6 +35,7 @@ import {
   executeZipExport,
   scanGeminiTab,
 } from "./lib/popupTransfer.ts";
+import { createPatchPanel } from "./lib/patchPanel.ts";
 import {
   buildThumbTargetOptions,
   invertSelection,
@@ -61,12 +62,17 @@ import type {
   PopupPreferences,
   ScanResult,
   StoryloomCharacter,
+  StoryloomEpisodeDetail,
   StoryloomEpisodeSummary,
   StoryloomProject,
+  StoryloomProjectAsset,
+  TopViewTab,
 } from "./lib/types.ts";
 
 const els = getPopupElements();
 const confirmBar = createConfirmBar();
+const topTabPatchBtn = document.getElementById("top-tab-patch") as HTMLButtonElement;
+const topTabCaptureBtn = document.getElementById("top-tab-capture") as HTMLButtonElement;
 
 let activeTabId: number | null = null;
 let lastScan: ScanResult | null = null;
@@ -82,6 +88,53 @@ let projects: StoryloomProject[] = [];
 let episodes: StoryloomEpisodeSummary[] = [];
 let episodeShots: EpisodeShotOption[] = [];
 let projectAssetSlots: EpisodeShotOption[] = [];
+let currentEpisodeDetail: StoryloomEpisodeDetail | null = null;
+let currentProjectAssets: StoryloomProjectAsset[] = [];
+
+const patchPanel = createPatchPanel({
+  onSelectEpisode: (episodeId) => {
+    prefs.episodeId = episodeId;
+    prefs.startShotKey = "";
+    if (prefs.targetMode !== "project_assets") {
+      els.episodeSelect.value = episodeId;
+    }
+    void savePreferences(prefs);
+    void loadEpisodeShots(episodeId);
+  },
+  onEpisodeMutated: async () => {
+    await loadEpisodeShots(prefs.episodeId, { preserveOverrides: true });
+  },
+});
+
+function syncPatchPanel(): void {
+  const activeProject = projects.find((p) => p.id === prefs.projectId) ?? null;
+  void patchPanel.syncContext({
+    apiUrl: prefs.apiUrl,
+    apiOnline,
+    project: activeProject,
+    episodes,
+    episodeId: prefs.episodeId,
+    episodeDetail: currentEpisodeDetail,
+    characters,
+    projectAssets: currentProjectAssets,
+  });
+}
+
+function applyTopTabView(tab: TopViewTab): void {
+  prefs.topTab = tab;
+  const isPatch = tab === "patch";
+  topTabPatchBtn.setAttribute("aria-selected", String(isPatch));
+  topTabCaptureBtn.setAttribute("aria-selected", String(!isPatch));
+  patchPanel.root.hidden = !isPatch;
+  if (isPatch) {
+    els.mainControls.hidden = true;
+    els.noticeBox.hidden = true;
+  } else {
+    const hasGeminiTab = activeTabId !== null;
+    els.mainControls.hidden = !hasGeminiTab;
+    els.noticeBox.hidden = hasGeminiTab;
+  }
+}
 
 function getActiveSlotOptions(): EpisodeShotOption[] {
   return prefs.targetMode === "project_assets" ? projectAssetSlots : episodeShots;
@@ -488,14 +541,17 @@ async function loadEpisodeShots(
   }
   if (!apiOnline || !episodeId) {
     episodeShots = [];
+    currentEpisodeDetail = null;
     prefs.startShotKey = populateSelect(els.startShotSelect, [], "", "暂无镜头", isBusy);
     updateActionButtons();
+    syncPatchPanel();
     return;
   }
 
   const client = new StoryloomClient(prefs.apiUrl);
   try {
     const detail = await client.getEpisode(episodeId);
+    currentEpisodeDetail = detail;
     episodeShots = extractEpisodeShotOptions(detail);
     prefs.startShotKey = populateSelect(
       els.startShotSelect,
@@ -509,10 +565,12 @@ async function loadEpisodeShots(
     );
     await persistFormCache();
   } catch {
+    currentEpisodeDetail = null;
     episodeShots = [];
     prefs.startShotKey = populateSelect(els.startShotSelect, [], "", "加载镜头失败", isBusy);
   }
   updateActionButtons();
+  syncPatchPanel();
 }
 
 function syncEpisodeSelectForCurrentMode(): void {
@@ -562,8 +620,10 @@ async function loadProjectAssetSlots(
   }
   if (!apiOnline || !projectId) {
     projectAssetSlots = [];
+    currentProjectAssets = [];
     syncStartShotSelectForCurrentMode();
     updateActionButtons();
+    syncPatchPanel();
     return;
   }
   const client = new StoryloomClient(prefs.apiUrl);
@@ -572,12 +632,15 @@ async function loadProjectAssetSlots(
       episodeId: prefs.assetEpisodeFilter || undefined,
       missingFirst: true,
     });
+    currentProjectAssets = assets;
     projectAssetSlots = extractProjectAssetOptions(assets);
   } catch {
+    currentProjectAssets = [];
     projectAssetSlots = [];
   }
   syncStartShotSelectForCurrentMode();
   updateActionButtons();
+  syncPatchPanel();
 }
 
 async function loadEpisodesForProject(
@@ -634,6 +697,7 @@ async function refreshStoryloomConnection(): Promise<void> {
     populateSelect(els.episodeSelect, [], "", "未连接 API", isBusy);
     populateSelect(els.startShotSelect, [], "", "未连接 API", isBusy);
     updateActionButtons();
+    syncPatchPanel();
     return;
   }
 
@@ -686,15 +750,15 @@ async function runScan(): Promise<void> {
     selectedIndices.clear();
     els.subtitleEl.textContent = "非 Gemini 页面";
     els.subtitleEl.title = "未检测到 Gemini 页面";
-    els.mainControls.hidden = true;
     showNotice("请先打开 https://gemini.google.com/ 对话页面，再点击扩展图标。");
+    applyTopTabView(prefs.topTab);
     setStatus("");
     return;
   }
 
   activeTabId = tab.id;
-  els.mainControls.hidden = false;
   showNotice(null);
+  applyTopTabView(prefs.topTab);
 
   try {
     const result = await scanGeminiTab(tab.id);
@@ -910,6 +974,19 @@ async function handleDownloadZip(): Promise<void> {
 }
 
 function bindEvents(): void {
+  topTabPatchBtn.addEventListener("click", () => {
+    if (isBusy) return;
+    applyTopTabView("patch");
+    void savePreferences(prefs);
+  });
+
+  topTabCaptureBtn.addEventListener("click", () => {
+    if (isBusy) return;
+    applyTopTabView("capture");
+    void savePreferences(prefs);
+    void runScan();
+  });
+
   els.connPill.addEventListener("click", () => {
     els.settingsBox.hidden = !els.settingsBox.hidden;
     if (!els.settingsBox.hidden) {
@@ -1067,11 +1144,7 @@ function bindEvents(): void {
   });
 
   els.refreshBtn.addEventListener("click", () => {
-    if (apiOnline) {
-      void runScan();
-    } else {
-      void Promise.all([runScan(), refreshStoryloomConnection()]);
-    }
+    void Promise.all([runScan(), refreshStoryloomConnection()]);
   });
 }
 
@@ -1081,6 +1154,7 @@ async function init(): Promise<void> {
   prefs = await loadPreferences();
   els.apiUrlInput.value = prefs.apiUrl;
   els.strategySelect.value = prefs.fillStrategy;
+  applyTopTabView(prefs.topTab);
 
   const cached = await loadFormCache(prefs.apiUrl);
   if (cached) {
@@ -1093,6 +1167,7 @@ async function init(): Promise<void> {
 
   updateActionButtons();
   await Promise.all([runScan(), refreshStoryloomConnection()]);
+  applyTopTabView(prefs.topTab);
 }
 
 void init();

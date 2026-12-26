@@ -49,6 +49,7 @@ async function buildOnce(): Promise<boolean> {
   const defaultApiUrl = resolveDefaultApiUrl();
 
   const entries = [
+    { entry: resolve(srcDir, "background.ts"), name: "background.js" },
     { entry: resolve(srcDir, "content.ts"), name: "content.js" },
     { entry: resolve(srcDir, "popup.ts"), name: "popup.js" },
   ];
