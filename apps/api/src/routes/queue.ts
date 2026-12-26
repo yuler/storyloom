@@ -116,7 +116,7 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
     return c.json({
       ok: true,
-      autoStopWhenDone: scheduler.setAutoStopWhenDone(parsed.data.enabled),
+      autoStopWhenDone: await scheduler.setAutoStopWhenDone(parsed.data.enabled),
     });
   });
 

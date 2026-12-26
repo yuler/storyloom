@@ -122,7 +122,7 @@ export function QueuePanel({
   const session = queue?.session ?? null;
   const syncing = queue?.syncing ?? false;
   const checkingSession = !queue || (!session && syncing);
-  const autoStopWhenDone = queue?.autoStopWhenDone ?? false;
+  const autoStopWhenDone = queue?.autoStopWhenDone ?? true;
   const externalSessions = queue?.externalSessions ?? [];
   const running = queue?.running ?? false;
   const run = queue?.run;
@@ -202,7 +202,7 @@ export function QueuePanel({
   const autoStopToggle = (
     <label
       className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-      title="勾选后，当前所有排队和渲染任务完成时立即释放 Colab Session（触发后自动取消勾选）"
+      title="勾选后，当前所有排队和渲染任务完成时立即释放 Colab Session（偏好会记住，刷新后仍保持）"
     >
       <input
         type="checkbox"

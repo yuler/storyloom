@@ -155,6 +155,13 @@
       "when": 1798085800000,
       "tag": "0021_shot_review_and_generation_discard",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1798085900000,
+      "tag": "0022_app_settings",
+      "breakpoints": true
     }
   ]
 }

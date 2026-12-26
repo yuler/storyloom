@@ -229,6 +229,11 @@ export const tasks = sqliteTable("tasks", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
 export const textModelCalls = sqliteTable("text_model_calls", {
   id: text("id").primaryKey(),
   provider: text("provider").notNull(),

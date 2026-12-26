@@ -45,12 +45,15 @@ beforeAll(async () => {
       }),
   });
   app = createApp(ctx.db, { scheduler });
+  await scheduler.recover();
+  // Existing cases hold the session after render; production default is on.
+  await scheduler.setAutoStopWhenDone(false);
 });
 
 afterEach(async () => {
   failShots = [];
   cuPerShot = 0.2;
-  scheduler.setAutoStopWhenDone(false);
+  await scheduler.setAutoStopWhenDone(false);
   const snap = await scheduler.snapshot();
   if (snap.session) {
     await scheduler.stopSession().catch(() => {});
@@ -248,7 +251,7 @@ describe("persistent session & queue", () => {
     expect(dryState.sessions.size).toBe(0);
   });
 
-  it("auto-stops session when all tasks finish if autoStopWhenDone is enabled, then resets flag", async () => {
+  it("auto-stops session when all tasks finish if autoStopWhenDone is enabled, and keeps the preference", async () => {
     const { shotIds } = await seedEpisode(2);
     await post("/api/queue/enqueue", { shotIds });
 
@@ -265,7 +268,7 @@ describe("persistent session & queue", () => {
 
     const snap = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
     expect(snap.session).toBeNull();
-    expect(snap.autoStopWhenDone).toBe(false);
+    expect(snap.autoStopWhenDone).toBe(true);
     expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(2);
     expect(dryState.sessions.size).toBe(0);
   });
@@ -290,7 +293,7 @@ describe("persistent session & queue", () => {
 
     const snapAfterFail = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
     expect(snapAfterFail.session).toBeNull();
-    expect(snapAfterFail.autoStopWhenDone).toBe(false);
+    expect(snapAfterFail.autoStopWhenDone).toBe(true);
     expect(snapAfterFail.tasks.filter((t) => t.status === "failed").length).toBeGreaterThanOrEqual(1);
 
     // 3. Session started with --auto-stop does NOT stop if a new task is enqueued mid-render;
@@ -304,7 +307,7 @@ describe("persistent session & queue", () => {
 
     const snapMid = (await (await app.request("/api/queue")).json()) as QueueSnapshot;
     expect(snapMid.session).toBeNull();
-    expect(snapMid.autoStopWhenDone).toBe(false);
+    expect(snapMid.autoStopWhenDone).toBe(true);
     expect(snapMid.tasks.filter((t) => t.status === "queued")).toHaveLength(0);
   });
 
@@ -747,6 +750,7 @@ describe("persistent session & queue", () => {
         };
       },
     });
+    await localScheduler.recover();
 
     try {
       await localScheduler.syncColab();
@@ -815,6 +819,7 @@ describe("persistent session & queue", () => {
         };
       },
     });
+    await localScheduler.recover();
     const localApp = createApp(ctx.db, { scheduler: localScheduler });
     const localPost = async <T>(url: string, body?: unknown) => {
       const res = await localApp.request(url, json("POST", body ?? {}));

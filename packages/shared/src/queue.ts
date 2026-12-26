@@ -111,7 +111,7 @@ export interface QueueSnapshot {
   colabError: string | null;
   defaultBudget: number;
   defaultIdleTimeoutMin: number;
-  /** When true, automatically stop the Colab session once all queued/running tasks finish. */
+  /** When true, automatically stop the Colab session once all queued/running tasks finish. Persisted; defaults to on. */
   autoStopWhenDone: boolean;
 }
 

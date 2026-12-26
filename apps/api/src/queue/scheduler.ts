@@ -9,6 +9,11 @@ import { eq } from "drizzle-orm";
 import type { AppDb } from "../db";
 import { formatLogLines } from "../lib/log";
 import { generations, runs, tasks } from "../db/schema";
+import {
+  DEFAULT_AUTO_STOP_WHEN_DONE,
+  loadAutoStopWhenDone,
+  saveAutoStopWhenDone,
+} from "./autoStopPref";
 import { enqueueShots } from "./enqueue";
 import { newId, nowIso } from "../lib/ids";
 import { applyRemoteMetricsToRun } from "./colabMetrics";
@@ -42,7 +47,7 @@ import { toSessionView } from "./sessionView";
  * - User manually creates a session (allocate GPU + pre-warm ComfyUI & fl2va weights; ref2va weights are lazily prefetched only when a batch includes ref2va shots).
  * - While session is ready, enqueued shots render immediately in serial order.
  * - Idle timer (default 10 min) auto-stops the session when idle; extend adds time to the remaining countdown.
- * - Optional `autoStopWhenDone` flag stops the session immediately once all queued/running tasks finish, then resets to false.
+ * - Persisted `autoStopWhenDone` preference (default on) stops the session once all queued/running tasks finish.
  * - Session-level CU budget auto-stops the session and requeues remaining shots if exceeded.
  */
 export class Scheduler {
@@ -54,7 +59,7 @@ export class Scheduler {
   private ratePerHour: number | null = null;
   private colabUser: string | null = null;
   private colabError: string | null = null;
-  private autoStopWhenDone = false;
+  private autoStopWhenDone = DEFAULT_AUTO_STOP_WHEN_DONE;
   private readonly logBuffer = new QueueLogBuffer();
   private listeners = new Set<(s: QueueSnapshot) => void>();
   private queueChangeListeners = new Set<() => void>();
@@ -106,6 +111,7 @@ export class Scheduler {
   }
 
   async recover(): Promise<void> {
+    this.autoStopWhenDone = await loadAutoStopWhenDone(this.db);
     await recoverStaleTasks(this.db);
   }
 
@@ -340,8 +346,8 @@ export class Scheduler {
     return result;
   }
 
-  setAutoStopWhenDone(enabled: boolean): boolean {
-    this.autoStopWhenDone = enabled;
+  async setAutoStopWhenDone(enabled: boolean): Promise<boolean> {
+    this.autoStopWhenDone = await saveAutoStopWhenDone(this.db, enabled);
     this.notify();
     return this.autoStopWhenDone;
   }
@@ -359,7 +365,10 @@ export class Scheduler {
     }
 
     if (opts.autoStopWhenDone !== undefined) {
-      this.autoStopWhenDone = opts.autoStopWhenDone;
+      this.autoStopWhenDone = await saveAutoStopWhenDone(
+        this.db,
+        opts.autoStopWhenDone
+      );
     }
 
     const runId = newId("run");
@@ -716,7 +725,6 @@ export class Scheduler {
         }
         if (remaining.length === 0) {
           this.log(`[auto-stop] All queued tasks finished; stopping session ${this.session.name}.`);
-          this.autoStopWhenDone = false;
           this.notify();
           await this.stopSessionInternal("auto_done");
           return;

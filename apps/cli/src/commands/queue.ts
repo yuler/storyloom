@@ -129,7 +129,7 @@ export function registerQueueCommands(
     .option("--gpu <chain>", "GPU fallback chain, e.g. A100,L4 or L4")
     .option("--budget <cu>", "Session CU budget limit (or 'none' for unlimited)")
     .option("--idle-min <minutes>", "Auto-stop idle timeout in minutes (default 10)")
-    .option("--auto-stop", "Auto-stop the session once all queued/running tasks finish")
+    .option("--auto-stop", "Force-enable auto-stop when the queue finishes (preference is persisted)")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
@@ -163,7 +163,7 @@ export function registerQueueCommands(
 
   session
     .command("auto-stop <state>")
-    .description("Toggle auto-stopping the session when all tasks finish (on|off)")
+    .description("Persist auto-stop when all tasks finish (on|off)")
     .action(async (state: string) => {
       const { rt, api } = getCtx();
       const normalized = state.trim().toLowerCase();
