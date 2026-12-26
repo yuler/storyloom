@@ -6,6 +6,13 @@ import type {
   UsageRange,
 } from "@storyloom/shared";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { ColabTimelineChart } from "./ColabTimelineChart";
 import {
@@ -139,77 +146,130 @@ export function ColabUsageSection({
             }}
           />
 
-          <select
-            aria-label="GPU 筛选"
+          <Select
             value={gpu}
-            onChange={(e) => {
-              setGpu(e.target.value);
-              setPage(1);
+            onValueChange={(value) => {
+              if (value) {
+                setGpu(value);
+                setPage(1);
+              }
             }}
-            className="h-7 rounded-md border bg-card px-2 text-xs text-foreground"
           >
-            <option value="all">全部 GPU</option>
-            {(options?.gpus ?? []).map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              size="sm"
+              aria-label="GPU 筛选"
+              className="h-7 bg-card px-2.5 text-xs"
+            >
+              <SelectValue>{gpu === "all" ? "全部 GPU" : gpu}</SelectValue>
+            </SelectTrigger>
+            <SelectContent className="w-auto min-w-32">
+              <SelectItem value="all" className="text-xs">
+                全部 GPU
+              </SelectItem>
+              {(options?.gpus ?? []).map((g) => (
+                <SelectItem key={g} value={g} className="text-xs">
+                  {g}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {view === "shots" && (
             <>
-              <select
-                aria-label="模式筛选"
+              <Select
                 value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  setPage(1);
+                onValueChange={(value) => {
+                  if (value) {
+                    setMode(value);
+                    setPage(1);
+                  }
                 }}
-                className="h-7 rounded-md border bg-card px-2 text-xs text-foreground"
               >
-                <option value="all">全部模式</option>
-                {(options?.modes ?? []).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="模式筛选"
+                  className="h-7 bg-card px-2.5 text-xs"
+                >
+                  <SelectValue>{mode === "all" ? "全部模式" : mode}</SelectValue>
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-32">
+                  <SelectItem value="all" className="text-xs">
+                    全部模式
+                  </SelectItem>
+                  {(options?.modes ?? []).map((m) => (
+                    <SelectItem key={m} value={m} className="text-xs">
+                      {m}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-              <select
-                aria-label="状态筛选"
+              <Select
                 value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value as ColabShotStatusFilter);
-                  setPage(1);
+                onValueChange={(value) => {
+                  if (value) {
+                    setStatus(value as ColabShotStatusFilter);
+                    setPage(1);
+                  }
                 }}
-                className="h-7 rounded-md border bg-card px-2 text-xs text-foreground"
               >
-                {STATUS_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="状态筛选"
+                  className="h-7 bg-card px-2.5 text-xs"
+                >
+                  <SelectValue>
+                    {STATUS_OPTIONS.find((opt) => opt.value === status)
+                      ?.label ?? "全部状态"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-28">
+                  {STATUS_OPTIONS.map((opt) => (
+                    <SelectItem
+                      key={opt.value}
+                      value={opt.value}
+                      className="text-xs"
+                    >
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </>
           )}
 
           {(options?.accounts.length ?? 0) > 0 && (
-            <select
-              aria-label="Colab 账号筛选"
+            <Select
               value={account}
-              onChange={(e) => {
-                setAccount(e.target.value);
-                setPage(1);
+              onValueChange={(value) => {
+                if (value) {
+                  setAccount(value);
+                  setPage(1);
+                }
               }}
-              className="h-7 max-w-44 rounded-md border bg-card px-2 text-xs text-foreground"
             >
-              <option value="all">全部账号</option>
-              {(options?.accounts ?? []).map((acc) => (
-                <option key={acc} value={acc}>
-                  {acc}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                size="sm"
+                aria-label="Colab 账号筛选"
+                className="h-7 max-w-44 bg-card px-2.5 text-xs"
+              >
+                <SelectValue>
+                  <span className="truncate">
+                    {account === "all" ? "全部账号" : account}
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent className="w-auto min-w-36">
+                <SelectItem value="all" className="text-xs">
+                  全部账号
+                </SelectItem>
+                {(options?.accounts ?? []).map((acc) => (
+                  <SelectItem key={acc} value={acc} className="text-xs">
+                    {acc}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
         </div>
       </div>

@@ -1,7 +1,13 @@
 import type { ColabUsageOptions } from "@storyloom/shared";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
-const SELECT_CLASS =
-  "h-7 max-w-44 rounded-md border bg-card px-2 text-xs text-foreground disabled:opacity-50";
+const TRIGGER_CLASS = "h-7 max-w-44 bg-card px-2.5 text-xs";
 
 /** Linked project → episode selects for the Colab usage section. */
 export function ColabScopeFilter({
@@ -21,39 +27,81 @@ export function ColabScopeFilter({
 
   if (projects.length === 0 && !options?.hasUnassignedProject) return null;
 
+  const projectLabel =
+    project === "all"
+      ? "全部项目"
+      : project === "none"
+        ? "未归属"
+        : (selected?.name ?? "全部项目");
+
+  const episodeValue = episodeDisabled ? "all" : episode;
+  const episodeLabel =
+    episodeValue === "all"
+      ? "全部分集"
+      : (selected?.episodes.find((ep) => ep.id === episodeValue)?.name ??
+        "全部分集");
+
   return (
     <>
-      <select
-        aria-label="项目筛选"
+      <Select
         value={project}
-        onChange={(e) => onChange({ project: e.target.value, episode: "all" })}
-        className={SELECT_CLASS}
+        onValueChange={(value) => {
+          if (value) onChange({ project: value, episode: "all" });
+        }}
       >
-        <option value="all">全部项目</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-        {options?.hasUnassignedProject && (
-          <option value="none">未归属</option>
-        )}
-      </select>
+        <SelectTrigger
+          size="sm"
+          aria-label="项目筛选"
+          className={TRIGGER_CLASS}
+        >
+          <SelectValue>
+            <span className="truncate">{projectLabel}</span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className="w-auto min-w-36">
+          <SelectItem value="all" className="text-xs">
+            全部项目
+          </SelectItem>
+          {projects.map((p) => (
+            <SelectItem key={p.id} value={p.id} className="text-xs">
+              {p.name}
+            </SelectItem>
+          ))}
+          {options?.hasUnassignedProject && (
+            <SelectItem value="none" className="text-xs">
+              未归属
+            </SelectItem>
+          )}
+        </SelectContent>
+      </Select>
 
-      <select
-        aria-label="分集筛选"
-        value={episodeDisabled ? "all" : episode}
+      <Select
+        value={episodeValue}
         disabled={episodeDisabled}
-        onChange={(e) => onChange({ project, episode: e.target.value })}
-        className={SELECT_CLASS}
+        onValueChange={(value) => {
+          if (value) onChange({ project, episode: value });
+        }}
       >
-        <option value="all">全部分集</option>
-        {(selected?.episodes ?? []).map((ep) => (
-          <option key={ep.id} value={ep.id}>
-            {ep.name}
-          </option>
-        ))}
-      </select>
+        <SelectTrigger
+          size="sm"
+          aria-label="分集筛选"
+          className={TRIGGER_CLASS}
+        >
+          <SelectValue>
+            <span className="truncate">{episodeLabel}</span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className="w-auto min-w-36">
+          <SelectItem value="all" className="text-xs">
+            全部分集
+          </SelectItem>
+          {(selected?.episodes ?? []).map((ep) => (
+            <SelectItem key={ep.id} value={ep.id} className="text-xs">
+              {ep.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </>
   );
 }
