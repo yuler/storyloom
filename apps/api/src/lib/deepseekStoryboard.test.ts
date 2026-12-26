@@ -331,7 +331,8 @@ describe("generateEpisodeStoryboard", () => {
 
     expect(systemPrompt).toContain("3~10 秒");
     expect(systemPrompt).toContain("优先严格保留脚本标注的单镜时长");
-    expect(systemPrompt).toContain("约 3~4.5 个汉字/秒");
+    expect(systemPrompt).toContain("约 3~3.5 个汉字/秒");
+    expect(systemPrompt).toContain("接力长镜头");
     expect(shots.map((s) => s.durationSec)).toEqual([7, 8, 10]);
   });
 

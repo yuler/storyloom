@@ -3,6 +3,7 @@ import {
   MAX_SHOT_REF_IMAGES,
   ProjectAssetKindSchema,
   StoryboardShotModeSchema,
+  computeMinDialogueDurationSec,
   describeAspectRatio,
   formatH3SpokenDialogue,
   getFirstKeyframePrompt,
@@ -80,6 +81,7 @@ const RawShotSchema = z.object({
   keyframes: z.array(RawKeyframeSchema).optional(),
   videoPrompt: z.string().trim().min(1),
   subtitle: z.string().optional().default(""),
+  continueFromPrev: z.boolean().optional().default(false),
 });
 
 const DeepSeekStoryboardResponseSchema = z.object({
@@ -167,7 +169,7 @@ export async function generateEpisodeStoryboardWithAssets(
     "     * 严禁写「张嘴说话」「诉说着什么」「大喊」「聊了几句」这类没有原话的虚指！",
     "     * MiniMax H3 会把引号里的文字当成画面上要画出来的字。对白一旦写成 “……” 「……」 \"……\"，就容易把台词画进画面。声音要保留，成片字幕后期再叠。",
     "     * 有对白的镜头：必须明确写出说话人姓名、声线质感/情绪（严格贴合该角色的「声线设定」以保持跨镜头声音一致），并给说话人稳定编号 (S1)/(S2)。原话必须放进 <d>[Chinese] ...</d>。说话人、动作、语气写在标签外面。示例：原野 (S1) 从困惑转为惊讶，大声问：<d>[Chinese] 啥？不是早就确定小棉袄了吗，咋突然变卦了？</d>",
-    "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度匹配该镜实际 durationSec（约 3~4.5 个汉字/秒，避免台词过长说不完或过短留白过多），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
+    "     * 严禁把对白放进任何引号。引号只允许用于画面里真实可见的招牌、标签文字。台词长度必须宽松匹配该镜实际 durationSec（约 3~3.5 个汉字/秒，并预留 1~1.5 秒呼吸留白，严禁把 18~25 字长句塞进 4 秒短镜导致语速过赶或截断），并补充具体现场音效（如玻璃杯碰撞、手机提示音、椅子挪动、笑声等）。",
     "     * 知识讲解、情绪转折、人物互动优先给短对白；纯动作、过场、空镜、书写或操作过程可以无对白。",
     "     * 无对白的镜头：严禁出现任何说话、旁白或口播词，直接用纯视觉动词描写画面动作，并另起一句只写客观环境底噪与细微物理音效（如「室内安静，只有窗外细雨声与挂钟滴答声。」），不要写「无对白」「无背景音」等否定指令，也不要把挠头/抓耳等肢体动作写成口语拟声词，防止模型把动作指令读成人声。",
     "     * 描写通知或声音时用具象画面动作与纯听觉描述（如「手机在桌面连续震动并发出提示音」），避免在手机/屏幕描写旁堆砌「此起彼伏」「红光闪烁」等四字成语，防止模型把抽象词画成漂浮气泡文字；非对白镜头也避免使用「讲解」「解说」「口播」「旁白」等强字幕触发词。",
@@ -175,7 +177,10 @@ export async function generateEpisodeStoryboardWithAssets(
     "3. subtitle（用于成片外挂/烧录字幕）：",
     "   - 必须与本镜 videoPrompt 里 <d> 标签中的原话严格对应（无对白镜头填 \"\"；有对白时只写台词原文，不要加「角色名：」或「人名：」前缀）。字幕只写在 subtitle 字段，不要写进 videoPrompt。",
     "   - 若单镜较长（如 6~10 秒）且包含多句对白或明显停顿，请在 subtitle 中按行输出带镜内相对时间戳的多行格式，例如 \"[0.2-3.6] 第一句台词\\n[4.0-8.4] 第二句台词\"（起止秒数必须在 0~durationSec 范围内，便于后期精准合成 SRT 字幕）；短镜单句可直接写纯文本或单行时间戳。",
-    "【单镜时长规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时再按 10 秒上限处理或拆镜）；若脚本未标注单镜时长，自由规划时常规动作镜头建议控制在 4~6 秒，需要完整口播、复杂动作、慢镜头或氛围长镜时可按需拉长至 7~10 秒，并在 videoPrompt 中搭配相应节奏的连续动作或运镜描述。超过 10 秒的长叙事请拆成相邻的多个镜头。",
+    "【单镜时长与接力长镜头规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时拆为接力长镜）；自由规划时：",
+    "   - 无台词镜头（纯反应、空镜、动作过场）：控制在 3~5 秒保持节奏干脆；",
+    "   - 有台词镜头：至少 5 秒起步，按「汉字数÷3.5 + 1.2 秒呼吸余量」给足时长（6~10 秒很正常），避免镜头频繁跳跃、台词说不完；",
+    "   - 接力长镜头（continueFromPrev）：当整集目标时长 ≥90 秒（或故事概要里显式要求长镜头）时，默认挑选 1 处最适合连续演绎的核心/高潮段落，拆成 2~3 段连续的 8~10 秒子镜头（总长约 16~27 秒）做成一镜到底长镜头：第 1 段设 continueFromPrev=false 且必须规划 last 尾帧作为交接画面；第 2~3 段设 continueFromPrev=true（首帧直接复用上段尾帧，imagePrompt/first 与上段 last 保持同一画面，videoPrompt 紧接上段末尾动作与运镜无缝推进，不切机位）。常规切镜一律设 continueFromPrev=false。若故事概要明确说明不需要长镜头则全部设 false。",
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
     "4. 项目级基础视觉素材（newProjectAssets 与每镜 projectAssetIds / projectAssetNames）：",
@@ -183,7 +188,7 @@ export async function generateEpisodeStoryboardWithAssets(
     "   - 优先复用用户提供的「项目已有素材」：直接把已有素材 id 填入对应镜头的 projectAssetIds，严禁在 newProjectAssets 里重复建档。",
     `   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并为每个新增素材写清 description（视觉设定）和给 Gemini 用的 ${ar.promptLabel}纯净参考图 imagePrompt（无人物无文字无水印）。`,
     "   - 每个镜头用 projectAssetIds（已有素材 ID）和 projectAssetNames（对应已有或新增素材的名称）标注本镜用到的素材。",
-    `严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "${ar.label} 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 4, "mode": "i2v", "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。`,
+    `严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "${ar.label} 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 6, "mode": "i2v", "continueFromPrev": false, "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。`,
   ].join("\n");
 
   const characterLines =
@@ -319,12 +324,24 @@ export async function generateEpisodeStoryboardWithAssets(
     });
     const firstPrompt = getFirstKeyframePrompt(normalizedKeyframes, "");
 
+    const formattedVideoPrompt = formatH3SpokenDialogue(shot.videoPrompt);
+    const trimmedSubtitle = shot.subtitle.trim();
+    const minDialogueDur = computeMinDialogueDurationSec(
+      trimmedSubtitle,
+      formattedVideoPrompt
+    );
+    const safeDurationSec = Math.min(
+      10,
+      Math.max(3, Math.max(Math.round(shot.durationSec * 10) / 10, minDialogueDur))
+    );
+
     return {
       id: newId("sb"),
       order: idx + 1,
       title: shot.title,
-      durationSec: Math.min(10, Math.round(shot.durationSec * 10) / 10),
+      durationSec: safeDurationSec,
       mode: resolvedMode,
+      continueFromPrev: idx > 0 ? Boolean(shot.continueFromPrev) : false,
       characterIds,
       projectAssetIds: Array.from(matchedAssetIds),
       characterOutfitOverrides: {},
@@ -335,8 +352,8 @@ export async function generateEpisodeStoryboardWithAssets(
         assetUrl: null,
         edgeId: null,
       })),
-      videoPrompt: formatH3SpokenDialogue(shot.videoPrompt),
-      subtitle: shot.subtitle.trim(),
+      videoPrompt: formattedVideoPrompt,
+      subtitle: trimmedSubtitle,
       imageAssetId: null,
       imageAssetUrl: null,
       syncedShotId: null,

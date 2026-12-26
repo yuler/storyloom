@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Plus,
   Trash2,
@@ -225,6 +226,27 @@ export function StoryboardShotCard({
         >
           镜 {shot.order}
         </Badge>
+        {shot.order > 1 && (
+          <button
+            type="button"
+            onClick={() =>
+              onUpdate({ continueFromPrev: !shot.continueFromPrev })
+            }
+            title={
+              shot.continueFromPrev
+                ? "已开启接力长镜（承接上一镜尾帧，拼接强制 0s 硬切），点击取消"
+                : "点击标记为承接上一镜的接力长镜"
+            }
+            className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10px] font-medium transition-colors ${
+              shot.continueFromPrev
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Link2 className="size-2.5" />
+            {shot.continueFromPrev ? "承接上镜" : "接力"}
+          </button>
+        )}
         <Input
           value={title}
           onChange={(e) => setTitle(e.target.value)}

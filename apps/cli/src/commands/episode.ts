@@ -277,7 +277,7 @@ export function registerEpisodeCommands(
   episode
     .command("stitch <episodeId>")
     .description("Stitch completed shot videos into a final episode mp4")
-    .option("--transition <type>", "none | fade | fadeblack (also accepts cut)", "fade")
+    .option("--transition <type>", "none | fade | fadeblack (also accepts cut)", "none")
     .option("--transition-sec <sec>", "Transition duration in seconds")
     .option("--burn-subtitles", "Burn subtitles into output video")
     .option("--no-burn-subtitles", "Disable burning subtitles into output video")

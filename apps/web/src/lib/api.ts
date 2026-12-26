@@ -324,6 +324,7 @@ export const api = {
       modeManual?: boolean;
       seed?: number;
       seedLocked?: boolean;
+      continueFromPrev?: boolean;
       length?: number | null;
     }) => request<Shot>("/api/shots", jsonInit("POST", data)),
     update: (
@@ -339,9 +340,25 @@ export const api = {
         modeManual?: boolean;
         seed?: number;
         seedLocked?: boolean;
+        continueFromPrev?: boolean;
         length?: number | null;
       }
     ) => request<Shot>(`/api/shots/${id}`, jsonInit("PATCH", data)),
+    extractLastFrame: (
+      id: string,
+      data: {
+        action?: "attach_next" | "create_next" | "extract_only";
+        generationId?: string;
+        targetShotId?: string;
+      } = {}
+    ) =>
+      request<{
+        asset: Asset;
+        sourceShotId: string;
+        sourceGenerationId: string;
+        targetShot: Shot | null;
+        createdShot: boolean;
+      }>(`/api/shots/${id}/extract-last-frame`, jsonInit("POST", data)),
     reorder: (episodeId: string, shotIds: string[]) =>
       request<Shot[]>("/api/shots/order", jsonInit("PUT", { episodeId, shotIds })),
     refine: (id: string, data: ShotRefineRequest) =>

@@ -398,11 +398,39 @@ export function useEpisodeCanvas({
 
   const updateNodeData = useCallback(
     (nodeId: string, patch: Record<string, unknown>) => {
-      const nextNodes = latestStateRef.current.nodes.map((node) =>
-        node.id === nodeId
-          ? ({ ...node, data: { ...node.data, ...patch } } as StoryFlowNode)
-          : node
-      );
+      const currentNodes = latestStateRef.current.nodes;
+      const target = currentNodes.find((n) => n.id === nodeId);
+      const hasAssetSync =
+        target?.type === "image" &&
+        ("assetId" in patch || "assetUrl" in patch || "filename" in patch);
+      const mirrorRootId =
+        target?.type === "image"
+          ? (target.data.mirrorOfNodeId || target.id)
+          : null;
+      const assetSyncPatch: Record<string, unknown> = {};
+      if (hasAssetSync) {
+        if ("assetId" in patch) assetSyncPatch.assetId = patch.assetId;
+        if ("assetUrl" in patch) assetSyncPatch.assetUrl = patch.assetUrl;
+        if ("filename" in patch) assetSyncPatch.filename = patch.filename;
+      }
+
+      const nextNodes = currentNodes.map((node) => {
+        if (node.id === nodeId) {
+          return { ...node, data: { ...node.data, ...patch } } as StoryFlowNode;
+        }
+        if (
+          hasAssetSync &&
+          mirrorRootId &&
+          node.type === "image" &&
+          (node.id === mirrorRootId || node.data.mirrorOfNodeId === mirrorRootId)
+        ) {
+          return {
+            ...node,
+            data: { ...node.data, ...assetSyncPatch },
+          } as StoryFlowNode;
+        }
+        return node;
+      });
       latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
       scheduleSave();
@@ -414,9 +442,21 @@ export function useEpisodeCanvas({
     (nodeId: string) => {
       const target = latestStateRef.current.nodes.find((n) => n.id === nodeId);
       if (!target) return;
-      const nextNodes = latestStateRef.current.nodes.filter(
-        (n) => n.id !== nodeId
-      );
+      const nextNodes = latestStateRef.current.nodes
+        .filter((n) => n.id !== nodeId)
+        .map((n) => {
+          if (n.type === "image" && n.data.mirrorOfNodeId === nodeId) {
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                mirrorOfNodeId: undefined,
+                mirrorOfLabel: undefined,
+              },
+            } as StoryFlowNode;
+          }
+          return n;
+        });
       const nextEdges = latestStateRef.current.edges.filter(
         (e) => e.source !== nodeId && e.target !== nodeId
       );

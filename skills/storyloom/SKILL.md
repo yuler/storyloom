@@ -101,14 +101,16 @@ Changes made through the CLI automatically trigger live refresh in any open Stor
 
 When drafting, rewriting, or editing storyboards/shots directly (instead of calling `episode storyboard generate`), follow the same rules used by Storyloom's built-in AI storyboard generator (`apps/api/src/lib/deepseekStoryboard.ts`) so MiniMax H3 video + audio and Gemini keyframes stay stable and well-paced:
 
-### 1. Shot Duration & Pacing (`durationSec`)
+### 1. Shot Duration, Pacing & Chained Long Takes (`durationSec`, `continueFromPrev`)
 
-- Every shot MUST be **3–10 seconds** (never exceed 10s; split longer beats into adjacent shots).
-- **Vary durations by rhythm** — never make every shot a uniform 5s:
-  - **3–4s**: quick reactions, visual gags, silent cutaways, transitions, single small actions.
-  - **4–6s**: standard dialogue or action beats.
-  - **7–10s**: full spoken delivery, multi-step physical actions, emotional/comedic escalations, or climax turns (pair with 2–3 keyframes and continuous camera/action motion).
-- If the user's script already marks explicit per-shot durations, preserve them (splitting only if > 10s).
+- Every shot MUST be **3–10 seconds** (never exceed 10s; H3 single-pass sweet spot is ≤10s, and `steps` stays at the Turbo LoRA sweet spot: `8` for `i2v`/`t2v`, `4` for `ref2va`).
+- **Vary durations by rhythm & protect spoken dialogue**:
+  - **3–5s**: **silent** quick reactions, visual gags, cutaways, transitions, single small actions.
+  - **5–10s (spoken dialogue floor)**: Any shot with spoken dialogue MUST be **≥ 5s** (`≥ 124 frames`), floored by `ceil(spokenChars / 3.5 + 1.2s breathing room)` (capped at `10s / 243 frames`), and aligned upward to H3's `17k + 5` frame grid so durations never silently shrink.
+- **Chained Long Takes (16–30s continuous takes via `continueFromPrev: true`)**:
+  - For episodes ≥ 90s (or when the script requests a long take), plan 1 core/climax beat as **2–3 consecutive 8–10s sub-shots**: Segment 1 has `continueFromPrev: false` with a `last` handoff keyframe; Segments 2–3 have `continueFromPrev: true` reusing the previous segment's `last` frame as their `first` frame (or extracted from the rendered video via `storyloom shot extract-last-frame <shotId>`).
+  - During `episode stitch`, default transition is hard cut (`none`), and any `continueFromPrev` boundary ALWAYS forces a 0s hard cut with 1-frame handoff deduplication.
+- If the user's script already marks explicit per-shot durations, preserve them (splitting into chained sub-shots if > 10s).
 
 ### 2. Mode Strategy (`mode`: `i2v` vs `ref2va`)
 
@@ -136,7 +138,7 @@ For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2�
 - **Every shot needs concrete audio, not forced dialogue**:
   - **Spoken dialogue**: Specify speaker, tone/emotion, and a consistent speaker ID `(S1)`/`(S2)`/`(S3)`. Wrap the exact spoken line in `<d>[Chinese] ...</d>` — **NEVER wrap dialogue in quotes** (`“”`, `「」`, `""`), because H3 draws quoted text onto the video (quotes are only for real visible signs/labels). Never use vague placeholders like `张嘴说话` or `聊了几句`.
     - Example: `小林 (S1) 崩溃大喊：<d>[Chinese] 我这周就改了三个错别字，你给我写成重构底层架构？！</d>`
-  - **Line length**: Match `durationSec` at **~3–4.5 Chinese characters per second**, plus concrete foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
+  - **Line length**: Match `durationSec` at **~3–3.5 Chinese characters per second + 1.2s breathing room** (spoken shots ≥ 5s), plus concrete foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
   - **Silent shots (no dialogue)**: Pure visual action + objective ambient/physical sound effects only (e.g., `室内安静，只有键盘敲击声和空调低鸣。`). Never write negative directives (`无对白`, `无背景音`), subtitle-trigger words (`讲解`, `解说`, `口播`, `旁白`), or spoken onomatopoeia for physical gestures.
 - **No subtitle/watermark mentions**: Never mention subtitles, captions, watermarks, or prohibitions like `不要字幕`. Avoid abstract four-character idioms next to phone/screen descriptions (which can trigger floating text bubbles).
 
@@ -152,6 +154,7 @@ For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2�
 storyloom shot list <episodeId>
 storyloom shot create <episodeId> --name "镜 1" --mode i2v --prompt "..." --subtitle "..."
 storyloom shot update <shotId> --prompt-file - <<< "Updated long prompt..."
+storyloom shot extract-last-frame <shotId> --action attach_next
 ```
 
 ### 4. Render Queue, Session, and Export
@@ -161,7 +164,7 @@ storyloom queue status
 storyloom queue enqueue --episode <episodeId>
 storyloom session start --gpu A100,L4 --budget 20
 storyloom generation list <episodeId>
-storyloom episode stitch <episodeId> --transition fade --burn-subtitles
+storyloom episode stitch <episodeId> --transition none --burn-subtitles
 storyloom episode export-bundle <episodeId> -o episode.zip
 storyloom episode import-bundle <projectId> episode.zip
 ```
@@ -175,7 +178,7 @@ storyloom episode import-bundle <projectId> episode.zip
 | `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload/set-default/delete`                               |
 | `episode`       | `get`, `create`, `update`, `delete`, `sync-canvas`, `stitch`, `export-bundle`, `import-bundle`               |
 | `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
-| `shot`          | `list`, `create`, `update`, `delete`                                                                         |
+| `shot`          | `list`, `create`, `update`, `refine`, `extract-last-frame`, `delete`                                         |
 | `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |
 | `character *`   | `prompt set`, `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                     |
 | `asset`         | `upload`, `get`, `download`                                                                                  |

@@ -1,5 +1,5 @@
 import {
-  durationSecToFrames,
+  durationSecToH3Frames,
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
   ShotKeyframePromptSchema,
@@ -86,6 +86,7 @@ export function shotFieldsFromPlan(plan: StoryboardShotPlan, fps: number) {
     prompt: plan.videoPrompt,
     subtitle: plan.subtitle ?? "",
     mode,
-    length: durationSecToFrames(plan.durationSec, fps),
+    continueFromPrev: Boolean(plan.continueFromPrev),
+    length: durationSecToH3Frames(plan.durationSec, fps),
   };
 }

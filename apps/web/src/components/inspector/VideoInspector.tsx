@@ -4,7 +4,7 @@ import {
   type GenerationView,
   type QueueSnapshot,
 } from "@storyloom/shared";
-import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { ClipboardPaste, Film, PlusCircle, Trash2, Upload } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import type { VideoFlowNode } from "@/types/canvas";
 
 interface VideoInspectorProps {
   node: VideoFlowNode;
+  shotId?: string;
   targetAspect?: { width: number; height: number };
   generations?: GenerationView[];
   queue?: QueueSnapshot;
@@ -37,6 +38,7 @@ interface VideoInspectorProps {
 
 export function VideoInspector({
   node,
+  shotId,
   targetAspect,
   generations,
   queue,
@@ -48,6 +50,8 @@ export function VideoInspector({
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState<"attach_next" | "create_next" | null>(null);
+  const [extractNotice, setExtractNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [videoDims, setVideoDims] = useState<
     { url: string; dims: MediaDimensions } | undefined
@@ -155,6 +159,30 @@ export function VideoInspector({
       setError(err instanceof Error ? err.message : "粘贴视频失败");
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleExtractLastFrame = async (action: "attach_next" | "create_next") => {
+    if (!shotId || extracting) return;
+    setError(null);
+    setExtractNotice(null);
+    setExtracting(action);
+    try {
+      const res = await api.shots.extractLastFrame(shotId, {
+        action,
+        ...(active?.status === "done" && !showUploaded
+          ? { generationId: active.id }
+          : {}),
+      });
+      setExtractNotice(
+        res.createdShot
+          ? `已提取尾帧并新建接力镜「${res.targetShot?.name ?? ""}」`
+          : `已提取尾帧并设为「${res.targetShot?.name ?? "下一镜"}」首帧`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "提取尾帧失败");
+    } finally {
+      setExtracting(null);
     }
   };
 
@@ -287,6 +315,41 @@ export function VideoInspector({
             showDimensions
           />
         </div>
+        {shotId && versions.some((v) => v.status === "done") && (
+          <div className="space-y-1.5 pt-1">
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={extracting !== null}
+                onClick={() => void handleExtractLastFrame("attach_next")}
+                className="h-7 gap-1 px-2 text-[11px]"
+                title="提取当前视频最后一帧，设为下一镜的首帧并标记接力长镜"
+              >
+                <Film className="size-3 shrink-0" />
+                {extracting === "attach_next" ? "提取中..." : "尾帧→下镜首帧"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={extracting !== null}
+                onClick={() => void handleExtractLastFrame("create_next")}
+                className="h-7 gap-1 px-2 text-[11px]"
+                title="提取当前视频最后一帧，并紧随其后新建一段接力长镜"
+              >
+                <PlusCircle className="size-3 shrink-0" />
+                {extracting === "create_next" ? "新建中..." : "尾帧+新建续段"}
+              </Button>
+            </div>
+            {extractNotice && (
+              <p className="rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                {extractNotice}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="space-y-1.5">

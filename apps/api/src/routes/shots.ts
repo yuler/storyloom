@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
 import { characters, episodes, projects, shots } from "../db/schema";
+import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { refineShotContent } from "../lib/shotRefine";
 import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
@@ -31,6 +32,7 @@ const createShotSchema = z.object({
   modeManual: z.boolean().optional().default(false),
   seed: z.number().int().optional(),
   seedLocked: z.boolean().optional().default(false),
+  continueFromPrev: z.boolean().optional().default(false),
   length: z.number().int().positive().nullable().optional(),
 });
 
@@ -46,7 +48,17 @@ const updateShotSchema = z.object({
   modeManual: z.boolean().optional(),
   seed: z.number().int().optional(),
   seedLocked: z.boolean().optional(),
+  continueFromPrev: z.boolean().optional(),
   length: z.number().int().positive().nullable().optional(),
+});
+
+const extractLastFrameSchema = z.object({
+  action: z
+    .enum(["attach_next", "create_next", "extract_only"])
+    .optional()
+    .default("attach_next"),
+  generationId: z.string().min(1).optional(),
+  targetShotId: z.string().min(1).optional(),
 });
 
 const reorderShotsSchema = z.object({
@@ -145,6 +157,7 @@ export function createShotsRoutes(
       modeManual: parsed.data.modeManual,
       seed,
       seedLocked: parsed.data.seedLocked,
+      continueFromPrev: parsed.data.continueFromPrev,
       length: parsed.data.length ?? null,
       createdAt: now,
       updatedAt: now,
@@ -345,6 +358,28 @@ export function createShotsRoutes(
       }
       const message = err instanceof Error ? err.message : "单镜 AI 优化失败";
       return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/:id/extract-last-frame", async (c) => {
+    const id = c.req.param("id");
+    const parsed = extractLastFrameSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    try {
+      const result = await extractShotLastFrame(db, {
+        shotId: id,
+        action: parsed.data.action,
+        generationId: parsed.data.generationId,
+        targetShotId: parsed.data.targetShotId,
+      });
+      return c.json(result, result.createdShot ? 201 : 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "提取尾帧失败";
+      const status = message.includes("not found") ? 404 : 400;
+      return c.json({ error: message }, status);
     }
   });
 

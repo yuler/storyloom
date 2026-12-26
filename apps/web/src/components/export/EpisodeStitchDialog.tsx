@@ -154,7 +154,7 @@ export function EpisodeStitchDialog({
 
   const [subtitles, setSubtitles] = useState<Record<string, string>>({});
   const [muteAudio, setMuteAudio] = useState(false);
-  const [transition, setTransition] = useState<StitchTransition>("fade");
+  const [transition, setTransition] = useState<StitchTransition>("none");
   const [burnSubtitles, setBurnSubtitles] = useState(true);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(
     DEFAULT_SUBTITLE_STYLE
@@ -178,7 +178,7 @@ export function EpisodeStitchDialog({
     setSubtitles(initial);
     setExportInfo(episode.lastExport ?? null);
     setMuteAudio(episode.lastExport?.muteAudio ?? false);
-    setTransition(episode.lastExport?.transition ?? "fade");
+    setTransition(episode.lastExport?.transition ?? "none");
     setBurnSubtitles(episode.lastExport?.burnSubtitles ?? true);
     setSubtitleStyle(
       resolveSubtitleStyle(

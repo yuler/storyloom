@@ -116,6 +116,55 @@ export function alignH3Frames(length: number): number {
 }
 
 /**
+ * Align frame count UP to MiniMax H3's `17 * k + 5` grid so requested
+ * durations never silently shrink (e.g. 4.0s / 96f -> 107f instead of 90f / 3.75s).
+ */
+export function alignH3FramesUp(length: number): number {
+  const safe = Number.isFinite(length) && length > 0 ? length : 124;
+  const k = Math.max(1, Math.ceil((safe - 5) / 17));
+  return 17 * k + 5;
+}
+
+/**
+ * Convert a shot duration in seconds directly to an upward-aligned H3 frame count.
+ */
+export function durationSecToH3Frames(durationSec: number, fps = 24): number {
+  return alignH3FramesUp(durationSecToFrames(durationSec, fps));
+}
+
+/**
+ * Count spoken characters (CJK + alphanumeric syllables) in a subtitle or dialogue text,
+ * ignoring `[0.2-3.6]` relative timestamps and punctuation.
+ */
+export function countSpokenChars(text: string): number {
+  if (!text) return 0;
+  const stripped = text
+    .replace(/\[[\d.\-–~]+\]\s*/g, "")
+    .replace(/\[Chinese\]\s*/gi, "")
+    .replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, "");
+  return stripped.length;
+}
+
+/**
+ * Compute minimum safe shot duration (seconds) for spoken dialogue:
+ * - Silent shots return 0 (3~5s allowed).
+ * - Spoken shots require at least 5s, floored by `ceil(chars / 3.5 + 1.2)` (capped at 10s).
+ */
+export function computeMinDialogueDurationSec(
+  subtitle: string,
+  videoPrompt?: string
+): number {
+  let spoken = subtitle?.trim() ?? "";
+  if (!spoken && videoPrompt) {
+    const matches = Array.from(videoPrompt.matchAll(/<d>([\s\S]*?)<\/d>/gi));
+    spoken = matches.map((m) => m[1]).join(" ");
+  }
+  const chars = countSpokenChars(spoken);
+  if (chars === 0) return 0;
+  return Math.min(10, Math.max(5, Math.ceil(chars / 3.5 + 1.2)));
+}
+
+/**
  * Convert frame count back to duration in seconds (rounded to 0.1s).
  */
 export function framesToDurationSec(
@@ -705,10 +754,24 @@ export function buildGeminiStoryboardCopyAll(
   const hasAnyImage = allImageSlots.length > 0;
   const extraOverrideSlots = allSlots.filter((s) => s.isShotOverride);
 
-  const shotFrames = i2vShots.map((shot) => ({
-    shot,
-    keyframes: resolveShotKeyframes(shot),
-  }));
+  const shotFrames = i2vShots.map((shot, idx) => {
+    const prevShot = idx > 0 ? i2vShots[idx - 1] : null;
+    const prevKeyframes = prevShot ? resolveShotKeyframes(prevShot) : [];
+    const sharesPrevLast =
+      Boolean(shot.continueFromPrev) &&
+      prevShot !== null &&
+      prevKeyframes.some((k) => k.role === "last");
+    const rawKeyframes = resolveShotKeyframes(shot);
+    const keyframes = sharesPrevLast
+      ? rawKeyframes.filter((k) => k.role !== "first")
+      : rawKeyframes;
+    return {
+      shot,
+      keyframes,
+      sharesPrevLast,
+      prevOrder: prevShot?.order ?? null,
+    };
+  });
   const totalImages = shotFrames.reduce((sum, s) => sum + s.keyframes.length, 0);
   const hasMultiFrameShot = shotFrames.some((s) => s.keyframes.length > 1);
 
@@ -757,14 +820,20 @@ export function buildGeminiStoryboardCopyAll(
   }
 
   const shotBlocks: string[] = [];
-  for (const { shot, keyframes } of shotFrames) {
+  for (const { shot, keyframes, sharesPrevLast, prevOrder } of shotFrames) {
     const charLabels = formatShotCharacterInline(
       shot,
       refByCharId,
       overrideSlotByKey
     );
     const assetLabels = formatShotProjectAssetInline(shot, refByAssetId);
-    const shotHasMulti = keyframes.length > 1;
+    const shotHasMulti = keyframes.length > 1 || sharesPrevLast;
+    if (sharesPrevLast && keyframes.length === 0) {
+      shotBlocks.push(
+        `【镜 ${shot.order}：${shot.title}】建议时长 ${shot.durationSec}s · 接力长镜（直接复用镜 ${prevOrder} 尾帧作为本镜首帧，无需重复出图）`
+      );
+      continue;
+    }
     for (const kf of keyframes) {
       const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
       const titleTag =
@@ -774,6 +843,9 @@ export function buildGeminiStoryboardCopyAll(
       const header = [
         titleTag,
         `建议时长 ${shot.durationSec}s`,
+        sharesPrevLast
+          ? `接力长镜（首帧复用镜 ${prevOrder} 尾帧，仅出本帧）`
+          : null,
         charLabels.length > 0 ? `出场：${charLabels.join("、")}` : null,
         assetLabels.length > 0 ? `素材：${assetLabels.join("、")}` : null,
       ]

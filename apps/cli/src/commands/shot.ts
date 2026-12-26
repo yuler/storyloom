@@ -16,6 +16,7 @@ interface ShotItem {
   subtitle?: string;
   mode: string;
   seed: number;
+  continueFromPrev?: boolean;
   length?: number | null;
 }
 
@@ -25,7 +26,7 @@ export function registerShotCommands(
 ): void {
   const shot = program
     .command("shot")
-    .description("Manage shots (list, create, update, refine, delete)");
+    .description("Manage shots (list, create, update, refine, extract-last-frame, delete)");
 
   shot
     .command("list <episodeId>")
@@ -62,6 +63,7 @@ export function registerShotCommands(
     .option("--mode <mode>", "t2v | i2v | ref2va")
     .option("--mode-manual", "Lock mode from automatic inference")
     .option("--seed <n>", "Random seed integer")
+    .option("--continue-from-prev", "Mark as a chained long-take continuing from the previous shot")
     .option("--length <frames>", "Frame length integer")
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
@@ -80,6 +82,9 @@ export function registerShotCommands(
       if (opts.modeManual !== undefined) body.modeManual = Boolean(opts.modeManual);
       const seed = parseOptionalInt(opts.seed, "--seed");
       if (seed !== undefined) body.seed = seed;
+      if (opts.continueFromPrev !== undefined) {
+        body.continueFromPrev = Boolean(opts.continueFromPrev);
+      }
       const length = parseOptionalInt(opts.length, "--length");
       if (length !== undefined) body.length = length;
 
@@ -99,6 +104,7 @@ export function registerShotCommands(
     .option("--mode <mode>", "t2v | i2v | ref2va")
     .option("--mode-manual <bool>", "true | false")
     .option("--seed <n>", "Random seed integer")
+    .option("--continue-from-prev <bool>", "true | false (chain seamlessly from previous shot)")
     .option("--length <frames>", "Frame length integer (or 'null' to clear)")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
@@ -119,6 +125,9 @@ export function registerShotCommands(
       }
       const seed = parseOptionalInt(opts.seed, "--seed");
       if (seed !== undefined) body.seed = seed;
+      if (opts.continueFromPrev !== undefined) {
+        body.continueFromPrev = opts.continueFromPrev === "true";
+      }
       if (opts.length === "null") {
         body.length = null;
       } else {
@@ -183,6 +192,39 @@ export function registerShotCommands(
       emitResult(rt, data, () => {
         const fields = Object.keys(data.refined).join(", ");
         return `Refined shot ${data.shot.id} (${data.shot.name}): updated ${fields}`;
+      });
+    });
+
+  shot
+    .command("extract-last-frame <id>")
+    .description(
+      "Extract the last video frame of a completed shot and attach it to the next shot or create a chained shot"
+    )
+    .option(
+      "--action <action>",
+      "attach_next | create_next | extract_only",
+      "attach_next"
+    )
+    .option("--generation-id <genId>", "Specific done generation ID to extract from")
+    .option("--target-shot <shotId>", "Target shot ID when --action=attach_next")
+    .action(async (id: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = { action: opts.action };
+      if (opts.generationId) body.generationId = opts.generationId;
+      if (opts.targetShot) body.targetShotId = opts.targetShot;
+      const data = await api.post<{
+        asset: { id: string; url: string; filename: string };
+        targetShot: ShotItem | null;
+        createdShot: boolean;
+      }>(`/api/shots/${id}/extract-last-frame`, body);
+      emitResult(rt, data, () => {
+        if (data.createdShot && data.targetShot) {
+          return `Extracted last frame (${data.asset.id}) and created chained shot ${data.targetShot.id} (${data.targetShot.name})`;
+        }
+        if (data.targetShot) {
+          return `Extracted last frame (${data.asset.id}) and attached as first frame of ${data.targetShot.id} (${data.targetShot.name})`;
+        }
+        return `Extracted last frame asset ${data.asset.id} (${data.asset.url})`;
       });
     });
 

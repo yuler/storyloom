@@ -244,6 +244,12 @@ export function buildStoryboardCanvasSync<
   );
   const videoX = shotX + SHOT_TO_VIDEO_OFFSET;
   let fallbackY = startRowY;
+  let prevLastImageNode: {
+    id: string;
+    label: string;
+    assetId?: string;
+    assetUrl?: string;
+  } | null = null;
 
   pairs.forEach(({ plan, shot }) => {
     const keyframes =
@@ -266,10 +272,26 @@ export function buildStoryboardCanvasSync<
       data: { shotId: shot.id },
     });
 
+    let currentLastImageNode: typeof prevLastImageNode = null;
     keyframes.forEach((kf, kfIdx) => {
+      const hasAsset = Boolean(kf.assetId && kf.assetUrl);
+      const isMirror =
+        kf.role === "first" &&
+        Boolean(plan.continueFromPrev) &&
+        prevLastImageNode !== null &&
+        !hasAsset;
       const imageNodeId = makeId("n_img");
       const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
-      const hasAsset = Boolean(kf.assetId && kf.assetUrl);
+      const label = isMirror
+        ? `镜像自 ${prevLastImageNode!.label}`
+        : `镜 ${plan.order} ${roleLabel}：${plan.title}`;
+      const mirrorAsset =
+        isMirror && prevLastImageNode!.assetId && prevLastImageNode!.assetUrl
+          ? {
+              assetId: prevLastImageNode!.assetId,
+              assetUrl: prevLastImageNode!.assetUrl,
+            }
+          : {};
       baseNodes.push({
         id: imageNodeId,
         type: "image",
@@ -278,8 +300,14 @@ export function buildStoryboardCanvasSync<
           y,
         },
         data: {
-          ...(hasAsset ? { assetId: kf.assetId!, assetUrl: kf.assetUrl! } : {}),
-          label: `镜 ${plan.order} ${roleLabel}：${plan.title}`,
+          ...(hasAsset ? { assetId: kf.assetId!, assetUrl: kf.assetUrl! } : mirrorAsset),
+          ...(isMirror
+            ? {
+                mirrorOfNodeId: prevLastImageNode!.id,
+                mirrorOfLabel: prevLastImageNode!.label,
+              }
+            : {}),
+          label,
         },
       });
       baseEdges.push({
@@ -294,7 +322,15 @@ export function buildStoryboardCanvasSync<
               }
             : { frameRole: kf.role },
       });
+      if (kf.role === "last") {
+        currentLastImageNode = {
+          id: imageNodeId,
+          label: `镜 ${plan.order} 尾帧`,
+          ...(hasAsset ? { assetId: kf.assetId!, assetUrl: kf.assetUrl! } : {}),
+        };
+      }
     });
+    prevLastImageNode = currentLastImageNode;
 
     const shotOverrides = getShotPortraitOverrides(plan);
     for (const charId of plan.characterIds) {
@@ -1155,6 +1191,7 @@ export function deriveShotPlansFromEpisode(args: {
       keyframes,
       videoPrompt: shot.prompt ?? "",
       subtitle: shot.subtitle ?? "",
+      continueFromPrev: Boolean(shot.continueFromPrev),
       imageAssetId,
       imageAssetUrl,
       syncedShotId: shot.id,

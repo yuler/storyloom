@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Clapperboard, Lock, Play, Subtitles } from "lucide-react";
+import { Clapperboard, Link2, Lock, Play, Subtitles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ShotFlowNode } from "@/types/canvas";
@@ -144,7 +144,11 @@ export const ShotNode = memo(function ShotNode({
   return (
     <div
       className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
-        selected ? "border-primary ring-2 ring-primary/40" : "border-border"
+        selected
+          ? "border-primary ring-2 ring-primary/40"
+          : shot?.continueFromPrev
+            ? "border-emerald-500/60"
+            : "border-border"
       }`}
     >
       <Handle
@@ -168,6 +172,16 @@ export const ShotNode = memo(function ShotNode({
           </Badge>
         )}
       </div>
+
+      {shot?.continueFromPrev && (
+        <div
+          className="flex items-center gap-1.5 border-b border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+          title="接力长镜：首帧承接上一镜尾帧，合成时强制 0s 硬切并去重 1 帧"
+        >
+          <Link2 className="size-3 shrink-0" />
+          <span>承接上镜 · 接力长镜</span>
+        </div>
+      )}
 
       <div className="space-y-2 p-2.5">
         {isEditing ? (

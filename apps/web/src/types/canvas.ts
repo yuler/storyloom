@@ -13,6 +13,14 @@ export interface ImageNodeData extends Record<string, unknown> {
   assetUrl?: string;
   filename?: string;
   label?: string;
+  /** Mirror of another ImageNode on this canvas; asset edits sync bidirectionally. */
+  mirrorOfNodeId?: string;
+  /** Display label of the mirrored source node. */
+  mirrorOfLabel?: string;
+  /** Shot ID whose rendered video last frame was extracted into this image node. */
+  extractedFromShotId?: string;
+  /** Display label of the source shot whose video last frame was extracted. */
+  extractedFromLabel?: string;
 }
 
 export interface ShotNodeData extends Record<string, unknown> {

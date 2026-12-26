@@ -1,5 +1,6 @@
 import {
   DEFAULT_VIDEO_PARAMS,
+  readImageEdgeAnchor,
   resolveDefaults,
   type Character,
   type Episode,
@@ -83,6 +84,7 @@ interface InspectorPanelProps {
       modeManual?: boolean;
       seed?: number;
       seedLocked?: boolean;
+      continueFromPrev?: boolean;
       length?: number | null;
     }
   ) => void;
@@ -229,6 +231,36 @@ export function InspectorPanel({
           projectCast: activeProject.cast,
           episodeStoryboard: activeEpisode.storyboard,
         };
+        const sortedEpisodeShots = Array.from(shotsById.values()).sort(
+          (a, b) =>
+            (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+            a.createdAt.localeCompare(b.createdAt)
+        );
+        const curIdx = sortedEpisodeShots.findIndex((s) => s.id === shot.id);
+        const prevShot = curIdx > 0 ? sortedEpisodeShots[curIdx - 1] : null;
+        const prevShotNode = prevShot
+          ? nodes.find(
+              (n) => n.type === "shot" && n.data.shotId === prevShot.id
+            )
+          : undefined;
+        const prevShotLastImageNode = prevShotNode
+          ? (() => {
+              const lastEdge = edges.find((e) => {
+                if (e.target !== prevShotNode.id) return false;
+                const src = nodes.find((n) => n.id === e.source);
+                if (src?.type !== "image") return false;
+                return (
+                  readImageEdgeAnchor(
+                    e.data as Record<string, unknown> | undefined
+                  ).role === "last"
+                );
+              });
+              const src = lastEdge
+                ? nodes.find((n) => n.id === lastEdge.source)
+                : undefined;
+              return src?.type === "image" ? src : undefined;
+            })()
+          : undefined;
         return (
           <ShotInspector
             project={activeProject}
@@ -249,8 +281,10 @@ export function InspectorPanel({
             charactersById={charactersById}
             highlightedNodeId={highlightedNodeId}
             textModelConfigured={textModelConfigured}
+            prevShotLastImageNode={prevShotLastImageNode}
             onHighlightNode={onHighlightNode}
             onInspectEpisode={onInspectEpisode}
+            onUpdateNodeData={onUpdateNodeData}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
             onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}
@@ -301,10 +335,21 @@ export function InspectorPanel({
       };
 
       if (node.type === "image") {
+        const mirrorSourceNode = node.data.mirrorOfNodeId
+          ? nodes.find(
+              (n) => n.type === "image" && n.id === node.data.mirrorOfNodeId
+            )
+          : undefined;
+        const mirrorSourceLabel =
+          mirrorSourceNode?.type === "image"
+            ? mirrorSourceNode.data.label
+            : undefined;
         return (
           <ImageInspector
             node={node}
+            mirrorSourceLabel={mirrorSourceLabel}
             targetAspect={targetAspect}
+            onHighlightNode={onHighlightNode}
             onUpdateNodeData={onUpdateNodeData}
             onDeleteNode={() => onDeleteNode(node.id)}
           />
@@ -319,6 +364,7 @@ export function InspectorPanel({
         return (
           <VideoInspector
             node={node}
+            shotId={linkedShotId}
             targetAspect={targetAspect}
             generations={
               linkedShotId ? generationsByShotId.get(linkedShotId) : undefined

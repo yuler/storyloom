@@ -32,6 +32,7 @@ export interface ResolvedClip {
   shotId: string;
   shotName: string;
   subtitle: string;
+  continueFromPrev?: boolean;
   generationId: string;
   assetId: string;
   filePath: string;
@@ -124,8 +125,10 @@ export function findActiveVersionByShotId(
   return result;
 }
 
+const ONE_FRAME_SEC = 1 / 24;
+
 export function computeTimelineCues(
-  clips: Array<{ durationSec: number; subtitle: string }>,
+  clips: Array<{ durationSec: number; subtitle: string; continueFromPrev?: boolean }>,
   transition: StitchTransition,
   transitionSec: number
 ): { cues: SubtitleCue[]; totalDurationSec: number; effectiveTransSec: number } {
@@ -145,12 +148,15 @@ export function computeTimelineCues(
   let elapsed = 0;
 
   for (let i = 0; i < clips.length; i++) {
-    const dur = clips[i].durationSec;
+    const isChained = i > 0 && Boolean(clips[i].continueFromPrev);
+    const dur = isChained
+      ? Math.max(0.1, clips[i].durationSec - ONE_FRAME_SEC)
+      : clips[i].durationSec;
     if (i === 0) {
       starts.push(0);
       ends.push(dur);
       elapsed = dur;
-    } else if (useXfade) {
+    } else if (useXfade && !isChained) {
       const offset = Math.max(0, elapsed - effTrans);
       starts.push(offset);
       ends.push(offset + dur);
@@ -165,7 +171,8 @@ export function computeTimelineCues(
   const cues: SubtitleCue[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
-    const winStart = i === 0 ? 0.05 : starts[i] + (useXfade ? 0.05 : 0.02);
+    const isChained = i > 0 && Boolean(clip.continueFromPrev);
+    const winStart = i === 0 ? 0.05 : starts[i] + (useXfade && !isChained ? 0.05 : 0.02);
     const nextStart = i + 1 < clips.length ? starts[i + 1] : ends[i];
     const winEnd = Math.max(
       winStart + 0.1,
@@ -288,17 +295,25 @@ export async function runFfmpegStitch(options: {
   const filters: string[] = [];
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
+    const trimChained = i > 0 && Boolean(clip.continueFromPrev);
+    const vTrim = trimChained ? ",trim=start_frame=1,setpts=PTS-STARTPTS" : "";
     filters.push(
-      `[${i}:v]setpts=PTS-STARTPTS,fps=24,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v${i}]`
+      `[${i}:v]setpts=PTS-STARTPTS,fps=24,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p${vTrim}[v${i}]`
     );
     if (!muteAudio) {
       if (clip.hasAudio) {
+        const aTrim = trimChained
+          ? `,atrim=start=${ONE_FRAME_SEC.toFixed(6)},asetpts=PTS-STARTPTS`
+          : "";
         filters.push(
-          `[${i}:a]asetpts=PTS-STARTPTS,aresample=32000,aformat=channel_layouts=stereo[a${i}]`
+          `[${i}:a]asetpts=PTS-STARTPTS,aresample=32000,aformat=channel_layouts=stereo${aTrim}[a${i}]`
         );
       } else {
+        const dur = trimChained
+          ? Math.max(0.1, clip.durationSec - ONE_FRAME_SEC)
+          : clip.durationSec;
         filters.push(
-          `anullsrc=r=32000:cl=stereo,atrim=0:${clip.durationSec.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`
+          `anullsrc=r=32000:cl=stereo,atrim=0:${dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`
         );
       }
     }
@@ -313,20 +328,35 @@ export async function runFfmpegStitch(options: {
       let curA = "a0";
       let elapsed = clips[0].durationSec;
       for (let i = 1; i < clips.length; i++) {
-        const offset = Math.max(0, elapsed - effectiveTransSec);
+        const isChained = Boolean(clips[i].continueFromPrev);
+        const clipDur = isChained
+          ? Math.max(0.1, clips[i].durationSec - ONE_FRAME_SEC)
+          : clips[i].durationSec;
         const nextV = `xv${i}`;
-        filters.push(
-          `[${curV}][v${i}]xfade=transition=${transition}:duration=${effectiveTransSec.toFixed(3)}:offset=${offset.toFixed(3)}[${nextV}]`
-        );
-        curV = nextV;
-        if (!muteAudio) {
-          const nextA = `xa${i}`;
+        if (isChained) {
+          filters.push(`[${curV}][v${i}]concat=n=2:v=1:a=0[${nextV}]`);
+          curV = nextV;
+          if (!muteAudio) {
+            const nextA = `xa${i}`;
+            filters.push(`[${curA}][a${i}]concat=n=2:v=0:a=1[${nextA}]`);
+            curA = nextA;
+          }
+          elapsed += clipDur;
+        } else {
+          const offset = Math.max(0, elapsed - effectiveTransSec);
           filters.push(
-            `[${curA}][a${i}]acrossfade=d=${effectiveTransSec.toFixed(3)}:c1=tri:c2=tri[${nextA}]`
+            `[${curV}][v${i}]xfade=transition=${transition}:duration=${effectiveTransSec.toFixed(3)}:offset=${offset.toFixed(3)}[${nextV}]`
           );
-          curA = nextA;
+          curV = nextV;
+          if (!muteAudio) {
+            const nextA = `xa${i}`;
+            filters.push(
+              `[${curA}][a${i}]acrossfade=d=${effectiveTransSec.toFixed(3)}:c1=tri:c2=tri[${nextA}]`
+            );
+            curA = nextA;
+          }
+          elapsed = offset + clipDur;
         }
-        elapsed = offset + clips[i].durationSec;
       }
       vOut = curV;
       aOut = curA;
@@ -494,6 +524,7 @@ export async function stitchEpisode(
       shotId: shot.id,
       shotName: shot.name,
       subtitle: shot.subtitle,
+      continueFromPrev: Boolean(shot.continueFromPrev),
       generationId: chosen.id,
       assetId: asset.id,
       filePath,

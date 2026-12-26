@@ -2,9 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { resolveCharacterStyling } from "./character";
 import {
   alignH3Frames,
+  alignH3FramesUp,
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
+  computeMinDialogueDurationSec,
+  countSpokenChars,
   durationSecToFrames,
+  durationSecToH3Frames,
   pickStoryboardCharacterImage,
   resolveEpisodeGeminiRefs,
   resolveStoryboardCharacterRefs,
@@ -46,6 +50,28 @@ describe("storyboard helpers", () => {
     expect(alignH3Frames(192)).toBe(192);
     expect(alignH3Frames(240)).toBe(243);
     expect(alignH3Frames(10)).toBe(22);
+  });
+
+  it("aligns frame counts upward and floors dialogue shot duration", () => {
+    expect(alignH3FramesUp(96)).toBe(107);
+    expect(alignH3FramesUp(120)).toBe(124);
+    expect(durationSecToH3Frames(4, 24)).toBe(107);
+    expect(durationSecToH3Frames(5, 24)).toBe(124);
+    expect(durationSecToH3Frames(8, 24)).toBe(192);
+    expect(durationSecToH3Frames(10, 24)).toBe(243);
+
+    expect(countSpokenChars("")).toBe(0);
+    expect(countSpokenChars("[0.2-3.0] 我叫小林，互联网普通打工人！")).toBe(12);
+    expect(computeMinDialogueDurationSec("")).toBe(0);
+    expect(computeMinDialogueDurationSec("等等！我可没给你开权限啊！")).toBe(5);
+    expect(
+      computeMinDialogueDurationSec("我叫小林，互联网普通打工人，这事得从五点四十五说起。")
+    ).toBe(8);
+    expect(
+      computeMinDialogueDurationSec(
+        "周三发呆两小时，已提炼为独立主导组织架构静默推演。我那是午饭吃撑犯困！什么静默推演啊！"
+      )
+    ).toBe(10);
   });
 
   it("sorts named items naturally by numeric order", () => {

@@ -343,6 +343,55 @@ describe("ffmpeg stitch execution", () => {
     expect(outInfo.durationSec).toBeLessThan(2.9);
   });
 
+  it("forces 0s hard cut and trims 1 handoff frame on continueFromPrev clips even with fade transition", async () => {
+    const info1 = await probeClip(clip1);
+    const info2 = await probeClip(clip2);
+    const cues = computeTimelineCues(
+      [
+        { durationSec: 5, subtitle: "段一" },
+        { durationSec: 5, subtitle: "段二", continueFromPrev: true },
+      ],
+      "fade",
+      0.35
+    );
+    expect(cues.totalDurationSec).toBeCloseTo(10 - 1 / 24, 2);
+
+    const outPath = path.join(tmpDir, "out-chained.mp4");
+    await runFfmpegStitch({
+      clips: [
+        {
+          shotId: "s1",
+          shotName: "1",
+          subtitle: "",
+          generationId: "g1",
+          assetId: "a1",
+          filePath: clip1,
+          ...info1,
+        },
+        {
+          shotId: "s2",
+          shotName: "2",
+          subtitle: "",
+          continueFromPrev: true,
+          generationId: "g2",
+          assetId: "a2",
+          filePath: clip2,
+          ...info2,
+        },
+      ],
+      outVideoPath: outPath,
+      muteAudio: false,
+      burnSubtitles: false,
+      transition: "fade",
+      effectiveTransSec: 0.35,
+    });
+    const outInfo = await probeClip(outPath);
+    expect(outInfo.hasAudio).toBe(true);
+    // 1.5 + 1.5 - 1/24 ≈ 2.96s (no 0.35s fade overlap!)
+    expect(outInfo.durationSec).toBeGreaterThan(2.85);
+    expect(outInfo.durationSec).toBeLessThan(3.1);
+  });
+
   it("stitches muted video with hard cut", async () => {
     const info1 = await probeClip(clip1);
     const info2 = await probeClip(clip2);

@@ -59,6 +59,7 @@ interface UseEpisodeStoryboardArgs {
       subtitle?: string;
       mode?: ShotMode;
       modeManual?: boolean;
+      continueFromPrev?: boolean;
       length?: number | null;
     }
   ) => void;
@@ -222,6 +223,7 @@ export function useEpisodeStoryboard({
         length?: number | null;
         mode?: ShotMode;
         modeManual?: boolean;
+        continueFromPrev?: boolean;
       } = {};
 
       if (patch.title !== undefined) {
@@ -259,6 +261,9 @@ export function useEpisodeStoryboard({
       }
       if (patch.projectAssetIds !== undefined) {
         shotPatch.projectAssetIds = patch.projectAssetIds;
+      }
+      if (patch.continueFromPrev !== undefined) {
+        shotPatch.continueFromPrev = patch.continueFromPrev;
       }
 
       if (Object.keys(shotPatch).length > 0) {

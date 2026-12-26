@@ -392,7 +392,7 @@ export type StitchSubtitleStyleInput = z.infer<
 
 export const StitchEpisodeRequestSchema = z.object({
   muteAudio: z.boolean().default(false),
-  transition: StitchTransitionSchema.default("fade"),
+  transition: StitchTransitionSchema.default("none"),
   transitionSec: z.number().min(0).max(2).default(0.35),
   burnSubtitles: z.boolean().default(true),
   subtitleStyle: StitchSubtitleStyleInputSchema.optional(),

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { describeAspectRatio } from "@storyloom/shared";
-import { ClipboardPaste, Trash2, Upload } from "lucide-react";
+import { ClipboardPaste, Crosshair, Film, Link2, Trash2, Unlink, Upload } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,14 +19,18 @@ import type { ImageFlowNode } from "@/types/canvas";
 
 interface ImageInspectorProps {
   node: ImageFlowNode;
+  mirrorSourceLabel?: string;
   targetAspect?: { width: number; height: number };
+  onHighlightNode?: (nodeId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDeleteNode: () => void;
 }
 
 export function ImageInspector({
   node,
+  mirrorSourceLabel,
   targetAspect,
+  onHighlightNode,
   onUpdateNodeData,
   onDeleteNode,
 }: ImageInspectorProps) {
@@ -151,6 +155,56 @@ export function ImageInspector({
           <Trash2 className="size-3.5" />
         </Button>
       </div>
+      {node.data.mirrorOfNodeId && (
+        <div className="space-y-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2 text-[11px] text-cyan-800 dark:text-cyan-300">
+          <div className="flex items-center gap-1.5 font-medium">
+            <Link2 className="size-3.5 shrink-0" />
+            <span className="truncate">
+              与「{mirrorSourceLabel || node.data.mirrorOfLabel || node.data.mirrorOfNodeId}」双向同步中
+            </span>
+          </div>
+          <p className="text-[10px] opacity-85">
+            更换、上传或粘贴图片会自动同步到源节点与镜像节点。
+          </p>
+          <div className="flex items-center gap-1.5 pt-0.5">
+            {onHighlightNode && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 gap-1 px-2 text-[10px]"
+                onClick={() => onHighlightNode(node.data.mirrorOfNodeId!)}
+              >
+                <Crosshair className="size-3" />
+                定位源节点
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 gap-1 px-2 text-[10px]"
+              onClick={() =>
+                onUpdateNodeData(node.id, {
+                  mirrorOfNodeId: undefined,
+                  mirrorOfLabel: undefined,
+                })
+              }
+            >
+              <Unlink className="size-3" />
+              解除同步
+            </Button>
+          </div>
+        </div>
+      )}
+      {!node.data.mirrorOfNodeId && node.data.extractedFromShotId && (
+        <div className="flex items-start gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+          <Film className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            提取自「{node.data.extractedFromLabel || node.data.extractedFromShotId}」已生成视频尾帧（独立快照，换图不会影响上镜）。
+          </span>
+        </div>
+      )}
       <div className="space-y-1.5">
         <Label className="text-xs">标签</Label>
         <Input

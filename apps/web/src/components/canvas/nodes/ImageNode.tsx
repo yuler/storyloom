@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { describeAspectRatio } from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Image as ImageIcon, Upload } from "lucide-react";
+import { Film, Image as ImageIcon, Link2, Upload } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -147,7 +147,11 @@ export const ImageNode = memo(function ImageNode({
             ? "border-amber-500 ring-4 ring-amber-400/50"
             : selected
               ? "border-primary ring-2 ring-primary/40"
-              : "border-border"
+              : data.mirrorOfNodeId
+                ? "border-cyan-500/60"
+                : data.extractedFromShotId
+                  ? "border-emerald-500/60"
+                  : "border-border"
       }`}
     >
       <div className="flex items-center justify-between border-b bg-sky-500/10 px-2.5 py-1.5">
@@ -166,6 +170,28 @@ export const ImageNode = memo(function ImageNode({
           {uploading ? "上传中..." : data.assetUrl ? "更换" : "上传"}
         </button>
       </div>
+
+      {data.mirrorOfNodeId ? (
+        <div
+          className="flex items-center gap-1 border-b border-cyan-500/20 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
+          title={`与源图片节点（${data.mirrorOfLabel || data.mirrorOfNodeId}）双向同步`}
+        >
+          <Link2 className="size-2.5 shrink-0" />
+          <span className="truncate">
+            镜像自 {data.mirrorOfLabel || "上镜尾帧"}
+          </span>
+        </div>
+      ) : data.extractedFromShotId ? (
+        <div
+          className="flex items-center gap-1 border-b border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+          title={`提取自「${data.extractedFromLabel || data.extractedFromShotId}」已生成视频的最后一帧`}
+        >
+          <Film className="size-2.5 shrink-0" />
+          <span className="truncate">
+            {data.extractedFromLabel ? `${data.extractedFromLabel} 视频尾帧` : "上镜视频尾帧"}
+          </span>
+        </div>
+      ) : null}
 
       <input
         ref={inputRef}
