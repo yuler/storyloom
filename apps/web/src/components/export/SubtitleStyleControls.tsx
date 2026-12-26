@@ -27,6 +27,26 @@ interface SubtitleStyleControlsProps {
   onChange: (next: SubtitleStyle) => void;
 }
 
+function subtitlePreviewStyle(
+  cfg: (typeof SUBTITLE_STYLE_PRESETS)[SubtitleStylePreset]
+) {
+  return {
+    color: cfg.cssColor,
+    backgroundColor: cfg.cssBoxBg ?? "transparent",
+    padding: cfg.cssBoxBg ? "1px 4px" : undefined,
+    borderRadius: cfg.cssBoxBg ? "3px" : undefined,
+    WebkitTextStroke: cfg.cssOutlineColor
+      ? `1.5px ${cfg.cssOutlineColor}`
+      : undefined,
+    paintOrder: cfg.cssOutlineColor ? ("stroke fill" as const) : undefined,
+    textShadow: cfg.cssShadowColor
+      ? cfg.cssOutlineColor
+        ? `0 1px 2px ${cfg.cssShadowColor}`
+        : `0 1px 4px ${cfg.cssShadowColor}, 0 0 2px ${cfg.cssShadowColor}`
+      : undefined,
+  };
+}
+
 export function SubtitleStyleControls({
   value,
   onChange,
@@ -42,8 +62,8 @@ export function SubtitleStyleControls({
   };
 
   return (
-    <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
-      <div className="flex h-6 items-center justify-between gap-2">
+    <div className="space-y-2 rounded-lg border bg-muted/30 p-2.5">
+      <div className="flex items-center justify-between gap-2">
         <Label className="text-xs font-medium">字幕样式</Label>
         <Button
           type="button"
@@ -63,151 +83,113 @@ export function SubtitleStyleControls({
         </Button>
       </div>
 
-      {/* 4 style presets */}
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+      <div className="grid grid-cols-4 gap-1.5">
         {PRESET_ORDER.map((presetKey) => {
           const cfg = SUBTITLE_STYLE_PRESETS[presetKey];
           const active = value.preset === presetKey;
           return (
-            <button
+            <Button
               key={presetKey}
               type="button"
+              size="sm"
+              variant={active ? "default" : "outline"}
               onClick={() => update({ preset: presetKey })}
-              className={cn(
-                "flex flex-col items-center gap-1 rounded-md border px-2 py-1.5 text-center transition-colors",
-                active
-                  ? "border-primary bg-primary/10 ring-1 ring-primary/40"
-                  : "border-border bg-background hover:bg-muted/60"
-              )}
+              className="h-8 w-full min-w-0 gap-1 px-1.5 text-xs"
             >
               <span
-                className="flex h-6 w-full items-center justify-center rounded bg-zinc-800 px-1.5 text-xs font-medium leading-none"
-                style={{
-                  color: cfg.cssColor,
-                }}
+                className="inline-flex h-4 min-w-6 shrink-0 items-center justify-center rounded bg-zinc-800 px-1 text-[10px] font-medium leading-none"
+                style={subtitlePreviewStyle(cfg)}
               >
-                <span
-                  style={{
-                    backgroundColor: cfg.cssBoxBg ?? "transparent",
-                    padding: cfg.cssBoxBg ? "2px 5px" : undefined,
-                    borderRadius: cfg.cssBoxBg ? "3px" : undefined,
-                    WebkitTextStroke: cfg.cssOutlineColor
-                      ? `2px ${cfg.cssOutlineColor}`
-                      : undefined,
-                    paintOrder: cfg.cssOutlineColor ? "stroke fill" : undefined,
-                    textShadow: cfg.cssShadowColor
-                      ? cfg.cssOutlineColor
-                        ? `0 1px 2px ${cfg.cssShadowColor}`
-                        : `0 1px 4px ${cfg.cssShadowColor}, 0 0 2px ${cfg.cssShadowColor}`
-                      : undefined,
-                  }}
-                >
-                  字幕 Aa
-                </span>
+                Aa
               </span>
-              <span className="text-[11px] font-medium leading-tight">
-                {cfg.label}
-              </span>
-            </button>
+              <span className="truncate">{cfg.label}</span>
+            </Button>
           );
         })}
       </div>
 
-      {/* Font scale & bottom margin sliders */}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label
-              htmlFor="subtitle-font-scale"
-              className="text-xs text-muted-foreground"
-            >
-              字号大小
-            </Label>
-            <div className="flex items-center gap-1">
-              {SUBTITLE_FONT_SCALE_PRESETS.map((p) => {
-                const active = Math.abs(value.fontScale - p.value) < 0.025;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => update({ fontScale: p.value })}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                      active
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-              <span className="ml-1 w-9 text-right text-[11px] text-muted-foreground tabular-nums">
-                {Math.round(value.fontScale * 100)}%
-              </span>
-            </div>
-          </div>
-          <input
-            id="subtitle-font-scale"
-            type="range"
-            min={SUBTITLE_FONT_SCALE_MIN}
-            max={SUBTITLE_FONT_SCALE_MAX}
-            step={0.05}
-            value={value.fontScale}
-            onChange={(e) =>
-              update({ fontScale: Number(Number(e.target.value).toFixed(2)) })
-            }
-            className="h-1.5 w-full cursor-pointer accent-primary"
-          />
+      <div className="flex items-center gap-2">
+        <Label
+          htmlFor="subtitle-font-scale"
+          className="w-14 shrink-0 text-xs text-muted-foreground"
+        >
+          字号大小
+        </Label>
+        <div className="flex shrink-0 gap-1.5">
+          {SUBTITLE_FONT_SCALE_PRESETS.map((p) => {
+            const active = Math.abs(value.fontScale - p.value) < 0.025;
+            return (
+              <Button
+                key={p.id}
+                type="button"
+                size="sm"
+                variant={active ? "default" : "outline"}
+                className="h-7 px-2 text-xs"
+                onClick={() => update({ fontScale: p.value })}
+              >
+                {p.label}
+              </Button>
+            );
+          })}
         </div>
+        <input
+          id="subtitle-font-scale"
+          type="range"
+          min={SUBTITLE_FONT_SCALE_MIN}
+          max={SUBTITLE_FONT_SCALE_MAX}
+          step={0.05}
+          value={value.fontScale}
+          onChange={(e) =>
+            update({ fontScale: Number(Number(e.target.value).toFixed(2)) })
+          }
+          className="h-1.5 min-w-0 flex-1 cursor-pointer accent-primary"
+        />
+        <span className="w-9 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+          {Math.round(value.fontScale * 100)}%
+        </span>
+      </div>
 
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label
-              htmlFor="subtitle-margin-bottom"
-              className="text-xs text-muted-foreground"
-            >
-              底部边距
-            </Label>
-            <div className="flex items-center gap-1">
-              {SUBTITLE_MARGIN_PRESETS.map((p) => {
-                const active = Math.abs(value.marginBottomPct - p.value) < 0.5;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => update({ marginBottomPct: p.value })}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                      active
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-              <span className="ml-1 w-9 text-right text-[11px] text-muted-foreground tabular-nums">
-                {value.marginBottomPct.toFixed(0)}%
-              </span>
-            </div>
-          </div>
-          <input
-            id="subtitle-margin-bottom"
-            type="range"
-            min={SUBTITLE_MARGIN_BOTTOM_MIN}
-            max={SUBTITLE_MARGIN_BOTTOM_MAX}
-            step={0.5}
-            value={value.marginBottomPct}
-            onChange={(e) =>
-              update({
-                marginBottomPct: Number(Number(e.target.value).toFixed(1)),
-              })
-            }
-            className="h-1.5 w-full cursor-pointer accent-primary"
-          />
+      <div className="flex items-center gap-2">
+        <Label
+          htmlFor="subtitle-margin-bottom"
+          className="w-14 shrink-0 text-xs text-muted-foreground"
+        >
+          底部边距
+        </Label>
+        <div className="flex shrink-0 gap-1.5">
+          {SUBTITLE_MARGIN_PRESETS.map((p) => {
+            const active = Math.abs(value.marginBottomPct - p.value) < 0.5;
+            return (
+              <Button
+                key={p.id}
+                type="button"
+                size="sm"
+                variant={active ? "default" : "outline"}
+                className="h-7 px-2 text-xs"
+                onClick={() => update({ marginBottomPct: p.value })}
+              >
+                {p.label}
+              </Button>
+            );
+          })}
         </div>
+        <input
+          id="subtitle-margin-bottom"
+          type="range"
+          min={SUBTITLE_MARGIN_BOTTOM_MIN}
+          max={SUBTITLE_MARGIN_BOTTOM_MAX}
+          step={0.5}
+          value={value.marginBottomPct}
+          onChange={(e) =>
+            update({
+              marginBottomPct: Number(Number(e.target.value).toFixed(1)),
+            })
+          }
+          className="h-1.5 min-w-0 flex-1 cursor-pointer accent-primary"
+        />
+        <span className="w-9 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+          {value.marginBottomPct.toFixed(0)}%
+        </span>
       </div>
     </div>
   );
