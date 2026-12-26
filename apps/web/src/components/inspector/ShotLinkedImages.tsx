@@ -1,24 +1,26 @@
+import { useState } from "react";
 import {
   formatFrameAnchorLabel,
+  MAX_SHOT_REF_IMAGES,
   type Character,
-  type FrameAnchorRole,
+  type ShotMode,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { Image as ImageIcon } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { Image as ImageIcon, Maximize2, User } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
-import { listShotLinkedImages } from "@/lib/shotImages";
+import { listShotLinkedImages, type ShotLinkedImage } from "@/lib/shotImages";
 import type { StoryFlowNode } from "@/types/canvas";
 
 interface ShotLinkedImagesProps {
   shotNodeId: string;
+  shotMode: ShotMode;
   nodes: StoryFlowNode[];
   edges: Edge[];
   charactersById: Map<string, Character>;
@@ -26,15 +28,17 @@ interface ShotLinkedImagesProps {
   targetAspect?: { width: number; height: number };
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
-  onUpdateEdgeFrameAnchor?: (
-    edgeId: string,
-    role: FrameAnchorRole,
-    position?: number
-  ) => void;
+}
+
+interface PreviewTarget {
+  url: string;
+  title: string;
+  badge: string;
 }
 
 export function ShotLinkedImages({
   shotNodeId,
+  shotMode,
   nodes,
   edges,
   charactersById,
@@ -42,8 +46,9 @@ export function ShotLinkedImages({
   targetAspect,
   highlightedNodeId,
   onHighlightNode,
-  onUpdateEdgeFrameAnchor,
 }: ShotLinkedImagesProps) {
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+
   const images = listShotLinkedImages(
     shotNodeId,
     nodes,
@@ -51,128 +56,226 @@ export function ShotLinkedImages({
     charactersById,
     characterRefsContext
   );
+  const frames = images.filter((img) => img.role === "firstFrame");
+  const characterRefs = images.filter((img) => img.role === "characterRef");
+  const overRefLimit =
+    shotMode === "ref2va" && characterRefs.length > MAX_SHOT_REF_IMAGES;
+
+  const openPreview = (img: ShotLinkedImage, badge: string) => {
+    if (!img.assetUrl) return;
+    setPreview({
+      url: img.assetUrl,
+      title: img.label,
+      badge,
+    });
+  };
+
+  if (frames.length === 0 && characterRefs.length === 0) {
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium">关联图片</span>
+          <span className="text-[11px] text-muted-foreground">未连接</span>
+        </div>
+        <p className="rounded-md border border-dashed px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          把图片节点或角色节点连到此分镜后，这里会只读展示首帧 / 中间帧 / 尾帧与角色参考图。
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium">关联图片</span>
-        <span className="text-[11px] text-muted-foreground">
-          {images.length > 0 ? `${images.length} 张` : "未连接"}
-        </span>
-      </div>
-      {images.length === 0 ? (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          把图片节点或角色节点连到此分镜后，会显示在这里。可连多张图片分别设为首帧 / 中间帧 / 尾帧。
-        </p>
-      ) : (
-        <div className="grid grid-cols-2 gap-1.5">
-          {images.map((img, idx) => {
-            const active = highlightedNodeId === img.nodeId;
-            const roleLabel =
-              img.role === "firstFrame" && img.frameRole
+    <div className="space-y-3">
+      {frames.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium">关键帧</span>
+            <span className="text-[11px] text-muted-foreground">
+              {frames.length} 张 · 只读
+            </span>
+          </div>
+          <div
+            className={`grid gap-2 ${
+              frames.length >= 3 ? "grid-cols-3" : "grid-cols-2"
+            }`}
+          >
+            {frames.map((img, idx) => {
+              const active = highlightedNodeId === img.nodeId;
+              const roleLabel = img.frameRole
                 ? formatFrameAnchorLabel(img.frameRole, img.framePosition)
-                : "角色参考";
-            return (
-              <div
-                key={`${img.nodeId}-${img.edgeId ?? img.role}-${idx}`}
-                className={`overflow-hidden rounded-md border transition-shadow ${
-                  active
-                    ? "border-primary ring-2 ring-primary/30"
-                    : "border-border hover:border-primary/50"
-                }`}
-              >
-                <button
-                  type="button"
-                  title={`${roleLabel} · ${img.label}`}
-                  onClick={() => onHighlightNode(img.nodeId)}
-                  className="block w-full text-left"
+                : "首帧";
+              return (
+                <div
+                  key={`${img.nodeId}-${img.edgeId ?? "frame"}-${idx}`}
+                  className={`group relative overflow-hidden rounded-lg border bg-card transition-shadow ${
+                    active
+                      ? "border-primary ring-2 ring-primary/30"
+                      : "border-border hover:border-primary/50"
+                  }`}
                 >
-                  <div
-                    style={
-                      img.role === "firstFrame" && targetAspect
-                        ? {
-                            aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
-                          }
-                        : undefined
-                    }
-                    className={`relative flex w-full items-center justify-center bg-muted ${
-                      img.role === "firstFrame" && targetAspect
-                        ? "max-h-44"
-                        : "aspect-video"
-                    }`}
+                  <button
+                    type="button"
+                    title={`定位画布节点 · ${roleLabel} · ${img.label}`}
+                    onClick={() => onHighlightNode(img.nodeId)}
+                    className="block w-full text-left"
                   >
-                    {img.assetUrl ? (
-                      <img
-                        src={img.assetUrl}
-                        alt={img.label}
-                        className="size-full object-contain"
-                      />
-                    ) : (
-                      <ImageIcon className="size-4 text-muted-foreground" />
-                    )}
-                    <span className="absolute left-1 top-1 rounded bg-background/85 px-1 py-0.5 text-[9px] font-medium text-foreground shadow-xs">
-                      {roleLabel}
-                    </span>
-                  </div>
-                  <div className="truncate px-1.5 pt-1 text-[10px] text-muted-foreground">
-                    {img.label}
-                  </div>
-                </button>
-                {img.role === "firstFrame" &&
-                  img.edgeId &&
-                  img.frameRole &&
-                  onUpdateEdgeFrameAnchor && (
-                    <div className="flex items-center gap-1 px-1.5 py-1">
-                      <Select
-                        value={img.frameRole}
-                        onValueChange={(value) => {
-                          if (!value) return;
-                          onUpdateEdgeFrameAnchor(
-                            img.edgeId!,
-                            value as FrameAnchorRole,
-                            img.framePosition ?? 50
-                          );
-                        }}
-                      >
-                        <SelectTrigger className="h-6 flex-1 px-1.5 text-[10px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="first">首帧</SelectItem>
-                          <SelectItem value="middle">中间帧</SelectItem>
-                          <SelectItem value="last">尾帧</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {img.frameRole === "middle" && (
-                        <div className="flex items-center gap-0.5">
-                          <Input
-                            type="number"
-                            min={1}
-                            max={99}
-                            value={img.framePosition ?? 50}
-                            onChange={(e) => {
-                              const next = Number.parseInt(e.target.value, 10);
-                              if (!Number.isNaN(next)) {
-                                onUpdateEdgeFrameAnchor(
-                                  img.edgeId!,
-                                  "middle",
-                                  next
-                                );
-                              }
-                            }}
-                            className="h-6 w-11 px-1 font-mono text-[10px]"
-                            title="中间帧位置（1%~99%）"
-                          />
-                          <span className="text-[10px] text-muted-foreground">%</span>
+                    <div
+                      style={
+                        targetAspect
+                          ? {
+                              aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+                            }
+                          : undefined
+                      }
+                      className={`relative flex w-full items-center justify-center bg-muted ${
+                        targetAspect ? "max-h-40" : "aspect-video"
+                      }`}
+                    >
+                      {img.assetUrl ? (
+                        <img
+                          src={img.assetUrl}
+                          alt={`${roleLabel} · ${img.label}`}
+                          className="size-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1 text-muted-foreground">
+                          <ImageIcon className="size-4" />
+                          <span className="text-[10px]">待上传</span>
+                        </div>
+                      )}
+                      <span className="absolute left-1.5 top-1.5 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground shadow-xs">
+                        {roleLabel}
+                      </span>
+                    </div>
+                    <div className="truncate px-2 py-1.5 text-[11px] text-muted-foreground">
+                      {img.label}
+                    </div>
+                  </button>
+                  {img.assetUrl && (
+                    <button
+                      type="button"
+                      title="放大预览原图"
+                      aria-label={`放大预览${roleLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openPreview(img, roleLabel);
+                      }}
+                      className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-xs transition-opacity hover:bg-background group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Maximize2 className="size-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {characterRefs.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium">角色参考图</span>
+            <span
+              className={`text-[11px] ${
+                overRefLimit ? "font-medium text-destructive" : "text-muted-foreground"
+              }`}
+            >
+              {shotMode === "ref2va"
+                ? `${characterRefs.length}/${MAX_SHOT_REF_IMAGES} 张`
+                : `${characterRefs.length} 张 · 仅造型/音色参考`}
+            </span>
+          </div>
+          {overRefLimit && (
+            <p className="text-[11px] text-destructive">
+              超出 ref2va 上限（最多 {MAX_SHOT_REF_IMAGES} 张），请在角色节点里减少勾选。
+            </p>
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            {characterRefs.map((img, idx) => {
+              const active = highlightedNodeId === img.nodeId;
+              return (
+                <div
+                  key={`${img.nodeId}-ref-${idx}`}
+                  className={`group relative overflow-hidden rounded-lg border bg-card transition-shadow ${
+                    active
+                      ? "border-primary ring-2 ring-primary/30"
+                      : "border-border hover:border-primary/50"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    title={`定位角色节点 · ${img.label}`}
+                    onClick={() => onHighlightNode(img.nodeId)}
+                    className="block w-full text-left"
+                  >
+                    <div className="relative flex aspect-[3/4] max-h-32 w-full items-center justify-center bg-muted/70">
+                      {img.assetUrl ? (
+                        <img
+                          src={img.assetUrl}
+                          alt={img.label}
+                          className="size-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-1 text-muted-foreground">
+                          <User className="size-4" />
+                          <span className="text-[10px]">暂无参考图</span>
                         </div>
                       )}
                     </div>
+                    <div className="truncate px-1.5 py-1 text-[10px] text-muted-foreground">
+                      {img.label}
+                    </div>
+                  </button>
+                  {img.assetUrl && (
+                    <button
+                      type="button"
+                      title="放大预览角色参考图"
+                      aria-label={`放大预览 ${img.label}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openPreview(img, "角色参考");
+                      }}
+                      className="absolute right-1 top-1 grid size-5 place-items-center rounded bg-background/85 text-foreground opacity-0 shadow-xs transition-opacity hover:bg-background group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Maximize2 className="size-3" />
+                    </button>
                   )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
+
+      <Dialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 pr-6 text-sm">
+              {preview && (
+                <Badge variant="secondary" className="text-[11px] font-normal">
+                  {preview.badge}
+                </Badge>
+              )}
+              <span className="truncate">{preview?.title}</span>
+            </DialogTitle>
+          </DialogHeader>
+          {preview && (
+            <div className="flex max-h-[75vh] items-center justify-center overflow-hidden rounded-lg bg-muted/40">
+              <img
+                src={preview.url}
+                alt={preview.title}
+                className="max-h-[75vh] max-w-full object-contain"
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

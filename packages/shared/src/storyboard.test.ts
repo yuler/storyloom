@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { resolveCharacterStyling } from "./character";
 import {
+  alignH3Frames,
   buildGeminiShotCopy,
   buildGeminiStoryboardCopyAll,
   durationSecToFrames,
@@ -35,6 +36,16 @@ describe("storyboard helpers", () => {
     expect(durationSecToFrames(5, 24)).toBe(120);
     expect(durationSecToFrames(3.5, 24)).toBe(84);
     expect(durationSecToFrames(0.2, 24)).toBe(16);
+  });
+
+  it("aligns frame counts to MiniMax H3 17*k + 5 discrete grid", () => {
+    expect(alignH3Frames(96)).toBe(90);
+    expect(alignH3Frames(120)).toBe(124);
+    expect(alignH3Frames(144)).toBe(141);
+    expect(alignH3Frames(168)).toBe(175);
+    expect(alignH3Frames(192)).toBe(192);
+    expect(alignH3Frames(240)).toBe(243);
+    expect(alignH3Frames(10)).toBe(22);
   });
 
   it("sorts named items naturally by numeric order", () => {

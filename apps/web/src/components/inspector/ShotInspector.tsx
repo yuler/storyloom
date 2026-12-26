@@ -1,18 +1,35 @@
 import { useEffect, useState } from "react";
 import {
+  alignH3Frames,
+  describeAspectRatio,
+  framesToDurationSec,
+  getSubtitleMaxEndSec,
   readImageEdgeAnchor,
+  resolveDefaults,
   resolveShot,
+  scaleTimestampedSubtitles,
   type Character,
   type Episode,
-  type FrameAnchorRole,
+  type GenerationView,
   type Project,
-  MAX_SHOT_REF_IMAGES,
   type Shot,
   type ShotKeyframePrompt,
   type ShotMode,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { Dices, Lock, LockOpen, Play, RotateCcw, Trash2 } from "lucide-react";
+import {
+  ClockAlert,
+  Dices,
+  Lock,
+  LockOpen,
+  Play,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
+import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,10 +43,17 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
-import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import { api } from "@/lib/api";
+import { labelGenerations } from "@/lib/generations";
 import type { StoryFlowNode } from "@/types/canvas";
+import { ShotDurationControl } from "./ShotDurationControl";
 import { ShotLinkedImages } from "./ShotLinkedImages";
+
+const SHOT_MODE_LABELS: Record<ShotMode, string> = {
+  t2v: "t2v（纯文生视频）",
+  i2v: "i2v（首帧图生视频）",
+  ref2va: "ref2va（角色参考生成）",
+};
 
 interface ShotInspectorProps {
   project: Project;
@@ -39,17 +63,14 @@ interface ShotInspectorProps {
   inferredMode: ShotMode;
   /** Total character ref images wired into this shot. */
   refImageCount: number;
+  generations?: GenerationView[];
   nodes: StoryFlowNode[];
   edges: Edge[];
   charactersById: Map<string, Character>;
   highlightedNodeId: string | null;
   textModelConfigured: boolean;
   onHighlightNode: (nodeId: string) => void;
-  onUpdateEdgeFrameAnchor?: (
-    edgeId: string,
-    role: FrameAnchorRole,
-    position?: number
-  ) => void;
+  onInspectEpisode?: () => void;
   onUpdateShot: (
     shotId: string,
     patch: {
@@ -69,6 +90,11 @@ interface ShotInspectorProps {
   onEnqueue?: () => void;
 }
 
+function formatSecShort(sec: number): string {
+  const rounded = Math.round(sec * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 export function ShotInspector({
   project,
   episode,
@@ -76,13 +102,14 @@ export function ShotInspector({
   shotNodeId,
   inferredMode,
   refImageCount,
+  generations,
   nodes,
   edges,
   charactersById,
   highlightedNodeId,
   textModelConfigured,
   onHighlightNode,
-  onUpdateEdgeFrameAnchor,
+  onInspectEpisode,
   onUpdateShot,
   onDeleteNode,
   onEnqueue,
@@ -91,24 +118,20 @@ export function ShotInspector({
   const [prompt, setPrompt] = useState(shot.prompt);
   const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
   const [seedStr, setSeedStr] = useState(String(shot.seed));
-  const [lengthStr, setLengthStr] = useState(
-    shot.length != null ? String(shot.length) : ""
-  );
 
   useEffect(() => {
     setName(shot.name);
     setPrompt(shot.prompt);
     setSubtitle(shot.subtitle ?? "");
     setSeedStr(String(shot.seed));
-    setLengthStr(shot.length != null ? String(shot.length) : "");
-  }, [shot.id, shot.name, shot.prompt, shot.subtitle, shot.seed, shot.length]);
+  }, [shot.id, shot.name, shot.prompt, shot.subtitle, shot.seed]);
 
+  const inheritedDefaults = resolveDefaults(project, episode);
   const draftShot: Shot = {
     ...shot,
     name,
     prompt,
     seed: Number.isFinite(Number(seedStr)) ? Number(seedStr) : shot.seed,
-    length: lengthStr.trim() ? Number(lengthStr) || null : null,
   };
   const hasLastFrame =
     shot.mode === "i2v" &&
@@ -129,6 +152,35 @@ export function ShotInspector({
       ? { refCount: refImageCount }
       : {}),
   });
+
+  const aspectInfo = describeAspectRatio(resolved.width, resolved.height);
+  const alignedFrames = alignH3Frames(resolved.length);
+  const alignedSec = alignedFrames / resolved.fps;
+  const targetDurationSec = framesToDurationSec(resolved.length, resolved.fps);
+
+  const latestDoneGen = labelGenerations(generations)
+    .filter((g) => g.status === "done")
+    .at(-1);
+  const latestDoneLength =
+    typeof latestDoneGen?.length === "number" && latestDoneGen.length > 0
+      ? latestDoneGen.length
+      : null;
+  const latestDoneFps =
+    typeof latestDoneGen?.fps === "number" && latestDoneGen.fps > 0
+      ? latestDoneGen.fps
+      : resolved.fps;
+  const durationChangedSinceRender =
+    latestDoneLength !== null &&
+    alignH3Frames(latestDoneLength) !== alignedFrames;
+  const latestDoneSec =
+    latestDoneLength !== null
+      ? alignH3Frames(latestDoneLength) / latestDoneFps
+      : null;
+
+  const subtitleMaxEnd = getSubtitleMaxEndSec(subtitle);
+  const subtitleDurationDrift =
+    subtitleMaxEnd !== null &&
+    Math.abs(subtitleMaxEnd - targetDurationSec) >= 0.4;
 
   const commitName = () => {
     const trimmed = name.trim();
@@ -156,12 +208,11 @@ export function ShotInspector({
     }
   };
 
-  const commitLength = () => {
-    const trimmed = lengthStr.trim();
-    const parsed = trimmed ? Number.parseInt(trimmed, 10) : null;
-    if (parsed !== null && (Number.isNaN(parsed) || parsed <= 0)) return;
-    if (parsed !== (shot.length ?? null)) {
-      onUpdateShot(shot.id, { length: parsed });
+  const handleScaleSubtitles = () => {
+    const scaled = scaleTimestampedSubtitles(subtitle, targetDurationSec);
+    if (scaled !== subtitle) {
+      setSubtitle(scaled);
+      onUpdateShot(shot.id, { subtitle: scaled });
     }
   };
 
@@ -185,11 +236,52 @@ export function ShotInspector({
         </Button>
       </div>
 
+      {/* Read-only video spec bar (aspect ratio, dimensions, fps, aligned duration) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/35 px-2.5 py-2">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+          <AspectRatioBadge
+            target={{ width: resolved.width, height: resolved.height }}
+            showDimensions
+            className="text-foreground"
+          />
+          <span className="text-border">·</span>
+          <span className="font-mono tabular-nums">{resolved.fps}fps</span>
+          <span className="text-border">·</span>
+          <span
+            className="font-mono tabular-nums text-foreground/85"
+            title={`设定 ${resolved.length}f → H3 实际渲染 ${alignedFrames}f`}
+          >
+            约 {formatSecShort(alignedSec)}s ({alignedFrames}f)
+          </span>
+        </div>
+        {onInspectEpisode && (
+          <button
+            type="button"
+            onClick={onInspectEpisode}
+            className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+          >
+            <Settings2 className="size-3" />
+            改分集画幅
+          </button>
+        )}
+      </div>
+
       {onEnqueue && (
-        <Button size="sm" className="w-full gap-1.5" onClick={onEnqueue}>
-          <Play className="size-3 fill-current" />
-          生成此镜
-        </Button>
+        <div className="space-y-1.5">
+          <Button size="sm" className="w-full gap-1.5" onClick={onEnqueue}>
+            <Play className="size-3 fill-current" />
+            生成此镜
+          </Button>
+          {durationChangedSinceRender && latestDoneSec !== null && (
+            <p className="flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-300">
+              <ClockAlert className="size-3.5 shrink-0" />
+              <span>
+                上次成片约 {formatSecShort(latestDoneSec)}s，当前已调为{" "}
+                {formatSecShort(alignedSec)}s，重新生成后生效。
+              </span>
+            </p>
+          )}
+        </div>
       )}
 
       <div className="space-y-1.5">
@@ -236,31 +328,29 @@ export function ShotInspector({
           }}
         >
           <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue />
+            <SelectValue>{SHOT_MODE_LABELS[shot.mode]}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="t2v">t2v（纯文生视频）</SelectItem>
-            <SelectItem value="i2v">i2v（首帧图生视频）</SelectItem>
-            <SelectItem value="ref2va">ref2va（角色参考生成）</SelectItem>
+            <SelectItem value="t2v">{SHOT_MODE_LABELS.t2v}</SelectItem>
+            <SelectItem value="i2v">{SHOT_MODE_LABELS.i2v}</SelectItem>
+            <SelectItem value="ref2va">{SHOT_MODE_LABELS.ref2va}</SelectItem>
           </SelectContent>
         </Select>
-        {refImageCount > 0 && (
-          <p
-            className={`text-[11px] ${
-              refImageCount > MAX_SHOT_REF_IMAGES
-                ? "text-destructive"
-                : "text-muted-foreground"
-            }`}
-          >
-            角色参考图 {refImageCount}/{MAX_SHOT_REF_IMAGES}
-            {refImageCount > MAX_SHOT_REF_IMAGES &&
-              "：超出上限，请在角色节点里减少勾选"}
-          </p>
-        )}
       </div>
+
+      <ShotDurationControl
+        shotId={shot.id}
+        shotLength={shot.length}
+        inheritedLength={inheritedDefaults.length}
+        fps={resolved.fps}
+        onChangeLength={(nextLength) =>
+          onUpdateShot(shot.id, { length: nextLength })
+        }
+      />
 
       <ShotLinkedImages
         shotNodeId={shotNodeId}
+        shotMode={shot.mode}
         nodes={nodes}
         edges={edges}
         charactersById={charactersById}
@@ -271,7 +361,6 @@ export function ShotInspector({
         targetAspect={{ width: resolved.width, height: resolved.height }}
         highlightedNodeId={highlightedNodeId}
         onHighlightNode={onHighlightNode}
-        onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}
       />
 
       <div className="space-y-1.5">
@@ -296,6 +385,22 @@ export function ShotInspector({
           placeholder="单句直接写，长镜多句可写：[0.2-3.8] 第一句"
           className="text-xs leading-relaxed"
         />
+        {subtitleDurationDrift && subtitleMaxEnd !== null && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-primary/25 bg-primary/5 px-2 py-1.5 text-[11px]">
+            <span className="text-muted-foreground">
+              字幕末尾为 {formatSecShort(subtitleMaxEnd)}s，与当前{" "}
+              {formatSecShort(targetDurationSec)}s 有偏差
+            </span>
+            <button
+              type="button"
+              onClick={handleScaleSubtitles}
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            >
+              <Sparkles className="size-3" />
+              按比例适配至 {formatSecShort(targetDurationSec)}s
+            </button>
+          </div>
+        )}
       </div>
 
       <ShotRefineBar
@@ -327,80 +432,67 @@ export function ShotInspector({
         }}
       />
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <Label className="text-xs">Seed</Label>
-            <span className="text-[10px] text-muted-foreground">
-              {shot.seedLocked ? "已锁定" : "重渲自动换新"}
-            </span>
-          </div>
-          <div className="flex gap-1">
-            <Input
-              type="number"
-              value={seedStr}
-              onChange={(e) => setSeedStr(e.target.value)}
-              onBlur={commitSeed}
-              className="h-8 font-mono text-xs"
-            />
-            <Button
-              type="button"
-              variant={shot.seedLocked ? "secondary" : "outline"}
-              size="icon"
-              className="size-8 shrink-0"
-              title={
-                shot.seedLocked
-                  ? "已锁定 Seed：重渲保留当前 Seed（方便调 Prompt 对照），点击解锁"
-                  : "未锁定 Seed：重渲自动换新 Seed（防重复抽卡），点击锁定"
-              }
-              onClick={() =>
-                onUpdateShot(shot.id, { seedLocked: !shot.seedLocked })
-              }
-            >
-              {shot.seedLocked ? (
-                <Lock className="size-3.5" />
-              ) : (
-                <LockOpen className="size-3.5" />
-              )}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="size-8 shrink-0"
-              title="随机 Seed"
-              onClick={() => {
-                const next = Math.floor(1000 + Math.random() * 9000);
-                setSeedStr(String(next));
-                onUpdateShot(shot.id, { seed: next });
-              }}
-            >
-              <Dices className="size-3.5" />
-            </Button>
-          </div>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs">Seed</Label>
+          <span className="text-[10px] text-muted-foreground">
+            {shot.seedLocked ? "已锁定（重渲保留）" : "未锁定（重渲自动换新）"}
+          </span>
         </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs">帧数覆盖 (length)</Label>
+        <div className="flex gap-1.5">
           <Input
             type="number"
-            value={lengthStr}
-            onChange={(e) => setLengthStr(e.target.value)}
-            onBlur={commitLength}
-            placeholder={`继承 ${resolved.length}`}
-            className="h-8 font-mono text-xs"
+            value={seedStr}
+            onChange={(e) => setSeedStr(e.target.value)}
+            onBlur={commitSeed}
+            className="h-8 flex-1 font-mono text-xs"
           />
+          <Button
+            type="button"
+            variant={shot.seedLocked ? "secondary" : "outline"}
+            size="icon"
+            className="size-8 shrink-0"
+            title={
+              shot.seedLocked
+                ? "已锁定 Seed：重渲保留当前 Seed（方便调 Prompt 对照），点击解锁"
+                : "未锁定 Seed：重渲自动换新 Seed（防重复抽卡），点击锁定"
+            }
+            onClick={() =>
+              onUpdateShot(shot.id, { seedLocked: !shot.seedLocked })
+            }
+          >
+            {shot.seedLocked ? (
+              <Lock className="size-3.5" />
+            ) : (
+              <LockOpen className="size-3.5" />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="size-8 shrink-0"
+            title="随机 Seed"
+            onClick={() => {
+              const next = Math.floor(1000 + Math.random() * 9000);
+              setSeedStr(String(next));
+              onUpdateShot(shot.id, { seed: next });
+            }}
+          >
+            <Dices className="size-3.5" />
+          </Button>
         </div>
       </div>
 
       <Separator />
 
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-xs font-medium">最终 Prompt 预览</span>
           <Badge variant="outline" className="font-mono text-[10px]">
-            {resolved.width}×{resolved.height} · {resolved.length}f ·{" "}
-            {resolved.steps}步 · {resolved.gpu}
+            {aspectInfo.label} · {resolved.width}×{resolved.height} ·{" "}
+            {formatSecShort(alignedSec)}s ({alignedFrames}f) · {resolved.steps}步 ·{" "}
+            {resolved.gpu}
           </Badge>
         </div>
         <div className="rounded-lg border bg-muted/40 p-2.5 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap">

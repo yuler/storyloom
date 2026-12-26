@@ -89,11 +89,15 @@ function ColabIcon({ className }: { className?: string }) {
 
 interface QueuePanelProps {
   queue: QueueSnapshot | undefined;
+  drawerZIndex?: number;
+  onDrawerFocus?: () => void;
   onEnqueueAll?: () => void;
 }
 
 export function QueuePanel({
   queue,
+  drawerZIndex = 40,
+  onDrawerFocus,
   onEnqueueAll,
 }: QueuePanelProps) {
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
@@ -546,7 +550,13 @@ export function QueuePanel({
             className="h-7 gap-1.5 px-2.5 text-xs"
             aria-expanded={taskDrawerOpen}
             title="点击展开/收起右侧任务队列窗口"
-            onClick={() => setTaskDrawerOpen((v) => !v)}
+            onClick={() =>
+              setTaskDrawerOpen((v) => {
+                const next = !v;
+                if (next) onDrawerFocus?.();
+                return next;
+              })
+            }
           >
             <ListVideo className="size-3.5" />
             <span>队列 · {queueBadgeLabel}</span>
@@ -572,6 +582,8 @@ export function QueuePanel({
 
       <QueueDrawer
         open={taskDrawerOpen}
+        zIndex={drawerZIndex}
+        onBringToFront={onDrawerFocus}
         onClose={() => setTaskDrawerOpen(false)}
         tasks={tasks}
         waitingTasks={waitingTasks}

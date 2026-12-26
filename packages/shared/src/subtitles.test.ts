@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   formatTimestampedSubtitles,
+  getSubtitleMaxEndSec,
   hasSubtitleTimestamps,
   parseShotSubtitles,
+  scaleTimestampedSubtitles,
 } from "./subtitles";
 
 describe("shot subtitle parser", () => {
@@ -50,5 +52,17 @@ describe("shot subtitle parser", () => {
         { startSec: 4, endSec: 8.5, text: "第二句" },
       ])
     ).toBe("[0.2-3.8] 第一句\n[4.0-8.5] 第二句");
+  });
+
+  it("reads max timestamp end and scales timestamped subtitles proportionally", () => {
+    expect(getSubtitleMaxEndSec("纯文本无时间戳")).toBeNull();
+    const raw = "[0.2-2.0] 第一句\n[2.2-4.0] 第二句";
+    expect(getSubtitleMaxEndSec(raw)).toBe(4);
+    expect(scaleTimestampedSubtitles(raw, 8)).toBe(
+      "[0.4-4.0] 第一句\n[4.4-8.0] 第二句"
+    );
+    expect(scaleTimestampedSubtitles("纯文本无时间戳", 8)).toBe(
+      "纯文本无时间戳"
+    );
   });
 });

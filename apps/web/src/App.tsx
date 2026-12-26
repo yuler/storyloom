@@ -51,7 +51,6 @@ import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useQueue } from "@/hooks/useQueue";
 import { api, type EpisodeDetail } from "@/lib/api";
 import { arrangeCanvasNodes } from "@/lib/arrangeCanvas";
-import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import type { SelectionTarget } from "@/types/canvas";
@@ -140,6 +139,7 @@ function WorkspaceView() {
     false
   );
   const [episodeInspectorOpen, setEpisodeInspectorOpen] = useState(false);
+  const [topFloatingPanel, setTopFloatingPanel] = useState<"inspector" | "queue">("inspector");
   const [stitchOpen, setStitchOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const queue = useQueue();
@@ -885,6 +885,7 @@ function WorkspaceView() {
     setSelectedNodeId(nodeId);
     setHighlightedNodeId(null);
     setEpisodeInspectorOpen(false);
+    if (nodeId) setTopFloatingPanel("inspector");
   }, []);
 
   const characterRefsContext = useMemo(
@@ -1237,6 +1238,7 @@ function WorkspaceView() {
                       highlightNonce={highlightNonce}
                       onInspectEpisode={() => {
                         setSelectedNodeId(null);
+                        setTopFloatingPanel("inspector");
                         setEpisodeInspectorOpen((prev) =>
                           selectedNodeId ? true : !prev
                         );
@@ -1316,106 +1318,95 @@ function WorkspaceView() {
             )}
 
             {activeSection === "episode" && !storyboardOpen && (
-              <div
-                className={cn(
-                  "pointer-events-none absolute inset-x-0 bottom-3 top-[4.5rem] z-30 flex justify-end px-3 transition-opacity duration-200",
-                  inspectorOpen ? "opacity-100" : "opacity-0"
-                )}
-                aria-hidden={!inspectorOpen}
-              >
-                <div
-                  className={cn(
-                    "flex h-full transition-transform duration-200 ease-out",
-                    inspectorOpen
-                      ? "pointer-events-auto translate-x-0"
-                      : "pointer-events-none translate-x-4"
-                  )}
-                  inert={!inspectorOpen}
-                >
-                  <InspectorPanel
-                    activeTab="projects"
-                    selection={selection}
-                    projects={projects}
-                    activeProject={activeProject}
-                    activeEpisode={activeEpisode}
-                    charactersById={charactersById}
-                    projectAssetsById={projectAssetsById}
-                    shotsById={shotsById}
-                    generationsByShotId={generationsByShotId}
-                    queue={queue}
-                    nodes={canvas.nodes}
-                    edges={canvas.edges}
-                    textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
-                    onUpdateProject={handleUpdateProject}
-                    onUpdateEpisode={handleUpdateEpisode}
-                    onOpenStoryboard={() => {
-                      if (!activeProject || !activeEpisodeId) return;
-                      setSelectedNodeId(null);
-                      setEpisodeInspectorOpen(false);
-                      navigate(
-                        episodePath(activeProject.id, activeEpisodeId, "storyboard")
-                      );
-                    }}
-                    onExportEpisode={handleExportEpisodeBundle}
-                    onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
-                    onUpdateShot={handleUpdateShot}
-                    onOpenCharacter={(charId) => {
-                      if (activeProject) {
-                        handleSelectProjectCharacter(activeProject.id, charId);
-                      } else {
-                        handleSelectGlobalCharacter(charId);
+              <InspectorPanel
+                open={inspectorOpen}
+                zIndex={topFloatingPanel === "inspector" ? 42 : 40}
+                onBringToFront={() => setTopFloatingPanel("inspector")}
+                activeTab="projects"
+                selection={selection}
+                projects={projects}
+                activeProject={activeProject}
+                activeEpisode={activeEpisode}
+                charactersById={charactersById}
+                projectAssetsById={projectAssetsById}
+                shotsById={shotsById}
+                generationsByShotId={generationsByShotId}
+                queue={queue}
+                nodes={canvas.nodes}
+                edges={canvas.edges}
+                textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                onUpdateProject={handleUpdateProject}
+                onUpdateEpisode={handleUpdateEpisode}
+                onOpenStoryboard={() => {
+                  if (!activeProject || !activeEpisodeId) return;
+                  setSelectedNodeId(null);
+                  setEpisodeInspectorOpen(false);
+                  navigate(
+                    episodePath(activeProject.id, activeEpisodeId, "storyboard")
+                  );
+                }}
+                onInspectEpisode={() => {
+                  setSelectedNodeId(null);
+                  setTopFloatingPanel("inspector");
+                  setEpisodeInspectorOpen(true);
+                }}
+                onExportEpisode={handleExportEpisodeBundle}
+                onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
+                onUpdateShot={handleUpdateShot}
+                onOpenCharacter={(charId) => {
+                  if (activeProject) {
+                    handleSelectProjectCharacter(activeProject.id, charId);
+                  } else {
+                    handleSelectGlobalCharacter(charId);
+                  }
+                }}
+                onOpenProjectAssets={
+                  activeProject
+                    ? () => {
+                        setSelectedNodeId(null);
+                        navigate(`/projects/${activeProject.id}/assets`);
                       }
-                    }}
-                    onOpenProjectAssets={
-                      activeProject
-                        ? () => {
-                            setSelectedNodeId(null);
-                            navigate(`/projects/${activeProject.id}/assets`);
-                          }
-                        : undefined
-                    }
-                    onUpdateNodeData={canvas.updateNodeData}
-                    onUpdateEdgeFrameAnchor={canvas.updateEdgeFrameAnchor}
-                    onDeleteGeneration={async (generationId) => {
-                      await api.generations.delete(generationId);
-                      void queryClient.invalidateQueries({
-                        queryKey: ["generations"],
-                      });
-                      void queryClient.invalidateQueries({ queryKey: ["queue"] });
-                    }}
-                    highlightedNodeId={highlightedNodeId}
-                    onHighlightNode={(nodeId) => {
-                      setHighlightedNodeId(nodeId);
-                      setHighlightNonce((n) => n + 1);
-                    }}
-                    onDeleteNode={(nodeId) => {
-                      const target = canvas.nodes.find((n) => n.id === nodeId);
-                      const shot =
-                        target?.type === "shot"
-                          ? shotsById.get(target.data.shotId)
-                          : null;
-                      const desc =
-                        target?.type === "shot"
-                          ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
-                          : "确定要从画布移除该节点吗？";
-                      void confirm({
-                        title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
-                        description: desc,
-                        confirmLabel: "确认删除",
-                      }).then((ok) => {
-                        if (!ok) return;
-                        canvas.deleteNodeById(nodeId);
-                        if (selectedNodeId === nodeId) setSelectedNodeId(null);
-                        if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
-                      });
-                    }}
-                    onClose={() => {
-                      setSelectedNodeId(null);
-                      setEpisodeInspectorOpen(false);
-                    }}
-                  />
-                </div>
-              </div>
+                    : undefined
+                }
+                onUpdateNodeData={canvas.updateNodeData}
+                onDeleteGeneration={async (generationId) => {
+                  await api.generations.delete(generationId);
+                  void queryClient.invalidateQueries({
+                    queryKey: ["generations"],
+                  });
+                  void queryClient.invalidateQueries({ queryKey: ["queue"] });
+                }}
+                highlightedNodeId={highlightedNodeId}
+                onHighlightNode={(nodeId) => {
+                  setHighlightedNodeId(nodeId);
+                  setHighlightNonce((n) => n + 1);
+                }}
+                onDeleteNode={(nodeId) => {
+                  const target = canvas.nodes.find((n) => n.id === nodeId);
+                  const shot =
+                    target?.type === "shot"
+                      ? shotsById.get(target.data.shotId)
+                      : null;
+                  const desc =
+                    target?.type === "shot"
+                      ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
+                      : "确定要从画布移除该节点吗？";
+                  void confirm({
+                    title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
+                    description: desc,
+                    confirmLabel: "确认删除",
+                  }).then((ok) => {
+                    if (!ok) return;
+                    canvas.deleteNodeById(nodeId);
+                    if (selectedNodeId === nodeId) setSelectedNodeId(null);
+                    if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
+                  });
+                }}
+                onClose={() => {
+                  setSelectedNodeId(null);
+                  setEpisodeInspectorOpen(false);
+                }}
+              />
             )}
           </main>
         </SidebarToggleProvider>
@@ -1423,6 +1414,8 @@ function WorkspaceView() {
 
       <QueuePanel
         queue={queue}
+        drawerZIndex={topFloatingPanel === "queue" ? 42 : 40}
+        onDrawerFocus={() => setTopFloatingPanel("queue")}
         onEnqueueAll={
           activeEpisode
             ? () => void handleEnqueue({ episodeId: activeEpisode.id })
@@ -1436,10 +1429,16 @@ function WorkspaceView() {
           onOpenChange={setStitchOpen}
           episode={activeEpisode}
           generations={generationsQuery.data ?? []}
+          projectDefaults={activeProject?.defaults ?? null}
+          defaultWidth={videoDefaults.width}
+          defaultHeight={videoDefaults.height}
           textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
           onStitched={() => {
             void queryClient.invalidateQueries({
               queryKey: ["episode", activeEpisode.id],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["projects"],
             });
           }}
         />

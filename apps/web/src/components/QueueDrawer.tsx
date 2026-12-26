@@ -13,23 +13,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useFloatingPanel } from "@/hooks/useFloatingPanel";
-import type { ResizeDir } from "@/lib/floatingRect";
+import { FLOATING_RESIZE_HANDLES } from "@/lib/floatingRect";
 import { cn } from "@/lib/utils";
 import { QueueTaskList, type QueueViewMode } from "./QueueTaskList";
 
 const QUEUE_DRAWER_RECT_KEY = "storyloom:queueDrawerRect";
 const QUEUE_VIEW_MODE_KEY = "storyloom:queueViewMode";
-
-const RESIZE_HANDLES: { dir: ResizeDir; className: string }[] = [
-  { dir: "n", className: "inset-x-2 top-0 h-1.5 cursor-ns-resize" },
-  { dir: "s", className: "inset-x-2 bottom-0 h-1.5 cursor-ns-resize" },
-  { dir: "w", className: "inset-y-2 left-0 w-1.5 cursor-ew-resize" },
-  { dir: "e", className: "inset-y-2 right-0 w-1.5 cursor-ew-resize" },
-  { dir: "nw", className: "left-0 top-0 size-2.5 cursor-nwse-resize" },
-  { dir: "ne", className: "right-0 top-0 size-2.5 cursor-nesw-resize" },
-  { dir: "sw", className: "bottom-0 left-0 size-2.5 cursor-nesw-resize" },
-  { dir: "se", className: "bottom-0 right-0 size-2.5 cursor-nwse-resize" },
-];
 
 function readViewMode(): QueueViewMode {
   try {
@@ -43,6 +32,8 @@ function readViewMode(): QueueViewMode {
 
 interface QueueDrawerProps {
   open: boolean;
+  zIndex?: number;
+  onBringToFront?: () => void;
   onClose: () => void;
   tasks: QueueTaskView[];
   waitingTasks: QueueTaskView[];
@@ -64,6 +55,8 @@ interface QueueDrawerProps {
 
 export function QueueDrawer({
   open,
+  zIndex = 40,
+  onBringToFront,
   onClose,
   tasks,
   waitingTasks,
@@ -111,14 +104,16 @@ export function QueueDrawer({
 
   return (
     <aside
+      onPointerDownCapture={onBringToFront}
       style={{
         left: rect.x,
         top: rect.y,
         width: rect.width,
         height: rect.height,
+        zIndex,
       }}
       className={cn(
-        "fixed z-40 flex flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/15 transition-opacity duration-200",
+        "fixed flex flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/15 transition-opacity duration-200",
         open
           ? "pointer-events-auto opacity-100"
           : "pointer-events-none opacity-0",
@@ -127,7 +122,7 @@ export function QueueDrawer({
       aria-hidden={!open}
       inert={!open}
     >
-      {RESIZE_HANDLES.map(({ dir, className }) => (
+      {FLOATING_RESIZE_HANDLES.map(({ dir, className }) => (
         <div
           key={dir}
           role="presentation"

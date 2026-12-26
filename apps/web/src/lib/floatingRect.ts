@@ -7,6 +7,20 @@ export interface PanelRect {
 
 export type ResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
+export const FLOATING_RESIZE_HANDLES: ReadonlyArray<{
+  dir: ResizeDir;
+  className: string;
+}> = [
+  { dir: "n", className: "inset-x-2 top-0 h-1.5 cursor-ns-resize" },
+  { dir: "s", className: "inset-x-2 bottom-0 h-1.5 cursor-ns-resize" },
+  { dir: "w", className: "inset-y-2 left-0 w-1.5 cursor-ew-resize" },
+  { dir: "e", className: "inset-y-2 right-0 w-1.5 cursor-ew-resize" },
+  { dir: "nw", className: "left-0 top-0 size-2.5 cursor-nwse-resize" },
+  { dir: "ne", className: "right-0 top-0 size-2.5 cursor-nesw-resize" },
+  { dir: "sw", className: "bottom-0 left-0 size-2.5 cursor-nesw-resize" },
+  { dir: "se", className: "bottom-0 right-0 size-2.5 cursor-nwse-resize" },
+];
+
 export interface PanelBounds {
   viewportWidth: number;
   viewportHeight: number;

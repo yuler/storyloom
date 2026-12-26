@@ -3,7 +3,6 @@ import {
   resolveDefaults,
   type Character,
   type Episode,
-  type FrameAnchorRole,
   type GenerationView,
   type Project,
   type ProjectAsset,
@@ -15,13 +14,18 @@ import {
   type VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { SlidersHorizontal, X } from "lucide-react";
+import { GripHorizontal, SlidersHorizontal, X } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
 import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { Button } from "@/components/ui/button";
-import { countShotRefImages } from "@/lib/characterRefs";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useFloatingPanel } from "@/hooks/useFloatingPanel";
+import { countShotRefImages } from "@/lib/characterRefs";
+import { FLOATING_RESIZE_HANDLES } from "@/lib/floatingRect";
+import { cn } from "@/lib/utils";
 import type { SelectionTarget, StoryFlowNode } from "@/types/canvas";
+
+const INSPECTOR_RECT_KEY = "storyloom:inspectorPanelRect";
 import { CharacterInspector } from "./CharacterInspector";
 import { ProjectAssetInspector } from "./ProjectAssetInspector";
 import {
@@ -33,6 +37,9 @@ import { ShotInspector } from "./ShotInspector";
 import { VideoInspector } from "./VideoInspector";
 
 interface InspectorPanelProps {
+  open: boolean;
+  zIndex?: number;
+  onBringToFront?: () => void;
   activeTab: "projects" | "characters";
   selection: SelectionTarget;
   projects: Project[];
@@ -61,6 +68,7 @@ interface InspectorPanelProps {
     patch: { name?: string; defaults?: VideoDefaults }
   ) => void;
   onOpenStoryboard?: () => void;
+  onInspectEpisode?: () => void;
   onExportEpisode?: (episodeId: string, episodeName: string) => void;
   onEnqueueShot?: (shotId: string) => void;
   onUpdateShot: (
@@ -81,11 +89,6 @@ interface InspectorPanelProps {
   onOpenCharacter: (characterId: string) => void;
   onOpenProjectAssets?: () => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
-  onUpdateEdgeFrameAnchor?: (
-    edgeId: string,
-    role: FrameAnchorRole,
-    position?: number
-  ) => void;
   onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
@@ -94,6 +97,9 @@ interface InspectorPanelProps {
 }
 
 export function InspectorPanel({
+  open,
+  zIndex = 41,
+  onBringToFront,
   activeTab,
   selection,
   projects,
@@ -110,19 +116,29 @@ export function InspectorPanel({
   onUpdateProject,
   onUpdateEpisode,
   onOpenStoryboard,
+  onInspectEpisode,
   onExportEpisode,
   onEnqueueShot,
   onUpdateShot,
   onOpenCharacter,
   onOpenProjectAssets,
   onUpdateNodeData,
-  onUpdateEdgeFrameAnchor,
   onDeleteGeneration,
   onDeleteNode,
   highlightedNodeId,
   onHighlightNode,
   onClose,
 }: InspectorPanelProps) {
+  const { rect, interacting, onDragPointerDown, getResizePointerDown, reset } =
+    useFloatingPanel({
+      storageKey: INSPECTOR_RECT_KEY,
+      defaultWidth: 420,
+      topOffset: 72,
+      bottomOffset: 68,
+      minWidth: 340,
+      minHeight: 280,
+      margin: 12,
+    });
   const renderContent = () => {
     if (!selection) {
       if (activeTab === "characters") {
@@ -227,13 +243,14 @@ export function InspectorPanel({
               charactersById,
               characterRefsContext
             )}
+            generations={generationsByShotId.get(shot.id)}
             nodes={nodes}
             edges={edges}
             charactersById={charactersById}
             highlightedNodeId={highlightedNodeId}
             textModelConfigured={textModelConfigured}
             onHighlightNode={onHighlightNode}
-            onUpdateEdgeFrameAnchor={onUpdateEdgeFrameAnchor}
+            onInspectEpisode={onInspectEpisode}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
             onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}
@@ -319,15 +336,53 @@ export function InspectorPanel({
   };
 
   return (
-    <aside className="flex h-full w-64 xl:w-72 2xl:w-80 shrink-0 flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/10">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4 text-sm font-semibold">
+    <aside
+      onPointerDownCapture={onBringToFront}
+      style={{
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
+        zIndex,
+      }}
+      className={cn(
+        "fixed flex flex-col overflow-hidden rounded-xl border bg-card shadow-lg shadow-indigo-950/15 transition-opacity duration-200",
+        open
+          ? "pointer-events-auto opacity-100"
+          : "pointer-events-none opacity-0",
+        interacting && "select-none"
+      )}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      {FLOATING_RESIZE_HANDLES.map(({ dir, className }) => (
+        <div
+          key={dir}
+          role="presentation"
+          onPointerDown={getResizePointerDown(dir)}
+          className={cn("absolute z-20", className)}
+        />
+      ))}
+
+      <div
+        onPointerDown={onDragPointerDown}
+        onDoubleClick={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (el?.closest("button, [data-no-drag]")) return;
+          reset();
+        }}
+        title="拖动移动窗口，双击恢复默认位置与尺寸"
+        className="flex h-12 shrink-0 cursor-move select-none items-center justify-between gap-2 border-b px-4 text-sm font-semibold"
+      >
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="size-4 text-primary" />
-          属性面板
+          <span>属性面板</span>
+          <GripHorizontal className="size-3.5 text-muted-foreground/50" />
         </div>
         {onClose && (
           <button
             type="button"
+            data-no-drag
             onClick={onClose}
             title="隐藏属性面板"
             aria-label="隐藏属性面板"

@@ -253,6 +253,8 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
           seed?: number;
           width?: number;
           height?: number;
+          length?: number;
+          fps?: number;
         }>(generation.paramsSnapshotJson, {});
         return {
           id: generation.id,
@@ -265,6 +267,8 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
           seed: params.seed ?? 0,
           width: typeof params.width === "number" ? params.width : null,
           height: typeof params.height === "number" ? params.height : null,
+          length: typeof params.length === "number" ? params.length : null,
+          fps: typeof params.fps === "number" ? params.fps : null,
           createdAt: generation.createdAt,
         };
       })

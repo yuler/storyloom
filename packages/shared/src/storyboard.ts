@@ -105,6 +105,17 @@ export function durationSecToFrames(durationSec: number, fps = 24): number {
 }
 
 /**
+ * Align frame count to MiniMax H3's discrete `17 * k + 5` grid
+ * (e.g. 73, 90, 107, 124, 141, 158, 175, 192, 209, 226, 243).
+ * Matches `align_frames` in `packages/colab/remote/remote_worker.py`.
+ */
+export function alignH3Frames(length: number): number {
+  const safe = Number.isFinite(length) && length > 0 ? length : 124;
+  const k = Math.max(1, Math.round((safe - 5) / 17));
+  return 17 * k + 5;
+}
+
+/**
  * Convert frame count back to duration in seconds (rounded to 0.1s).
  */
 export function framesToDurationSec(

@@ -57,6 +57,70 @@ export function hasSubtitleTimestamps(raw: string): boolean {
 }
 
 /**
+ * Return the largest explicit end timestamp (in seconds) across timestamped lines,
+ * or null if no timestamped lines exist.
+ */
+export function getSubtitleMaxEndSec(raw: string): number | null {
+  let maxEnd: number | null = null;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const match = rawLine.trim().match(TIMESTAMP_LINE_RE);
+    if (!match) continue;
+    const endSec = parseSubtitleTimestampSec(match[2]);
+    if (endSec !== null && (maxEnd === null || endSec > maxEnd)) {
+      maxEnd = endSec;
+    }
+  }
+  return maxEnd;
+}
+
+/**
+ * Proportionally rescale timestamped subtitle cues to fit `targetDurationSec`.
+ * Leaves plain (non-timestamped) subtitles unchanged.
+ */
+export function scaleTimestampedSubtitles(
+  raw: string,
+  targetDurationSec: number
+): string {
+  const maxEnd = getSubtitleMaxEndSec(raw);
+  if (maxEnd === null || maxEnd <= 0) return raw;
+  const target = Math.max(
+    0.5,
+    Number.isFinite(targetDurationSec) ? targetDurationSec : maxEnd
+  );
+  // Parse against an unconstrained ceiling so original cues are not prematurely clamped.
+  const baseCues = parseShotSubtitles(raw, Math.max(maxEnd, target) + 1);
+  if (baseCues.length === 0) return raw;
+
+  const span = Math.max(
+    0.1,
+    baseCues.reduce((m, c) => Math.max(m, c.endSec), 0)
+  );
+  const ratio = target / span;
+  const scaled: RelativeSubtitleCue[] = baseCues.map((cue) => {
+    const startSec = Math.min(
+      Math.max(0, Math.round(cue.startSec * ratio * 10) / 10),
+      Math.max(0, target - 0.1)
+    );
+    const endSec = Math.min(
+      target,
+      Math.max(startSec + 0.1, Math.round(cue.endSec * ratio * 10) / 10)
+    );
+    return { startSec, endSec, text: cue.text };
+  });
+
+  for (let i = 0; i < scaled.length - 1; i++) {
+    const nextStart = scaled[i + 1].startSec;
+    if (scaled[i].endSec > nextStart) {
+      scaled[i].endSec = Math.max(
+        scaled[i].startSec + 0.1,
+        Math.round(Math.max(0, nextStart - 0.1) * 10) / 10
+      );
+    }
+  }
+  return formatTimestampedSubtitles(scaled);
+}
+
+/**
  * Parse a shot's `subtitle` string into relative cues within `[0, clipDurationSec]`.
  *
  * Supported formats:

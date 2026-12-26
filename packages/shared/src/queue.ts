@@ -122,5 +122,7 @@ export interface GenerationView {
   seed: number;
   width?: number | null;
   height?: number | null;
+  length?: number | null;
+  fps?: number | null;
   createdAt: string;
 }
