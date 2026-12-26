@@ -497,10 +497,14 @@ export async function stitchEpisode(
 
   for (const shot of orderedShots) {
     const doneGens = genRows.filter(
-      (g) => g.shotId === shot.id && g.status === "done" && g.assetId
+      (g) =>
+        g.shotId === shot.id &&
+        g.status === "done" &&
+        g.assetId &&
+        !g.discardedAt
     );
     if (doneGens.length === 0) {
-      skipped.push({ shotId: shot.id, shotName: shot.name, reason: "暂无已完成的视频" });
+      skipped.push({ shotId: shot.id, shotName: shot.name, reason: "暂无可用视频" });
       continue;
     }
 

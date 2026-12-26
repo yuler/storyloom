@@ -57,6 +57,9 @@ export function resolveMutationResources(
   if (path.startsWith("/api/shots")) {
     return { resources: ["shots", "episodes"] };
   }
+  if (path.startsWith("/api/generations")) {
+    return { resources: ["generations", "episodes"] };
+  }
   if (path.startsWith("/api/characters")) {
     const match = path.match(/^\/api\/characters\/([^/]+)/);
     return {

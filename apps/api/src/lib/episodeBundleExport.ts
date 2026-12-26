@@ -12,6 +12,7 @@ import {
   type EpisodeStoryboard,
   type ProjectAssetKind,
   type ShotMode,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { strToU8, zipSync, type Zippable } from "fflate";
@@ -310,6 +311,9 @@ export async function exportEpisodeBundle(
       modeManual: s.modeManual,
       seed: s.seed,
       length: s.length,
+      reviewStatus: (s.reviewStatus || "unreviewed") as ShotReviewStatus,
+      reviewNote: s.reviewNote ?? "",
+      reviewUpdatedAt: s.reviewUpdatedAt ?? null,
     })),
     characters: bundleCharacters,
     projectAssets: bundleProjectAssets,

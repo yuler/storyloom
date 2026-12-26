@@ -1,3 +1,7 @@
+import {
+  EnqueueFilterSchema,
+  ShotReviewStatusSchema,
+} from "@storyloom/shared";
 import { eq, desc } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -6,6 +10,10 @@ import type { AppDb } from "../db";
 import { assets, generations, shots } from "../db/schema";
 import { toAssetDto } from "../lib/assets";
 import type { DataEventBus } from "../lib/events";
+import {
+  purgeDiscardedGenerations,
+  updateGenerationReview,
+} from "../lib/generations";
 import { parseJson } from "../lib/ids";
 import { enqueueShots, SchedulerError, type Scheduler } from "../queue";
 
@@ -13,6 +21,9 @@ const enqueueSchema = z
   .object({
     shotIds: z.array(z.string().min(1)).optional(),
     episodeId: z.string().min(1).optional(),
+    filter: EnqueueFilterSchema.optional(),
+    statuses: z.array(ShotReviewStatusSchema).optional(),
+    note: z.string().optional(),
   })
   .refine((v) => v.shotIds?.length || v.episodeId, "需要 shotIds 或 episodeId");
 
@@ -236,6 +247,17 @@ export function createEventsRoutes(
 /** GET /api/generations?episodeId= — every version of every shot in an episode. */
 export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
   const app = new Hono();
+
+  const updateGenerationSchema = z.object({
+    note: z.string().optional(),
+    discarded: z.boolean().optional(),
+  });
+
+  const purgeDiscardedSchema = z.object({
+    episodeId: z.string().min(1).optional(),
+    shotId: z.string().min(1).optional(),
+  });
+
   app.get("/", async (c) => {
     const episodeId = c.req.query("episodeId");
     if (!episodeId) return c.json({ error: "Query parameter 'episodeId' is required" }, 400);
@@ -269,10 +291,48 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
           height: typeof params.height === "number" ? params.height : null,
           length: typeof params.length === "number" ? params.length : null,
           fps: typeof params.fps === "number" ? params.fps : null,
+          note: generation.note ?? "",
+          discardedAt: generation.discardedAt ?? null,
+          completedAt: generation.completedAt ?? null,
+          assetSize: asset?.size ?? null,
           createdAt: generation.createdAt,
         };
       })
     );
+  });
+
+  app.post("/purge-discarded", async (c) => {
+    const parsed = purgeDiscardedSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const result = await purgeDiscardedGenerations(db, parsed.data);
+    scheduler?.notify();
+    return c.json({ ok: true, ...result });
+  });
+
+  app.patch("/:id", async (c) => {
+    const id = c.req.param("id");
+    const parsed = updateGenerationSchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const outcome = await updateGenerationReview(db, id, parsed.data);
+    if (outcome.status === "not_found") {
+      return c.json({ error: "生成记录不存在" }, 404);
+    }
+    if (outcome.status === "rendering") {
+      return c.json({ error: "该版本正在渲染中，无法作废" }, 409);
+    }
+    scheduler?.notify();
+    return c.json({
+      id: outcome.generation.id,
+      shotId: outcome.generation.shotId,
+      status: outcome.generation.status,
+      note: outcome.generation.note ?? "",
+      discardedAt: outcome.generation.discardedAt ?? null,
+      completedAt: outcome.generation.completedAt ?? null,
+    });
   });
 
   app.delete("/:id", async (c) => {

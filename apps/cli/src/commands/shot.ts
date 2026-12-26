@@ -18,6 +18,8 @@ interface ShotItem {
   seed: number;
   continueFromPrev?: boolean;
   length?: number | null;
+  reviewStatus?: string;
+  reviewNote?: string;
 }
 
 export function registerShotCommands(
@@ -26,26 +28,36 @@ export function registerShotCommands(
 ): void {
   const shot = program
     .command("shot")
-    .description("Manage shots (list, create, update, refine, extract-last-frame, delete)");
+    .description(
+      "Manage shots (list, create, update, review, accept-version, refine, extract-last-frame, delete)"
+    );
 
   shot
     .command("list <episodeId>")
     .description("List all shots in an episode")
-    .action(async (episodeId: string) => {
+    .option(
+      "--review-status <status>",
+      "Filter by review status (unreviewed | ok | needs_rerun | pending)"
+    )
+    .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
-      const data = await api.get<ShotItem[]>(
+      const raw = await api.get<ShotItem[]>(
         `/api/shots?episodeId=${encodeURIComponent(episodeId)}`
       );
+      const data = opts.reviewStatus
+        ? raw.filter((s) => (s.reviewStatus ?? "unreviewed") === opts.reviewStatus)
+        : raw;
       emitResult(rt, data, () => {
         if (data.length === 0) return "No shots.";
         return formatTable(
-          ["ID", "NAME", "MODE", "LENGTH", "PROMPT"],
+          ["ID", "NAME", "MODE", "REVIEW", "NOTE", "PROMPT"],
           data.map((s) => [
             s.id,
             s.name,
             s.mode,
-            s.length ? String(s.length) : "-",
-            s.prompt.slice(0, 50) + (s.prompt.length > 50 ? "..." : ""),
+            s.reviewStatus ?? "unreviewed",
+            (s.reviewNote ?? "").slice(0, 30),
+            s.prompt.slice(0, 40) + (s.prompt.length > 40 ? "..." : ""),
           ])
         );
       });
@@ -65,6 +77,11 @@ export function registerShotCommands(
     .option("--seed <n>", "Random seed integer")
     .option("--continue-from-prev", "Mark as a chained long-take continuing from the previous shot")
     .option("--length <frames>", "Frame length integer")
+    .option(
+      "--review-status <status>",
+      "Review status: unreviewed | ok | needs_rerun | pending"
+    )
+    .option("--review-note <text>", "Shot polish/review remark")
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { episodeId };
@@ -87,6 +104,8 @@ export function registerShotCommands(
       }
       const length = parseOptionalInt(opts.length, "--length");
       if (length !== undefined) body.length = length;
+      if (opts.reviewStatus !== undefined) body.reviewStatus = opts.reviewStatus;
+      if (opts.reviewNote !== undefined) body.reviewNote = opts.reviewNote;
 
       const data = await api.post<ShotItem>("/api/shots", body);
       emitResult(rt, data, () => `Created shot ${data.id} (${data.name})`);
@@ -106,6 +125,11 @@ export function registerShotCommands(
     .option("--seed <n>", "Random seed integer")
     .option("--continue-from-prev <bool>", "true | false (chain seamlessly from previous shot)")
     .option("--length <frames>", "Frame length integer (or 'null' to clear)")
+    .option(
+      "--review-status <status>",
+      "Review status: unreviewed | ok | needs_rerun | pending"
+    )
+    .option("--review-note <text>", "Shot polish/review remark")
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
@@ -134,6 +158,8 @@ export function registerShotCommands(
         const length = parseOptionalInt(opts.length, "--length");
         if (length !== undefined) body.length = length;
       }
+      if (opts.reviewStatus !== undefined) body.reviewStatus = opts.reviewStatus;
+      if (opts.reviewNote !== undefined) body.reviewNote = opts.reviewNote;
 
       const data = await api.patch<ShotItem>(`/api/shots/${id}`, body);
       emitResult(rt, data, () => `Updated shot ${data.id} (${data.name})`);
@@ -226,6 +252,32 @@ export function registerShotCommands(
         }
         return `Extracted last frame asset ${data.asset.id} (${data.asset.url})`;
       });
+    });
+
+  shot
+    .command("accept-version <id>")
+    .description(
+      "Mark a shot as OK using a video generation version and optionally soft-discard older versions"
+    )
+    .option("--generation-id <genId>", "Generation ID to accept (defaults to latest active done)")
+    .option("--keep-others", "Do not soft-discard other versions of this shot")
+    .action(async (id: string, opts) => {
+      const { rt, api } = getCtx();
+      const body: Record<string, unknown> = {
+        discardOthers: !opts.keepOthers,
+      };
+      if (opts.generationId) body.generationId = opts.generationId;
+      const data = await api.post<{
+        shot: ShotItem;
+        activeGenerationId: string;
+        discardedCount: number;
+      }>(`/api/shots/${id}/accept-version`, body);
+      emitResult(
+        rt,
+        data,
+        () =>
+          `Accepted ${data.activeGenerationId} for shot ${id} (marked OK, soft-discarded ${data.discardedCount} older version(s))`
+      );
     });
 
   shot

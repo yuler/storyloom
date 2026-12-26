@@ -11,8 +11,10 @@ import {
   resolveStoryboardProjectAssetRefs,
   type Character,
   type CharacterStyling,
+  type EnqueueFilter,
   type EpisodeStoryboard,
   type FrameAnchorRole,
+  type GenerationView,
   type Project,
   type ProjectAsset,
   type StoryboardGeminiImageSlot,
@@ -24,6 +26,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
+  Clapperboard,
   Copy,
   FileText,
   Film,
@@ -32,12 +35,12 @@ import {
   LayoutGrid,
   ListOrdered,
   Loader2,
-  Play,
   Plus,
   Settings2,
   Sparkles,
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
+import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
@@ -63,9 +66,11 @@ interface StoryboardPlannerProps {
   shotPlans: StoryboardShotPlan[];
   characters: Character[];
   charactersById: ReadonlyMap<string, Character>;
+  generationsByShotId: Map<string, GenerationView[]>;
   canvasCharacterIds: string[];
   textModelConfigured: boolean;
   onBackToCanvas: () => void;
+  onOpenPolish: () => void;
   onInspectEpisode: () => void;
   onOpenStitch: () => void;
   onGenerateStoryboard: (data: {
@@ -98,7 +103,7 @@ interface StoryboardPlannerProps {
     frameRole?: FrameAnchorRole
   ) => Promise<void>;
   onBatchUploadImages: (files: File[]) => Promise<void>;
-  onEnqueueEpisode: () => void;
+  onEnqueueEpisode: (filter: EnqueueFilter) => void;
   onAddProjectCharacters: (
     projectId: string,
     characterIds: string[]
@@ -117,9 +122,11 @@ export function StoryboardPlanner({
   shotPlans,
   characters,
   charactersById,
+  generationsByShotId,
   canvasCharacterIds,
   textModelConfigured,
   onBackToCanvas,
+  onOpenPolish,
   onInspectEpisode,
   onOpenStitch,
   onGenerateStoryboard,
@@ -752,6 +759,16 @@ export function StoryboardPlanner({
               <ListOrdered className="size-3.5 text-primary" />
               分镜
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              onClick={onOpenPolish}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
+            >
+              <Clapperboard className="size-3.5" />
+              审片
+            </button>
           </div>
           <Button
             variant="outline"
@@ -762,15 +779,12 @@ export function StoryboardPlanner({
             <Film className="text-emerald-600" />
             <span className="hidden @[480px]:inline">合成成片</span>
           </Button>
-          <Button
-            size="sm"
+          <BatchEnqueueButton
+            shots={episode.shots}
+            generationsByShotId={generationsByShotId}
             disabled={shots.length === 0}
-            title="批量生成本集"
-            onClick={onEnqueueEpisode}
-          >
-            <Play className="fill-current" />
-            <span>批量生成</span>
-          </Button>
+            onEnqueue={onEnqueueEpisode}
+          />
         </div>
       </header>
 

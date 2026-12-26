@@ -38,6 +38,7 @@ Irreversible commands requiring user confirmation:
 - `storyloom episode storyboard generate <episodeId>` (when existing draft has shots)
 - `storyloom episode sync-canvas <episodeId> --mode replace` (when it would delete shots that have no video and are not in the storyboard draft; shots with a video or still in the draft are kept, missing draft shots are re-inserted; the confirmation lists them)
 - `storyloom shot delete <id>`
+- `storyloom generation purge-discarded`
 - `storyloom character delete <id>`
 - `storyloom character generate-prompts <id>` (when prompts already exist)
 - `storyloom character image delete <characterId> <imageId>`
@@ -148,22 +149,28 @@ For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2�
 - For 6–10s shots with multiple lines or pauses, use shot-relative timestamps: `[0.2-3.6] 第一句\n[4.0-8.4] 第二句` (within `0~durationSec`).
 - Reuse existing project assets (`scene` / `prop` / `element`) via `projectAssetIds` before creating new ones; only create assets for recurring or visually critical scenes/props.
 
-### 3. Edit Individual Shots
+### 3. Edit & Polish Individual Shots
 
 ```bash
 storyloom shot list <episodeId>
+storyloom shot list <episodeId> --review-status needs_rerun
 storyloom shot create <episodeId> --name "镜 1" --mode i2v --prompt "..." --subtitle "..."
+storyloom shot update <shotId> --review-status needs_rerun --review-note "手部穿帮，改慢一点"
 storyloom shot update <shotId> --prompt-file - <<< "Updated long prompt..."
+storyloom shot accept-version <shotId> --generation-id <genId>
 storyloom shot extract-last-frame <shotId> --action attach_next
 ```
 
-### 4. Render Queue, Session, and Export
+### 4. Render Queue, Session, Versions, and Export
 
 ```bash
 storyloom queue status
-storyloom queue enqueue --episode <episodeId>
+storyloom queue enqueue --episode <episodeId> --filter needs_rerun
 storyloom session start --gpu A100,L4 --budget 20
 storyloom generation list <episodeId>
+storyloom generation update <genId> --discard --note "动作崩坏"
+storyloom generation update <genId> --restore
+storyloom generation purge-discarded --episode <episodeId>   # asks confirmation (or --yes after user approval)
 storyloom episode stitch <episodeId> --transition none --burn-subtitles
 storyloom episode export-bundle <episodeId> -o episode.zip
 storyloom episode import-bundle <projectId> episode.zip
@@ -178,12 +185,12 @@ storyloom episode import-bundle <projectId> episode.zip
 | `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload/set-default/delete`                               |
 | `episode`       | `get`, `create`, `update`, `delete`, `sync-canvas`, `stitch`, `export-bundle`, `import-bundle`               |
 | `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
-| `shot`          | `list`, `create`, `update`, `refine`, `extract-last-frame`, `delete`                                         |
+| `shot`          | `list`, `create`, `update`, `accept-version`, `refine`, `extract-last-frame`, `delete`                       |
 | `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |
 | `character *`   | `prompt set`, `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                     |
 | `asset`         | `upload`, `get`, `download`                                                                                  |
 | `queue`         | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`                     |
 | `session`       | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                                      |
-| `generation`    | `list`                                                                                                       |
+| `generation`    | `list`, `update`, `purge-discarded`                                                                          |
 
 Run `storyloom <command> --help` for exact flags on any subcommand.

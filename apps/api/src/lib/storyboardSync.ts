@@ -5,6 +5,7 @@ import {
   ShotKeyframePromptSchema,
   type ShotKeyframePrompt,
   type ShotMode,
+  type ShotReviewStatus,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
 import { z } from "zod";
@@ -53,6 +54,9 @@ export function toShotDto(row: typeof shots.$inferSelect) {
   } = row;
   return {
     ...rest,
+    reviewStatus: (row.reviewStatus || "unreviewed") as ShotReviewStatus,
+    reviewNote: row.reviewNote ?? "",
+    reviewUpdatedAt: row.reviewUpdatedAt ?? null,
     keyframePrompts: parseShotKeyframePrompts(row),
     projectAssetIds: parseShotProjectAssetIds(row),
   };

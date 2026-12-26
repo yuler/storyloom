@@ -130,6 +130,9 @@ export const shots = sqliteTable("shots", {
   seedLocked: integer("seed_locked", { mode: "boolean" }).notNull().default(false),
   continueFromPrev: integer("continue_from_prev", { mode: "boolean" }).notNull().default(false),
   length: integer("length"),
+  reviewStatus: text("review_status").notNull().default("unreviewed"),
+  reviewNote: text("review_note").notNull().default(""),
+  reviewUpdatedAt: text("review_updated_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -143,6 +146,9 @@ export const generations = sqliteTable("generations", {
   paramsSnapshotJson: text("params_snapshot_json").notNull().default("{}"),
   assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
   error: text("error"),
+  note: text("note").notNull().default(""),
+  discardedAt: text("discarded_at"),
+  completedAt: text("completed_at"),
   createdAt: text("created_at").notNull(),
 });
 

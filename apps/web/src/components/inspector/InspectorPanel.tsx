@@ -12,6 +12,7 @@ import {
   type Shot,
   type ShotKeyframePrompt,
   type ShotMode,
+  type ShotReviewStatus,
   type VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
@@ -86,11 +87,22 @@ interface InspectorPanelProps {
       seedLocked?: boolean;
       continueFromPrev?: boolean;
       length?: number | null;
+      reviewStatus?: ShotReviewStatus;
+      reviewNote?: string;
+      touchReview?: boolean;
     }
   ) => void;
   onOpenCharacter: (characterId: string) => void;
   onOpenProjectAssets?: () => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onUpdateGeneration?: (
+    generationId: string,
+    patch: { note?: string; discarded?: boolean }
+  ) => Promise<void>;
+  onAcceptShotVersion?: (
+    shotId: string,
+    generationId: string
+  ) => Promise<unknown>;
   onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: (nodeId: string) => void;
   highlightedNodeId: string | null;
@@ -125,6 +137,8 @@ export function InspectorPanel({
   onOpenCharacter,
   onOpenProjectAssets,
   onUpdateNodeData,
+  onUpdateGeneration,
+  onAcceptShotVersion,
   onDeleteGeneration,
   onDeleteNode,
   highlightedNodeId,
@@ -371,6 +385,8 @@ export function InspectorPanel({
             }
             queue={queue}
             onUpdateNodeData={onUpdateNodeData}
+            onUpdateGeneration={onUpdateGeneration}
+            onAcceptShotVersion={onAcceptShotVersion}
             onDeleteGeneration={onDeleteGeneration}
             onDeleteNode={() => onDeleteNode(node.id)}
           />

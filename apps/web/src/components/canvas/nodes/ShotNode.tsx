@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Clapperboard, Link2, Lock, Play, Subtitles } from "lucide-react";
+import { Clapperboard, Link2, Lock, Play, StickyNote, Subtitles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ShotFlowNode } from "@/types/canvas";
 import {
+  matchesCanvasReviewFilter,
   useCanvasActions,
+  useCanvasReviewFilter,
   useCanvasShot,
   useCanvasVideoDefaults,
   useIsNodeSelected,
@@ -24,7 +26,11 @@ export const ShotNode = memo(function ShotNode({
 }: NodeProps<ShotFlowNode>) {
   const shot = useCanvasShot(data.shotId);
   const videoDefaults = useCanvasVideoDefaults();
+  const reviewFilter = useCanvasReviewFilter();
   const isNodeSelected = useIsNodeSelected(id);
+  const dimmed =
+    reviewFilter !== "all" &&
+    !matchesCanvasReviewFilter(shot?.reviewStatus, reviewFilter);
   const { enqueueShots, updateShotPrompt, updateShotSubtitle } = useCanvasActions();
   const selected = flowSelected || isNodeSelected;
   const [draft, setDraft] = useState(shot?.prompt ?? "");
@@ -143,12 +149,16 @@ export const ShotNode = memo(function ShotNode({
 
   return (
     <div
-      className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+      className={`w-64 overflow-hidden rounded-xl border bg-card shadow-sm transition-all ${
+        dimmed ? "opacity-30" : ""
+      } ${
         selected
           ? "border-primary ring-2 ring-primary/40"
-          : shot?.continueFromPrev
-            ? "border-emerald-500/60"
-            : "border-border"
+          : shot?.reviewStatus === "needs_rerun"
+            ? "border-rose-500/60"
+            : shot?.continueFromPrev
+              ? "border-emerald-500/60"
+              : "border-border"
       }`}
     >
       <Handle
@@ -180,6 +190,22 @@ export const ShotNode = memo(function ShotNode({
         >
           <Link2 className="size-3 shrink-0" />
           <span>承接上镜 · 接力长镜</span>
+        </div>
+      )}
+
+      {shot?.reviewNote?.trim() && (
+        <div
+          className={`flex items-center gap-1.5 border-b px-2.5 py-1 text-[10px] ${
+            shot.reviewStatus === "ok"
+              ? "border-border/60 bg-muted/35 text-muted-foreground"
+              : shot.reviewStatus === "needs_rerun"
+                ? "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                : "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          }`}
+          title={`审片备注：${shot.reviewNote}`}
+        >
+          <StickyNote className="size-3 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{shot.reviewNote}</span>
         </div>
       )}
 

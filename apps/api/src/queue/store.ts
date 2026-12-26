@@ -6,6 +6,7 @@ import {
   type QueueSnapshot,
   type QueueTaskView,
   type Run,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { getMachineId } from "../config";
@@ -13,6 +14,7 @@ import type { AppDb } from "../db";
 import { assets, episodes, generations, projects, runs, shots, tasks } from "../db/schema";
 import { getAssetStore } from "../lib/assetStore";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type GenerationRow = typeof generations.$inferSelect;
@@ -108,6 +110,9 @@ export async function buildQueueSnapshot(
       status: task.status as QueueTaskView["status"],
       error: task.error,
       assetId: generation.assetId,
+      shotReviewStatus: (shot.reviewStatus || "unreviewed") as ShotReviewStatus,
+      shotReviewNote: shot.reviewNote ?? "",
+      generationNote: generation.note ?? "",
     })
   );
 
@@ -152,12 +157,24 @@ export async function finishShotTask(
   });
   await db
     .update(generations)
-    .set({ status: "done", assetId, error: null })
+    .set({ status: "done", assetId, error: null, completedAt: now })
     .where(eq(generations.id, row.generation.id));
   await db
     .update(tasks)
     .set({ status: "done", error: null, updatedAt: now })
     .where(eq(tasks.id, row.task.id));
+
+  const shot = await db.query.shots.findFirst({
+    where: eq(shots.id, row.generation.shotId),
+  });
+  if (shot) {
+    await setCanvasActiveVersionForShot(
+      db,
+      shot.episodeId,
+      shot.id,
+      row.generation.id
+    );
+  }
 }
 
 export async function failShotTask(

@@ -1,5 +1,6 @@
 import type { GenerationView, Shot } from "@storyloom/shared";
 import { AlertCircle, CheckCircle2, Loader2, Sparkles } from "lucide-react";
+import { ShotReviewBadge } from "@/components/shared/ShotReviewBadge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,6 +11,8 @@ interface StitchShotSubtitleListProps {
   subtitles: Record<string, string>;
   selectedShotId: string | null;
   activeVideoByShotId: Map<string, GenerationView>;
+  excludedShotIds?: ReadonlySet<string>;
+  onToggleIncludeShot?: (shotId: string, include: boolean) => void;
   textModelConfigured: boolean;
   generatingSubtitles: boolean;
   refiningShotId: string | null;
@@ -24,6 +27,8 @@ export function StitchShotSubtitleList({
   subtitles,
   selectedShotId,
   activeVideoByShotId,
+  excludedShotIds,
+  onToggleIncludeShot,
   textModelConfigured,
   generatingSubtitles,
   refiningShotId,
@@ -64,6 +69,7 @@ export function StitchShotSubtitleList({
       <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border p-2 lg:max-h-none lg:flex-1">
         {shots.map((shot, idx) => {
           const done = activeVideoByShotId.has(shot.id);
+          const included = done && !excludedShotIds?.has(shot.id);
           const isSelected = shot.id === selectedShotId;
           return (
             <div
@@ -71,19 +77,44 @@ export function StitchShotSubtitleList({
               onClick={() => onSelectShot(shot.id)}
               className={cn(
                 "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors",
+                !included && done && "opacity-55",
                 isSelected
                   ? "bg-primary/10 ring-1 ring-primary/40"
                   : "bg-muted/20 hover:bg-muted/40"
               )}
             >
+              {onToggleIncludeShot && (
+                <input
+                  type="checkbox"
+                  checked={included}
+                  disabled={!done}
+                  title={
+                    !done
+                      ? "暂无可用视频"
+                      : included
+                        ? "参与本次合成（取消勾选可临时跳过）"
+                        : "已临时跳过本次合成"
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) =>
+                    onToggleIncludeShot(shot.id, e.target.checked)
+                  }
+                  className="size-3.5 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed"
+                />
+              )}
               <span className="w-5 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
                 {idx + 1}
               </span>
-              <div
-                className="w-24 shrink-0 truncate text-xs font-medium"
-                title={shot.name}
-              >
-                {shot.name}
+              <div className="w-24 shrink-0 space-y-0.5">
+                <div
+                  className="truncate text-xs font-medium"
+                  title={shot.name}
+                >
+                  {shot.name}
+                </div>
+                {shot.reviewStatus && shot.reviewStatus !== "unreviewed" && (
+                  <ShotReviewBadge status={shot.reviewStatus} compact />
+                )}
               </div>
               {done ? (
                 <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600" />

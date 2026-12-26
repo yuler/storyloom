@@ -3,11 +3,13 @@ import type {
   Character,
   CharacterImageKind,
   CharacterPromptTarget,
+  EnqueueFilter,
   GenerationView,
   Project,
   Shot,
   ShotKeyframePrompt,
   ShotMode,
+  ShotReviewStatus,
   VideoDefaults,
 } from "@storyloom/shared";
 import {
@@ -27,13 +29,17 @@ import {
   useParams,
 } from "react-router";
 import { Loader2 } from "lucide-react";
-import { CanvasProvider } from "@/components/canvas/CanvasContext";
+import {
+  CanvasProvider,
+  type CanvasReviewFilter,
+} from "@/components/canvas/CanvasContext";
 import { CollapsiblePane } from "@/components/CollapsiblePane";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
 import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { CharacterWorkspace } from "@/components/characters/CharacterWorkspace";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
+import { PolishWorkspace } from "@/components/polish/PolishWorkspace";
 import { ProjectAssetsView } from "@/components/ProjectAssetsView";
 import { ProjectSettingsPage } from "@/components/ProjectSettingsPage";
 import { ProjectsLobby } from "@/components/ProjectsLobby";
@@ -58,7 +64,7 @@ import type { SelectionTarget } from "@/types/canvas";
 const ACTIVE_EPISODE_KEY = "storyloom:activeEpisodeId";
 const ACTIVE_PROJECT_KEY = "storyloom:activeProjectId";
 
-type EpisodeView = "canvas" | "storyboard";
+type EpisodeView = "canvas" | "storyboard" | "review";
 
 function episodePath(
   projectId: string,
@@ -103,10 +109,15 @@ function WorkspaceView() {
   );
   const isStoryboardPage =
     /^\/projects\/[^/]+\/episodes\/[^/]+\/storyboard$/.test(location.pathname);
+  const isPolishPage =
+    /^\/projects\/[^/]+\/episodes\/[^/]+\/(?:review|polish)$/.test(
+      location.pathname
+    );
   const isBareEpisodePage = /^\/projects\/[^/]+\/episodes\/[^/]+$/.test(
     location.pathname
   );
   const storyboardOpen = isStoryboardPage;
+  const polishOpen = isPolishPage;
 
   const activeSection: SidebarSection = isUsagePage
     ? "usage"
@@ -139,6 +150,8 @@ function WorkspaceView() {
     false
   );
   const [episodeInspectorOpen, setEpisodeInspectorOpen] = useState(false);
+  const [canvasReviewFilter, setCanvasReviewFilter] =
+    useState<CanvasReviewFilter>("all");
   const [topFloatingPanel, setTopFloatingPanel] = useState<"inspector" | "queue">("inspector");
   const [stitchOpen, setStitchOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
@@ -344,9 +357,19 @@ function WorkspaceView() {
         modeManual?: boolean;
         seed?: number;
         seedLocked?: boolean;
+        continueFromPrev?: boolean;
         length?: number | null;
+        reviewStatus?: ShotReviewStatus;
+        reviewNote?: string;
+        touchReview?: boolean;
       }
     ) => {
+      const optimisticPatch = {
+        ...patch,
+        ...(patch.reviewStatus !== undefined || patch.touchReview
+          ? { reviewUpdatedAt: new Date().toISOString() }
+          : {}),
+      };
       if (activeEpisodeId) {
         queryClient.setQueryData<EpisodeDetail>(
           ["episode", activeEpisodeId],
@@ -355,7 +378,7 @@ function WorkspaceView() {
               ? {
                   ...prev,
                   shots: prev.shots.map((s) =>
-                    s.id === shotId ? { ...s, ...patch } : s
+                    s.id === shotId ? { ...s, ...optimisticPatch } : s
                   ),
                 }
               : prev
@@ -379,6 +402,47 @@ function WorkspaceView() {
     },
     [activeEpisodeId, queryClient]
   );
+
+  const handleAcceptShotVersion = useCallback(
+    async (shotId: string, generationId: string) => {
+      const res = await api.shots.acceptVersion(shotId, {
+        generationId,
+        discardOthers: true,
+      });
+      if (activeEpisodeId) {
+        void queryClient.invalidateQueries({
+          queryKey: ["episode", activeEpisodeId],
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["generations"] });
+      return res;
+    },
+    [activeEpisodeId, queryClient]
+  );
+
+  const handleUpdateGeneration = useCallback(
+    async (
+      generationId: string,
+      patch: { note?: string; discarded?: boolean }
+    ) => {
+      await api.generations.update(generationId, patch);
+      void queryClient.invalidateQueries({ queryKey: ["generations"] });
+      if (patch.discarded !== undefined && activeEpisodeId) {
+        void queryClient.invalidateQueries({
+          queryKey: ["episode", activeEpisodeId],
+        });
+      }
+    },
+    [activeEpisodeId, queryClient]
+  );
+
+  const handlePurgeDiscarded = useCallback(async () => {
+    const res = await api.generations.purgeDiscarded(
+      activeEpisodeId ? { episodeId: activeEpisodeId } : {}
+    );
+    void queryClient.invalidateQueries({ queryKey: ["generations"] });
+    return res;
+  }, [activeEpisodeId, queryClient]);
 
   const handleDeleteShot = useCallback(
     async (shotId: string) => {
@@ -828,7 +892,13 @@ function WorkspaceView() {
   queueRef.current = queue;
 
   const handleEnqueue = useCallback(
-    async (input: { shotIds?: string[]; episodeId?: string }) => {
+    async (input: {
+      shotIds?: string[];
+      episodeId?: string;
+      filter?: EnqueueFilter;
+      statuses?: ShotReviewStatus[];
+      note?: string;
+    }) => {
       // Enqueue reads the saved canvas (connections), so let pending saves land first.
       for (let i = 0; i < 50 && saveStatusRef.current !== "saved"; i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -907,11 +977,20 @@ function WorkspaceView() {
         handleUpdateShot(shotId, { prompt }),
       updateShotSubtitle: (shotId: string, subtitle: string) =>
         handleUpdateShot(shotId, { subtitle }),
+      updateShotReview: (
+        shotId: string,
+        patch: {
+          reviewStatus?: ShotReviewStatus;
+          reviewNote?: string;
+          touchReview?: boolean;
+        }
+      ) => handleUpdateShot(shotId, patch),
       generationsByShotId,
       queue,
       enqueueShots: (shotIds: string[]) => void handleEnqueue({ shotIds }),
       highlightedNodeId,
       selectedNodeId,
+      reviewFilter: canvasReviewFilter,
       videoDefaults,
       characterRefsContext,
     }),
@@ -927,6 +1006,7 @@ function WorkspaceView() {
       handleEnqueue,
       highlightedNodeId,
       selectedNodeId,
+      canvasReviewFilter,
       videoDefaults,
       characterRefsContext,
     ]
@@ -945,7 +1025,10 @@ function WorkspaceView() {
     queryKey: ["projectAssets", activeProject?.id],
     queryFn: () => api.projectAssets.list(activeProject!.id),
     enabled: Boolean(
-      activeProject?.id && activeSection === "episode" && !storyboardOpen
+      activeProject?.id &&
+        activeSection === "episode" &&
+        !storyboardOpen &&
+        !polishOpen
     ),
   });
 
@@ -993,6 +1076,7 @@ function WorkspaceView() {
   const inspectorOpen =
     activeSection === "episode" &&
     !storyboardOpen &&
+    !polishOpen &&
     (hasSelectedCanvasNode || episodeInspectorOpen);
 
   useEffect(() => {
@@ -1160,7 +1244,95 @@ function WorkspaceView() {
                 onDeleteImage={handleDeleteCharacterImage}
               />
             ) : activeProject && (activeEpisode || (isEpisodeLoading && activeEpisodeId)) ? (
-              storyboardOpen ? (
+              polishOpen ? (
+                activeEpisode ? (
+                  <PolishWorkspace
+                    project={activeProject}
+                    episode={activeEpisode}
+                    nodes={canvas.nodes}
+                    edges={canvas.edges}
+                    charactersById={charactersById}
+                    characterRefsContext={characterRefsContext}
+                    generationsByShotId={generationsByShotId}
+                    queue={queue}
+                    textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
+                    onOpenCanvas={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                    }}
+                    onJumpToCanvasNode={(nodeId) => {
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                      setTimeout(() => {
+                        setSelectedNodeId(nodeId);
+                        setHighlightedNodeId(nodeId);
+                        setHighlightNonce((n) => n + 1);
+                        setTopFloatingPanel("inspector");
+                      }, 50);
+                    }}
+                    onOpenStoryboard={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "storyboard")
+                      );
+                    }}
+                    onInspectEpisode={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                    }}
+                    onOpenStitch={() => setStitchOpen(true)}
+                    onUpdateShot={handleUpdateShot}
+                    onAcceptShotVersion={handleAcceptShotVersion}
+                    onUpdateGeneration={handleUpdateGeneration}
+                    onPurgeDiscarded={handlePurgeDiscarded}
+                    onSelectActiveVersion={(shotId, generationId) => {
+                      const shotNode = canvas.nodes.find(
+                        (n) => n.type === "shot" && n.data.shotId === shotId
+                      );
+                      if (!shotNode) return;
+                      const outEdge = canvas.edges.find(
+                        (e) => e.source === shotNode.id
+                      );
+                      const vidNode = outEdge
+                        ? canvas.nodes.find(
+                            (n) => n.id === outEdge.target && n.type === "video"
+                          )
+                        : undefined;
+                      if (vidNode) {
+                        canvas.updateNodeData(vidNode.id, {
+                          activeVersionId: generationId,
+                        });
+                      }
+                    }}
+                    onEnqueueEpisode={(filter) =>
+                      void handleEnqueue({
+                        episodeId: activeEpisode.id,
+                        filter,
+                      })
+                    }
+                    onEnqueueShot={(shotId) =>
+                      void handleEnqueue({ shotIds: [shotId] })
+                    }
+                  />
+                ) : (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="relative flex flex-1 flex-col items-center justify-center gap-2.5 bg-background p-8 text-center"
+                  >
+                    <SidebarExpandButton className="absolute left-4 top-4" />
+                    <Loader2 className="size-5 animate-spin text-primary" />
+                    <span className="text-xs font-medium text-muted-foreground">
+                      加载审片中...
+                    </span>
+                  </div>
+                )
+              ) : storyboardOpen ? (
                 activeEpisode ? (
                   <StoryboardPlanner
                     project={activeProject}
@@ -1168,12 +1340,19 @@ function WorkspaceView() {
                     shotPlans={storyboard.shotPlans}
                     characters={characters}
                     charactersById={charactersById}
+                    generationsByShotId={generationsByShotId}
                     canvasCharacterIds={canvasCharacterIds}
                     textModelConfigured={healthQuery.data?.textModelConfigured ?? true}
                     onBackToCanvas={() => {
                       setSelectedNodeId(null);
                       navigate(
                         episodePath(activeProject.id, activeEpisode.id, "canvas")
+                      );
+                    }}
+                    onOpenPolish={() => {
+                      setSelectedNodeId(null);
+                      navigate(
+                        episodePath(activeProject.id, activeEpisode.id, "review")
                       );
                     }}
                     onInspectEpisode={() => {
@@ -1192,8 +1371,11 @@ function WorkspaceView() {
                     onUploadShotImage={storyboard.uploadShotImage}
                     onClearShotImage={storyboard.clearShotImage}
                     onBatchUploadImages={storyboard.batchUploadImages}
-                    onEnqueueEpisode={() =>
-                      void handleEnqueue({ episodeId: activeEpisode.id })
+                    onEnqueueEpisode={(filter) =>
+                      void handleEnqueue({
+                        episodeId: activeEpisode.id,
+                        filter,
+                      })
                     }
                     onAddProjectCharacters={handleAddProjectCharacters}
                     onCreateCharacter={handleCreateCharacter}
@@ -1224,6 +1406,10 @@ function WorkspaceView() {
                       isLoading={!activeEpisode || episodeQuery.isPending}
                       nodes={canvas.nodes}
                       edges={canvas.edges}
+                      shots={activeEpisode?.shots ?? []}
+                      generationsByShotId={generationsByShotId}
+                      reviewFilter={canvasReviewFilter}
+                      onReviewFilterChange={setCanvasReviewFilter}
                       projectAssets={canvasProjectAssets}
                       initialViewport={canvas.initialViewport}
                       saveStatus={canvas.saveStatus}
@@ -1251,10 +1437,21 @@ function WorkspaceView() {
                           episodePath(activeProject.id, targetEpId, "storyboard")
                         );
                       }}
+                      onOpenPolish={() => {
+                        const targetEpId = activeEpisode?.id ?? activeEpisodeId;
+                        if (!targetEpId) return;
+                        setSelectedNodeId(null);
+                        navigate(
+                          episodePath(activeProject.id, targetEpId, "review")
+                        );
+                      }}
                       onOpenStitch={() => setStitchOpen(true)}
-                      onEnqueueEpisode={() => {
+                      onEnqueueEpisode={(filter) => {
                         if (!activeEpisode) return;
-                        void handleEnqueue({ episodeId: activeEpisode.id });
+                        void handleEnqueue({
+                          episodeId: activeEpisode.id,
+                          filter,
+                        });
                       }}
                       onArrangeCanvas={() => {
                         if (!activeEpisode) return;
@@ -1317,7 +1514,7 @@ function WorkspaceView() {
               </div>
             )}
 
-            {activeSection === "episode" && !storyboardOpen && (
+            {activeSection === "episode" && !storyboardOpen && !polishOpen && (
               <InspectorPanel
                 open={inspectorOpen}
                 zIndex={topFloatingPanel === "inspector" ? 42 : 40}
@@ -1369,6 +1566,8 @@ function WorkspaceView() {
                     : undefined
                 }
                 onUpdateNodeData={canvas.updateNodeData}
+                onUpdateGeneration={handleUpdateGeneration}
+                onAcceptShotVersion={handleAcceptShotVersion}
                 onDeleteGeneration={async (generationId) => {
                   await api.generations.delete(generationId);
                   void queryClient.invalidateQueries({
@@ -1465,6 +1664,14 @@ export function App() {
       />
       <Route
         path="/projects/:projectId/episodes/:episodeId/storyboard"
+        element={<WorkspaceView />}
+      />
+      <Route
+        path="/projects/:projectId/episodes/:episodeId/review"
+        element={<WorkspaceView />}
+      />
+      <Route
+        path="/projects/:projectId/episodes/:episodeId/polish"
         element={<WorkspaceView />}
       />
       <Route

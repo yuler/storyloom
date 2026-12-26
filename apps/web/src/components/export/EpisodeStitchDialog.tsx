@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_SUBTITLE_STYLE,
+  isGenerationDiscarded,
   SUBTITLE_STYLE_PRESETS,
   resolveSubtitleStyle,
   type EpisodeExport,
@@ -11,6 +12,7 @@ import {
   type VideoDefaults,
 } from "@storyloom/shared";
 import {
+  AlertTriangle,
   Download,
   Eye,
   Film,
@@ -126,7 +128,7 @@ export function EpisodeStitchDialog({
 
     const doneByShot = new Map<string, GenerationView[]>();
     for (const g of generations) {
-      if (g.status === "done" && g.assetUrl) {
+      if (g.status === "done" && g.assetUrl && !isGenerationDiscarded(g)) {
         const list = doneByShot.get(g.shotId) ?? [];
         list.push(g);
         doneByShot.set(g.shotId, list);
@@ -147,10 +149,36 @@ export function EpisodeStitchDialog({
     return chosenMap;
   }, [episode.canvas, generations]);
 
-  const readyCount = useMemo(
-    () => orderedShots.filter((s) => activeVideoByShotId.has(s.id)).length,
-    [orderedShots, activeVideoByShotId]
+  const [excludedShotIds, setExcludedShotIds] = useState<Set<string>>(
+    () => new Set()
   );
+
+  const includedReadyShots = useMemo(
+    () =>
+      orderedShots.filter(
+        (s) => activeVideoByShotId.has(s.id) && !excludedShotIds.has(s.id)
+      ),
+    [orderedShots, activeVideoByShotId, excludedShotIds]
+  );
+
+  const readyCount = includedReadyShots.length;
+
+  const reviewWarningSummary = useMemo(() => {
+    let needsRerun = 0;
+    let pending = 0;
+    let unreviewed = 0;
+    for (const s of includedReadyShots) {
+      const st = s.reviewStatus ?? "unreviewed";
+      if (st === "needs_rerun") needsRerun += 1;
+      else if (st === "pending") pending += 1;
+      else if (st === "unreviewed") unreviewed += 1;
+    }
+    const parts: string[] = [];
+    if (needsRerun > 0) parts.push(`${needsRerun} 镜待重跑`);
+    if (pending > 0) parts.push(`${pending} 镜待定`);
+    if (unreviewed > 0) parts.push(`${unreviewed} 镜未审`);
+    return parts.join("、");
+  }, [includedReadyShots]);
 
   const [subtitles, setSubtitles] = useState<Record<string, string>>({});
   const [muteAudio, setMuteAudio] = useState(false);
@@ -176,6 +204,7 @@ export function EpisodeStitchDialog({
       initial[s.id] = s.subtitle ?? "";
     }
     setSubtitles(initial);
+    setExcludedShotIds(new Set());
     setExportInfo(episode.lastExport ?? null);
     setMuteAudio(episode.lastExport?.muteAudio ?? false);
     setTransition(episode.lastExport?.transition ?? "none");
@@ -259,6 +288,7 @@ export function EpisodeStitchDialog({
     setError(null);
     try {
       const res = await api.episodes.stitch(episode.id, {
+        shotIds: includedReadyShots.map((s) => s.id),
         muteAudio,
         transition,
         transitionSec: transition === "none" ? 0 : 0.35,
@@ -291,6 +321,16 @@ export function EpisodeStitchDialog({
             使用本机 ffmpeg 按分镜顺序拼接已完成视频，可实时预览并微调硬字幕样式，并同时导出 SRT。
           </DialogDescription>
         </DialogHeader>
+
+        {reviewWarningSummary && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span>
+              当前参与合成的镜头中含 <strong>{reviewWarningSummary}</strong>
+              （已自动排除作废版本；仍可合成粗剪，或在下方取消勾选跳过特定镜头）。
+            </span>
+          </div>
+        )}
 
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)]">
           {/* Left column: stitch options, subtitle style controls, and per-shot subtitle editor */}
@@ -384,6 +424,15 @@ export function EpisodeStitchDialog({
               subtitles={subtitles}
               selectedShotId={selectedShotId}
               activeVideoByShotId={activeVideoByShotId}
+              excludedShotIds={excludedShotIds}
+              onToggleIncludeShot={(shotId, include) =>
+                setExcludedShotIds((prev) => {
+                  const next = new Set(prev);
+                  if (include) next.delete(shotId);
+                  else next.add(shotId);
+                  return next;
+                })
+              }
               textModelConfigured={textModelConfigured}
               generatingSubtitles={generatingSubtitles}
               refiningShotId={refiningShotId}

@@ -15,6 +15,7 @@ import {
   type Shot,
   type ShotKeyframePrompt,
   type ShotMode,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import {
@@ -49,6 +50,7 @@ import { labelGenerations } from "@/lib/generations";
 import type { ImageFlowNode, StoryFlowNode } from "@/types/canvas";
 import { ShotDurationControl } from "./ShotDurationControl";
 import { ShotLinkedImages } from "./ShotLinkedImages";
+import { ShotReviewSection } from "./ShotReviewSection";
 
 const SHOT_MODE_LABELS: Record<ShotMode, string> = {
   t2v: "t2v（纯文生视频）",
@@ -88,6 +90,9 @@ interface ShotInspectorProps {
       seedLocked?: boolean;
       continueFromPrev?: boolean;
       length?: number | null;
+      reviewStatus?: ShotReviewStatus;
+      reviewNote?: string;
+      touchReview?: boolean;
     }
   ) => void;
   onDeleteNode: () => void;
@@ -290,6 +295,15 @@ export function ShotInspector({
         </div>
       )}
 
+      <ShotReviewSection
+        shot={shot}
+        generations={generations}
+        onChangeStatus={(reviewStatus) =>
+          onUpdateShot(shot.id, { reviewStatus, touchReview: true })
+        }
+        onChangeNote={(reviewNote) => onUpdateShot(shot.id, { reviewNote })}
+      />
+
       <div className="space-y-1.5">
         <Label className="text-xs">名称</Label>
         <Input
@@ -488,6 +502,7 @@ export function ShotInspector({
         compact
         disabled={!textModelConfigured}
         hideImageTarget={shot.mode === "ref2va"}
+        reviewNote={shot.reviewNote}
         onRefine={async (target, instruction) => {
           const res = await api.shots.refine(shot.id, { target, instruction });
           if (res.refined.videoPrompt !== undefined) {

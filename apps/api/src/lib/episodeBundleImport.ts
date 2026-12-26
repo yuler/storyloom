@@ -364,6 +364,9 @@ export async function importEpisodeBundle(
       seedLocked: false,
       continueFromPrev: false,
       length: bShot.length ?? null,
+      reviewStatus: bShot.reviewStatus ?? "unreviewed",
+      reviewNote: bShot.reviewNote ?? "",
+      reviewUpdatedAt: bShot.reviewUpdatedAt ?? null,
       createdAt: now,
       updatedAt: now,
     };

@@ -20,6 +20,9 @@ function makeShot(id: string, name: string): Shot {
     seed: 1001,
     seedLocked: false,
     length: 120,
+    reviewStatus: "unreviewed",
+    reviewNote: "",
+    reviewUpdatedAt: null,
     createdAt: "2026-12-21T00:00:00.000Z",
     updatedAt: "2026-12-21T00:00:00.000Z",
   };

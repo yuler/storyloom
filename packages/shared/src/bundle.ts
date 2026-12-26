@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  SHOT_REVIEW_STATUS_LABELS,
+  ShotReviewStatusSchema,
+} from "./review";
+import {
   CanvasDataSchema,
   CharacterGeminiPromptsSchema,
   CharacterImageKindSchema,
@@ -91,6 +95,9 @@ export const BundleShotSchema = z.object({
   modeManual: z.boolean().default(false),
   seed: z.number().int().default(42),
   length: z.number().int().positive().nullable().optional(),
+  reviewStatus: ShotReviewStatusSchema.optional().default("unreviewed"),
+  reviewNote: z.string().optional().default(""),
+  reviewUpdatedAt: z.string().nullable().optional(),
 });
 export type BundleShot = z.infer<typeof BundleShotSchema>;
 
@@ -255,7 +262,14 @@ export function formatBundleStoryboardMarkdown(
     lines.push("");
     for (let i = 0; i < manifest.shots.length; i++) {
       const shot = manifest.shots[i];
-      lines.push(`### ${i + 1}. ${shot.name}（${shot.mode}）`);
+      const reviewTag =
+        shot.reviewStatus && shot.reviewStatus !== "unreviewed"
+          ? ` · ${SHOT_REVIEW_STATUS_LABELS[shot.reviewStatus]}`
+          : "";
+      lines.push(`### ${i + 1}. ${shot.name}（${shot.mode}${reviewTag}）`);
+      if (shot.reviewNote?.trim()) {
+        lines.push(`- 打磨备注：${shot.reviewNote.trim()}`);
+      }
       if (shot.subtitle.trim()) {
         lines.push(`- 字幕：${shot.subtitle.trim()}`);
       }

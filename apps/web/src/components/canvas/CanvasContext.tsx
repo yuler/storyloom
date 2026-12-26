@@ -12,10 +12,23 @@ import {
   type GenerationView,
   type QueueSnapshot,
   type Shot,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import type { StoryFlowNode } from "@/types/canvas";
+
+export type CanvasReviewFilter = "all" | "unreviewed" | "needs_rerun" | "not_ok";
+
+export function matchesCanvasReviewFilter(
+  status: ShotReviewStatus | undefined,
+  filter: CanvasReviewFilter
+): boolean {
+  const s = status ?? "unreviewed";
+  if (filter === "all") return true;
+  if (filter === "not_ok") return s !== "ok";
+  return s === filter;
+}
 
 export interface CanvasContextValue {
   charactersById: Map<string, Character>;
@@ -25,6 +38,10 @@ export interface CanvasContextValue {
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   updateShotPrompt: (shotId: string, prompt: string) => void;
   updateShotSubtitle: (shotId: string, subtitle: string) => void;
+  updateShotReview: (
+    shotId: string,
+    patch: { reviewStatus?: ShotReviewStatus; reviewNote?: string; touchReview?: boolean }
+  ) => void;
   generationsByShotId: Map<string, GenerationView[]>;
   queue: QueueSnapshot | undefined;
   /** Queue a generation for these shots (does not start the run). */
@@ -35,6 +52,8 @@ export interface CanvasContextValue {
    * Flow selection is disabled while the canvas is locked.
    */
   selectedNodeId: string | null;
+  /** Optional canvas highlight filter by shot review status. */
+  reviewFilter: CanvasReviewFilter;
   /** Episode-resolved video defaults (dimensions, fps, frame count). */
   videoDefaults: { width: number; height: number; fps: number; length: number };
   /** Project cast + episode storyboard styling for default character portraits. */
@@ -158,10 +177,15 @@ export function useCanvasCharacterRefsContext():
   return useCanvasSelector((s) => s.characterRefsContext);
 }
 
+export function useCanvasReviewFilter(): CanvasReviewFilter {
+  return useCanvasSelector((s) => s.reviewFilter);
+}
+
 export function useCanvasActions(): {
   updateNodeData: CanvasContextValue["updateNodeData"];
   updateShotPrompt: CanvasContextValue["updateShotPrompt"];
   updateShotSubtitle: CanvasContextValue["updateShotSubtitle"];
+  updateShotReview: CanvasContextValue["updateShotReview"];
   enqueueShots: CanvasContextValue["enqueueShots"];
 } {
   const store = useCanvasStore();
@@ -169,6 +193,7 @@ export function useCanvasActions(): {
     updateNodeData: CanvasContextValue["updateNodeData"];
     updateShotPrompt: CanvasContextValue["updateShotPrompt"];
     updateShotSubtitle: CanvasContextValue["updateShotSubtitle"];
+    updateShotReview: CanvasContextValue["updateShotReview"];
     enqueueShots: CanvasContextValue["enqueueShots"];
   } | null>(null);
   if (!actionsRef.current) {
@@ -179,6 +204,8 @@ export function useCanvasActions(): {
         store.getState().updateShotPrompt(shotId, prompt),
       updateShotSubtitle: (shotId, subtitle) =>
         store.getState().updateShotSubtitle(shotId, subtitle),
+      updateShotReview: (shotId, patch) =>
+        store.getState().updateShotReview(shotId, patch),
       enqueueShots: (shotIds) => store.getState().enqueueShots(shotIds),
     };
   }

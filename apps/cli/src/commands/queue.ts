@@ -47,14 +47,27 @@ export function registerQueueCommands(
   queue
     .command("enqueue")
     .description("Enqueue shots or an entire episode for rendering")
-    .option("--episode <episodeId>", "Enqueue all shots in an episode")
+    .option("--episode <episodeId>", "Enqueue shots in an episode")
     .option("--shots <ids>", "Comma-separated shot IDs")
+    .option(
+      "--filter <filter>",
+      "Episode filter: all | needs_rerun | needs_rerun_and_pending | unrendered | not_ok"
+    )
+    .option(
+      "--status <statuses>",
+      "Comma-separated review statuses to include (e.g. needs_rerun,pending)"
+    )
+    .option("--note <text>", "Optional note override snapshotted onto created generation(s)")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.episode) body.episodeId = opts.episode;
       const shotIds = parseCsv(opts.shots);
       if (shotIds && shotIds.length > 0) body.shotIds = shotIds;
+      if (opts.filter) body.filter = opts.filter;
+      const statuses = parseCsv(opts.status);
+      if (statuses && statuses.length > 0) body.statuses = statuses;
+      if (opts.note !== undefined) body.note = opts.note;
       const data = await api.post("/api/queue/enqueue", body);
       emitResult(rt, data);
     });
@@ -208,7 +221,7 @@ export function registerQueueCommands(
   // --- generation ---
   const generation = program
     .command("generation")
-    .description("Inspect video generation history");
+    .description("Inspect and manage video generation versions (list, update, purge-discarded)");
 
   generation
     .command("list <episodeId>")
@@ -221,15 +234,77 @@ export function registerQueueCommands(
           shotId: string;
           status: string;
           mode: string;
+          note?: string;
+          discardedAt?: string | null;
           assetUrl: string | null;
         }>
       >(`/api/generations?episodeId=${encodeURIComponent(episodeId)}`);
       emitResult(rt, data, () => {
         if (data.length === 0) return "No generations.";
         return formatTable(
-          ["ID", "SHOT", "MODE", "STATUS", "ASSET"],
-          data.map((g) => [g.id, g.shotId, g.mode, g.status, g.assetUrl ?? "-"])
+          ["ID", "SHOT", "MODE", "STATUS", "DISCARDED", "NOTE", "ASSET"],
+          data.map((g) => [
+            g.id,
+            g.shotId,
+            g.mode,
+            g.status,
+            g.discardedAt ? "yes" : "-",
+            (g.note ?? "").slice(0, 30),
+            g.assetUrl ?? "-",
+          ])
         );
       });
+    });
+
+  generation
+    .command("update <id>")
+    .description("Update a generation version's note or soft-discard/restore it")
+    .option("--note <text>", "Version note text")
+    .option("--discard", "Soft-discard this video version")
+    .option("--restore", "Restore a soft-discarded video version")
+    .action(async (id: string, opts) => {
+      const { rt, api } = getCtx();
+      if (opts.discard && opts.restore) {
+        throw new Error("Cannot pass both --discard and --restore");
+      }
+      const body: Record<string, unknown> = {};
+      if (opts.note !== undefined) body.note = opts.note;
+      if (opts.discard) body.discarded = true;
+      if (opts.restore) body.discarded = false;
+      const data = await api.patch(`/api/generations/${id}`, body);
+      emitResult(rt, data, () => `Updated generation ${id}`);
+    });
+
+  generation
+    .command("purge-discarded")
+    .description("Permanently delete soft-discarded video versions and their orphan mp4 files")
+    .option("--episode <episodeId>", "Limit purge to a single episode")
+    .option("--shot <shotId>", "Limit purge to a single shot")
+    .action(async (opts) => {
+      const { rt, api } = getCtx();
+      const scopeDesc = opts.shot
+        ? `shot ${opts.shot}`
+        : opts.episode
+          ? `episode ${opts.episode}`
+          : "all episodes";
+      await requireConfirmation(rt, {
+        action: "generation purge-discarded",
+        target: opts.shot ?? opts.episode ?? "all",
+        summary: `Permanently delete soft-discarded video versions and unreferenced mp4 files in ${scopeDesc}.`,
+      });
+      const body: Record<string, unknown> = {};
+      if (opts.episode) body.episodeId = opts.episode;
+      if (opts.shot) body.shotId = opts.shot;
+      const data = await api.post<{
+        ok: boolean;
+        deletedCount: number;
+        freedBytes: number;
+      }>("/api/generations/purge-discarded", body);
+      emitResult(
+        rt,
+        data,
+        () =>
+          `Purged ${data.deletedCount} discarded generation(s), freed ${data.freedBytes} bytes.`
+      );
     });
 }

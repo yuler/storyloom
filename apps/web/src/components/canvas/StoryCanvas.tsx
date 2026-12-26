@@ -25,8 +25,16 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
+  hasNewVersionToReview,
+  type EnqueueFilter,
+  type GenerationView,
+  type Shot,
+} from "@storyloom/shared";
+import {
   Check,
   ChevronRight,
+  Clapperboard,
+  Filter,
   LayoutGrid,
   LayoutList,
   ListOrdered,
@@ -38,13 +46,14 @@ import {
   Unlock,
   Film,
   Loader2,
-  Play,
   Settings2,
   Trash2,
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
+import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
 import { Button } from "@/components/ui/button";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
+import type { CanvasReviewFilter } from "./CanvasContext";
 import { isValidStoryloomConnection } from "./canvasRules";
 import { CharacterNode } from "./nodes/CharacterNode";
 import { ImageNode } from "./nodes/ImageNode";
@@ -74,6 +83,10 @@ interface StoryCanvasProps {
   isLoading?: boolean;
   nodes: StoryFlowNode[];
   edges: Edge[];
+  shots: Shot[];
+  generationsByShotId: Map<string, GenerationView[]>;
+  reviewFilter: CanvasReviewFilter;
+  onReviewFilterChange: (next: CanvasReviewFilter) => void;
   /** Episode-linked project assets displayed as isolated read-only cards above the graph. */
   projectAssets?: ProjectAssetNodeData[];
   initialViewport?: Viewport;
@@ -89,8 +102,9 @@ interface StoryCanvasProps {
   highlightNonce?: number;
   onInspectEpisode: () => void;
   onOpenStoryboard: () => void;
+  onOpenPolish: () => void;
   onOpenStitch: () => void;
-  onEnqueueEpisode: () => void;
+  onEnqueueEpisode: (filter: EnqueueFilter) => void;
   onArrangeCanvas?: () => void;
   onClearCanvas?: () => void;
   onDropCharacter: (
@@ -105,6 +119,10 @@ export function StoryCanvas({
   isLoading = false,
   nodes,
   edges,
+  shots,
+  generationsByShotId,
+  reviewFilter,
+  onReviewFilterChange,
   projectAssets = [],
   initialViewport,
   saveStatus,
@@ -119,6 +137,7 @@ export function StoryCanvas({
   highlightNonce = 0,
   onInspectEpisode,
   onOpenStoryboard,
+  onOpenPolish,
   onOpenStitch,
   onEnqueueEpisode,
   onArrangeCanvas,
@@ -278,6 +297,19 @@ export function StoryCanvas({
     setFlowReady(true);
   }, []);
 
+  const polishAttentionCount = useMemo(() => {
+    let count = 0;
+    for (const s of shots) {
+      if (
+        s.reviewStatus === "needs_rerun" ||
+        hasNewVersionToReview(s, generationsByShotId.get(s.id))
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [shots, generationsByShotId]);
+
   const showCanvasLoading = isLoading || !flowMounted || !flowReady;
 
   return (
@@ -348,6 +380,21 @@ export function StoryCanvas({
               <ListOrdered className="size-3.5" />
               分镜
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              onClick={onOpenPolish}
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
+            >
+              <Clapperboard className="size-3.5" />
+              审片
+              {polishAttentionCount > 0 && (
+                <span className="rounded-full bg-rose-500/15 px-1 font-mono text-[10px] text-rose-600 tabular-nums dark:text-rose-400">
+                  {polishAttentionCount}
+                </span>
+              )}
+            </button>
           </div>
           <Button
             variant="outline"
@@ -359,15 +406,12 @@ export function StoryCanvas({
             <Film className="text-emerald-600" />
             <span className="hidden @[480px]:inline">合成成片</span>
           </Button>
-          <Button
-            size="sm"
-            title="批量生成本集"
+          <BatchEnqueueButton
+            shots={shots}
+            generationsByShotId={generationsByShotId}
             disabled={isLoading}
-            onClick={onEnqueueEpisode}
-          >
-            <Play className="fill-current" />
-            <span>批量生成</span>
-          </Button>
+            onEnqueue={onEnqueueEpisode}
+          />
         </div>
       </header>
 
@@ -417,6 +461,33 @@ export function StoryCanvas({
               position="bottom-center"
               className="canvas-tools flex items-center gap-0.5 rounded-xl border bg-card p-1.5 shadow-lg shadow-indigo-950/10"
             >
+              <div
+                className="mr-1 flex items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 text-[11px]"
+                title="按审片状态高亮镜头（不匹配的节点淡化显示）"
+              >
+                <Filter className="mx-1 size-3 text-muted-foreground" />
+                {(
+                  [
+                    { key: "all", label: "全部" },
+                    { key: "needs_rerun", label: "待重跑" },
+                    { key: "unreviewed", label: "未审" },
+                    { key: "not_ok", label: "未 OK" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => onReviewFilterChange(item.key)}
+                    className={`rounded-md px-1.5 py-0.5 font-medium transition-colors ${
+                      reviewFilter === item.key
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
               {onArrangeCanvas && (
                 <Button
                   variant="ghost"

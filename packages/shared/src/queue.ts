@@ -1,3 +1,4 @@
+import type { ShotReviewStatus } from "./review";
 import type { RunnerPhaseName } from "./runnerEvents";
 import type { Run, TaskStatus } from "./schemas";
 
@@ -18,6 +19,9 @@ export interface QueueTaskView {
   status: TaskStatus;
   error: string | null;
   assetId: string | null;
+  shotReviewStatus?: ShotReviewStatus;
+  shotReviewNote?: string;
+  generationNote?: string;
 }
 
 export type ActiveSessionStatus =
@@ -124,5 +128,9 @@ export interface GenerationView {
   height?: number | null;
   length?: number | null;
   fps?: number | null;
+  note?: string;
+  discardedAt?: string | null;
+  completedAt?: string | null;
+  assetSize?: number | null;
   createdAt: string;
 }

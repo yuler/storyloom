@@ -48,6 +48,17 @@ export function useQueue(): QueueSnapshot | undefined {
       queryClient.setQueryData(QUEUE_KEY, next);
       if (!prev || signature(prev) !== signature(next)) {
         void queryClient.invalidateQueries({ queryKey: ["generations"] });
+        const prevDoneIds = new Set(
+          (prev?.tasks ?? [])
+            .filter((t) => t.status === "done")
+            .map((t) => t.id)
+        );
+        const newlyDone = next.tasks.some(
+          (t) => t.status === "done" && !prevDoneIds.has(t.id)
+        );
+        if (newlyDone) {
+          void queryClient.invalidateQueries({ queryKey: ["episode"] });
+        }
       }
     };
 

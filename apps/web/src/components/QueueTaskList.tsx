@@ -100,7 +100,13 @@ export function QueueTaskList({
         const statusText = current
           ? "生成中"
           : (STATUS_LABEL[t.status] ?? t.status);
-        const fullTitle = `${t.projectName} / ${t.episodeName} / ${t.shotName}`;
+        const taskNote = (t.generationNote || t.shotReviewNote || "").trim();
+        const fullTitle = [
+          `${t.projectName} / ${t.episodeName} / ${t.shotName}`,
+          taskNote ? `备注：${taskNote}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
 
         const badge = (
           <Badge
@@ -213,16 +219,20 @@ export function QueueTaskList({
                 {current && (
                   <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
                 )}
-                <div
-                  className="flex min-w-0 flex-1 items-baseline gap-1.5"
-                  title={fullTitle}
-                >
-                  <span className="truncate font-medium leading-tight">
-                    {t.shotName}
-                  </span>
-                  <span className="truncate text-[10px] text-muted-foreground/80">
-                    {t.episodeName}
-                  </span>
+                <div className="min-w-0 flex-1" title={fullTitle}>
+                  <div className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate font-medium leading-tight">
+                      {t.shotName}
+                    </span>
+                    <span className="truncate text-[10px] text-muted-foreground/80">
+                      {t.episodeName}
+                    </span>
+                  </div>
+                  {taskNote && (
+                    <p className="truncate text-[10px] text-amber-700/90 dark:text-amber-300/90">
+                      备注：{taskNote}
+                    </p>
+                  )}
                 </div>
                 {badge}
                 {actions}
@@ -241,6 +251,14 @@ export function QueueTaskList({
                   </span>
                   {badge}
                 </div>
+                {taskNote && (
+                  <p
+                    className="line-clamp-1 text-[10px] text-amber-700/90 dark:text-amber-300/90"
+                    title={taskNote}
+                  >
+                    备注：{taskNote}
+                  </p>
+                )}
                 <div className="flex items-center justify-between gap-1">
                   <span
                     className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground"

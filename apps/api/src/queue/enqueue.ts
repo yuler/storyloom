@@ -3,11 +3,13 @@ import {
   readImageEdgeAnchor,
   resolveShot,
   type CanvasData,
+  type EnqueueFilter,
   type EpisodeStoryboard,
   type GenerationMiddleFrame,
   type GenerationParams,
   type ProjectCastMember,
   type ShotMode,
+  type ShotReviewStatus,
   type ShotSpeakerVoice,
 } from "@storyloom/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -99,13 +101,56 @@ function characterNodeAssetIds(
  */
 export async function enqueueShots(
   db: AppDb,
-  input: { shotIds?: string[]; episodeId?: string }
+  input: {
+    shotIds?: string[];
+    episodeId?: string;
+    filter?: EnqueueFilter;
+    statuses?: ShotReviewStatus[];
+    note?: string;
+  }
 ): Promise<EnqueueResult> {
-  const shotRows = input.shotIds?.length
+  const rawShotRows = input.shotIds?.length
     ? await db.select().from(shots).where(inArray(shots.id, input.shotIds))
     : input.episodeId
       ? await db.select().from(shots).where(eq(shots.episodeId, input.episodeId))
       : [];
+
+  let shotRows = rawShotRows;
+  if (input.statuses && input.statuses.length > 0) {
+    const allowed = new Set(input.statuses);
+    shotRows = shotRows.filter((s) =>
+      allowed.has((s.reviewStatus || "unreviewed") as ShotReviewStatus)
+    );
+  } else if (input.filter && input.filter !== "all") {
+    if (input.filter === "needs_rerun") {
+      shotRows = shotRows.filter((s) => s.reviewStatus === "needs_rerun");
+    } else if (input.filter === "needs_rerun_and_pending") {
+      shotRows = shotRows.filter(
+        (s) => s.reviewStatus === "needs_rerun" || s.reviewStatus === "pending"
+      );
+    } else if (input.filter === "not_ok") {
+      shotRows = shotRows.filter((s) => s.reviewStatus !== "ok");
+    } else if (input.filter === "unrendered") {
+      const ids = shotRows.map((s) => s.id);
+      const doneRows =
+        ids.length > 0
+          ? await db
+              .select({
+                shotId: generations.shotId,
+                status: generations.status,
+                discardedAt: generations.discardedAt,
+              })
+              .from(generations)
+              .where(inArray(generations.shotId, ids))
+          : [];
+      const renderedSet = new Set(
+        doneRows
+          .filter((g) => g.status === "done" && !g.discardedAt)
+          .map((g) => g.shotId)
+      );
+      shotRows = shotRows.filter((s) => !renderedSet.has(s.id));
+    }
+  }
 
   const result: EnqueueResult = { queued: [], skipped: [] };
   const episodeCache = new Map<
@@ -113,7 +158,11 @@ export async function enqueueShots(
     { episode: typeof episodes.$inferSelect; project: typeof projects.$inferSelect }
   >();
 
-  for (const shot of shotRows.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+  for (const shot of shotRows.sort(
+    (a, b) =>
+      (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+      a.createdAt.localeCompare(b.createdAt)
+  )) {
     const skip = (reason: string) =>
       result.skipped.push({ shotId: shot.id, shotName: shot.name, reason });
 
@@ -324,11 +373,13 @@ export async function enqueueShots(
 
     const generationId = newId("gen");
     const taskId = newId("tsk");
+    const snapshotNote = (input.note ?? shot.reviewNote ?? "").trim();
     await db.insert(generations).values({
       id: generationId,
       shotId: shot.id,
       status: "queued",
       paramsSnapshotJson: JSON.stringify(params),
+      note: snapshotNote,
       createdAt: now,
     });
     await db.insert(tasks).values({

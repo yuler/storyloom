@@ -28,6 +28,10 @@ interface ShotLinkedImagesProps {
   targetAspect?: { width: number; height: number };
   highlightedNodeId: string | null;
   onHighlightNode: (nodeId: string) => void;
+  /** When true (e.g. Review view), clicking a thumbnail opens lightbox preview directly and corner action jumps to Canvas. */
+  preferPreviewOnClick?: boolean;
+  /** "rail" stacks keyframes vertically for narrow side columns next to the video monitor. */
+  layout?: "grid" | "rail";
 }
 
 interface PreviewTarget {
@@ -46,6 +50,8 @@ export function ShotLinkedImages({
   targetAspect,
   highlightedNodeId,
   onHighlightNode,
+  preferPreviewOnClick = false,
+  layout = "grid",
 }: ShotLinkedImagesProps) {
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
@@ -96,7 +102,11 @@ export function ShotLinkedImages({
           </div>
           <div
             className={`grid gap-2 ${
-              frames.length >= 3 ? "grid-cols-3" : "grid-cols-2"
+              layout === "rail"
+                ? "grid-cols-1"
+                : frames.length >= 3
+                  ? "grid-cols-3"
+                  : "grid-cols-2"
             }`}
           >
             {frames.map((img, idx) => {
@@ -115,8 +125,18 @@ export function ShotLinkedImages({
                 >
                   <button
                     type="button"
-                    title={`定位画布节点 · ${roleLabel} · ${img.label}`}
-                    onClick={() => onHighlightNode(img.nodeId)}
+                    title={
+                      preferPreviewOnClick
+                        ? `放大预览 · ${roleLabel} · ${img.label}`
+                        : `定位画布节点 · ${roleLabel} · ${img.label}`
+                    }
+                    onClick={() => {
+                      if (preferPreviewOnClick && img.assetUrl) {
+                        openPreview(img, roleLabel);
+                      } else {
+                        onHighlightNode(img.nodeId);
+                      }
+                    }}
                     className="block w-full text-left"
                   >
                     <div
@@ -151,19 +171,33 @@ export function ShotLinkedImages({
                       {img.label}
                     </div>
                   </button>
-                  {img.assetUrl && (
+                  {preferPreviewOnClick ? (
                     <button
                       type="button"
-                      title="放大预览原图"
-                      aria-label={`放大预览${roleLabel}`}
+                      title="去画布定位该图片节点"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openPreview(img, roleLabel);
+                        onHighlightNode(img.nodeId);
                       }}
-                      className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-xs transition-opacity hover:bg-background group-hover:opacity-100 focus-visible:opacity-100"
+                      className="absolute right-1.5 top-1.5 rounded-md bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-foreground opacity-0 shadow-xs transition-opacity hover:bg-background group-hover:opacity-100 focus-visible:opacity-100"
                     >
-                      <Maximize2 className="size-3" />
+                      画布
                     </button>
+                  ) : (
+                    img.assetUrl && (
+                      <button
+                        type="button"
+                        title="放大预览原图"
+                        aria-label={`放大预览${roleLabel}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPreview(img, roleLabel);
+                        }}
+                        className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-xs transition-opacity hover:bg-background group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <Maximize2 className="size-3" />
+                      </button>
+                    )
                   )}
                 </div>
               );
@@ -191,7 +225,11 @@ export function ShotLinkedImages({
               超出 ref2va 上限（最多 {MAX_SHOT_REF_IMAGES} 张），请在角色节点里减少勾选。
             </p>
           )}
-          <div className="grid grid-cols-3 gap-2">
+          <div
+            className={`grid gap-2 ${
+              layout === "rail" ? "grid-cols-2" : "grid-cols-3"
+            }`}
+          >
             {characterRefs.map((img, idx) => {
               const active = highlightedNodeId === img.nodeId;
               return (
@@ -205,8 +243,18 @@ export function ShotLinkedImages({
                 >
                   <button
                     type="button"
-                    title={`定位角色节点 · ${img.label}`}
-                    onClick={() => onHighlightNode(img.nodeId)}
+                    title={
+                      preferPreviewOnClick
+                        ? `放大预览角色参考图 · ${img.label}`
+                        : `定位角色节点 · ${img.label}`
+                    }
+                    onClick={() => {
+                      if (preferPreviewOnClick && img.assetUrl) {
+                        openPreview(img, "角色参考");
+                      } else {
+                        onHighlightNode(img.nodeId);
+                      }
+                    }}
                     className="block w-full text-left"
                   >
                     <div className="relative flex aspect-[3/4] max-h-32 w-full items-center justify-center bg-muted/70">

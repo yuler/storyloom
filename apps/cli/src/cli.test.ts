@@ -183,4 +183,112 @@ describe("Storyloom CLI", () => {
     const list = await execCli(["project", "list"]);
     expect(JSON.parse(list.out)).toEqual([]);
   });
+
+  it("supports shot review status/note, filtered enqueue, generation discard/restore, and purge confirmation", async () => {
+    const proj = JSON.parse(
+      (await execCli(["project", "create", "--name", "Polish CLI"])).out
+    ) as { id: string; episodes: Array<{ id: string }> };
+    const epId = proj.episodes[0].id;
+
+    const s1 = JSON.parse(
+      (
+        await execCli([
+          "shot",
+          "create",
+          epId,
+          "--name",
+          "Shot 1",
+          "--prompt",
+          "Prompt 1",
+          "--review-status",
+          "ok",
+        ])
+      ).out
+    ) as { id: string; reviewStatus: string };
+    expect(s1.reviewStatus).toBe("ok");
+
+    const s2 = JSON.parse(
+      (
+        await execCli([
+          "shot",
+          "create",
+          epId,
+          "--name",
+          "Shot 2",
+          "--prompt",
+          "Prompt 2",
+        ])
+      ).out
+    ) as { id: string };
+
+    const upd = await execCli([
+      "shot",
+      "update",
+      s2.id,
+      "--review-status",
+      "needs_rerun",
+      "--review-note",
+      "手部穿帮",
+    ]);
+    expect(upd.code).toBe(0);
+    expect(JSON.parse(upd.out).reviewNote).toBe("手部穿帮");
+
+    const filteredList = await execCli([
+      "shot",
+      "list",
+      epId,
+      "--review-status",
+      "needs_rerun",
+    ]);
+    expect(filteredList.code).toBe(0);
+    expect(
+      (JSON.parse(filteredList.out) as Array<{ id: string }>).map((s) => s.id)
+    ).toEqual([s2.id]);
+
+    const enq = await execCli([
+      "queue",
+      "enqueue",
+      "--episode",
+      epId,
+      "--filter",
+      "needs_rerun",
+    ]);
+    expect(enq.code).toBe(0);
+    const queued = (
+      JSON.parse(enq.out) as { queued: Array<{ shotId: string; generationId: string }> }
+    ).queued;
+    expect(queued).toHaveLength(1);
+    expect(queued[0].shotId).toBe(s2.id);
+
+    const genId = queued[0].generationId;
+    const disc = await execCli([
+      "generation",
+      "update",
+      genId,
+      "--discard",
+      "--note",
+      "作废原因",
+    ]);
+    expect(disc.code).toBe(0);
+    expect(JSON.parse(disc.out).discardedAt).toBeTruthy();
+
+    // purge-discarded requires confirmation in non-TTY without --yes
+    const purgeDenied = await execCli([
+      "generation",
+      "purge-discarded",
+      "--episode",
+      epId,
+    ]);
+    expect(purgeDenied.code).toBe(3);
+
+    const purgeOk = await execCli([
+      "--yes",
+      "generation",
+      "purge-discarded",
+      "--episode",
+      epId,
+    ]);
+    expect(purgeOk.code).toBe(0);
+    expect(JSON.parse(purgeOk.out).deletedCount).toBe(1);
+  });
 });

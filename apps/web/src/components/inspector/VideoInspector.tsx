@@ -1,18 +1,18 @@
 import { useRef, useState } from "react";
 import {
   describeAspectRatio,
+  isGenerationDiscarded,
   type GenerationView,
   type QueueSnapshot,
 } from "@storyloom/shared";
 import { ClipboardPaste, Film, PlusCircle, Trash2, Upload } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
-import { generationStatusLabel, labelGenerations } from "@/lib/generations";
+import { labelGenerations } from "@/lib/generations";
 import {
   getCachedMediaDimensions,
   setCachedMediaDimensions,
@@ -22,8 +22,8 @@ import {
   isMediaFile,
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
-import { cn } from "@/lib/utils";
 import type { VideoFlowNode } from "@/types/canvas";
+import { VideoVersionList } from "./VideoVersionList";
 
 interface VideoInspectorProps {
   node: VideoFlowNode;
@@ -32,6 +32,14 @@ interface VideoInspectorProps {
   generations?: GenerationView[];
   queue?: QueueSnapshot;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onUpdateGeneration?: (
+    generationId: string,
+    patch: { note?: string; discarded?: boolean }
+  ) => Promise<void>;
+  onAcceptShotVersion?: (
+    shotId: string,
+    generationId: string
+  ) => Promise<unknown>;
   onDeleteGeneration?: (generationId: string) => Promise<void>;
   onDeleteNode: () => void;
 }
@@ -43,6 +51,8 @@ export function VideoInspector({
   generations,
   queue,
   onUpdateNodeData,
+  onUpdateGeneration,
+  onAcceptShotVersion,
   onDeleteGeneration,
   onDeleteNode,
 }: VideoInspectorProps) {
@@ -59,13 +69,15 @@ export function VideoInspector({
   const { confirm, confirmDialog } = useConfirm();
 
   const versions = labelGenerations(generations);
+  const nonDiscarded = versions.filter((v) => !isGenerationDiscarded(v));
   const active =
-    versions.find((v) => v.id === node.data.activeVersionId) ?? versions.at(-1);
+    versions.find((v) => v.id === node.data.activeVersionId) ??
+    nonDiscarded.at(-1) ??
+    versions.at(-1);
   const showUploaded =
     Boolean(node.data.assetUrl) &&
     (node.data.activeVersionId === "uploaded" || !active?.assetUrl);
   const previewUrl = showUploaded ? node.data.assetUrl : active?.assetUrl;
-  const totalCount = versions.length + (node.data.assetUrl ? 1 : 0);
 
   const targetInfo = describeAspectRatio(
     targetAspect?.width,
@@ -352,141 +364,30 @@ export function VideoInspector({
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs">视频版本</Label>
-          <span className="text-[11px] text-muted-foreground">
-            共 {totalCount} 个
-          </span>
-        </div>
-        {totalCount === 0 ? (
-          <p className="rounded-md border border-dashed px-2.5 py-2 text-[11px] text-muted-foreground">
-            暂无视频版本。连接分镜后点「生成」，或上传本地视频。
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {versions.map((ver) => {
-              const isSelected = !showUploaded && ver.id === active?.id;
-              const isRendering = queue?.currentGenerationId === ver.id;
-              const statusText = generationStatusLabel(ver, queue);
-              return (
-                <li
-                  key={ver.id}
-                  className={cn(
-                    "flex items-start gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors",
-                    isSelected
-                      ? "border-primary bg-primary/5"
-                      : "border-border bg-card hover:bg-muted/40"
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() =>
-                      onUpdateNodeData(node.id, { activeVersionId: ver.id })
-                    }
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] font-semibold">
-                        {ver.label}
-                      </span>
-                      <Badge
-                        variant={
-                          ver.status === "failed" ? "destructive" : "secondary"
-                        }
-                        className={cn(
-                          "h-4 px-1.5 text-[10px]",
-                          ver.status === "done" &&
-                            "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300",
-                          isRendering &&
-                            "bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                        )}
-                        title={ver.error ?? undefined}
-                      >
-                        {ver.status === "failed" ? "失败" : statusText}
-                      </Badge>
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
-                      {ver.mode && <span>{ver.mode}</span>}
-                      {ver.seed ? <span>seed {ver.seed}</span> : null}
-                      <span>
-                        {new Date(ver.createdAt).toLocaleTimeString("zh-CN", {
-                          hour12: false,
-                        })}
-                      </span>
-                    </div>
-                    {ver.status === "failed" && ver.error && (
-                      <p
-                        className="mt-0.5 line-clamp-2 text-[10px] text-destructive"
-                        title={ver.error}
-                      >
-                        {ver.error}
-                      </p>
-                    )}
-                  </button>
-                  {onDeleteGeneration && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={isRendering || deletingId === ver.id}
-                      title={
-                        isRendering
-                          ? "正在渲染中，无法删除"
-                          : `删除 ${ver.label}`
-                      }
-                      className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                      onClick={() => void handleDeleteVersion(ver)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-            {node.data.assetUrl && (
-              <li
-                className={cn(
-                  "flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors",
-                  showUploaded
-                    ? "border-primary bg-primary/5"
-                    : "border-border bg-card hover:bg-muted/40"
-                )}
-              >
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 text-left"
-                  onClick={() =>
-                    onUpdateNodeData(node.id, { activeVersionId: "uploaded" })
-                  }
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold">上传视频</span>
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                      本地
-                    </Badge>
-                  </div>
-                  {node.data.filename && (
-                    <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-                      {node.data.filename}
-                    </p>
-                  )}
-                </button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  title="移除上传视频"
-                  className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                  onClick={handleRemoveUploaded}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-              </li>
-            )}
-          </ul>
-        )}
-      </div>
+      <VideoVersionList
+        versions={versions}
+        activeId={active?.id}
+        showUploaded={showUploaded}
+        uploadedUrl={node.data.assetUrl}
+        uploadedFilename={node.data.filename}
+        queue={queue}
+        deletingId={deletingId}
+        onSelectVersion={(versionId) =>
+          onUpdateNodeData(node.id, { activeVersionId: versionId })
+        }
+        onRemoveUploaded={handleRemoveUploaded}
+        onDeleteVersion={
+          onDeleteGeneration ? (ver) => void handleDeleteVersion(ver) : undefined
+        }
+        onUpdateGeneration={onUpdateGeneration}
+        onAcceptAndDiscardOthers={
+          shotId && onAcceptShotVersion
+            ? async (genId) => {
+                await onAcceptShotVersion(shotId, genId);
+              }
+            : undefined
+        }
+      />
 
       <div className="grid grid-cols-2 gap-2">
         <Button

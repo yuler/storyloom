@@ -4,16 +4,19 @@ import {
   resolveDefaults,
   ShotKeyframePromptSchema,
   ShotModeSchema,
+  ShotReviewStatusSchema,
   ShotRefineRequestSchema,
   type EpisodeStoryboard,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characters, episodes, projects, shots } from "../db/schema";
+import { characters, episodes, generations, projects, shots } from "../db/schema";
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
 import { refineShotContent } from "../lib/shotRefine";
 import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
 import { TextModelConfigError } from "../lib/textModel";
@@ -34,6 +37,8 @@ const createShotSchema = z.object({
   seedLocked: z.boolean().optional().default(false),
   continueFromPrev: z.boolean().optional().default(false),
   length: z.number().int().positive().nullable().optional(),
+  reviewStatus: ShotReviewStatusSchema.optional().default("unreviewed"),
+  reviewNote: z.string().optional().default(""),
 });
 
 const updateShotSchema = z.object({
@@ -50,6 +55,14 @@ const updateShotSchema = z.object({
   seedLocked: z.boolean().optional(),
   continueFromPrev: z.boolean().optional(),
   length: z.number().int().positive().nullable().optional(),
+  reviewStatus: ShotReviewStatusSchema.optional(),
+  reviewNote: z.string().optional(),
+  touchReview: z.boolean().optional(),
+});
+
+const acceptVersionSchema = z.object({
+  generationId: z.string().min(1).optional(),
+  discardOthers: z.boolean().optional().default(true),
 });
 
 const extractLastFrameSchema = z.object({
@@ -159,6 +172,10 @@ export function createShotsRoutes(
       seedLocked: parsed.data.seedLocked,
       continueFromPrev: parsed.data.continueFromPrev,
       length: parsed.data.length ?? null,
+      reviewStatus: parsed.data.reviewStatus,
+      reviewNote: parsed.data.reviewNote,
+      reviewUpdatedAt:
+        parsed.data.reviewStatus !== "unreviewed" ? now : null,
       createdAt: now,
       updatedAt: now,
     };
@@ -177,12 +194,17 @@ export function createShotsRoutes(
     const parsed = updateShotSchema.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-    const { keyframePrompts, projectAssetIds, ...restData } = parsed.data;
+    const { keyframePrompts, projectAssetIds, touchReview, ...restData } =
+      parsed.data;
     const nextMode = parsed.data.mode ?? existing.mode;
+    const now = nowIso();
     const updated: Partial<typeof shots.$inferInsert> = {
       ...restData,
-      updatedAt: nowIso(),
+      updatedAt: now,
     };
+    if (parsed.data.reviewStatus !== undefined || touchReview) {
+      updated.reviewUpdatedAt = now;
+    }
     if (projectAssetIds !== undefined) {
       updated.projectAssetIdsJson = JSON.stringify(
         Array.from(new Set(projectAssetIds))
@@ -381,6 +403,85 @@ export function createShotsRoutes(
       const status = message.includes("not found") ? 404 : 400;
       return c.json({ error: message }, status);
     }
+  });
+
+  app.post("/:id/accept-version", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.shots.findFirst({
+      where: eq(shots.id, id),
+    });
+    if (!existing) return c.json({ error: "Shot not found" }, 404);
+
+    const parsed = acceptVersionSchema.safeParse(
+      await c.req.json().catch(() => ({}))
+    );
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const shotGens = await db
+      .select()
+      .from(generations)
+      .where(eq(generations.shotId, id))
+      .orderBy(asc(generations.createdAt));
+
+    const target = parsed.data.generationId
+      ? shotGens.find((g) => g.id === parsed.data.generationId)
+      : [...shotGens]
+          .reverse()
+          .find((g) => g.status === "done" && !g.discardedAt);
+    if (!target) {
+      return c.json({ error: "没有可采纳的视频版本" }, 400);
+    }
+
+    const now = nowIso();
+    if (target.discardedAt) {
+      await db
+        .update(generations)
+        .set({ discardedAt: null })
+        .where(eq(generations.id, target.id));
+    }
+
+    let discardedCount = 0;
+    if (parsed.data.discardOthers) {
+      const toDiscard = shotGens.filter(
+        (g) =>
+          g.id !== target.id &&
+          !g.discardedAt &&
+          g.status !== "running" &&
+          g.status !== "queued"
+      );
+      if (toDiscard.length > 0) {
+        await db
+          .update(generations)
+          .set({ discardedAt: now })
+          .where(
+            inArray(
+              generations.id,
+              toDiscard.map((g) => g.id)
+            )
+          );
+        discardedCount = toDiscard.length;
+      }
+    }
+
+    await db
+      .update(shots)
+      .set({
+        reviewStatus: "ok" as ShotReviewStatus,
+        reviewUpdatedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(shots.id, id));
+
+    await setCanvasActiveVersionForShot(db, existing.episodeId, id, target.id);
+
+    const updatedRow = await db.query.shots.findFirst({
+      where: eq(shots.id, id),
+    });
+    return c.json({
+      shot: updatedRow ? toShotDto(updatedRow) : null,
+      activeGenerationId: target.id,
+      discardedCount,
+    });
   });
 
   app.delete("/:id", async (c) => {

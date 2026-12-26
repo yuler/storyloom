@@ -8,6 +8,7 @@ import type {
   Episode,
   EpisodeExport,
   EpisodeStoryboard,
+  EnqueueFilter,
   GenerateSubtitlesResponse,
   GenerationView,
   HealthResponse,
@@ -21,6 +22,7 @@ import type {
   Shot,
   ShotKeyframePrompt,
   ShotMode,
+  ShotReviewStatus,
   ShotRefineRequest,
   ShotRefineResult,
   StitchEpisodeRequest,
@@ -342,8 +344,20 @@ export const api = {
         seedLocked?: boolean;
         continueFromPrev?: boolean;
         length?: number | null;
+        reviewStatus?: ShotReviewStatus;
+        reviewNote?: string;
+        touchReview?: boolean;
       }
     ) => request<Shot>(`/api/shots/${id}`, jsonInit("PATCH", data)),
+    acceptVersion: (
+      id: string,
+      data: { generationId?: string; discardOthers?: boolean } = {}
+    ) =>
+      request<{
+        shot: Shot;
+        activeGenerationId: string;
+        discardedCount: number;
+      }>(`/api/shots/${id}/accept-version`, jsonInit("POST", data)),
     extractLastFrame: (
       id: string,
       data: {
@@ -539,7 +553,13 @@ export const api = {
         `/api/queue/sessions/${encodeURIComponent(name)}/stop`,
         jsonInit("POST", {})
       ),
-    enqueue: (data: { shotIds?: string[]; episodeId?: string }) =>
+    enqueue: (data: {
+      shotIds?: string[];
+      episodeId?: string;
+      filter?: EnqueueFilter;
+      statuses?: ShotReviewStatus[];
+      note?: string;
+    }) =>
       request<EnqueueResult>("/api/queue/enqueue", jsonInit("POST", data)),
     start: (data: { budget?: number } = {}) =>
       request<unknown>("/api/queue/start", jsonInit("POST", data)),
@@ -565,6 +585,20 @@ export const api = {
   generations: {
     list: (episodeId: string) =>
       request<GenerationView[]>(`/api/generations?episodeId=${episodeId}`),
+    update: (id: string, data: { note?: string; discarded?: boolean }) =>
+      request<{
+        id: string;
+        shotId: string;
+        status: string;
+        note: string;
+        discardedAt: string | null;
+        completedAt: string | null;
+      }>(`/api/generations/${id}`, jsonInit("PATCH", data)),
+    purgeDiscarded: (data: { episodeId?: string; shotId?: string } = {}) =>
+      request<{ ok: boolean; deletedCount: number; freedBytes: number }>(
+        "/api/generations/purge-discarded",
+        jsonInit("POST", data)
+      ),
     delete: (id: string) =>
       request<{ ok: boolean }>(`/api/generations/${id}`, { method: "DELETE" }),
   },

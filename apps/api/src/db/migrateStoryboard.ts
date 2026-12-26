@@ -124,6 +124,9 @@ export async function migrateLegacyStoryboards(db: AppDb): Promise<void> {
         modeManual: false,
         seed: Math.floor(Math.random() * 2_000_000_000) + 1,
         seedLocked: false,
+        reviewStatus: "unreviewed",
+        reviewNote: "",
+        reviewUpdatedAt: null,
         createdAt: now,
         updatedAt: now,
       };

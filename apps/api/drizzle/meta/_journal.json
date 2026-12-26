@@ -148,6 +148,13 @@
       "when": 1798085700000,
       "tag": "0020_shot_continue_from_prev",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1798085800000,
+      "tag": "0021_shot_review_and_generation_discard",
+      "breakpoints": true
     }
   ]
 }

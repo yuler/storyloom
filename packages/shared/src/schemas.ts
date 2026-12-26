@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ShotReviewStatusSchema } from "./review";
 import { EpisodeExportSchema, SubtitleStyleSchema } from "./stitch";
 
 export const ShotModeSchema = z.enum(["t2v", "i2v", "ref2va"]);
@@ -378,6 +379,9 @@ export const ShotSchema = z.object({
   seedLocked: z.boolean().default(false),
   continueFromPrev: z.boolean().optional(),
   length: z.number().int().positive().nullable().optional(),
+  reviewStatus: ShotReviewStatusSchema.optional().default("unreviewed"),
+  reviewNote: z.string().optional().default(""),
+  reviewUpdatedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -399,6 +403,9 @@ export const GenerationSchema = z.object({
   paramsSnapshot: z.record(z.unknown()),
   assetId: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
+  note: z.string().optional().default(""),
+  discardedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type Generation = z.infer<typeof GenerationSchema>;

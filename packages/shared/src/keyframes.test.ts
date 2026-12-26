@@ -145,6 +145,8 @@ describe("multi-keyframe helpers", () => {
       seed: 42,
       seedLocked: false,
       length: 144,
+      reviewStatus: "unreviewed",
+      reviewNote: "",
       createdAt: "2026-12-24T00:00:00.000Z",
       updatedAt: "2026-12-24T00:00:00.000Z",
     };
@@ -218,6 +220,8 @@ describe("multi-keyframe helpers", () => {
       seed: 42,
       seedLocked: false,
       length: 144,
+      reviewStatus: "unreviewed",
+      reviewNote: "",
       createdAt: "2026-12-24T00:00:00.000Z",
       updatedAt: "2026-12-24T00:00:00.000Z",
     };

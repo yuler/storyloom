@@ -8,6 +8,8 @@ interface ShotRefineBarProps {
   disabled?: boolean;
   hideImageTarget?: boolean;
   compact?: boolean;
+  /** Optional shot review note to enable one-click "按备注优化". */
+  reviewNote?: string;
   onRefine: (target: ShotRefineTarget, instruction: string) => Promise<void>;
 }
 
@@ -42,6 +44,7 @@ export function ShotRefineBar({
   disabled = false,
   hideImageTarget = false,
   compact = false,
+  reviewNote,
   onRefine,
 }: ShotRefineBarProps) {
   const [open, setOpen] = useState(false);
@@ -49,17 +52,23 @@ export function ShotRefineBar({
   const [busyTarget, setBusyTarget] = useState<ShotRefineTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const trimmedNote = reviewNote?.trim() ?? "";
+
   const visibleTargets = hideImageTarget
     ? TARGET_LABELS.filter((t) => t.target !== "imagePrompt")
     : TARGET_LABELS;
 
-  const run = async (target: ShotRefineTarget) => {
+  const run = async (target: ShotRefineTarget, overrideInstruction?: string) => {
     if (disabled || busyTarget) return;
     setBusyTarget(target);
     setError(null);
     try {
-      await onRefine(target, instruction.trim());
-      setInstruction("");
+      const text =
+        overrideInstruction !== undefined
+          ? overrideInstruction.trim()
+          : instruction.trim();
+      await onRefine(target, text);
+      if (overrideInstruction === undefined) setInstruction("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI 定向优化失败");
     } finally {
@@ -69,21 +78,40 @@ export function ShotRefineBar({
 
   if (!open) {
     return (
-      <div className="flex items-center justify-between gap-1.5">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => setOpen(true)}
-          title={
-            disabled
-              ? "未配置文本模型 API Key"
-              : "展开单镜 AI 定向优化（Gemini 首帧 / MiniMax H3 视频 / 字幕）"
-          }
-          className="inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground transition hover:border-primary/50 hover:text-primary disabled:opacity-50"
-        >
-          <Wand2 className="size-3" />
-          <span>AI 定向优化</span>
-        </button>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={disabled || Boolean(busyTarget)}
+            onClick={() => setOpen(true)}
+            title={
+              disabled
+                ? "未配置文本模型 API Key"
+                : "展开单镜 AI 定向优化（Gemini 首帧 / MiniMax H3 视频 / 字幕）"
+            }
+            className="inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground transition hover:border-primary/50 hover:text-primary disabled:opacity-50"
+          >
+            <Wand2 className="size-3" />
+            <span>AI 定向优化</span>
+          </button>
+          {trimmedNote && (
+            <button
+              type="button"
+              disabled={disabled || Boolean(busyTarget)}
+              onClick={() => void run("videoPrompt", trimmedNote)}
+              title={`直接按打磨备注优化视频 Prompt：「${trimmedNote}」`}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition hover:bg-primary/15 disabled:opacity-50"
+            >
+              {busyTarget === "videoPrompt" ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <Sparkles className="size-3" />
+              )}
+              <span>按备注 AI 优化</span>
+            </button>
+          )}
+        </div>
+        {error && <p className="text-[11px] text-destructive">{error}</p>}
       </div>
     );
   }
@@ -114,6 +142,22 @@ export function ShotRefineBar({
         disabled={Boolean(busyTarget)}
         className="h-7 bg-background text-xs"
       />
+
+      {trimmedNote && (
+        <div className="flex items-center justify-between gap-2 rounded bg-background/80 px-2 py-1 text-[10px] text-muted-foreground">
+          <span className="truncate" title={trimmedNote}>
+            备注：{trimmedNote}
+          </span>
+          <button
+            type="button"
+            disabled={disabled || Boolean(busyTarget)}
+            onClick={() => setInstruction(trimmedNote)}
+            className="shrink-0 font-medium text-primary hover:underline"
+          >
+            填入指令
+          </button>
+        </div>
+      )}
 
       <div className={`flex flex-wrap gap-1 ${compact ? "" : "pt-0.5"}`}>
         {visibleTargets.map((item) => {

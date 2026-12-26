@@ -1,7 +1,20 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { describeAspectRatio } from "@storyloom/shared";
+import {
+  describeAspectRatio,
+  hasNewVersionToReview,
+  isGenerationDiscarded,
+  type ShotReviewStatus,
+} from "@storyloom/shared";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Film, Loader2, Play } from "lucide-react";
+import {
+  CheckCircle2,
+  Clock,
+  Film,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
@@ -19,9 +32,12 @@ import {
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import type { VideoFlowNode } from "@/types/canvas";
 import {
+  matchesCanvasReviewFilter,
   useCanvasActions,
   useCanvasGenerations,
   useCanvasQueue,
+  useCanvasReviewFilter,
+  useCanvasShot,
   useCanvasVideoDefaults,
   useCanvasVideoMeta,
   useIsNodeSelected,
@@ -32,8 +48,9 @@ export const VideoNode = memo(function VideoNode({
   data,
   selected: flowSelected,
 }: NodeProps<VideoFlowNode>) {
-  const { updateNodeData } = useCanvasActions();
+  const { updateNodeData, updateShotReview } = useCanvasActions();
   const videoDefaults = useCanvasVideoDefaults();
+  const reviewFilter = useCanvasReviewFilter();
   const isNodeSelected = useIsNodeSelected(id);
   const selected = flowSelected || isNodeSelected;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -46,10 +63,21 @@ export const VideoNode = memo(function VideoNode({
 
   // Upstream shot ID and first-frame poster URL (no React Flow store scan on pan/zoom).
   const { shotId, posterUrl } = useCanvasVideoMeta(id);
+  const shot = useCanvasShot(shotId ?? "");
   const generations = useCanvasGenerations(shotId);
-  const versions = useMemo(() => labelGenerations(generations), [generations]);
+  const allVersions = useMemo(() => labelGenerations(generations), [generations]);
+  const versions = useMemo(
+    () => allVersions.filter((v) => !isGenerationDiscarded(v)),
+    [allVersions]
+  );
+  const discardedCount = allVersions.length - versions.length;
   const active =
     versions.find((v) => v.id === data.activeVersionId) ?? versions.at(-1);
+  const hasNewVersion = shot ? hasNewVersionToReview(shot, generations) : false;
+  const dimmed =
+    reviewFilter !== "all" &&
+    shot !== undefined &&
+    !matchesCanvasReviewFilter(shot.reviewStatus, reviewFilter);
   const showUploaded =
     Boolean(data.assetUrl) &&
     (data.activeVersionId === "uploaded" || !active?.assetUrl);
@@ -174,12 +202,18 @@ export const VideoNode = memo(function VideoNode({
         setDragging(false);
         void handleUpload(e.dataTransfer.files?.[0]);
       }}
-      className={`${nodeWidthClass} overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow ${
+      className={`${nodeWidthClass} overflow-hidden rounded-xl border bg-card shadow-sm transition-all ${
+        dimmed ? "opacity-30" : ""
+      } ${
         dragging
           ? "border-primary ring-2 ring-primary/40"
           : selected
             ? "border-primary ring-2 ring-primary/40"
-            : "border-border"
+            : shot?.reviewStatus === "needs_rerun"
+              ? "border-rose-500/60"
+              : shot?.reviewStatus === "ok"
+                ? "border-emerald-500/50"
+                : "border-border"
       }`}
     >
       <Handle
@@ -329,6 +363,14 @@ export const VideoNode = memo(function VideoNode({
                   {ver.label}
                 </button>
               ))}
+            {discardedCount > 0 && (
+              <span
+                title={`另有 ${discardedCount} 个已软作废版本（在右侧属性或审片页可查看/恢复）`}
+                className="rounded border border-dashed px-1 py-0.5 font-mono text-[9px] text-muted-foreground"
+              >
+                废{discardedCount}
+              </span>
+            )}
             {versions.length > 0 && data.assetUrl && (
               <button
                 type="button"
@@ -351,6 +393,78 @@ export const VideoNode = memo(function VideoNode({
             target={{ width: targetAspect.width, height: targetAspect.height }}
           />
         </div>
+
+        {shot && (
+          <div
+            className="nodrag flex items-center justify-between gap-1 border-t pt-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-1 items-center gap-1">
+              {(
+                [
+                  {
+                    status: "ok" as ShotReviewStatus,
+                    label: "OK",
+                    title: "标为 OK（再点取消）",
+                    Icon: CheckCircle2,
+                    activeCls:
+                      "border-emerald-600 bg-emerald-600 text-white",
+                    idleCls:
+                      "border-border bg-background text-muted-foreground hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300",
+                  },
+                  {
+                    status: "needs_rerun" as ShotReviewStatus,
+                    label: "重跑",
+                    title: "标为不 OK / 待重跑（再点取消）",
+                    Icon: RotateCcw,
+                    activeCls: "border-rose-600 bg-rose-600 text-white",
+                    idleCls:
+                      "border-border bg-background text-muted-foreground hover:border-rose-500/50 hover:text-rose-700 dark:hover:text-rose-300",
+                  },
+                  {
+                    status: "pending" as ShotReviewStatus,
+                    label: "待定",
+                    title: "标为待定（再点取消）",
+                    Icon: Clock,
+                    activeCls: "border-amber-500 bg-amber-500 text-white",
+                    idleCls:
+                      "border-border bg-background text-muted-foreground hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300",
+                  },
+                ] as const
+              ).map(({ status, label, title, Icon, activeCls, idleCls }) => {
+                const isActive = (shot.reviewStatus ?? "unreviewed") === status;
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    title={title}
+                    onClick={() =>
+                      updateShotReview(shot.id, {
+                        reviewStatus: isActive ? "unreviewed" : status,
+                        touchReview: true,
+                      })
+                    }
+                    className={`inline-flex flex-1 items-center justify-center gap-0.5 rounded-md border px-1 py-0.5 text-[10px] font-medium transition-colors ${
+                      isActive ? activeCls : idleCls
+                    }`}
+                  >
+                    <Icon className="size-2.5 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {hasNewVersion && (
+              <span
+                title="已有新渲染完成的版本待复审"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-medium text-sky-700 dark:text-sky-300"
+              >
+                <Sparkles className="size-2.5" />
+                新版
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
