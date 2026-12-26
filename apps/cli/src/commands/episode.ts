@@ -277,9 +277,22 @@ export function registerEpisodeCommands(
   episode
     .command("stitch <episodeId>")
     .description("Stitch completed shot videos into a final episode mp4")
-    .option("--transition <type>", "cut | fade", "cut")
+    .option("--transition <type>", "none | fade | fadeblack (also accepts cut)", "fade")
     .option("--transition-sec <sec>", "Transition duration in seconds")
     .option("--burn-subtitles", "Burn subtitles into output video")
+    .option("--no-burn-subtitles", "Disable burning subtitles into output video")
+    .option(
+      "--subtitle-preset <preset>",
+      "Subtitle style preset: classic | warm_yellow | dark_box | soft_shadow"
+    )
+    .option(
+      "--subtitle-scale <scale>",
+      "Subtitle font size multiplier (0.65 - 1.5, default 1.0)"
+    )
+    .option(
+      "--subtitle-margin <pct>",
+      "Subtitle bottom margin percentage of frame height (2 - 25, default 8)"
+    )
     .option("--mute", "Mute audio track")
     .option("-f, --file <path>", "Full stitch request JSON file or '-' for stdin")
     .action(async (episodeId: string, opts) => {
@@ -287,11 +300,36 @@ export function registerEpisodeCommands(
       const body: Record<string, unknown> = opts.file
         ? await readJsonInput<Record<string, unknown>>(rt, opts.file)
         : {};
-      if (opts.transition && !opts.file) body.transition = opts.transition;
+      if (opts.transition && !opts.file) {
+        body.transition = opts.transition === "cut" ? "none" : opts.transition;
+      }
       const tSec = parseOptionalNumber(opts.transitionSec, "--transition-sec");
       if (tSec !== undefined) body.transitionSec = tSec;
-      if (opts.burnSubtitles) body.burnSubtitles = true;
-      if (opts.mute) body.mute = true;
+      if (opts.burnSubtitles === true) body.burnSubtitles = true;
+      if (opts.burnSubtitles === false) body.burnSubtitles = false;
+      if (opts.mute) body.muteAudio = true;
+
+      const scale = parseOptionalNumber(opts.subtitleScale, "--subtitle-scale");
+      const margin = parseOptionalNumber(opts.subtitleMargin, "--subtitle-margin");
+      if (
+        opts.subtitlePreset !== undefined ||
+        scale !== undefined ||
+        margin !== undefined
+      ) {
+        const existingStyle =
+          body.subtitleStyle && typeof body.subtitleStyle === "object"
+            ? (body.subtitleStyle as Record<string, unknown>)
+            : {};
+        body.subtitleStyle = {
+          ...existingStyle,
+          ...(opts.subtitlePreset !== undefined
+            ? { preset: opts.subtitlePreset }
+            : {}),
+          ...(scale !== undefined ? { fontScale: scale } : {}),
+          ...(margin !== undefined ? { marginBottomPct: margin } : {}),
+        };
+      }
+
       const data = await api.post(`/api/episodes/${episodeId}/stitch`, body);
       emitResult(rt, data);
     });

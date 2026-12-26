@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EpisodeExportSchema } from "./stitch";
+import { EpisodeExportSchema, SubtitleStyleSchema } from "./stitch";
 
 export const ShotModeSchema = z.enum(["t2v", "i2v", "ref2va"]);
 export type ShotMode = z.infer<typeof ShotModeSchema>;
@@ -44,6 +44,7 @@ export const VideoDefaultsSchema = z.object({
   fps: z.number().positive().optional(),
   gpu: z.string().min(1).optional(),
   ref_image_size: z.string().min(1).optional(),
+  subtitleStyle: SubtitleStyleSchema.optional(),
 });
 export type VideoDefaults = z.infer<typeof VideoDefaultsSchema>;
 
@@ -55,6 +56,7 @@ export const ResolvedVideoDefaultsSchema = z.object({
   fps: z.number().positive(),
   gpu: z.string().min(1),
   ref_image_size: z.string().min(1).optional(),
+  subtitleStyle: SubtitleStyleSchema.optional(),
 });
 export type ResolvedVideoDefaults = z.infer<typeof ResolvedVideoDefaultsSchema>;
 

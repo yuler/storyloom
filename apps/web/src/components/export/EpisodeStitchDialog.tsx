@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import type {
-  EpisodeExport,
-  GenerationView,
-  Shot,
-  StitchTransition,
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  SUBTITLE_STYLE_PRESETS,
+  resolveSubtitleStyle,
+  type EpisodeExport,
+  type GenerationView,
+  type Shot,
+  type StitchTransition,
+  type SubtitleStyle,
+  type VideoDefaults,
 } from "@storyloom/shared";
 import {
-  CheckCircle2,
   Download,
+  Eye,
   Film,
   Loader2,
-  Sparkles,
   Volume2,
   VolumeX,
-  AlertCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +28,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -34,20 +36,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { api, type EpisodeDetail } from "@/lib/api";
+import { StitchShotSubtitleList } from "./StitchShotSubtitleList";
+import { SubtitleLivePreview } from "./SubtitleLivePreview";
+import { SubtitleStyleControls } from "./SubtitleStyleControls";
 
 const TRANSITION_LABELS: Record<StitchTransition, string> = {
   fade: "淡入淡出 (0.35s)",
   none: "无转场直切",
   fadeblack: "黑场过渡 (0.35s)",
 };
-import { api, type EpisodeDetail } from "@/lib/api";
 
 interface EpisodeStitchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   episode: EpisodeDetail;
   generations: GenerationView[];
+  projectDefaults?: VideoDefaults | null;
+  defaultWidth?: number;
+  defaultHeight?: number;
   textModelConfigured: boolean;
   onStitched: () => void;
 }
@@ -57,38 +65,102 @@ export function EpisodeStitchDialog({
   onOpenChange,
   episode,
   generations,
+  projectDefaults,
+  defaultWidth = 960,
+  defaultHeight = 544,
   textModelConfigured,
   onStitched,
 }: EpisodeStitchDialogProps) {
   const orderedShots = useMemo<Shot[]>(() => {
-    return [...episode.shots].sort(
+    const sorted = [...episode.shots].sort(
       (a, b) =>
         (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
         a.createdAt.localeCompare(b.createdAt)
     );
-  }, [episode.shots]);
+    const sbShots = episode.storyboard?.shots;
+    if (!sbShots || sbShots.length === 0) return sorted;
 
-  const doneByShotId = useMemo(() => {
-    const map = new Map<string, GenerationView[]>();
-    for (const g of generations) {
-      if (g.status === "done" && g.assetUrl) {
-        const list = map.get(g.shotId) ?? [];
-        list.push(g);
-        map.set(g.shotId, list);
+    const byId = new Map(sorted.map((s) => [s.id, s]));
+    const ordered: Shot[] = [];
+    const seen = new Set<string>();
+    for (const sb of [...sbShots].sort((a, b) => a.order - b.order)) {
+      if (sb.syncedShotId) {
+        const row = byId.get(sb.syncedShotId);
+        if (row && !seen.has(row.id)) {
+          ordered.push(row);
+          seen.add(row.id);
+        }
       }
     }
-    return map;
-  }, [generations]);
+    for (const row of sorted) {
+      if (!seen.has(row.id)) {
+        ordered.push(row);
+        seen.add(row.id);
+      }
+    }
+    return ordered;
+  }, [episode.shots, episode.storyboard]);
+
+  const activeVideoByShotId = useMemo(() => {
+    const shotNodeToShotId = new Map<string, string>();
+    const videoNodeActiveVersion = new Map<string, string>();
+    for (const node of episode.canvas?.nodes ?? []) {
+      if (node.type === "shot" && typeof node.data?.shotId === "string") {
+        shotNodeToShotId.set(node.id, node.data.shotId);
+      } else if (
+        node.type === "video" &&
+        typeof node.data?.activeVersionId === "string" &&
+        node.data.activeVersionId.trim()
+      ) {
+        videoNodeActiveVersion.set(node.id, node.data.activeVersionId);
+      }
+    }
+    const activeVersionByShot = new Map<string, string>();
+    for (const edge of episode.canvas?.edges ?? []) {
+      const shotId = shotNodeToShotId.get(edge.source);
+      const versionId = videoNodeActiveVersion.get(edge.target);
+      if (shotId && versionId) {
+        activeVersionByShot.set(shotId, versionId);
+      }
+    }
+
+    const doneByShot = new Map<string, GenerationView[]>();
+    for (const g of generations) {
+      if (g.status === "done" && g.assetUrl) {
+        const list = doneByShot.get(g.shotId) ?? [];
+        list.push(g);
+        doneByShot.set(g.shotId, list);
+      }
+    }
+
+    const chosenMap = new Map<string, GenerationView>();
+    for (const [shotId, list] of doneByShot.entries()) {
+      const sortedList = [...list].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+      const activeId = activeVersionByShot.get(shotId);
+      const chosen =
+        (activeId ? sortedList.find((g) => g.id === activeId) : undefined) ??
+        sortedList[sortedList.length - 1];
+      if (chosen) chosenMap.set(shotId, chosen);
+    }
+    return chosenMap;
+  }, [episode.canvas, generations]);
 
   const readyCount = useMemo(
-    () => orderedShots.filter((s) => (doneByShotId.get(s.id)?.length ?? 0) > 0).length,
-    [orderedShots, doneByShotId]
+    () => orderedShots.filter((s) => activeVideoByShotId.has(s.id)).length,
+    [orderedShots, activeVideoByShotId]
   );
 
   const [subtitles, setSubtitles] = useState<Record<string, string>>({});
   const [muteAudio, setMuteAudio] = useState(false);
   const [transition, setTransition] = useState<StitchTransition>("fade");
   const [burnSubtitles, setBurnSubtitles] = useState(true);
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(
+    DEFAULT_SUBTITLE_STYLE
+  );
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<"preview" | "export">("preview");
   const [generatingSubtitles, setGeneratingSubtitles] = useState(false);
   const [refiningShotId, setRefiningShotId] = useState<string | null>(null);
   const [stitching, setStitching] = useState(false);
@@ -105,8 +177,41 @@ export function EpisodeStitchDialog({
     }
     setSubtitles(initial);
     setExportInfo(episode.lastExport ?? null);
+    setMuteAudio(episode.lastExport?.muteAudio ?? false);
+    setTransition(episode.lastExport?.transition ?? "fade");
+    setBurnSubtitles(episode.lastExport?.burnSubtitles ?? true);
+    setSubtitleStyle(
+      resolveSubtitleStyle(
+        episode.lastExport?.subtitleStyle,
+        projectDefaults?.subtitleStyle
+      )
+    );
+    const firstReady =
+      orderedShots.find((s) => activeVideoByShotId.has(s.id)) ??
+      orderedShots[0] ??
+      null;
+    setSelectedShotId(firstReady?.id ?? null);
+    setRightTab("preview");
     setError(null);
-  }, [open, episode.id, episode.shots, episode.lastExport]);
+  }, [open, episode.id]);
+
+  // Keep exportInfo synced if parent refreshes episode while open
+  useEffect(() => {
+    if (!open) return;
+    if (episode.lastExport) {
+      setExportInfo(episode.lastExport);
+    }
+  }, [open, episode.lastExport]);
+
+  const handleSubtitleStyleChange = (next: SubtitleStyle) => {
+    setSubtitleStyle(next);
+    setRightTab("preview");
+  };
+
+  const handleSelectShot = (shotId: string) => {
+    setSelectedShotId(shotId);
+    setRightTab("preview");
+  };
 
   const handleGenerateSubtitles = async () => {
     setGeneratingSubtitles(true);
@@ -158,9 +263,11 @@ export function EpisodeStitchDialog({
         transition,
         transitionSec: transition === "none" ? 0 : 0.35,
         burnSubtitles,
+        subtitleStyle,
         subtitles,
       });
       setExportInfo(res.exportInfo);
+      setRightTab("export");
       onStitched();
     } catch (err) {
       setError(err instanceof Error ? err.message : "视频合成失败");
@@ -171,7 +278,7 @@ export function EpisodeStitchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] flex-col sm:max-w-3xl">
+      <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Film className="size-4 text-primary" />
@@ -181,193 +288,217 @@ export function EpisodeStitchDialog({
             </Badge>
           </DialogTitle>
           <DialogDescription>
-            使用本机 ffmpeg 按分镜顺序拼接已完成视频，支持原声或静音合成，并可烧录硬字幕与导出 SRT。
+            使用本机 ffmpeg 按分镜顺序拼接已完成视频，可实时预览并微调硬字幕样式，并同时导出 SRT。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
-          {/* Options row */}
-          <div className="grid gap-3 rounded-lg border bg-muted/30 p-3 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">音轨模式</Label>
-              <div className="flex gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={!muteAudio ? "default" : "outline"}
-                  className="flex-1"
-                  onClick={() => setMuteAudio(false)}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.95fr)]">
+          {/* Left column: stitch options, subtitle style controls, and per-shot subtitle editor */}
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+            <div className="grid gap-2.5 rounded-lg border bg-muted/30 p-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">音轨模式</Label>
+                <div className="flex gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!muteAudio ? "default" : "outline"}
+                    className="h-8 flex-1 px-2 text-xs"
+                    onClick={() => setMuteAudio(false)}
+                  >
+                    <Volume2 className="size-3.5" />
+                    原声
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={muteAudio ? "default" : "outline"}
+                    className="h-8 flex-1 px-2 text-xs"
+                    onClick={() => setMuteAudio(true)}
+                  >
+                    <VolumeX className="size-3.5" />
+                    静音
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="stitch-transition"
+                  className="text-xs text-muted-foreground"
                 >
-                  <Volume2 className="size-3.5" />
-                  保留原声
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={muteAudio ? "default" : "outline"}
-                  className="flex-1"
-                  onClick={() => setMuteAudio(true)}
+                  镜头转场
+                </Label>
+                <Select
+                  value={transition}
+                  onValueChange={(value) => {
+                    if (value) setTransition(value as StitchTransition);
+                  }}
                 >
-                  <VolumeX className="size-3.5" />
-                  静音合成
-                </Button>
+                  <SelectTrigger
+                    id="stitch-transition"
+                    className="h-8 w-full bg-background text-xs"
+                  >
+                    <SelectValue>{TRANSITION_LABELS[transition]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fade" className="text-xs">
+                      {TRANSITION_LABELS.fade}
+                    </SelectItem>
+                    <SelectItem value="none" className="text-xs">
+                      {TRANSITION_LABELS.none}
+                    </SelectItem>
+                    <SelectItem value="fadeblack" className="text-xs">
+                      {TRANSITION_LABELS.fadeblack}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">字幕选项</Label>
+                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={burnSubtitles}
+                    onChange={(e) => {
+                      setBurnSubtitles(e.target.checked);
+                      setRightTab("preview");
+                    }}
+                    className="size-3.5 accent-primary"
+                  />
+                  <span>烧录硬字幕</span>
+                </label>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="stitch-transition" className="text-xs text-muted-foreground">
-                镜头转场
-              </Label>
-              <Select
-                value={transition}
-                onValueChange={(value) => {
-                  if (value) setTransition(value as StitchTransition);
-                }}
-              >
-                <SelectTrigger
-                  id="stitch-transition"
-                  className="h-8 w-full bg-background text-xs"
+            {burnSubtitles && (
+              <SubtitleStyleControls
+                value={subtitleStyle}
+                onChange={handleSubtitleStyleChange}
+              />
+            )}
+
+            <StitchShotSubtitleList
+              shots={orderedShots}
+              subtitles={subtitles}
+              selectedShotId={selectedShotId}
+              activeVideoByShotId={activeVideoByShotId}
+              textModelConfigured={textModelConfigured}
+              generatingSubtitles={generatingSubtitles}
+              refiningShotId={refiningShotId}
+              onSelectShot={handleSelectShot}
+              onSubtitleChange={(shotId, value) =>
+                setSubtitles((prev) => ({ ...prev, [shotId]: value }))
+              }
+              onGenerateAll={() => void handleGenerateSubtitles()}
+              onRefineShot={(shotId) => void handleRefineSingleSubtitle(shotId)}
+            />
+
+            {error && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {error}
+              </div>
+            )}
+          </div>
+
+          {/* Right column: tabbed Live Subtitle Preview / Latest Stitched Export */}
+          <div className="flex min-h-0 flex-col gap-2.5 rounded-lg border bg-card p-3">
+            <Tabs
+              value={rightTab}
+              onValueChange={(val) => {
+                if (val === "preview" || val === "export") setRightTab(val);
+              }}
+              className="flex min-h-0 flex-1 flex-col gap-2.5"
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="preview" className="gap-1.5 text-xs">
+                  <Eye className="size-3.5" />
+                  <span>字幕预览</span>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="export"
+                  disabled={!exportInfo}
+                  className="gap-1.5 text-xs"
                 >
-                  <SelectValue>{TRANSITION_LABELS[transition]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="fade" className="text-xs">
-                    {TRANSITION_LABELS.fade}
-                  </SelectItem>
-                  <SelectItem value="none" className="text-xs">
-                    {TRANSITION_LABELS.none}
-                  </SelectItem>
-                  <SelectItem value="fadeblack" className="text-xs">
-                    {TRANSITION_LABELS.fadeblack}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">字幕选项</Label>
-              <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={burnSubtitles}
-                  onChange={(e) => setBurnSubtitles(e.target.checked)}
-                  className="size-3.5 accent-primary"
-                />
-                <span>烧录硬字幕（白字黑描边）</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Per-shot subtitle list */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-medium">
-                分镜顺序与字幕（共 {orderedShots.length} 镜）
-              </Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={
-                  generatingSubtitles ||
-                  !textModelConfigured ||
-                  orderedShots.length === 0
-                }
-                title={
-                  textModelConfigured
-                    ? "根据故事梗概与各镜动作，用 AI 生成台词字幕草案（长镜支持 [0.2-3.8] 时间戳）"
-                    : "未配置文本模型 API Key"
-                }
-                onClick={() => void handleGenerateSubtitles()}
-              >
-                {generatingSubtitles ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="size-3.5 text-primary" />
-                )}
-                <span>AI 生成字幕</span>
-              </Button>
-            </div>
-
-            <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border p-2">
-              {orderedShots.map((shot, idx) => {
-                const done = (doneByShotId.get(shot.id)?.length ?? 0) > 0;
-                return (
-                  <div
-                    key={shot.id}
-                    className="flex items-center gap-2 rounded-md bg-muted/20 px-2 py-1.5"
-                  >
-                    <span className="w-6 shrink-0 text-center text-xs text-muted-foreground tabular-nums">
-                      {idx + 1}
-                    </span>
-                    <div className="w-32 shrink-0 truncate text-xs font-medium" title={shot.name}>
-                      {shot.name}
-                    </div>
-                    {done ? (
-                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600" />
-                    ) : (
-                      <span title="未出片，合成时跳过">
-                        <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
-                      </span>
-                    )}
-                    <Textarea
-                      rows={2}
-                      value={subtitles[shot.id] ?? ""}
-                      onChange={(e) =>
-                        setSubtitles((prev) => ({
-                          ...prev,
-                          [shot.id]: e.target.value,
-                        }))
-                      }
-                      placeholder="本镜字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）"
-                      className="min-h-7 flex-1 py-1 text-xs leading-snug"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 shrink-0"
-                      disabled={
-                        !textModelConfigured ||
-                        generatingSubtitles ||
-                        refiningShotId !== null
-                      }
-                      title="AI 定向优化本镜字幕与时间戳"
-                      onClick={() => void handleRefineSingleSubtitle(shot.id)}
+                  <Film className="size-3.5" />
+                  <span>最新成片</span>
+                  {exportInfo && (
+                    <Badge
+                      variant="secondary"
+                      className="ml-0.5 h-4 px-1 text-[10px] font-normal"
                     >
-                      {refiningShotId === shot.id ? (
-                        <Loader2 className="size-3.5 animate-spin text-primary" />
-                      ) : (
-                        <Sparkles className="size-3.5 text-primary" />
-                      )}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {error && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {error}
-            </div>
-          )}
-
-          {/* Latest stitched output preview */}
-          {exportInfo && (
-            <div className="space-y-2 rounded-lg border bg-card p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-medium">最新成片</span>
-                  <Badge variant="outline">{exportInfo.clipCount} 镜</Badge>
-                  <Badge variant="outline">{exportInfo.durationSec.toFixed(1)}s</Badge>
-                  <Badge variant="outline">
-                    {exportInfo.muteAudio ? "静音" : "含原声"}
-                  </Badge>
-                  {exportInfo.burnSubtitles && (
-                    <Badge variant="outline">含硬字幕</Badge>
+                      {exportInfo.durationSec.toFixed(1)}s
+                    </Badge>
                   )}
-                </div>
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent
+                value="preview"
+                className="mt-0 flex min-h-0 flex-1 flex-col"
+              >
+                <SubtitleLivePreview
+                  shots={orderedShots}
+                  selectedShotId={selectedShotId}
+                  onSelectShotId={handleSelectShot}
+                  subtitles={subtitles}
+                  activeVideoByShotId={activeVideoByShotId}
+                  burnSubtitles={burnSubtitles}
+                  subtitleStyle={subtitleStyle}
+                  defaultWidth={defaultWidth}
+                  defaultHeight={defaultHeight}
+                />
+              </TabsContent>
+
+              <TabsContent
+                value="export"
+                className="mt-0 flex min-h-0 flex-1 flex-col gap-2"
+              >
+                {exportInfo ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <Badge variant="outline">{exportInfo.clipCount} 镜</Badge>
+                      <Badge variant="outline">
+                        {exportInfo.durationSec.toFixed(1)}s
+                      </Badge>
+                      <Badge variant="outline">
+                        {exportInfo.muteAudio ? "静音" : "含原声"}
+                      </Badge>
+                      {exportInfo.burnSubtitles && (
+                        <Badge variant="outline">
+                          {exportInfo.subtitleStyle
+                            ? SUBTITLE_STYLE_PRESETS[
+                                exportInfo.subtitleStyle.preset
+                              ].label
+                            : "含硬字幕"}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex min-h-[300px] flex-1 items-center justify-center overflow-hidden rounded-lg border bg-black">
+                      <video
+                        key={exportInfo.videoAssetId}
+                        src={exportInfo.videoUrl}
+                        controls
+                        className="max-h-full max-w-full"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                    尚未合成成片
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
+
+            {/* Persistent download bar when an export exists */}
+            {exportInfo && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
+                <span className="text-muted-foreground">
+                  最新成片 · {exportInfo.clipCount} 镜 /{" "}
+                  {exportInfo.durationSec.toFixed(1)}s
+                </span>
                 <div className="flex items-center gap-1.5">
                   {exportInfo.srtUrl && (
                     <a
@@ -389,14 +520,8 @@ export function EpisodeStitchDialog({
                   </a>
                 </div>
               </div>
-              <video
-                key={exportInfo.videoAssetId}
-                src={exportInfo.videoUrl}
-                controls
-                className="max-h-64 w-full rounded-md bg-black"
-              />
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <DialogFooter>

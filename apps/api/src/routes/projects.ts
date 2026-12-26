@@ -153,13 +153,26 @@ export function createProjectsRoutes(db: AppDb) {
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
     const now = nowIso();
+    const existingDefaults = parseJson<Record<string, unknown>>(
+      existing.defaultsJson,
+      {}
+    );
+    const nextDefaults =
+      parsed.data.defaults !== undefined
+        ? {
+            ...(existingDefaults.subtitleStyle !== undefined
+              ? { subtitleStyle: existingDefaults.subtitleStyle }
+              : {}),
+            ...parsed.data.defaults,
+          }
+        : undefined;
     const updated = {
       name: parsed.data.name ?? existing.name,
       stylePrefix: parsed.data.stylePrefix ?? existing.stylePrefix,
       styleSuffix: parsed.data.styleSuffix ?? existing.styleSuffix,
       defaultsJson:
-        parsed.data.defaults !== undefined
-          ? JSON.stringify(parsed.data.defaults)
+        nextDefaults !== undefined
+          ? JSON.stringify(nextDefaults)
           : existing.defaultsJson,
       castJson:
         parsed.data.cast !== undefined

@@ -3,18 +3,30 @@ import path from "node:path";
 import {
   hasSubtitleTimestamps,
   parseShotSubtitles,
+  resolveSubtitleStyle,
   type CanvasData,
   type EpisodeExport,
   type EpisodeStoryboard,
   type StitchEpisodeRequest,
   type StitchTransition,
+  type SubtitleStyle,
+  type VideoDefaults,
 } from "@storyloom/shared";
 import { asc, eq, inArray } from "drizzle-orm";
 import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
-import { assets, episodes, generations, shots } from "../db/schema";
+import { assets, episodes, generations, projects, shots } from "../db/schema";
 import { getAssetStore } from "./assetStore";
 import { newId, nowIso, parseJson } from "./ids";
+import {
+  buildAss,
+  buildSrt,
+  formatAssTime,
+  formatSrtTime,
+  type SubtitleCue,
+} from "./stitchSubtitles";
+
+export { buildAss, buildSrt, formatAssTime, formatSrtTime, type SubtitleCue };
 
 export interface ResolvedClip {
   shotId: string;
@@ -36,37 +48,6 @@ export interface ProbedClip extends ResolvedClip {
   width: number;
   height: number;
   hasAudio: boolean;
-}
-
-export interface SubtitleCue {
-  startSec: number;
-  endSec: number;
-  text: string;
-}
-
-export function formatSrtTime(sec: number): string {
-  const clamped = Math.max(0, sec);
-  const totalMs = Math.round(clamped * 1000);
-  const ms = totalMs % 1000;
-  const totalSec = Math.floor(totalMs / 1000);
-  const s = totalSec % 60;
-  const totalMin = Math.floor(totalSec / 60);
-  const m = totalMin % 60;
-  const h = Math.floor(totalMin / 60);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
-}
-
-export function buildSrt(cues: SubtitleCue[]): string {
-  const nonEmpty = cues
-    .map((c) => ({ ...c, text: c.text.trim() }))
-    .filter((c) => c.text.length > 0 && c.endSec > c.startSec);
-
-  return nonEmpty
-    .map(
-      (cue, idx) =>
-        `${idx + 1}\n${formatSrtTime(cue.startSec)} --> ${formatSrtTime(cue.endSec)}\n${cue.text}\n`
-    )
-    .join("\n");
 }
 
 export function orderEpisodeShots<T extends { id: string }>(
@@ -276,7 +257,8 @@ function escapeFfmpegFilterPath(filePath: string): string {
 export async function runFfmpegStitch(options: {
   clips: ProbedClip[];
   outVideoPath: string;
-  srtPath: string | null;
+  srtPath?: string | null;
+  assPath?: string | null;
   muteAudio: boolean;
   burnSubtitles: boolean;
   transition: StitchTransition;
@@ -286,6 +268,7 @@ export async function runFfmpegStitch(options: {
     clips,
     outVideoPath,
     srtPath,
+    assPath,
     muteAudio,
     burnSubtitles,
     transition,
@@ -359,10 +342,14 @@ export async function runFfmpegStitch(options: {
     }
   }
 
-  if (burnSubtitles && srtPath) {
+  if (burnSubtitles && assPath) {
+    const escaped = escapeFfmpegFilterPath(assPath);
+    filters.push(`[${vOut}]ass='${escaped}'[vsub]`);
+    vOut = "vsub";
+  } else if (burnSubtitles && srtPath) {
     const escaped = escapeFfmpegFilterPath(srtPath);
     const style =
-      "FontName=PingFang SC,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=24";
+      "FontName=PingFang SC,FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.5,Shadow=0.8,Alignment=2,MarginV=20";
     filters.push(
       `[${vOut}]subtitles='${escaped}':charenc=UTF-8:force_style='${style}'[vsub]`
     );
@@ -414,6 +401,21 @@ export async function stitchEpisode(
   if (!ep) {
     throw new Error("Episode not found");
   }
+
+  const project = await db.query.projects.findFirst({
+    where: eq(projects.id, ep.projectId),
+  });
+  const projectDefaults = project
+    ? parseJson<VideoDefaults>(project.defaultsJson, {})
+    : {};
+  const prevExport = ep.lastExportJson
+    ? parseJson<EpisodeExport | null>(ep.lastExportJson, null)
+    : null;
+  const resolvedSubtitleStyle: SubtitleStyle = resolveSubtitleStyle(
+    req.subtitleStyle,
+    prevExport?.subtitleStyle,
+    projectDefaults.subtitleStyle
+  );
 
   // Persist any updated subtitles sent with the stitch request
   if (req.subtitles && Object.keys(req.subtitles).length > 0) {
@@ -523,6 +525,7 @@ export async function stitchEpisode(
   let srtAssetId: string | null = null;
   let srtUrl: string | null = null;
   let srtAbsPath: string | null = null;
+  let assAbsPath: string | null = null;
 
   try {
     if (hasSubtitles) {
@@ -544,6 +547,16 @@ export async function stitchEpisode(
         createdAt: now,
       });
       srtUrl = `/api/assets/${srtAssetId}/file`;
+
+      if (req.burnSubtitles) {
+        assAbsPath = path.join(stitchTmpDir, `${srtAssetId}.ass`);
+        const assContent = buildAss(cues, {
+          width: probedClips[0].width,
+          height: probedClips[0].height,
+          style: resolvedSubtitleStyle,
+        });
+        await Bun.write(assAbsPath, assContent);
+      }
     }
 
     const videoAssetId = newId("ast");
@@ -554,6 +567,7 @@ export async function stitchEpisode(
       clips: probedClips,
       outVideoPath: videoTmpPath,
       srtPath: srtAbsPath,
+      assPath: assAbsPath,
       muteAudio: req.muteAudio,
       burnSubtitles: req.burnSubtitles && hasSubtitles,
       transition: req.transition,
@@ -588,6 +602,7 @@ export async function stitchEpisode(
       burnSubtitles: req.burnSubtitles && hasSubtitles,
       transition: req.transition,
       transitionSec: effectiveTransSec,
+      subtitleStyle: resolvedSubtitleStyle,
       createdAt: now,
     };
 
@@ -598,6 +613,20 @@ export async function stitchEpisode(
         updatedAt: now,
       })
       .where(eq(episodes.id, episodeId));
+
+    if (project) {
+      const nextProjectDefaults: VideoDefaults = {
+        ...projectDefaults,
+        subtitleStyle: resolvedSubtitleStyle,
+      };
+      await db
+        .update(projects)
+        .set({
+          defaultsJson: JSON.stringify(nextProjectDefaults),
+          updatedAt: now,
+        })
+        .where(eq(projects.id, project.id));
+    }
 
     return { exportInfo, skipped };
   } finally {

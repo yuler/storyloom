@@ -3,9 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  computeSubtitleLayout,
+  resolveSubtitleStyle,
+  wrapSubtitleText,
+} from "@storyloom/shared";
+import {
+  buildAss,
   buildSrt,
   computeTimelineCues,
   findActiveVersionByShotId,
+  formatAssTime,
   formatSrtTime,
   orderEpisodeShots,
   probeClip,
@@ -67,6 +74,105 @@ describe("stitch helpers", () => {
     expect(cues[2].startSec).toBeCloseTo(10.5, 2);
     expect(cues[2].endSec).toBeCloseTo(13.5, 2);
     expect(cues[2].text).toBe("第二镜台词");
+  });
+
+  it("formats ASS timestamps accurately", () => {
+    expect(formatAssTime(0)).toBe("0:00:00.00");
+    expect(formatAssTime(3.75)).toBe("0:00:03.75");
+    expect(formatAssTime(65.125)).toBe("0:01:05.13");
+    expect(formatAssTime(-1)).toBe("0:00:00.00");
+  });
+
+  it("computes short-edge adaptive subtitle layout across aspect ratios", () => {
+    const portrait = computeSubtitleLayout(544, 960);
+    const landscape = computeSubtitleLayout(960, 544);
+    const square = computeSubtitleLayout(720, 720);
+
+    // Same short edge (544) => identical readable fontSize (~32px), far smaller than legacy 67px
+    expect(portrait.fontSize).toBe(landscape.fontSize);
+    expect(portrait.fontSize).toBeGreaterThanOrEqual(28);
+    expect(portrait.fontSize).toBeLessThanOrEqual(34);
+    expect(portrait.assFontSize).toBeGreaterThan(portrait.fontSize);
+    expect(portrait.maxCharsPerLine).toBeGreaterThanOrEqual(14);
+    expect(portrait.maxCharsPerLine).toBeLessThanOrEqual(16);
+    expect(landscape.maxCharsPerLine).toBeGreaterThanOrEqual(24);
+    expect(square.fontSize).toBeGreaterThan(portrait.fontSize);
+    expect(portrait.marginV).toBe(Math.round(960 * 0.08));
+    expect(landscape.marginV).toBe(Math.round(544 * 0.08));
+
+    const scaled = computeSubtitleLayout(544, 960, {
+      preset: "dark_box",
+      fontScale: 0.8,
+      marginBottomPct: 18,
+    });
+    expect(scaled.fontSize).toBeLessThan(portrait.fontSize);
+    expect(scaled.marginV).toBe(Math.round(960 * 0.18));
+    expect(scaled.presetConfig.assBorderStyle).toBe(3);
+  });
+
+  it("resolves subtitle style priority with partial overrides", () => {
+    const merged = resolveSubtitleStyle(
+      { fontScale: 0.85 },
+      { preset: "warm_yellow", fontScale: 1.1, marginBottomPct: 12 },
+      { preset: "dark_box", fontScale: 1.2, marginBottomPct: 18 }
+    );
+    expect(merged).toEqual({
+      preset: "warm_yellow",
+      fontScale: 0.85,
+      marginBottomPct: 12,
+    });
+
+    const clamped = resolveSubtitleStyle({
+      preset: "soft_shadow",
+      fontScale: 5,
+      marginBottomPct: -3,
+    });
+    expect(clamped).toEqual({
+      preset: "soft_shadow",
+      fontScale: 1.5,
+      marginBottomPct: 2,
+    });
+  });
+
+  it("wraps long CJK sentences into balanced lines at natural punctuation", () => {
+    const wrapped = wrapSubtitleText(
+      "这位是阿智，公司配的AI同事，干活极快，就是脑回路不太正常。",
+      15
+    );
+    expect(wrapped).toBe("这位是阿智，公司配的AI同事，\n干活极快，就是脑回路不太正常。");
+    expect(wrapSubtitleText("短句不换行", 15)).toBe("短句不换行");
+  });
+
+  it("builds valid ASS script with exact PlayRes, balanced wrap, and escaped text", () => {
+    const ass = buildAss(
+      [
+        {
+          startSec: 0.2,
+          endSec: 3.4,
+          text: "这位是阿智，{测试}\n第二行台词",
+        },
+      ],
+      {
+        width: 544,
+        height: 960,
+        style: { preset: "warm_yellow", fontScale: 1, marginBottomPct: 10 },
+      }
+    );
+    expect(ass).toContain("PlayResX: 544");
+    expect(ass).toContain("PlayResY: 960");
+    expect(ass).toContain("WrapStyle: 0");
+    expect(ass).toContain("ScaledBorderAndShadow: yes");
+    expect(ass).toContain("&H0066E0FF");
+    expect(ass).toContain(
+      "Dialogue: 0,0:00:00.20,0:00:03.40,Default,,0,0,0,,这位是阿智，\\{测试\\}\\N第二行台词"
+    );
+
+    const boxAss = buildAss([{ startSec: 0, endSec: 2, text: "黑底测试" }], {
+      width: 960,
+      height: 544,
+      style: { preset: "dark_box", fontScale: 1, marginBottomPct: 8 },
+    });
+    expect(boxAss).toContain(",3,");
   });
 
   it("orders shots by storyboard order and finds active version from canvas", () => {
@@ -176,16 +282,27 @@ describe("ffmpeg stitch execution", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("stitches with audio, xfade, and burned-in subtitles", async () => {
+  it("stitches with audio, xfade, and ASS burned-in subtitles", async () => {
     const info1 = await probeClip(clip1);
     const info2 = await probeClip(clip2);
+    const cues = [
+      { startSec: 0.05, endSec: 1.1, text: "第一镜测试字幕" },
+      {
+        startSec: 1.25,
+        endSec: 2.5,
+        text: "这位是阿智，公司配的AI同事，干活极快，就是脑回路不太正常。",
+      },
+    ];
     const srtPath = path.join(tmpDir, "sub.srt");
+    const assPath = path.join(tmpDir, "sub.ass");
+    await Bun.write(srtPath, buildSrt(cues));
     await Bun.write(
-      srtPath,
-      buildSrt([
-        { startSec: 0.05, endSec: 1.1, text: "第一镜测试字幕" },
-        { startSec: 1.25, endSec: 2.5, text: "第二镜测试字幕" },
-      ])
+      assPath,
+      buildAss(cues, {
+        width: info1.width,
+        height: info1.height,
+        style: { preset: "classic", fontScale: 1, marginBottomPct: 8 },
+      })
     );
 
     const outPath = path.join(tmpDir, "out-audio.mp4");
@@ -203,7 +320,8 @@ describe("ffmpeg stitch execution", () => {
         {
           shotId: "s2",
           shotName: "2",
-          subtitle: "第二镜测试字幕",
+          subtitle:
+            "这位是阿智，公司配的AI同事，干活极快，就是脑回路不太正常。",
           generationId: "g2",
           assetId: "a2",
           filePath: clip2,
@@ -212,6 +330,7 @@ describe("ffmpeg stitch execution", () => {
       ],
       outVideoPath: outPath,
       srtPath,
+      assPath,
       muteAudio: false,
       burnSubtitles: true,
       transition: "fade",
