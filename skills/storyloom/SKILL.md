@@ -137,9 +137,18 @@ For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2�
 - **Motion**: For `i2v`, pick up immediately from the first frame with camera movement, continuous character actions, and expression shifts that smoothly bridge `first -> middle -> last` without contradicting the ending frame. For `ref2va`, establish setting, time of day, shot size, and positions first.
 - **No lighting/color-temp words**: Never write lighting or color-temperature terms in `videoPrompt` (e.g., `冷蓝环境光`, `屏幕冷光`, `冷光`, `暖黄灯光`, `自然光`, `晨光`). State time of day (`白天`/`夜晚`/`清晨`) only; keep lighting strictly in `imagePrompt`.
 - **Every shot needs concrete audio, not forced dialogue**:
-  - **Spoken dialogue**: Specify speaker, tone/emotion, and a consistent speaker ID `(S1)`/`(S2)`/`(S3)`. Wrap the exact spoken line in `<d>[Chinese] ...</d>` — **NEVER wrap dialogue in quotes** (`“”`, `「」`, `""`), because H3 draws quoted text onto the video (quotes are only for real visible signs/labels). Never use vague placeholders like `张嘴说话` or `聊了几句`.
-    - Example: `小林 (S1) 崩溃大喊：<d>[Chinese] 我这周就改了三个错别字，你给我写成重构底层架构？！</d>`
-  - **Line length**: Match `durationSec` at **~3–3.5 Chinese characters per second + 1.2s breathing room** (spoken shots ≥ 5s), plus concrete foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
+  - **Strict literalism & anti-bleed rules (critical for H3)**: H3 literalizes Chinese metaphors into unwanted background SFX and reads onomatopoeia / long voice descriptions into the speech track.
+    - **Ban similes/metaphors**: Never write `像…一样`, `仿佛`, `宛如`, `像泄了气的皮球`, `像弹簧一样`. Replace with camera-visible body amplitude, speed, and facial expressions (e.g., `双肩垮下、软塌塌滑靠在椅背上`, `双脚猛蹬地面瞬间弹身站起`).
+    - **Ban Chinese onomatopoeia**: Never write `哗啦`, `砰`, `啪`, `咔嚓`, `扑腾`, `吱呀`, `嗡嗡`, `滋啦`. Describe objective physical motion in the visual clause and objective sound sources at the end (e.g., `转椅被撞得向后急速滑出` + `伴随转椅滚轮快速滑动摩擦声与急促脚步声`).
+    - **Ban abstract inner-state narration**: Never write `充满生无可恋`, `心如死灰`; use visible expression/gaze instead (`眼神发直`).
+    - **Do NOT inline fixed voice profiles in `videoPrompt`**: `resolveShot` automatically injects each character's `voiceProfile` into `overall_soundscape` (`Speaker voice profiles:`). In `videoPrompt`, only write speaker name, consistent speaker ID `(S1)`/`(S2)`/`(S3)`, and per-shot delivery tone/emotion (`有气无力地问`, `情绪崩溃地大喊`).
+    - **Zoned sentence order**: Follow **① pure visual camera/motion → ② `Speaker (S1) + brief delivery tone: <d>[Chinese] ...</d>` → ③ trailing objective physical foley** (for multi-turn dialogue in one shot, alternate visual beat + dialogue, and place physical foley at the end).
+    - **Bad → Good**:
+      - Bad: `小林像弹簧一样弹起，转椅被撞得哗啦滑开，偏清亮高亢的青年男声大喊：<d>[Chinese] 把你网线拔了！</d> 伴随脚步扑腾声。`
+      - Good: `全景镜头中，小林双脚猛蹬地面瞬间弹身站起，身后转椅被撞得向后急速滑出。小林 (S1) 情绪崩溃地大喊：<d>[Chinese] 把你网线拔了！</d> 伴随转椅滚轮快速滑动摩擦声与急促脚步声。`
+  - **Spoken dialogue**: Wrap the exact spoken line in `<d>[Chinese] ...</d>` — **NEVER wrap dialogue in quotes** (`“”`, `「」`, `""`), because H3 draws quoted text onto the video (quotes are only for real visible signs/labels). Never use vague placeholders like `张嘴说话` or `聊了几句`.
+    - Example: `小林 (S1) 情绪崩溃地大喊：<d>[Chinese] 我这周就改了三个错别字，你给我写成重构底层架构？！</d>`
+  - **Line length**: Match `durationSec` at **~3–3.5 Chinese characters per second + 1.2s breathing room** (spoken shots ≥ 5s), plus concrete trailing foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
   - **Silent shots (no dialogue)**: Pure visual action + objective ambient/physical sound effects only (e.g., `室内安静，只有键盘敲击声和空调低鸣。`). Never write negative directives (`无对白`, `无背景音`), subtitle-trigger words (`讲解`, `解说`, `口播`, `旁白`), or spoken onomatopoeia for physical gestures.
 - **No subtitle/watermark mentions**: Never mention subtitles, captions, watermarks, or prohibitions like `不要字幕`. Avoid abstract four-character idioms next to phone/screen descriptions (which can trigger floating text bubbles).
 

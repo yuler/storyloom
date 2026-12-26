@@ -15,7 +15,7 @@ const REF2VA_ALIGNMENT =
   "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
 const CLEAN_FRAME_CUE = "Clean full-bleed picture from edge to edge.";
 const DEFAULT_SOUNDSCAPE =
-  "Natural room tone and the physical sounds of the visible action continue throughout.";
+  "Only the tagged dialogue lines are spoken; no voiceover, off-screen narration, or extra spoken words. Natural room tone and the physical sounds of the visible action continue throughout.";
 const SILENT_SOUNDSCAPE =
   "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";
 

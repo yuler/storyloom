@@ -44,7 +44,7 @@ export const H3_CLEAN_FRAME_CUE =
   "Clean full-bleed picture from edge to edge.";
 
 export const H3_DEFAULT_SOUNDSCAPE =
-  "Natural room tone and the physical sounds of the visible action continue throughout.";
+  "Only the tagged dialogue lines are spoken; no voiceover, off-screen narration, or extra spoken words. Natural room tone and the physical sounds of the visible action continue throughout.";
 
 export const H3_SILENT_SOUNDSCAPE =
   "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";

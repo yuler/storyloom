@@ -62,6 +62,9 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("不要加「角色名：」或「人名：」前缀");
     expect(systemPrompt).toContain("每个分镜都必须有适当的声音");
     expect(systemPrompt).toContain("不要每个分镜都强行开口");
+    expect(systemPrompt).toContain("彻底去文学化/白描化");
+    expect(systemPrompt).toContain("严禁使用中文拟声词/象声词");
+    expect(systemPrompt).toContain("禁止正文抄写固定声线设定");
     expect(systemPrompt).not.toContain("必要时可带说话人");
     expect(systemPrompt).not.toContain("光线色调与角色站位");
     expect(systemPrompt).not.toContain("用中文双引号写出要说的原话");
