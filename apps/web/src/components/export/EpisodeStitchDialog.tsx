@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_SUBTITLE_STYLE,
-  isGenerationDiscarded,
-  SUBTITLE_STYLE_PRESETS,
   resolveSubtitleStyle,
   type EpisodeExport,
   type GenerationView,
@@ -13,8 +11,6 @@ import {
 } from "@storyloom/shared";
 import {
   AlertTriangle,
-  Download,
-  Eye,
   Film,
   Loader2,
   Volume2,
@@ -38,11 +34,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, type EpisodeDetail } from "@/lib/api";
+import { StitchExportPreviewPane } from "./StitchExportPreviewPane";
 import { StitchShotSubtitleList } from "./StitchShotSubtitleList";
-import { SubtitleLivePreview } from "./SubtitleLivePreview";
 import { SubtitleStyleControls } from "./SubtitleStyleControls";
+import {
+  orderEpisodeShots,
+  resolveActiveVideoByShotId,
+  summarizeReviewWarnings,
+} from "./stitchUtils";
 
 const TRANSITION_LABELS: Record<StitchTransition, string> = {
   fade: "淡入淡出 (0.35s)",
@@ -73,81 +73,15 @@ export function EpisodeStitchDialog({
   textModelConfigured,
   onStitched,
 }: EpisodeStitchDialogProps) {
-  const orderedShots = useMemo<Shot[]>(() => {
-    const sorted = [...episode.shots].sort(
-      (a, b) =>
-        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-        a.createdAt.localeCompare(b.createdAt)
-    );
-    const sbShots = episode.storyboard?.shots;
-    if (!sbShots || sbShots.length === 0) return sorted;
+  const orderedShots = useMemo<Shot[]>(
+    () => orderEpisodeShots(episode.shots, episode.storyboard),
+    [episode.shots, episode.storyboard]
+  );
 
-    const byId = new Map(sorted.map((s) => [s.id, s]));
-    const ordered: Shot[] = [];
-    const seen = new Set<string>();
-    for (const sb of [...sbShots].sort((a, b) => a.order - b.order)) {
-      if (sb.syncedShotId) {
-        const row = byId.get(sb.syncedShotId);
-        if (row && !seen.has(row.id)) {
-          ordered.push(row);
-          seen.add(row.id);
-        }
-      }
-    }
-    for (const row of sorted) {
-      if (!seen.has(row.id)) {
-        ordered.push(row);
-        seen.add(row.id);
-      }
-    }
-    return ordered;
-  }, [episode.shots, episode.storyboard]);
-
-  const activeVideoByShotId = useMemo(() => {
-    const shotNodeToShotId = new Map<string, string>();
-    const videoNodeActiveVersion = new Map<string, string>();
-    for (const node of episode.canvas?.nodes ?? []) {
-      if (node.type === "shot" && typeof node.data?.shotId === "string") {
-        shotNodeToShotId.set(node.id, node.data.shotId);
-      } else if (
-        node.type === "video" &&
-        typeof node.data?.activeVersionId === "string" &&
-        node.data.activeVersionId.trim()
-      ) {
-        videoNodeActiveVersion.set(node.id, node.data.activeVersionId);
-      }
-    }
-    const activeVersionByShot = new Map<string, string>();
-    for (const edge of episode.canvas?.edges ?? []) {
-      const shotId = shotNodeToShotId.get(edge.source);
-      const versionId = videoNodeActiveVersion.get(edge.target);
-      if (shotId && versionId) {
-        activeVersionByShot.set(shotId, versionId);
-      }
-    }
-
-    const doneByShot = new Map<string, GenerationView[]>();
-    for (const g of generations) {
-      if (g.status === "done" && g.assetUrl && !isGenerationDiscarded(g)) {
-        const list = doneByShot.get(g.shotId) ?? [];
-        list.push(g);
-        doneByShot.set(g.shotId, list);
-      }
-    }
-
-    const chosenMap = new Map<string, GenerationView>();
-    for (const [shotId, list] of doneByShot.entries()) {
-      const sortedList = [...list].sort((a, b) =>
-        a.createdAt.localeCompare(b.createdAt)
-      );
-      const activeId = activeVersionByShot.get(shotId);
-      const chosen =
-        (activeId ? sortedList.find((g) => g.id === activeId) : undefined) ??
-        sortedList[sortedList.length - 1];
-      if (chosen) chosenMap.set(shotId, chosen);
-    }
-    return chosenMap;
-  }, [episode.canvas, generations]);
+  const activeVideoByShotId = useMemo(
+    () => resolveActiveVideoByShotId(episode.canvas, generations),
+    [episode.canvas, generations]
+  );
 
   const [excludedShotIds, setExcludedShotIds] = useState<Set<string>>(
     () => new Set()
@@ -163,22 +97,10 @@ export function EpisodeStitchDialog({
 
   const readyCount = includedReadyShots.length;
 
-  const reviewWarningSummary = useMemo(() => {
-    let needsRerun = 0;
-    let pending = 0;
-    let unreviewed = 0;
-    for (const s of includedReadyShots) {
-      const st = s.reviewStatus ?? "unreviewed";
-      if (st === "needs_rerun") needsRerun += 1;
-      else if (st === "pending") pending += 1;
-      else if (st === "unreviewed") unreviewed += 1;
-    }
-    const parts: string[] = [];
-    if (needsRerun > 0) parts.push(`${needsRerun} 镜待重跑`);
-    if (pending > 0) parts.push(`${pending} 镜待定`);
-    if (unreviewed > 0) parts.push(`${unreviewed} 镜未审`);
-    return parts.join("、");
-  }, [includedReadyShots]);
+  const reviewWarningSummary = useMemo(
+    () => summarizeReviewWarnings(includedReadyShots),
+    [includedReadyShots]
+  );
 
   const [subtitles, setSubtitles] = useState<Record<string, string>>({});
   const [muteAudio, setMuteAudio] = useState(false);
@@ -452,125 +374,21 @@ export function EpisodeStitchDialog({
           </div>
 
           {/* Right column: tabbed Live Subtitle Preview / Latest Stitched Export */}
-          <div className="flex min-h-0 flex-col gap-2.5 rounded-lg border bg-card p-3">
-            <Tabs
-              value={rightTab}
-              onValueChange={(val) => {
-                if (val === "preview" || val === "export") setRightTab(val);
-              }}
-              className="flex min-h-0 flex-1 flex-col gap-2.5"
-            >
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="preview" className="gap-1.5 text-xs">
-                  <Eye className="size-3.5" />
-                  <span>字幕预览</span>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="export"
-                  disabled={!exportInfo}
-                  className="gap-1.5 text-xs"
-                >
-                  <Film className="size-3.5" />
-                  <span>最新成片</span>
-                  {exportInfo && (
-                    <Badge
-                      variant="secondary"
-                      className="ml-0.5 h-4 px-1 text-[10px] font-normal"
-                    >
-                      {exportInfo.durationSec.toFixed(1)}s
-                    </Badge>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent
-                value="preview"
-                className="mt-0 flex min-h-0 flex-1 flex-col"
-              >
-                <SubtitleLivePreview
-                  shots={orderedShots}
-                  selectedShotId={selectedShotId}
-                  onSelectShotId={handleSelectShot}
-                  subtitles={subtitles}
-                  activeVideoByShotId={activeVideoByShotId}
-                  burnSubtitles={burnSubtitles}
-                  subtitleStyle={subtitleStyle}
-                  defaultWidth={defaultWidth}
-                  defaultHeight={defaultHeight}
-                />
-              </TabsContent>
-
-              <TabsContent
-                value="export"
-                className="mt-0 flex min-h-0 flex-1 flex-col gap-2"
-              >
-                {exportInfo ? (
-                  <>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <Badge variant="outline">{exportInfo.clipCount} 镜</Badge>
-                      <Badge variant="outline">
-                        {exportInfo.durationSec.toFixed(1)}s
-                      </Badge>
-                      <Badge variant="outline">
-                        {exportInfo.muteAudio ? "静音" : "含原声"}
-                      </Badge>
-                      {exportInfo.burnSubtitles && (
-                        <Badge variant="outline">
-                          {exportInfo.subtitleStyle
-                            ? SUBTITLE_STYLE_PRESETS[
-                                exportInfo.subtitleStyle.preset
-                              ].label
-                            : "含硬字幕"}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex min-h-[300px] flex-1 items-center justify-center overflow-hidden rounded-lg border bg-black">
-                      <video
-                        key={exportInfo.videoAssetId}
-                        src={exportInfo.videoUrl}
-                        controls
-                        className="max-h-full max-w-full"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                    尚未合成成片
-                  </div>
-                )}
-              </TabsContent>
-            </Tabs>
-
-            {/* Persistent download bar when an export exists */}
-            {exportInfo && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
-                <span className="text-muted-foreground">
-                  最新成片 · {exportInfo.clipCount} 镜 /{" "}
-                  {exportInfo.durationSec.toFixed(1)}s
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {exportInfo.srtUrl && (
-                    <a
-                      href={exportInfo.srtUrl}
-                      download={`${episode.name}.srt`}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-muted"
-                    >
-                      <Download className="size-3" />
-                      下载 SRT
-                    </a>
-                  )}
-                  <a
-                    href={exportInfo.videoUrl}
-                    download={`${episode.name}-stitched.mp4`}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-xs text-primary-foreground hover:bg-primary/90"
-                  >
-                    <Download className="size-3" />
-                    下载 MP4
-                  </a>
-                </div>
-              </div>
-            )}
-          </div>
+          <StitchExportPreviewPane
+            episodeName={episode.name}
+            rightTab={rightTab}
+            onRightTabChange={setRightTab}
+            orderedShots={orderedShots}
+            selectedShotId={selectedShotId}
+            onSelectShotId={handleSelectShot}
+            subtitles={subtitles}
+            activeVideoByShotId={activeVideoByShotId}
+            burnSubtitles={burnSubtitles}
+            subtitleStyle={subtitleStyle}
+            defaultWidth={defaultWidth}
+            defaultHeight={defaultHeight}
+            exportInfo={exportInfo}
+          />
         </div>
 
         <DialogFooter>

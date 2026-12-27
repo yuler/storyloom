@@ -20,10 +20,6 @@ import {
 import type { Edge } from "@xyflow/react";
 import {
   ClockAlert,
-  Dices,
-  Link2,
-  Lock,
-  LockOpen,
   Play,
   RotateCcw,
   Settings2,
@@ -48,9 +44,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { labelGenerations } from "@/lib/generations";
 import type { ImageFlowNode, StoryFlowNode } from "@/types/canvas";
+import { ShotContinuitySection } from "./ShotContinuitySection";
 import { ShotDurationControl } from "./ShotDurationControl";
 import { ShotLinkedImages } from "./ShotLinkedImages";
 import { ShotReviewSection } from "./ShotReviewSection";
+import { ShotSeedControl } from "./ShotSeedControl";
 
 const SHOT_MODE_LABELS: Record<ShotMode, string> = {
   t2v: "t2v（纯文生视频）",
@@ -368,80 +366,16 @@ export function ShotInspector({
         }
       />
 
-      <div className="space-y-1.5 rounded-lg border bg-muted/25 p-2.5 text-xs">
-        <label className="flex cursor-pointer items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5">
-            <Link2 className="size-3.5 text-primary" />
-            <span>
-              <span className="font-medium">接力长镜（承接上镜）</span>
-              <span className="block text-[10px] text-muted-foreground">
-                拼接时与上镜强制 0s 硬切并去重 1 帧交接帧
-              </span>
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            checked={Boolean(shot.continueFromPrev)}
-            onChange={(e) =>
-              onUpdateShot(shot.id, { continueFromPrev: e.target.checked })
-            }
-            className="size-3.5 accent-primary"
-          />
-        </label>
-        {prevShotLastImageNode &&
-          onUpdateNodeData &&
-          (() => {
-            const firstEdge = edges.find((e) => {
-              if (e.target !== shotNodeId) return false;
-              const src = nodes.find((n) => n.id === e.source);
-              if (src?.type !== "image") return false;
-              return (
-                readImageEdgeAnchor(
-                  e.data as Record<string, unknown> | undefined
-                ).role === "first"
-              );
-            });
-            const firstImgNode = firstEdge
-              ? nodes.find((n) => n.id === firstEdge.source)
-              : undefined;
-            if (firstImgNode?.type !== "image") return null;
-            const alreadyMirrored =
-              firstImgNode.data.mirrorOfNodeId === prevShotLastImageNode.id;
-            return (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={alreadyMirrored}
-                className="h-7 w-full gap-1.5 text-[11px]"
-                onClick={() => {
-                  onUpdateNodeData(firstImgNode.id, {
-                    assetId: prevShotLastImageNode.data.assetId,
-                    assetUrl: prevShotLastImageNode.data.assetUrl,
-                    filename: prevShotLastImageNode.data.filename,
-                    label: `镜像自 ${prevShotLastImageNode.data.label || "上镜尾帧"}`,
-                    mirrorOfNodeId: prevShotLastImageNode.id,
-                    mirrorOfLabel:
-                      prevShotLastImageNode.data.label || "上镜尾帧",
-                    extractedFromShotId: undefined,
-                    extractedFromLabel: undefined,
-                  });
-                  if (!shot.continueFromPrev) {
-                    onUpdateShot(shot.id, {
-                      continueFromPrev: true,
-                      mode: "i2v",
-                    });
-                  }
-                }}
-              >
-                <Link2 className="size-3" />
-                {alreadyMirrored
-                  ? "已镜像上镜尾帧（双向同步中）"
-                  : "镜像上镜尾帧作为本镜首帧"}
-              </Button>
-            );
-          })()}
-      </div>
+      <ShotContinuitySection
+        shotId={shot.id}
+        shotNodeId={shotNodeId}
+        continueFromPrev={shot.continueFromPrev}
+        nodes={nodes}
+        edges={edges}
+        prevShotLastImageNode={prevShotLastImageNode}
+        onUpdateNodeData={onUpdateNodeData}
+        onUpdateShot={onUpdateShot}
+      />
 
       <ShotLinkedImages
         shotNodeId={shotNodeId}
@@ -528,57 +462,20 @@ export function ShotInspector({
         }}
       />
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs">Seed</Label>
-          <span className="text-[10px] text-muted-foreground">
-            {shot.seedLocked ? "已锁定（重渲保留）" : "未锁定（重渲自动换新）"}
-          </span>
-        </div>
-        <div className="flex gap-1.5">
-          <Input
-            type="number"
-            value={seedStr}
-            onChange={(e) => setSeedStr(e.target.value)}
-            onBlur={commitSeed}
-            className="h-8 flex-1 font-mono text-xs"
-          />
-          <Button
-            type="button"
-            variant={shot.seedLocked ? "secondary" : "outline"}
-            size="icon"
-            className="size-8 shrink-0"
-            title={
-              shot.seedLocked
-                ? "已锁定 Seed：重渲保留当前 Seed（方便调 Prompt 对照），点击解锁"
-                : "未锁定 Seed：重渲自动换新 Seed（防重复抽卡），点击锁定"
-            }
-            onClick={() =>
-              onUpdateShot(shot.id, { seedLocked: !shot.seedLocked })
-            }
-          >
-            {shot.seedLocked ? (
-              <Lock className="size-3.5" />
-            ) : (
-              <LockOpen className="size-3.5" />
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="size-8 shrink-0"
-            title="随机 Seed"
-            onClick={() => {
-              const next = Math.floor(1000 + Math.random() * 9000);
-              setSeedStr(String(next));
-              onUpdateShot(shot.id, { seed: next });
-            }}
-          >
-            <Dices className="size-3.5" />
-          </Button>
-        </div>
-      </div>
+      <ShotSeedControl
+        seedStr={seedStr}
+        seedLocked={shot.seedLocked}
+        onSeedStrChange={setSeedStr}
+        onCommitSeed={commitSeed}
+        onToggleLock={() =>
+          onUpdateShot(shot.id, { seedLocked: !shot.seedLocked })
+        }
+        onRandomizeSeed={() => {
+          const next = Math.floor(1000 + Math.random() * 9000);
+          setSeedStr(String(next));
+          onUpdateShot(shot.id, { seed: next });
+        }}
+      />
 
       <Separator />
 
