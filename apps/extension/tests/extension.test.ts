@@ -6,6 +6,7 @@ import {
   type DocumentLike,
   type ImageElementLike,
 } from "../src/lib/extractor.ts";
+import { checkGeminiSelectorsHealth } from "../src/lib/geminiSelectors.ts";
 import {
   buildArchiveFilename,
   extensionFromMimeOrUrl,
@@ -756,5 +757,30 @@ describe("selection & assignment UI helpers", () => {
     const emptyProject = partitionCharactersForProject(all, { cast: [] });
     expect(emptyProject.projectCharacters).toEqual([]);
     expect(emptyProject.otherCharacters.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+  });
+});
+
+describe("Gemini selector health check", () => {
+  test("reports healthy when both editor and composer container match", () => {
+    const health = checkGeminiSelectorsHealth({
+      querySelector: (selector) =>
+        selector === "rich-textarea [contenteditable='true']" ||
+        selector === "input-area-v2"
+          ? {}
+          : null,
+    });
+    expect(health.ok).toBe(true);
+    expect(health.editorFound).toBe(true);
+    expect(health.composerAreaFound).toBe(true);
+    expect(health.warnings).toEqual([]);
+  });
+
+  test("warns when Gemini editor selector is missing", () => {
+    const health = checkGeminiSelectorsHealth({
+      querySelector: () => null,
+    });
+    expect(health.ok).toBe(false);
+    expect(health.editorFound).toBe(false);
+    expect(health.warnings.length).toBeGreaterThan(0);
   });
 });

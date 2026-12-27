@@ -1,4 +1,5 @@
 import { extractGeminiModelImages } from "./lib/extractor.ts";
+import { checkGeminiSelectorsHealth } from "./lib/geminiSelectors.ts";
 import { injectIntoGeminiComposer } from "./lib/injector.ts";
 import type { ExtensionMessage, FetchBlobResponse } from "./lib/types.ts";
 
@@ -43,7 +44,10 @@ type MessageHandler = (
 
 const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   if (message?.type === "SCAN_GEMINI_IMAGES_V2") {
-    const result = extractGeminiModelImages(document, window.location.href);
+    const result = {
+      ...extractGeminiModelImages(document, window.location.href),
+      selectorHealth: checkGeminiSelectorsHealth(document),
+    };
     sendResponse(result);
     return false;
   }
