@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  clampMiddleFramePosition,
-  ensureShotKeyframePlaceholders,
-  formatFrameAnchorLabel,
-  readImageEdgeAnchor,
-  type CanvasData,
   type FrameAnchorRole,
   type Shot,
   type ShotMode,
 } from "@storyloom/shared";
 import {
-  addEdge,
   applyEdgeChanges,
   applyNodeChanges,
   type Connection,
@@ -25,6 +19,27 @@ import {
 } from "@/components/canvas/canvasRules";
 import { toast } from "@/components/ui/toast";
 import { api, type EpisodeDetail } from "@/lib/api";
+import {
+  canRedoCanvas,
+  canUndoCanvas,
+  canvasSnapshotsEqual,
+  cloneCanvasSnapshot,
+  createCanvasHistory,
+  pruneStaleShotNodes,
+  pushCanvasSnapshot,
+  redoCanvasSnapshot,
+  undoCanvasSnapshot,
+  type CanvasHistoryState,
+  type CanvasSnapshot,
+} from "@/lib/canvasHistory";
+import {
+  applyEdgeFrameAnchorUpdate,
+  buildConnectedEdges,
+  decorateEdges,
+  hydrateEpisodeCanvas,
+  mergeRemoteCanvasUpdate,
+  toCanvasPayload,
+} from "@/lib/canvasMerge";
 import type { StoryFlowNode } from "@/types/canvas";
 
 export type CanvasSaveStatus = "saved" | "saving" | "dirty" | "error";
@@ -41,49 +56,6 @@ function makeNodeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function decorateEdges(edges: Edge[], nodes: StoryFlowNode[]): Edge[] {
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
-  return edges.map((edge) => {
-    const src = nodeById.get(edge.source);
-    const dst = nodeById.get(edge.target);
-    if (src?.type === "image" && dst?.type === "shot") {
-      const anchor = readImageEdgeAnchor(edge.data as Record<string, unknown> | undefined);
-      return {
-        ...edge,
-        label: formatFrameAnchorLabel(anchor.role, anchor.position),
-        labelStyle: { fontSize: 10, fontWeight: 500 },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
-      };
-    }
-    return edge;
-  });
-}
-
-function toCanvasPayload(
-  nodes: StoryFlowNode[],
-  edges: Edge[],
-  viewport?: Viewport
-): CanvasData {
-  return {
-    nodes: nodes.map((n) => ({
-      id: n.id,
-      type: n.type,
-      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
-      data: n.data,
-    })),
-    edges: edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      sourceHandle: e.sourceHandle ?? null,
-      targetHandle: e.targetHandle ?? null,
-      ...(e.data ? { data: e.data } : {}),
-    })),
-    ...(viewport ? { viewport } : {}),
-  };
-}
-
 export function useEpisodeCanvas({
   episode,
   shotsById,
@@ -95,20 +67,50 @@ export function useEpisodeCanvas({
   const [edges, setEdges] = useState<Edge[]>([]);
   const [saveStatus, setSaveStatus] = useState<CanvasSaveStatus>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [history, setHistory] = useState<CanvasHistoryState>(() =>
+    createCanvasHistory()
+  );
 
   const hydratedIdRef = useRef<string | null>(null);
   const lastLocalSaveAtRef = useRef<string | null>(null);
+  const lastSyncedRef = useRef<CanvasSnapshot | null>(null);
   const saveStatusRef = useRef(saveStatus);
   saveStatusRef.current = saveStatus;
   const viewportRef = useRef<Viewport | undefined>(undefined);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestStateRef = useRef({ nodes, edges });
   latestStateRef.current = { nodes, edges };
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const dragSnapshotRef = useRef<CanvasSnapshot | null>(null);
+
+  const recordHistory = useCallback((snapshot?: CanvasSnapshot) => {
+    const target = snapshot ?? latestStateRef.current;
+    const next = pushCanvasSnapshot(historyRef.current, target);
+    if (next !== historyRef.current) {
+      historyRef.current = next;
+      setHistory(next);
+    }
+  }, []);
+
+  const resetHistory = useCallback(() => {
+    dragSnapshotRef.current = null;
+    if (
+      historyRef.current.past.length > 0 ||
+      historyRef.current.future.length > 0
+    ) {
+      const empty = createCanvasHistory();
+      historyRef.current = empty;
+      setHistory(empty);
+    }
+  }, []);
 
   useEffect(() => {
     if (!episode) {
       hydratedIdRef.current = null;
       lastLocalSaveAtRef.current = null;
+      lastSyncedRef.current = null;
+      resetHistory();
       setNodes([]);
       setEdges([]);
       setSaveStatus("saved");
@@ -116,25 +118,8 @@ export function useEpisodeCanvas({
       return;
     }
 
-    const ensured = ensureShotKeyframePlaceholders({
-      shots: episode.shots,
-      nodes: episode.canvas.nodes,
-      edges: episode.canvas.edges,
-    });
-    const hydratedNodes = ensured.nodes.map((n) => ({
-      id: n.id,
-      type: n.type,
-      position: n.position,
-      data: n.data,
-    })) as StoryFlowNode[];
-    const hydratedEdges: Edge[] = ensured.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      sourceHandle: e.sourceHandle ?? undefined,
-      targetHandle: e.targetHandle ?? undefined,
-      data: e.data,
-    }));
+    const { nodes: hydratedNodes, edges: hydratedEdges } =
+      hydrateEpisodeCanvas(episode);
 
     const liveShotIds = new Set(episode.shots.map((shot) => shot.id));
     const localHasStaleShotIds = latestStateRef.current.nodes.some(
@@ -147,12 +132,29 @@ export function useEpisodeCanvas({
 
     const isSameEpisode = hydratedIdRef.current === episode.id;
     if (isSameEpisode && !localHasStaleShotIds) {
-      // Skip re-hydration while local edits are pending or when this update came from our own save.
+      // Skip echo of our own save.
       if (
-        saveStatusRef.current !== "saved" ||
-        (lastLocalSaveAtRef.current &&
-          episode.updatedAt === lastLocalSaveAtRef.current)
+        lastLocalSaveAtRef.current &&
+        episode.updatedAt === lastLocalSaveAtRef.current
       ) {
+        return;
+      }
+      // When local edits are pending, merge non-conflicting remote changes instead of dropping them.
+      if (saveStatusRef.current !== "saved") {
+        const merged = mergeRemoteCanvasUpdate({
+          localNodes: latestStateRef.current.nodes,
+          localEdges: latestStateRef.current.edges,
+          remoteNodes: hydratedNodes,
+          remoteEdges: hydratedEdges,
+          baseNodes: lastSyncedRef.current?.nodes,
+          baseEdges: lastSyncedRef.current?.edges,
+        });
+        lastSyncedRef.current = cloneCanvasSnapshot(hydratedNodes, hydratedEdges);
+        if (merged.changed) {
+          latestStateRef.current = { nodes: merged.nodes, edges: merged.edges };
+          setNodes(merged.nodes);
+          setEdges(merged.edges);
+        }
         return;
       }
       const incomingPayload = toCanvasPayload(hydratedNodes, hydratedEdges);
@@ -168,7 +170,10 @@ export function useEpisodeCanvas({
         nodes: currentPayload.nodes,
         edges: currentPayload.edges,
       });
-      if (incomingSig === currentSig) return;
+      if (incomingSig === currentSig) {
+        lastSyncedRef.current = cloneCanvasSnapshot(hydratedNodes, hydratedEdges);
+        return;
+      }
     }
 
     if (localHasStaleShotIds && saveTimerRef.current) {
@@ -176,18 +181,28 @@ export function useEpisodeCanvas({
       saveTimerRef.current = null;
     }
 
+    if (!isSameEpisode) {
+      resetHistory();
+    }
     hydratedIdRef.current = episode.id;
     viewportRef.current = episode.canvas.viewport;
+    lastSyncedRef.current = cloneCanvasSnapshot(hydratedNodes, hydratedEdges);
+    const decorated = decorateEdges(hydratedEdges, hydratedNodes);
+    latestStateRef.current = { nodes: hydratedNodes, edges: decorated };
     setNodes(hydratedNodes);
-    setEdges(decorateEdges(hydratedEdges, hydratedNodes));
+    setEdges(decorated);
     setSaveStatus("saved");
     setSaveError(null);
-  }, [episode]);
+  }, [episode, resetHistory]);
 
   const persistCanvas = useCallback(async (epId: string) => {
-    const payload = toCanvasPayload(
+    const snapshotBeforeSave = cloneCanvasSnapshot(
       latestStateRef.current.nodes,
-      latestStateRef.current.edges,
+      latestStateRef.current.edges
+    );
+    const payload = toCanvasPayload(
+      snapshotBeforeSave.nodes,
+      snapshotBeforeSave.edges,
       viewportRef.current
     );
     setSaveStatus("saving");
@@ -195,6 +210,7 @@ export function useEpisodeCanvas({
     try {
       const res = await api.episodes.saveCanvas(epId, payload);
       lastLocalSaveAtRef.current = res.updatedAt;
+      lastSyncedRef.current = snapshotBeforeSave;
       setSaveStatus("saved");
       setSaveError(null);
       return true;
@@ -275,9 +291,34 @@ export function useEpisodeCanvas({
 
   const onNodesChange: OnNodesChange<StoryFlowNode> = useCallback(
     (changes) => {
+      const hasDragStart = changes.some(
+        (c) => c.type === "position" && c.dragging === true
+      );
+      const hasDragEnd = changes.some(
+        (c) => c.type === "position" && c.dragging === false
+      );
+      if (hasDragStart && dragSnapshotRef.current === null) {
+        dragSnapshotRef.current = cloneCanvasSnapshot(
+          latestStateRef.current.nodes,
+          latestStateRef.current.edges
+        );
+      }
+
       const nextNodes = applyNodeChanges(changes, latestStateRef.current.nodes);
       latestStateRef.current = { ...latestStateRef.current, nodes: nextNodes };
       setNodes(nextNodes);
+
+      if (hasDragEnd && dragSnapshotRef.current !== null) {
+        const afterDrag = cloneCanvasSnapshot(
+          nextNodes,
+          latestStateRef.current.edges
+        );
+        if (!canvasSnapshotsEqual(dragSnapshotRef.current, afterDrag)) {
+          recordHistory(dragSnapshotRef.current);
+        }
+        dragSnapshotRef.current = null;
+      }
+
       const shouldPersist = changes.some((c) => {
         if (c.type === "select" || c.type === "dimensions") return false;
         if (c.type === "position" && c.dragging === true) return false;
@@ -287,11 +328,14 @@ export function useEpisodeCanvas({
         scheduleSave();
       }
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const onEdgesChange: OnEdgesChange = useCallback(
     (changes) => {
+      if (changes.some((c) => c.type === "remove")) {
+        recordHistory();
+      }
       const nextEdges = applyEdgeChanges(changes, latestStateRef.current.edges);
       latestStateRef.current = { ...latestStateRef.current, edges: nextEdges };
       setEdges(nextEdges);
@@ -300,92 +344,40 @@ export function useEpisodeCanvas({
         scheduleSave();
       }
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const onConnect = useCallback(
     (connection: Connection) => {
       const { nodes: curNodes, edges: curEdges } = latestStateRef.current;
       if (!isValidStoryloomConnection(connection, curNodes, curEdges)) return;
-      const src = curNodes.find((n) => n.id === connection.source);
-      const dst = curNodes.find((n) => n.id === connection.target);
-      let data: Record<string, unknown> | undefined;
-      if (src?.type === "image" && dst?.type === "shot") {
-        const existingRoles = new Set(
-          curEdges
-            .filter((e) => {
-              if (e.target !== dst.id) return false;
-              const s = curNodes.find((n) => n.id === e.source);
-              return s?.type === "image";
-            })
-            .map((e) => readImageEdgeAnchor(e.data as Record<string, unknown> | undefined).role)
-        );
-        if (!existingRoles.has("first")) {
-          data = { frameRole: "first" };
-        } else if (!existingRoles.has("last")) {
-          data = { frameRole: "last" };
-        } else {
-          data = { frameRole: "middle", framePosition: 50 };
-        }
-      }
-      const nextEdges = decorateEdges(
-        addEdge({ ...connection, animated: false, ...(data ? { data } : {}) }, curEdges),
-        curNodes
-      );
+      recordHistory({ nodes: curNodes, edges: curEdges });
+      const nextEdges = buildConnectedEdges(connection, curNodes, curEdges);
       latestStateRef.current = { nodes: curNodes, edges: nextEdges };
       setEdges(nextEdges);
       scheduleSave();
       syncInferredModes(curNodes, nextEdges);
     },
-    [scheduleSave, syncInferredModes]
+    [recordHistory, scheduleSave, syncInferredModes]
   );
 
   const updateEdgeFrameAnchor = useCallback(
     (edgeId: string, role: FrameAnchorRole, position?: number) => {
       const { nodes: curNodes, edges: curEdges } = latestStateRef.current;
-      const targetEdge = curEdges.find((e) => e.id === edgeId);
-      if (!targetEdge) return;
-      const nextData =
-        role === "middle"
-          ? {
-              ...(targetEdge.data ?? {}),
-              frameRole: role,
-              framePosition: clampMiddleFramePosition(position, 50),
-            }
-          : { ...(targetEdge.data ?? {}), frameRole: role, framePosition: undefined };
-      const nextEdges = decorateEdges(
-        curEdges.map((edge) => {
-          if (edge.id === edgeId) {
-            return { ...edge, data: nextData };
-          }
-          if (
-            (role === "first" || role === "last") &&
-            edge.target === targetEdge.target
-          ) {
-            const src = curNodes.find((n) => n.id === edge.source);
-            const anchor = readImageEdgeAnchor(
-              edge.data as Record<string, unknown> | undefined
-            );
-            if (src?.type === "image" && anchor.role === role) {
-              return {
-                ...edge,
-                data: {
-                  ...(edge.data ?? {}),
-                  frameRole: "middle",
-                  framePosition: 50,
-                },
-              };
-            }
-          }
-          return edge;
-        }),
-        curNodes
+      const nextEdges = applyEdgeFrameAnchorUpdate(
+        curNodes,
+        curEdges,
+        edgeId,
+        role,
+        position
       );
+      if (!nextEdges) return;
+      recordHistory({ nodes: curNodes, edges: curEdges });
       latestStateRef.current = { nodes: curNodes, edges: nextEdges };
       setEdges(nextEdges);
       scheduleSave();
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const onNodesDelete = useCallback(
@@ -414,14 +406,16 @@ export function useEpisodeCanvas({
   const onEdgesDelete = useCallback(
     (deleted: Edge[]) => {
       const deletedIds = new Set(deleted.map((e) => e.id));
-      const nextEdges = latestStateRef.current.edges.filter(
-        (e) => !deletedIds.has(e.id)
-      );
+      const curEdges = latestStateRef.current.edges;
+      if (curEdges.some((e) => deletedIds.has(e.id))) {
+        recordHistory();
+      }
+      const nextEdges = curEdges.filter((e) => !deletedIds.has(e.id));
       latestStateRef.current = { ...latestStateRef.current, edges: nextEdges };
       syncInferredModes(latestStateRef.current.nodes, nextEdges);
       scheduleSave();
     },
-    [scheduleSave, syncInferredModes]
+    [recordHistory, scheduleSave, syncInferredModes]
   );
 
   const onViewportChange = useCallback(
@@ -537,6 +531,7 @@ export function useEpisodeCanvas({
 
   const addImageNode = useCallback(
     (position: { x: number; y: number }) => {
+      recordHistory();
       const newNode: StoryFlowNode = {
         id: makeNodeId("n_img"),
         type: "image",
@@ -549,11 +544,12 @@ export function useEpisodeCanvas({
       scheduleSave();
       return newNode.id;
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const addVideoNode = useCallback(
     (position: { x: number; y: number }) => {
+      recordHistory();
       const newNode: StoryFlowNode = {
         id: makeNodeId("n_vid"),
         type: "video",
@@ -566,11 +562,12 @@ export function useEpisodeCanvas({
       scheduleSave();
       return newNode.id;
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const addCharacterNode = useCallback(
     (characterId: string, position: { x: number; y: number }) => {
+      recordHistory();
       const newNode: StoryFlowNode = {
         id: makeNodeId("n_chr"),
         type: "character",
@@ -583,11 +580,18 @@ export function useEpisodeCanvas({
       scheduleSave();
       return newNode.id;
     },
-    [scheduleSave]
+    [recordHistory, scheduleSave]
   );
 
   const replaceCanvas = useCallback(
-    async (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {
+    async (
+      nextNodes: StoryFlowNode[],
+      nextEdges: Edge[],
+      options?: { recordHistory?: boolean }
+    ) => {
+      if (options?.recordHistory !== false) {
+        recordHistory();
+      }
       const epId = hydratedIdRef.current ?? episode?.id;
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
@@ -600,17 +604,46 @@ export function useEpisodeCanvas({
       if (!epId) return;
       await persistCanvas(epId);
     },
-    [episode?.id, persistCanvas]
+    [episode?.id, persistCanvas, recordHistory]
   );
+
+  const applyHistorySnapshot = useCallback(
+    (nextHistory: CanvasHistoryState, snapshot: CanvasSnapshot) => {
+      const pruned = pruneStaleShotNodes(snapshot, new Set(shotsById.keys()));
+      const decorated = decorateEdges(pruned.edges, pruned.nodes);
+      dragSnapshotRef.current = null;
+      historyRef.current = nextHistory;
+      setHistory(nextHistory);
+      latestStateRef.current = { nodes: pruned.nodes, edges: decorated };
+      setNodes(pruned.nodes);
+      setEdges(decorated);
+      syncInferredModes(pruned.nodes, decorated);
+      scheduleSave();
+    },
+    [scheduleSave, shotsById, syncInferredModes]
+  );
+
+  const undo = useCallback(() => {
+    const res = undoCanvasSnapshot(historyRef.current, latestStateRef.current);
+    if (!res.snapshot) return;
+    applyHistorySnapshot(res.history, res.snapshot);
+  }, [applyHistorySnapshot]);
+
+  const redo = useCallback(() => {
+    const res = redoCanvasSnapshot(historyRef.current, latestStateRef.current);
+    if (!res.snapshot) return;
+    applyHistorySnapshot(res.history, res.snapshot);
+  }, [applyHistorySnapshot]);
 
   /** Remove every node/edge; shot nodes also delete their shots (same as deleting the node). */
   const clearCanvas = useCallback(async () => {
     const shotIds = latestStateRef.current.nodes.flatMap((n) =>
       n.type === "shot" ? [n.data.shotId] : []
     );
-    await replaceCanvas([], []);
+    resetHistory();
+    await replaceCanvas([], [], { recordHistory: false });
     await Promise.all(shotIds.map((id) => onDeleteShot(id)));
-  }, [replaceCanvas, onDeleteShot]);
+  }, [replaceCanvas, onDeleteShot, resetHistory]);
 
   return {
     nodes,
@@ -619,6 +652,10 @@ export function useEpisodeCanvas({
     saveError,
     retrySave,
     clearCanvas,
+    undo,
+    redo,
+    canUndo: canUndoCanvas(history),
+    canRedo: canRedoCanvas(history),
     initialViewport: episode?.canvas.viewport,
     onNodesChange,
     onEdgesChange,
