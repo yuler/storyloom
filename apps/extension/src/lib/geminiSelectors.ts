@@ -62,6 +62,68 @@ export const GEMINI_DROP_TARGET_SELECTORS = [
   "rich-textarea",
 ] as const;
 
+export const GEMINI_SEND_BUTTON_SELECTORS = [
+  "button[data-test-id='send-button']",
+  "button.send-button",
+  "button[aria-label*='Send']",
+  "button[aria-label*='发送']",
+  "button[aria-label*='提交']",
+  "button[mattooltip*='Send']",
+  "button[mattooltip*='发送']",
+] as const;
+
+export const GEMINI_STOP_BUTTON_SELECTORS = [
+  "button[data-test-id='stop-button']",
+  "button[aria-label*='Stop']",
+  "button[aria-label*='停止']",
+] as const;
+
+export interface SendButtonElementLike {
+  disabled?: boolean;
+  offsetParent?: unknown;
+  getAttribute?(name: string): string | null;
+  matches?(selector: string): boolean;
+  click?(): void;
+}
+
+export interface SendButtonQueryDocument {
+  querySelectorAll(selector: string): Iterable<SendButtonElementLike>;
+}
+
+const STOP_BUTTON_COMBINED_SELECTOR = GEMINI_STOP_BUTTON_SELECTORS.join(", ");
+
+export function isGeminiSendButtonDisabled(btn: SendButtonElementLike): boolean {
+  if (btn.disabled) return true;
+  const ariaDisabled = btn.getAttribute?.("aria-disabled");
+  if (ariaDisabled === "true") return true;
+  if (btn.matches?.(STOP_BUTTON_COMBINED_SELECTOR)) return true;
+  const ariaLabel = (btn.getAttribute?.("aria-label") ?? "").toLowerCase();
+  if (ariaLabel.includes("stop") || ariaLabel.includes("停止")) return true;
+  return false;
+}
+
+/**
+ * Finds an enabled Gemini composer send button, preferring visible buttons.
+ */
+export function findGeminiSendButton<T extends SendButtonElementLike = HTMLElement>(
+  doc: SendButtonQueryDocument,
+): T | null {
+  let hiddenFallback: T | null = null;
+  for (const selector of GEMINI_SEND_BUTTON_SELECTORS) {
+    const candidates = Array.from(doc.querySelectorAll(selector)) as T[];
+    for (const btn of candidates) {
+      if (isGeminiSendButtonDisabled(btn)) continue;
+      if (btn.offsetParent !== null) {
+        return btn;
+      }
+      if (!hiddenFallback) {
+        hiddenFallback = btn;
+      }
+    }
+  }
+  return hiddenFallback;
+}
+
 export const GEMINI_ATTACHMENT_CONTAINER_SELECTOR = [
   "uploader-file-preview",
   "file-preview",

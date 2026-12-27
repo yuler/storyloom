@@ -20,6 +20,8 @@ import type {
   InjectComposerResponse,
   PopupPreferences,
   ScanResult,
+  SubmitComposerResponse,
+  WaitForGeminiImageResponse,
 } from "./types.ts";
 import { createZipBlob } from "./zip.ts";
 
@@ -101,6 +103,61 @@ export async function injectGeminiTab(
     files: ["content.js"],
   });
   return (await chrome.tabs.sendMessage(tabId, message)) as InjectComposerResponse;
+}
+
+export async function submitGeminiTab(tabId: number): Promise<SubmitComposerResponse> {
+  const message = { type: "SUBMIT_GEMINI_COMPOSER" as const };
+  try {
+    const result = (await chrome.tabs.sendMessage(tabId, message)) as
+      | SubmitComposerResponse
+      | undefined;
+    if (result && typeof result.ok === "boolean") {
+      return result;
+    }
+  } catch {
+    // Content script not injected yet or stale listener.
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  return (await chrome.tabs.sendMessage(tabId, message)) as SubmitComposerResponse;
+}
+
+export async function waitForGeminiTabImage(
+  tabId: number,
+  payload: { baselineKeys: string[]; timeoutMs?: number },
+): Promise<WaitForGeminiImageResponse> {
+  const message = {
+    type: "WAIT_FOR_GEMINI_IMAGE" as const,
+    baselineKeys: payload.baselineKeys,
+    timeoutMs: payload.timeoutMs,
+  };
+  try {
+    const result = (await chrome.tabs.sendMessage(tabId, message)) as
+      | WaitForGeminiImageResponse
+      | undefined;
+    if (result && typeof result.ok === "boolean") {
+      return result;
+    }
+  } catch {
+    // Content script not injected yet or stale listener.
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  return (await chrome.tabs.sendMessage(tabId, message)) as WaitForGeminiImageResponse;
+}
+
+export async function abortWaitGeminiTabImage(tabId: number): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "ABORT_WAIT_GEMINI_IMAGE" });
+  } catch {
+    // Tab may already be closed or navigated away.
+  }
 }
 
 export function buildUploadPlan(params: {

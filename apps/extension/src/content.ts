@@ -1,10 +1,15 @@
 import { extractGeminiModelImages } from "./lib/extractor.ts";
 import { checkGeminiSelectorsHealth } from "./lib/geminiSelectors.ts";
-import { injectIntoGeminiComposer } from "./lib/injector.ts";
+import {
+  injectIntoGeminiComposer,
+  submitGeminiComposer,
+  waitForNewGeminiImage,
+} from "./lib/injector.ts";
 import type { ExtensionMessage, FetchBlobResponse } from "./lib/types.ts";
 
 const GLOBAL_LISTENER_FLAG = "__STORYLOOM_GEMINI_EXT_LISTENER__";
 const GLOBAL_HANDLER_KEY = "__STORYLOOM_GEMINI_EXT_HANDLER__";
+const GLOBAL_WAIT_ABORT_KEY = "__STORYLOOM_GEMINI_EXT_WAIT_ABORT__";
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -62,6 +67,47 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
       prompt: message.prompt,
       files: message.files ?? [],
     }).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "SUBMIT_GEMINI_COMPOSER") {
+    void submitGeminiComposer(document).then(sendResponse, (err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return true;
+  }
+
+  if (message?.type === "ABORT_WAIT_GEMINI_IMAGE") {
+    const active = win[GLOBAL_WAIT_ABORT_KEY] as AbortController | undefined;
+    active?.abort();
+    win[GLOBAL_WAIT_ABORT_KEY] = undefined;
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message?.type === "WAIT_FOR_GEMINI_IMAGE") {
+    const prev = win[GLOBAL_WAIT_ABORT_KEY] as AbortController | undefined;
+    prev?.abort();
+    const controller = new AbortController();
+    win[GLOBAL_WAIT_ABORT_KEY] = controller;
+    void waitForNewGeminiImage(
+      document,
+      window.location.href,
+      message.baselineKeys ?? [],
+      {
+        timeoutMs: message.timeoutMs,
+        signal: controller.signal,
+      },
+    )
+      .then(sendResponse)
+      .finally(() => {
+        if (win[GLOBAL_WAIT_ABORT_KEY] === controller) {
+          win[GLOBAL_WAIT_ABORT_KEY] = undefined;
+        }
+      });
     return true;
   }
 

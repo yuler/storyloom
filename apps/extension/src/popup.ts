@@ -36,6 +36,7 @@ import {
   scanGeminiTab,
 } from "./lib/popupTransfer.ts";
 import { createPatchPanel } from "./lib/patchPanel.ts";
+import { createStoryloomSseClient } from "./lib/sseClient.ts";
 import {
   buildThumbTargetOptions,
   invertSelection,
@@ -90,6 +91,14 @@ let episodeShots: EpisodeShotOption[] = [];
 let projectAssetSlots: EpisodeShotOption[] = [];
 let currentEpisodeDetail: StoryloomEpisodeDetail | null = null;
 let currentProjectAssets: StoryloomProjectAsset[] = [];
+
+const sseClient = createStoryloomSseClient({
+  debounceMs: 500,
+  onRefresh: () => {
+    if (isBusy || patchPanel.isBusy() || !apiOnline) return;
+    void refreshStoryloomConnection();
+  },
+});
 
 const patchPanel = createPatchPanel({
   onSelectEpisode: (episodeId) => {
@@ -683,6 +692,7 @@ async function refreshStoryloomConnection(): Promise<void> {
   apiOnline = health.ok;
 
   if (!apiOnline) {
+    sseClient.close();
     els.connPill.dataset.state = "offline";
     els.connLabel.textContent = "未连接";
     els.offlineHint.hidden = false;
@@ -704,6 +714,7 @@ async function refreshStoryloomConnection(): Promise<void> {
   els.connPill.dataset.state = "online";
   els.connLabel.textContent = "已连接";
   els.offlineHint.hidden = true;
+  sseClient.connect(prefs.apiUrl);
 
   try {
     const [charList, projList] = await Promise.all([
@@ -1007,6 +1018,7 @@ function bindEvents(): void {
     prefs.apiUrl = normalizeApiUrl(els.apiUrlInput.value, DEFAULT_STORYLOOM_API_URL);
     els.apiUrlInput.value = prefs.apiUrl;
     els.settingsBox.hidden = true;
+    sseClient.close();
     void savePreferences(prefs).then(() => refreshStoryloomConnection());
   });
 
@@ -1154,6 +1166,9 @@ function bindEvents(): void {
   els.refreshBtn.addEventListener("click", () => {
     void Promise.all([runScan(), refreshStoryloomConnection()]);
   });
+
+  window.addEventListener("pagehide", () => sseClient.close());
+  window.addEventListener("unload", () => sseClient.close());
 }
 
 async function init(): Promise<void> {
