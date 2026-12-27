@@ -23,8 +23,11 @@ import {
   inferShotMode,
   isValidStoryloomConnection,
 } from "@/components/canvas/canvasRules";
+import { toast } from "@/components/ui/toast";
 import { api, type EpisodeDetail } from "@/lib/api";
 import type { StoryFlowNode } from "@/types/canvas";
+
+export type CanvasSaveStatus = "saved" | "saving" | "dirty" | "error";
 
 interface UseEpisodeCanvasArgs {
   episode: EpisodeDetail | null;
@@ -90,9 +93,8 @@ export function useEpisodeCanvas({
 }: UseEpisodeCanvasArgs) {
   const [nodes, setNodes] = useState<StoryFlowNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
-  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "dirty">(
-    "saved"
-  );
+  const [saveStatus, setSaveStatus] = useState<CanvasSaveStatus>("saved");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const hydratedIdRef = useRef<string | null>(null);
   const lastLocalSaveAtRef = useRef<string | null>(null);
@@ -110,6 +112,7 @@ export function useEpisodeCanvas({
       setNodes([]);
       setEdges([]);
       setSaveStatus("saved");
+      setSaveError(null);
       return;
     }
 
@@ -178,35 +181,76 @@ export function useEpisodeCanvas({
     setNodes(hydratedNodes);
     setEdges(decorateEdges(hydratedEdges, hydratedNodes));
     setSaveStatus("saved");
+    setSaveError(null);
   }, [episode]);
 
-  const scheduleSave = useCallback((nextViewport?: Viewport) => {
-    const epId = hydratedIdRef.current;
-    if (!epId) return;
-    if (nextViewport) viewportRef.current = nextViewport;
-
-    if (saveStatusRef.current !== "dirty") {
-      setSaveStatus("dirty");
+  const persistCanvas = useCallback(async (epId: string) => {
+    const payload = toCanvasPayload(
+      latestStateRef.current.nodes,
+      latestStateRef.current.edges,
+      viewportRef.current
+    );
+    setSaveStatus("saving");
+    setSaveError(null);
+    try {
+      const res = await api.episodes.saveCanvas(epId, payload);
+      lastLocalSaveAtRef.current = res.updatedAt;
+      setSaveStatus("saved");
+      setSaveError(null);
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("Failed to save canvas:", err);
+      setSaveStatus("error");
+      setSaveError(message);
+      toast.add({
+        type: "error",
+        title: "画布保存失败",
+        description: message,
+      });
+      return false;
     }
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
 
-    saveTimerRef.current = setTimeout(async () => {
-      const payload = toCanvasPayload(
-        latestStateRef.current.nodes,
-        latestStateRef.current.edges,
-        viewportRef.current
-      );
-      setSaveStatus("saving");
-      try {
-        const res = await api.episodes.saveCanvas(epId, payload);
-        lastLocalSaveAtRef.current = res.updatedAt;
-        setSaveStatus("saved");
-      } catch (err) {
-        console.error("Failed to save canvas:", err);
+  const scheduleSave = useCallback(
+    (nextViewport?: Viewport) => {
+      const epId = hydratedIdRef.current;
+      if (!epId) return;
+      if (nextViewport) viewportRef.current = nextViewport;
+
+      if (saveStatusRef.current !== "dirty") {
         setSaveStatus("dirty");
       }
-    }, 450);
-  }, []);
+      setSaveError(null);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        void persistCanvas(epId);
+      }, 450);
+    },
+    [persistCanvas]
+  );
+
+  const retrySave = useCallback(async () => {
+    const epId = hydratedIdRef.current ?? episode?.id;
+    if (!epId) return false;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    return persistCanvas(epId);
+  }, [episode?.id, persistCanvas]);
+
+  useEffect(() => {
+    if (saveStatus === "saved") return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [saveStatus]);
 
   useEffect(() => {
     return () => {
@@ -545,28 +589,18 @@ export function useEpisodeCanvas({
   const replaceCanvas = useCallback(
     async (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {
       const epId = hydratedIdRef.current ?? episode?.id;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
       const decoratedEdges = decorateEdges(nextEdges, nextNodes);
       latestStateRef.current = { nodes: nextNodes, edges: decoratedEdges };
       setNodes(nextNodes);
       setEdges(decoratedEdges);
       if (!epId) return;
-      setSaveStatus("saving");
-      try {
-        const payload = toCanvasPayload(
-          nextNodes,
-          nextEdges,
-          viewportRef.current
-        );
-        const res = await api.episodes.saveCanvas(epId, payload);
-        lastLocalSaveAtRef.current = res.updatedAt;
-        setSaveStatus("saved");
-      } catch (err) {
-        console.error("Failed to save canvas:", err);
-        setSaveStatus("dirty");
-      }
+      await persistCanvas(epId);
     },
-    [episode?.id]
+    [episode?.id, persistCanvas]
   );
 
   /** Remove every node/edge; shot nodes also delete their shots (same as deleting the node). */
@@ -582,6 +616,8 @@ export function useEpisodeCanvas({
     nodes,
     edges,
     saveStatus,
+    saveError,
+    retrySave,
     clearCanvas,
     initialViewport: episode?.canvas.viewport,
     onNodesChange,
