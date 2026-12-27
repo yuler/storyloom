@@ -70,6 +70,8 @@ cat <<'EOF' | storyloom episode storyboard set <episodeId> -f -
   "story": "...",
   "durationSec": 30,
   "modeStrategy": "i2v",
+  "keyframeStrategy": "balanced",
+  "longTakeStrategy": "auto",
   "characterIds": ["chr_xxx"],
   "characterImageMap": {},
   "styleHint": "",
@@ -82,7 +84,7 @@ cat <<'EOF' | storyloom episode storyboard set <episodeId> -f -
       "mode": "i2v",
       "characterIds": ["chr_xxx"],
       "imagePrompt": "...",
-      "videoPrompt": "...",
+      "videoPrompt": "... 音效：...",
       "subtitle": "..."
     }
   ],
@@ -93,65 +95,16 @@ EOF
 
 Changes made through the CLI automatically trigger live refresh in any open Storyloom Web tab via `/api/events`.
 
-## Storyboard & Prompt Authoring Guidelines
+## Storyboard & Prompt Authoring (MANDATORY GATE)
 
-When drafting, rewriting, or editing storyboards/shots directly (instead of calling `episode storyboard generate`), follow the same rules used by Storyloom's built-in AI storyboard generator (`apps/api/src/lib/deepseekStoryboard.ts`) so MiniMax H3 video + audio and Gemini keyframes stay stable and well-paced:
+**BEFORE** drafting, rewriting, or editing any `imagePrompt`, `videoPrompt`, `keyframes`, or `subtitle` — or running `storyloom episode storyboard set`, `storyloom shot create`, or `storyloom shot update` — you **MUST** read `references/prompt-authoring.md` (inside this skill directory) and complete its 6-item pre-submit checklist.
 
-### 1. Shot Duration, Pacing & Chained Long Takes (`durationSec`, `continueFromPrev`)
-
-- Every shot MUST be **3–10 seconds** (never exceed 10s; H3 single-pass sweet spot is ≤10s, and `steps` stays at the Turbo LoRA sweet spot: `8` for `i2v`/`t2v`, `4` for `ref2va`).
-- **Vary durations by rhythm & protect spoken dialogue**:
-  - **3–5s**: **silent** quick reactions, visual gags, cutaways, transitions, single small actions.
-  - **5–10s (spoken dialogue floor)**: Any shot with spoken dialogue MUST be **≥ 5s** (`≥ 124 frames`), floored by `ceil(spokenChars / 3.5 + 1.2s breathing room)` (capped at `10s / 243 frames`), and aligned upward to H3's `17k + 5` frame grid so durations never silently shrink.
-- **Chained Long Takes (16–30s continuous takes via `continueFromPrev: true`)**:
-  - For episodes ≥ 90s (or when the script requests a long take), plan 1 core/climax beat as **2–3 consecutive 8–10s sub-shots**: Segment 1 has `continueFromPrev: false` with a `last` handoff keyframe; Segments 2–3 have `continueFromPrev: true` reusing the previous segment's `last` frame as their `first` frame (or extracted from the rendered video via `storyloom shot extract-last-frame <shotId>`).
-  - During `episode stitch`, default transition is hard cut (`none`), and any `continueFromPrev` boundary ALWAYS forces a 0s hard cut with 1-frame handoff deduplication.
-- If the user's script already marks explicit per-shot durations, preserve them (splitting into chained sub-shots if > 10s).
-
-### 2. Mode Strategy (`mode`: `i2v` vs `ref2va`)
-
-- **`i2v` (default for dialogue & complex shots)**: Always prefer `i2v` for shots with Chinese spoken dialogue (a clean first keyframe anchors framing and strongly reduces H3 auto-burning subtitles), openings/transitions, scene establishment, complex multi-character framing, precise props/screens, and empty scene shots.
-- **`ref2va` (character-ref direct video, `imagePrompt: ""`, `keyframes: []`)**: Best for **silent** 1–2 character medium/close-up reaction or physical acting shots (never empty scenes).
-
-### 3. Multi-Keyframe Strategy (`keyframes`: `first` / `middle` / `last`)
-
-For `i2v` shots, target **rich** keyframing (~60%–75% of `i2v` shots using 2–3 keyframes) to anchor H3 motion:
-- **3 keyframes (`first` + `middle` with `position: 40–60` + `last`)**: Use on ≥ 6s shots with 2+ sequential actions, comedic/plot turns, or climax beats (at least ~20%–30% of shots when an episode has ≥ 6 `i2v` shots).
-- **2 keyframes (`first` + `last`)**: Default for clear movement, expression/emotion shifts, prop state changes, push/pull framing changes, or precise landing poses (~40%–50%).
-- **1 keyframe (`first` only)**: Keep for 3–4s short shots, static atmosphere, single subtle action, or simple empty scenes (~25%–40%).
-- Keep `imagePrompt` identical to the `first` keyframe prompt, and order `keyframes` as `first` -> `middle` -> `last`.
-
-**Keyframe prompt rules (Gemini static stills)**:
-- Write as a full-bleed, borderless animated/film still frame (matching the project's aspect ratio, e.g., 16:9 or 9:16).
-- First frame MUST specify: (1) shot size, camera angle, and foreground/midground/background depth; (2) full environment & lighting mood; (3) characters caught mid-action with natural poses/framing (rule-of-thirds, room for motion/eyelines) and exact hair/outfit/accessories from character sheets.
-- Middle / last frames MUST explicitly inherit the same scene, lighting, and character appearance from the first frame, describing only the evolved framing, positions, poses, expressions, and prop states at that beat.
-- Never include camera motion, audio/dialogue, or any on-screen text, labels, arrows, color swatches, or watermarks.
-
-### 4. Video Prompt & Audio Rules (`videoPrompt` for MiniMax H3)
-
-- **Motion**: For `i2v`, pick up immediately from the first frame with camera movement, continuous character actions, and expression shifts that smoothly bridge `first -> middle -> last` without contradicting the ending frame. For `ref2va`, establish setting, time of day, shot size, and positions first.
-- **No lighting/color-temp words**: Never write lighting or color-temperature terms in `videoPrompt` (e.g., `冷蓝环境光`, `屏幕冷光`, `冷光`, `暖黄灯光`, `自然光`, `晨光`). State time of day (`白天`/`夜晚`/`清晨`) only; keep lighting strictly in `imagePrompt`.
-- **Every shot needs concrete audio, not forced dialogue**:
-  - **Strict literalism & anti-bleed rules (critical for H3)**: H3 literalizes Chinese metaphors into unwanted background SFX and reads onomatopoeia / long voice descriptions into the speech track.
-    - **Ban similes/metaphors**: Never write `像…一样`, `仿佛`, `宛如`, `像泄了气的皮球`, `像弹簧一样`. Replace with camera-visible body amplitude, speed, and facial expressions (e.g., `双肩垮下、软塌塌滑靠在椅背上`, `双脚猛蹬地面瞬间弹身站起`).
-    - **Ban Chinese onomatopoeia**: Never write `哗啦`, `砰`, `啪`, `咔嚓`, `扑腾`, `吱呀`, `嗡嗡`, `滋啦`. Describe objective physical motion in the visual clause and objective sound sources at the end (e.g., `转椅被撞得向后急速滑出` + `伴随转椅滚轮快速滑动摩擦声与急促脚步声`).
-    - **Ban abstract inner-state narration**: Never write `充满生无可恋`, `心如死灰`; use visible expression/gaze instead (`眼神发直`).
-    - **Do NOT inline fixed voice profiles in `videoPrompt`**: `resolveShot` automatically injects each character's `voiceProfile` into `overall_soundscape` (`Speaker voice profiles:`). In `videoPrompt`, only write speaker name, consistent speaker ID `(S1)`/`(S2)`/`(S3)`, and per-shot delivery tone/emotion (`有气无力地问`, `情绪崩溃地大喊`).
-    - **Zoned sentence order**: Follow **① pure visual camera/motion → ② `Speaker (S1) + brief delivery tone: <d>[Chinese] ...</d>` → ③ trailing objective physical foley** (for multi-turn dialogue in one shot, alternate visual beat + dialogue, and place physical foley at the end).
-    - **Bad → Good**:
-      - Bad: `小林像弹簧一样弹起，转椅被撞得哗啦滑开，偏清亮高亢的青年男声大喊：<d>[Chinese] 把你网线拔了！</d> 伴随脚步扑腾声。`
-      - Good: `全景镜头中，小林双脚猛蹬地面瞬间弹身站起，身后转椅被撞得向后急速滑出。小林 (S1) 情绪崩溃地大喊：<d>[Chinese] 把你网线拔了！</d> 伴随转椅滚轮快速滑动摩擦声与急促脚步声。`
-  - **Spoken dialogue**: Wrap the exact spoken line in `<d>[Chinese] ...</d>` — **NEVER wrap dialogue in quotes** (`“”`, `「」`, `""`), because H3 draws quoted text onto the video (quotes are only for real visible signs/labels). Never use vague placeholders like `张嘴说话` or `聊了几句`.
-    - Example: `小林 (S1) 情绪崩溃地大喊：<d>[Chinese] 我这周就改了三个错别字，你给我写成重构底层架构？！</d>`
-  - **Line length**: Match `durationSec` at **~3–3.5 Chinese characters per second + 1.2s breathing room** (spoken shots ≥ 5s), plus concrete trailing foley/ambient sounds (keyboard clicks, chair creak, notification chime, etc.).
-  - **Silent shots (no dialogue)**: Pure visual action + objective ambient/physical sound effects only (e.g., `室内安静，只有键盘敲击声和空调低鸣。`). Never write negative directives (`无对白`, `无背景音`), subtitle-trigger words (`讲解`, `解说`, `口播`, `旁白`), or spoken onomatopoeia for physical gestures.
-- **No subtitle/watermark mentions**: Never mention subtitles, captions, watermarks, or prohibitions like `不要字幕`. Avoid abstract four-character idioms next to phone/screen descriptions (which can trigger floating text bubbles).
-
-### 5. Subtitles (`subtitle`) & Project Assets (`projectAssetIds`)
-
-- `subtitle` MUST match the exact text inside `<d>` tags (`""` for silent shots; never prefix with `角色名：`).
-- For 6–10s shots with multiple lines or pauses, use shot-relative timestamps: `[0.2-3.6] 第一句\n[4.0-8.4] 第二句` (within `0~durationSec`).
-- Reuse existing project assets (`scene` / `prop` / `element`) via `projectAssetIds` before creating new ones; only create assets for recurring or visually critical scenes/props.
+Fallback red lines (never violate even on quick single-shot edits):
+1. **Pure Chinese plain description for H3**: No similes, no Chinese onomatopoeia, no inline fixed voice profiles, no lighting/color-temp words, and no `<action>`/`<emotion>` custom tags; never rely on backend compile-time sanitization.
+2. **Explicit soundscape slot**: End every `videoPrompt` with explicit `音效：<objective physical/ambient sounds>` so `resolve.ts` splits it cleanly into `overall_soundscape:`.
+3. **Spoken dialogue & voiceover**: Wrap speech in `<d>[Chinese] ...</d>` (never quotes; match `subtitle` verbatim; spoken shots ≥ 5s). For on-screen character voiceover, enforce `嘴唇全程紧闭，不张口。画外音 (S1)：<d>[Chinese] ...</d>` (omit the closed-mouth clause on empty/prop shots).
+4. **Gemini keyframe lock (`balanced` default)**: Same-shot `first`/`middle`/`last` frames MUST lock the exact same camera axis, perspective, and background layout — split into a new shot for angle/cut changes.
+5. **Chained long takes**: Keep every shot 3–10s; for `continueFromPrev: true` segments, rely on the previous shot's `last` frame handoff (no independent first keyframe).
 
 ### 3. Edit & Polish Individual Shots
 
