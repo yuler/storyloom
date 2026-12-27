@@ -6,10 +6,11 @@ import type {
   ImportEpisodeBundleResult,
 } from "@storyloom/shared";
 import type { Command } from "commander";
-import type { ApiClient, CliRuntime } from "../client";
+import { DryRunAbort, type ApiClient, type CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
 import {
   emitResult,
+  formatTable,
   parseCsv,
   parseOptionalInt,
   parseOptionalNumber,
@@ -36,11 +37,33 @@ export function registerEpisodeCommands(
     .description("Manage episodes, storyboards, canvas, subtitles, and stitching");
 
   episode
+    .command("list <projectId>")
+    .description("List all episodes in a project")
+    .action(async (projectId: string) => {
+      const { rt, api } = getCtx();
+      const project = await api.get<{
+        id: string;
+        name: string;
+        episodes?: EpisodeInfo[];
+      }>(`/api/projects/${encodeURIComponent(projectId)}`);
+      const data = project.episodes ?? [];
+      emitResult(rt, data, () => {
+        if (data.length === 0) return "No episodes.";
+        return formatTable(
+          ["ID", "NAME", "STATUS"],
+          data.map((ep) => [ep.id, ep.name, ep.archivedAt ? "archived" : "active"])
+        );
+      });
+    });
+
+  episode
     .command("get <id>")
     .description("Get episode details including shots, canvas, and storyboard")
     .action(async (id: string) => {
       const { rt, api } = getCtx();
-      const data = await api.get<EpisodeInfo>(`/api/episodes/${id}`);
+      const data = await api.get<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data);
     });
 
@@ -48,15 +71,17 @@ export function registerEpisodeCommands(
     .command("create <projectId>")
     .description("Create a new episode under a project")
     .requiredOption("--name <name>", "Episode name")
-    .option("--defaults <file>", "Video defaults JSON file or '-' for stdin")
+    .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
+    .option("--defaults <file>", "Alias of --file: video defaults JSON file or '-' for stdin")
     .action(async (projectId: string, opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
-      if (opts.defaults !== undefined) {
-        body.defaults = await readJsonInput(rt, opts.defaults);
+      const defaultsFile = opts.file ?? opts.defaults;
+      if (defaultsFile !== undefined) {
+        body.defaults = await readJsonInput(rt, defaultsFile);
       }
       const data = await api.post<EpisodeInfo>(
-        `/api/projects/${projectId}/episodes`,
+        `/api/projects/${encodeURIComponent(projectId)}/episodes`,
         body
       );
       emitResult(rt, data, () => `Created episode ${data.id} (${data.name})`);
@@ -67,7 +92,8 @@ export function registerEpisodeCommands(
     .description("Update episode name, sort order, default parameters, or archive state")
     .option("--name <name>", "Episode name")
     .option("--sort-order <n>", "Sort order integer")
-    .option("--defaults <file>", "Video defaults JSON file or '-' for stdin")
+    .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
+    .option("--defaults <file>", "Alias of --file: video defaults JSON file or '-' for stdin")
     .option("--archive", "Archive this episode")
     .option("--unarchive", "Restore archived episode")
     .action(async (id: string, opts) => {
@@ -76,12 +102,16 @@ export function registerEpisodeCommands(
       if (opts.name !== undefined) body.name = opts.name;
       const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
       if (sortOrder !== undefined) body.sortOrder = sortOrder;
-      if (opts.defaults !== undefined) {
-        body.defaults = await readJsonInput(rt, opts.defaults);
+      const defaultsFile = opts.file ?? opts.defaults;
+      if (defaultsFile !== undefined) {
+        body.defaults = await readJsonInput(rt, defaultsFile);
       }
       if (opts.archive) body.archived = true;
       if (opts.unarchive) body.archived = false;
-      const data = await api.patch<EpisodeInfo>(`/api/episodes/${id}`, body);
+      const data = await api.patch<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(id)}`,
+        body
+      );
       emitResult(rt, data, () => `Updated episode ${data.id} (${data.name})`);
     });
 
@@ -92,7 +122,9 @@ export function registerEpisodeCommands(
       const { rt, api } = getCtx();
       let summary = `Permanently delete episode ${id} and all its shots.`;
       try {
-        const existing = await api.get<EpisodeInfo>(`/api/episodes/${id}`);
+        const existing = await api.get<EpisodeInfo>(
+          `/api/episodes/${encodeURIComponent(id)}`
+        );
         summary = `Permanently delete episode "${existing.name}" (${id}) with ${existing.shots?.length ?? 0} shot(s).`;
       } catch {
         // Use generic summary
@@ -102,7 +134,9 @@ export function registerEpisodeCommands(
         target: id,
         summary,
       });
-      const data = await api.delete<{ ok: boolean }>(`/api/episodes/${id}`);
+      const data = await api.delete<{ ok: boolean }>(
+        `/api/episodes/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data, () => `Deleted episode ${id}`);
     });
 
@@ -114,7 +148,9 @@ export function registerEpisodeCommands(
     .description("Get episode canvas JSON (nodes, edges, viewport)")
     .action(async (episodeId: string) => {
       const { rt, api } = getCtx();
-      const ep = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+      const ep = await api.get<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(episodeId)}`
+      );
       emitResult(rt, ep.canvas ?? { nodes: [], edges: [] });
     });
 
@@ -127,7 +163,9 @@ export function registerEpisodeCommands(
       const payload = await readJsonInput(rt, opts.file);
       let summary = `Overwrite entire canvas for episode ${episodeId}.`;
       try {
-        const existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+        const existing = await api.get<EpisodeInfo>(
+          `/api/episodes/${encodeURIComponent(episodeId)}`
+        );
         const nCount = existing.canvas?.nodes?.length ?? 0;
         const eCount = existing.canvas?.edges?.length ?? 0;
         if (nCount > 0 || eCount > 0) {
@@ -141,7 +179,10 @@ export function registerEpisodeCommands(
         target: episodeId,
         summary,
       });
-      const data = await api.put(`/api/episodes/${episodeId}/canvas`, payload);
+      const data = await api.put(
+        `/api/episodes/${encodeURIComponent(episodeId)}/canvas`,
+        payload
+      );
       emitResult(rt, data, () => `Updated canvas for episode ${episodeId}`);
     });
 
@@ -155,7 +196,9 @@ export function registerEpisodeCommands(
     .description("Get episode storyboard draft JSON")
     .action(async (episodeId: string) => {
       const { rt, api } = getCtx();
-      const ep = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+      const ep = await api.get<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(episodeId)}`
+      );
       emitResult(rt, ep.storyboard ?? null);
     });
 
@@ -169,7 +212,9 @@ export function registerEpisodeCommands(
       let existingShots = 0;
       let epName = episodeId;
       try {
-        const existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+        const existing = await api.get<EpisodeInfo>(
+          `/api/episodes/${encodeURIComponent(episodeId)}`
+        );
         epName = existing.name;
         existingShots = existing.storyboard?.shots?.length ?? 0;
       } catch {
@@ -182,7 +227,10 @@ export function registerEpisodeCommands(
           summary: `Overwrite existing storyboard draft of "${epName}" (${existingShots} shots).`,
         });
       }
-      const data = await api.put(`/api/episodes/${episodeId}/storyboard`, payload);
+      const data = await api.put(
+        `/api/episodes/${encodeURIComponent(episodeId)}/storyboard`,
+        payload
+      );
       emitResult(rt, data, () => `Updated storyboard for episode ${episodeId}`);
     });
 
@@ -192,7 +240,8 @@ export function registerEpisodeCommands(
       "Generate episode storyboard via AI text model and immediately update shots and canvas (preserving shots that already have a video)"
     )
     .option("--story <text>", "Story summary text")
-    .option("--story-file <path>", "Read story text from file or '-' for stdin")
+    .option("-f, --file <path>", "Read story text from file or '-' for stdin")
+    .option("--story-file <path>", "Alias of --file: read story text from file or '-' for stdin")
     .option("--duration <sec>", "Optional target total duration in seconds")
     .option("--shot-count <n>", "Optional fixed shot count")
     .option("--mode-strategy <strategy>", "auto | i2v | ref2va", "i2v")
@@ -200,16 +249,19 @@ export function registerEpisodeCommands(
     .option("--style-hint <text>", "Optional style hint", "")
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
+      const storyFile = opts.file ?? opts.storyFile;
       const story =
-        opts.storyFile !== undefined
-          ? (await readTextInput(rt, opts.storyFile)).trim()
+        storyFile !== undefined
+          ? (await readTextInput(rt, storyFile)).trim()
           : (opts.story ?? "").trim();
       if (!story) {
-        throw new Error("Provide --story <text> or --story-file <path|->");
+        throw new Error("Provide --story <text> or -f/--file <path|->");
       }
 
       try {
-        const existing = await api.get<EpisodeInfo>(`/api/episodes/${episodeId}`);
+        const existing = await api.get<EpisodeInfo>(
+          `/api/episodes/${encodeURIComponent(episodeId)}`
+        );
         const count = existing.shots?.length ?? 0;
         if (count > 0) {
           await requireConfirmation(rt, {
@@ -219,7 +271,12 @@ export function registerEpisodeCommands(
           });
         }
       } catch (err) {
-        if (err instanceof Error && err.name === "CliError") throw err;
+        if (
+          err instanceof DryRunAbort ||
+          (err instanceof Error && err.name === "CliError")
+        ) {
+          throw err;
+        }
       }
 
       const body: Record<string, unknown> = {
@@ -234,7 +291,7 @@ export function registerEpisodeCommands(
       if (shotCount !== undefined) body.shotCount = shotCount;
 
       const data = await api.post(
-        `/api/episodes/${episodeId}/storyboard/generate`,
+        `/api/episodes/${encodeURIComponent(episodeId)}/storyboard/generate`,
         body
       );
       emitResult(rt, data);
@@ -253,7 +310,7 @@ export function registerEpisodeCommands(
       if (opts.story !== undefined) body.story = opts.story;
       if (opts.styleHint !== undefined) body.styleHint = opts.styleHint;
       const data = await api.post(
-        `/api/episodes/${episodeId}/storyboard/extract-assets`,
+        `/api/episodes/${encodeURIComponent(episodeId)}/storyboard/extract-assets`,
         body
       );
       emitResult(rt, data);
@@ -269,7 +326,9 @@ export function registerEpisodeCommands(
     .description("Generate subtitles for all shots in an episode via AI text model")
     .action(async (episodeId: string) => {
       const { rt, api } = getCtx();
-      const data = await api.post(`/api/episodes/${episodeId}/subtitles/generate`);
+      const data = await api.post(
+        `/api/episodes/${encodeURIComponent(episodeId)}/subtitles/generate`
+      );
       emitResult(rt, data);
     });
 
@@ -330,7 +389,10 @@ export function registerEpisodeCommands(
         };
       }
 
-      const data = await api.post(`/api/episodes/${episodeId}/stitch`, body);
+      const data = await api.post(
+        `/api/episodes/${encodeURIComponent(episodeId)}/stitch`,
+        body
+      );
       emitResult(rt, data);
     });
 
@@ -345,7 +407,7 @@ export function registerEpisodeCommands(
       const { rt, api } = getCtx();
       const outPath = opts.out ?? `${episodeId}.zip`;
       const { bytes, contentType } = await api.requestBytes(
-        `/api/episodes/${episodeId}/bundle`
+        `/api/episodes/${encodeURIComponent(episodeId)}/bundle`
       );
       await writeFile(outPath, bytes);
       emitResult(
@@ -366,7 +428,7 @@ export function registerEpisodeCommands(
       const form = new FormData();
       form.append("file", file, basename(zipPath));
       const data = await api.postForm<ImportEpisodeBundleResult>(
-        `/api/projects/${projectId}/episodes/import-bundle`,
+        `/api/projects/${encodeURIComponent(projectId)}/episodes/import-bundle`,
         form
       );
       emitResult(

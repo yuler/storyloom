@@ -187,7 +187,7 @@ storyloom episode import-bundle <projectId> episode.zip
 | `health`        | `storyloom health`                                                                                           |
 | `project`       | `list`, `get`, `create`, `update`, `delete`, `cast add\|remove`                                              |
 | `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload\|set-default\|delete`                             |
-| `episode`       | `get`, `create`, `update`, `delete`, `stitch`, `export-bundle`, `import-bundle`                              |
+| `episode`       | `list`, `get`, `create`, `update`, `delete`, `stitch`, `export-bundle`, `import-bundle`                      |
 | `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
 | `shot`          | `list`, `create`, `update`, `reorder`, `accept-version`, `refine`, `extract-last-frame`, `delete`            |
 | `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |

@@ -2,12 +2,21 @@ export interface CliRuntime {
   apiUrl: string;
   forceJson: boolean;
   yes: boolean;
+  dryRun: boolean;
   isTTY: boolean;
   fetchImpl: typeof fetch;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;
   readStdin: () => Promise<string>;
   promptConfirm: (message: string) => Promise<boolean>;
+}
+
+/** Thrown internally when `--dry-run` emits a preview summary and exits 0. */
+export class DryRunAbort extends Error {
+  constructor() {
+    super("Dry run completed");
+    this.name = "DryRunAbort";
+  }
 }
 
 export class CliError extends Error {

@@ -43,7 +43,9 @@ export function registerProjectCommands(
     .description("Get project details")
     .action(async (id: string) => {
       const { rt, api } = getCtx();
-      const data = await api.get<ProjectSummary>(`/api/projects/${id}`);
+      const data = await api.get<ProjectSummary>(
+        `/api/projects/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data);
     });
 
@@ -53,14 +55,16 @@ export function registerProjectCommands(
     .requiredOption("--name <name>", "Project name")
     .option("--style-prefix <text>", "Style prefix prepended to shot prompts")
     .option("--style-suffix <text>", "Style suffix appended to shot prompts")
-    .option("--defaults <json-or-file>", "Video defaults JSON file or '-' for stdin")
+    .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
+    .option("--defaults <json-or-file>", "Alias of --file: video defaults JSON file or '-' for stdin")
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
-      if (opts.defaults !== undefined) {
-        body.defaults = await readJsonInput(rt, opts.defaults);
+      const defaultsFile = opts.file ?? opts.defaults;
+      if (defaultsFile !== undefined) {
+        body.defaults = await readJsonInput(rt, defaultsFile);
       }
       const data = await api.post<ProjectSummary>("/api/projects", body);
       emitResult(rt, data, () => `Created project ${data.id} (${data.name})`);
@@ -72,7 +76,8 @@ export function registerProjectCommands(
     .option("--name <name>", "New project name")
     .option("--style-prefix <text>", "Style prefix")
     .option("--style-suffix <text>", "Style suffix")
-    .option("--defaults <file>", "Video defaults JSON file or '-' for stdin")
+    .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
+    .option("--defaults <file>", "Alias of --file: video defaults JSON file or '-' for stdin")
     .option("--archive", "Archive this project")
     .option("--unarchive", "Restore archived project")
     .action(async (id: string, opts) => {
@@ -81,12 +86,16 @@ export function registerProjectCommands(
       if (opts.name !== undefined) body.name = opts.name;
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
-      if (opts.defaults !== undefined) {
-        body.defaults = await readJsonInput(rt, opts.defaults);
+      const defaultsFile = opts.file ?? opts.defaults;
+      if (defaultsFile !== undefined) {
+        body.defaults = await readJsonInput(rt, defaultsFile);
       }
       if (opts.archive) body.archived = true;
       if (opts.unarchive) body.archived = false;
-      const data = await api.patch<ProjectSummary>(`/api/projects/${id}`, body);
+      const data = await api.patch<ProjectSummary>(
+        `/api/projects/${encodeURIComponent(id)}`,
+        body
+      );
       emitResult(rt, data, () => `Updated project ${data.id} (${data.name})`);
     });
 
@@ -97,7 +106,9 @@ export function registerProjectCommands(
       const { rt, api } = getCtx();
       let summary = `Permanently delete project ${id} and all its episodes, shots, and generations.`;
       try {
-        const existing = await api.get<ProjectSummary>(`/api/projects/${id}`);
+        const existing = await api.get<ProjectSummary>(
+          `/api/projects/${encodeURIComponent(id)}`
+        );
         summary = `Permanently delete project "${existing.name}" (${id}) with ${existing.episodes?.length ?? 0} episode(s).`;
       } catch {
         // Proceed with generic summary if lookup fails
@@ -107,7 +118,9 @@ export function registerProjectCommands(
         target: id,
         summary,
       });
-      const data = await api.delete<{ ok: boolean }>(`/api/projects/${id}`);
+      const data = await api.delete<{ ok: boolean }>(
+        `/api/projects/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data, () => `Deleted project ${id}`);
     });
 
@@ -124,7 +137,7 @@ export function registerProjectCommands(
       const body: Record<string, unknown> = { characterId };
       if (opts.portrait !== undefined) body.portraitImageId = opts.portrait;
       const data = await api.post<ProjectSummary>(
-        `/api/projects/${projectId}/cast`,
+        `/api/projects/${encodeURIComponent(projectId)}/cast`,
         body
       );
       emitResult(
@@ -140,7 +153,7 @@ export function registerProjectCommands(
     .action(async (projectId: string, characterId: string) => {
       const { rt, api } = getCtx();
       const data = await api.delete<ProjectSummary>(
-        `/api/projects/${projectId}/cast/${characterId}`
+        `/api/projects/${encodeURIComponent(projectId)}/cast/${encodeURIComponent(characterId)}`
       );
       emitResult(
         rt,
