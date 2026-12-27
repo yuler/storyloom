@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -10,7 +10,8 @@ import type {
 } from "@storyloom/shared";
 import { createApp } from "../app";
 import { createDb, type DbContext } from "../db";
-import { assets, episodes, generations } from "../db/schema";
+import { assets, episodes, generations, shots, tasks } from "../db/schema";
+import { finishShotTask } from "../queue/store";
 import { getAssetStore } from "./assetStore";
 import { eq } from "drizzle-orm";
 
@@ -258,5 +259,92 @@ describe("Shot review, soft-discard, accept-version, and filtered enqueue", () =
     expect(impS2.reviewNote).toBe("手部穿帮，镜头改慢一点");
     const impS3 = impData.episode.shots.find((s) => s.name === "分镜 03")!;
     expect(impS3.reviewStatus).toBe("pending");
+  });
+
+  it("resets needs_rerun to unreviewed on finishShotTask while preserving reviewNote and leaving ok/pending unchanged", async () => {
+    const { app, dbCtx, dir } = await makeWorkspace();
+    const json = { "Content-Type": "application/json" };
+
+    const proj = (await (
+      await app.request("/api/projects", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ name: "重跑状态流转测试" }),
+      })
+    ).json()) as { id: string; episodes: Array<{ id: string }> };
+    const episodeId = proj.episodes[0].id;
+
+    const createShot = async (name: string) =>
+      (await (
+        await app.request("/api/shots", {
+          method: "POST",
+          headers: json,
+          body: JSON.stringify({ episodeId, name, prompt: "画面描述", mode: "t2v" }),
+        })
+      ).json()) as Shot;
+
+    const sRerun = await createShot("待重跑镜头");
+    const sOk = await createShot("已OK镜头");
+    const sPending = await createShot("待定镜头");
+
+    const patchStatus = async (
+      shotId: string,
+      reviewStatus: Shot["reviewStatus"],
+      reviewNote: string
+    ) =>
+      (await (
+        await app.request(`/api/shots/${shotId}`, {
+          method: "PATCH",
+          headers: json,
+          body: JSON.stringify({ reviewStatus, reviewNote }),
+        })
+      ).json()) as Shot;
+
+    const rerunBefore = await patchStatus(sRerun.id, "needs_rerun", "动作僵硬");
+    await patchStatus(sOk.id, "ok", "已通过");
+    await patchStatus(sPending.id, "pending", "再看看");
+
+    const enq = (await (
+      await app.request("/api/queue/enqueue", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ shotIds: [sRerun.id, sOk.id, sPending.id] }),
+      })
+    ).json()) as {
+      queued: Array<{ shotId: string; generationId: string; taskId: string }>;
+    };
+    expect(enq.queued).toHaveLength(3);
+
+    for (const item of enq.queued) {
+      const taskRow = (await dbCtx.db.query.tasks.findFirst({
+        where: eq(tasks.id, item.taskId),
+      }))!;
+      const genRow = (await dbCtx.db.query.generations.findFirst({
+        where: eq(generations.id, item.generationId),
+      }))!;
+      const clipPath = path.join(dir, `${item.generationId}.mp4`);
+      writeFileSync(clipPath, new Uint8Array([0, 1, 2, 3]));
+      await finishShotTask(
+        dbCtx.db,
+        { task: taskRow, generation: genRow, params: { shotName: item.shotId } },
+        clipPath
+      );
+    }
+
+    const rerunAfter = (await dbCtx.db.query.shots.findFirst({
+      where: eq(shots.id, sRerun.id),
+    }))!;
+    const okAfter = (await dbCtx.db.query.shots.findFirst({
+      where: eq(shots.id, sOk.id),
+    }))!;
+    const pendingAfter = (await dbCtx.db.query.shots.findFirst({
+      where: eq(shots.id, sPending.id),
+    }))!;
+
+    expect(rerunAfter.reviewStatus).toBe("unreviewed");
+    expect(rerunAfter.reviewNote).toBe("动作僵硬");
+    expect(rerunAfter.reviewUpdatedAt).toBe(rerunBefore.reviewUpdatedAt ?? null);
+    expect(okAfter.reviewStatus).toBe("ok");
+    expect(pendingAfter.reviewStatus).toBe("pending");
   });
 });

@@ -168,6 +168,12 @@ export async function finishShotTask(
     where: eq(shots.id, row.generation.shotId),
   });
   if (shot) {
+    if (shot.reviewStatus === "needs_rerun") {
+      await db
+        .update(shots)
+        .set({ reviewStatus: "unreviewed", updatedAt: now })
+        .where(eq(shots.id, shot.id));
+    }
     await setCanvasActiveVersionForShot(
       db,
       shot.episodeId,

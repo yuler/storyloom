@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import type { GenerationView } from "@storyloom/shared";
+import { describeAspectRatio, type GenerationView } from "@storyloom/shared";
 import { Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,11 @@ export function PolishCompareView({
   onPickRight,
   onSelectActiveVersion,
 }: PolishCompareViewProps) {
+  const { orientation } = describeAspectRatio(
+    aspectRatio.width,
+    aspectRatio.height
+  );
+
   const panes = [
     {
       side: "旧版 / 对照",
@@ -105,22 +110,29 @@ export function PolishCompareView({
                 </button>
               </div>
             </div>
-            <div
-              style={{
-                aspectRatio: `${aspectRatio.width} / ${aspectRatio.height}`,
-              }}
-              className="overflow-hidden rounded-lg bg-zinc-950"
-            >
-              <video
-                ref={pane.ref}
-                key={pane.ver.assetUrl}
-                src={pane.ver.assetUrl!}
-                poster={posterUrl}
-                controls
-                preload="metadata"
-                onEnded={onSyncEnded}
-                className="size-full object-contain"
-              />
+            <div className="flex w-full justify-center">
+              <div
+                style={{
+                  aspectRatio: `${aspectRatio.width} / ${aspectRatio.height}`,
+                }}
+                className={cn(
+                  "overflow-hidden rounded-lg bg-zinc-950",
+                  orientation === "portrait"
+                    ? "h-[46vh] max-w-full"
+                    : "max-h-[48vh] w-full"
+                )}
+              >
+                <video
+                  ref={pane.ref}
+                  key={pane.ver.assetUrl}
+                  src={pane.ver.assetUrl!}
+                  poster={posterUrl}
+                  controls
+                  preload="metadata"
+                  onEnded={onSyncEnded}
+                  className="size-full object-contain"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
               <span>
