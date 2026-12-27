@@ -149,6 +149,34 @@ export function useEpisodeCanvas({
           baseNodes: lastSyncedRef.current?.nodes,
           baseEdges: lastSyncedRef.current?.edges,
         });
+        // Rebase undo/redo snapshots onto the same remote update so that undoing
+        // a local edit does not drop remote changes (e.g. generated assets or
+        // nodes added on the server) that were merged while editing.
+        const rebaseSnapshot = (snapshot: CanvasSnapshot): CanvasSnapshot => {
+          const rebased = mergeRemoteCanvasUpdate({
+            localNodes: snapshot.nodes,
+            localEdges: snapshot.edges,
+            remoteNodes: hydratedNodes,
+            remoteEdges: hydratedEdges,
+            baseNodes: lastSyncedRef.current?.nodes,
+            baseEdges: lastSyncedRef.current?.edges,
+          });
+          return rebased.changed
+            ? { nodes: rebased.nodes, edges: rebased.edges }
+            : snapshot;
+        };
+        const currentHistory = historyRef.current;
+        if (currentHistory.past.length > 0 || currentHistory.future.length > 0) {
+          const nextHistory: CanvasHistoryState = {
+            past: currentHistory.past.map(rebaseSnapshot),
+            future: currentHistory.future.map(rebaseSnapshot),
+          };
+          historyRef.current = nextHistory;
+          setHistory(nextHistory);
+        }
+        if (dragSnapshotRef.current) {
+          dragSnapshotRef.current = rebaseSnapshot(dragSnapshotRef.current);
+        }
         lastSyncedRef.current = cloneCanvasSnapshot(hydratedNodes, hydratedEdges);
         if (merged.changed) {
           latestStateRef.current = { nodes: merged.nodes, edges: merged.edges };
