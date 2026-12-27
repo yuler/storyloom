@@ -2,7 +2,7 @@ import {
   StoryloomApiError,
   StoryloomHttpClient,
   type FetchLike,
-} from "@storyloom/shared";
+} from "@storyloom/shared/httpClient";
 import {
   fetchSingleImage,
   type DownloadFailure,
