@@ -383,4 +383,35 @@ describe("Storyloom CLI", () => {
     const reorderCsv = await execCli(["character", "reorder", `${c1.id},${c2.id}`]);
     expect(reorderCsv.code).toBe(0);
   });
+
+  it("replaces shot keyframes from --keyframes-file", async () => {
+    const created = await execCli(["project", "create", "--name", "KF Demo"]);
+    const epId = (JSON.parse(created.out) as { episodes: Array<{ id: string }> })
+      .episodes[0].id;
+    const shot = await execCli(["shot", "create", epId, "--mode", "i2v", "--image-prompt", "Old"]);
+    const shotId = (JSON.parse(shot.out) as { id: string }).id;
+
+    const keyframes = [
+      { role: "first", prompt: "Desk wide shot" },
+      { role: "middle", position: 40, prompt: "Same framing, he leans in" },
+      { role: "last", prompt: "Same framing, he slumps" },
+    ];
+    const updated = await execCli(["shot", "update", shotId, "--keyframes-file", "-"], {
+      stdin: JSON.stringify(keyframes),
+    });
+    expect(updated.code).toBe(0);
+    const dto = JSON.parse(updated.out) as {
+      imagePrompt: string;
+      keyframePrompts: Array<{ role: string; position?: number; prompt: string }>;
+    };
+    expect(dto.imagePrompt).toBe("Desk wide shot");
+    expect(dto.keyframePrompts.map((k) => k.role)).toEqual(["first", "middle", "last"]);
+    expect(dto.keyframePrompts[1]).toMatchObject({ position: 40, prompt: keyframes[1].prompt });
+
+    const invalid = await execCli(["shot", "update", shotId, "--keyframes-file", "-"], {
+      stdin: JSON.stringify([{ role: "end", prompt: "x" }]),
+    });
+    expect(invalid.code).not.toBe(0);
+    expect(invalid.err).toContain("--keyframes-file");
+  });
 });

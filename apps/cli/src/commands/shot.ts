@@ -1,3 +1,4 @@
+import { ShotKeyframePromptSchema } from "@storyloom/shared";
 import type { Command } from "commander";
 import type { ApiClient, CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
@@ -8,6 +9,23 @@ import {
   parseOptionalInt,
   readTextInput,
 } from "../io";
+
+async function readKeyframesFile(rt: CliRuntime, path: string) {
+  const raw = await readTextInput(rt, path);
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    throw new Error("--keyframes-file must contain valid JSON");
+  }
+  const parsed = ShotKeyframePromptSchema.array().safeParse(json);
+  if (!parsed.success) {
+    throw new Error(
+      `--keyframes-file must be a JSON array of {role, position?, prompt}: ${parsed.error.message}`
+    );
+  }
+  return parsed.data;
+}
 
 interface ShotItem {
   id: string;
@@ -122,6 +140,10 @@ export function registerShotCommands(
     .option("--name <name>", "Shot name")
     .option("--sort-order <n>", "Sort order integer")
     .option("--image-prompt <text>", "Keyframe image prompt text")
+    .option(
+      "--keyframes-file <path>",
+      "Replace all keyframes from a JSON array of {role, position?, prompt} (file or '-' for stdin)"
+    )
     .option("--prompt <text>", "Video prompt text")
     .option("-f, --file <path>", "Read prompt from file or '-' for stdin")
     .option("--prompt-file <path>", "Alias of --file: read prompt from file or '-' for stdin")
@@ -145,6 +167,12 @@ export function registerShotCommands(
       const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
       if (sortOrder !== undefined) body.sortOrder = sortOrder;
       if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
+      if (opts.keyframesFile !== undefined) {
+        if (opts.keyframesFile === "-" && (opts.file ?? opts.promptFile) === "-") {
+          throw new Error("--keyframes-file and --file cannot both read stdin");
+        }
+        body.keyframePrompts = await readKeyframesFile(rt, opts.keyframesFile);
+      }
       const promptFile = opts.file ?? opts.promptFile;
       if (promptFile !== undefined) {
         body.prompt = (await readTextInput(rt, promptFile)).trim();
