@@ -57,6 +57,7 @@ export interface PatchPanelElements {
   autoRowEl: HTMLElement;
   autoBtn: HTMLButtonElement;
   stopBtn: HTMLButtonElement;
+  pauseAfterFirstCheckbox: HTMLInputElement | null;
   previewModal: HTMLElement;
   previewTitle: HTMLElement;
   previewQueueBtn: HTMLButtonElement;
@@ -95,6 +96,9 @@ export function getPatchPanelElements(): PatchPanelElements {
     autoRowEl: document.getElementById("patch-auto-row") as HTMLElement,
     autoBtn: document.getElementById("patch-auto-btn") as HTMLButtonElement,
     stopBtn: document.getElementById("patch-stop-btn") as HTMLButtonElement,
+    pauseAfterFirstCheckbox: document.getElementById(
+      "patch-pause-after-first",
+    ) as HTMLInputElement | null,
     previewModal: document.getElementById("patch-preview-modal") as HTMLElement,
     previewTitle: document.getElementById("patch-preview-title") as HTMLElement,
     previewQueueBtn: document.getElementById("patch-preview-queue-btn") as HTMLButtonElement,

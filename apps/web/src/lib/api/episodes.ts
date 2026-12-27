@@ -16,6 +16,7 @@ import type {
   ShotReviewStatus,
   StitchEpisodeRequest,
   StoryboardKeyframeStrategy,
+  StoryboardLongTakeStrategy,
   StoryboardModeStrategy,
   StoryboardShotRefineRequest,
   VideoDefaults,
@@ -60,6 +61,7 @@ export const episodesApi = {
       shotCount?: number | null;
       modeStrategy?: StoryboardModeStrategy;
       keyframeStrategy?: StoryboardKeyframeStrategy;
+      longTakeStrategy?: StoryboardLongTakeStrategy;
       characterIds?: string[];
       characterStylingMap?: Record<string, CharacterStyling>;
       projectAssetIds?: string[];

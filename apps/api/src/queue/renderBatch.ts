@@ -14,6 +14,10 @@ import { runs } from "../db/schema";
 import { gpuChain, prepareShotSpec } from "./jobFiles";
 import { applyRemoteMetricsToRun, recordColabShotRun } from "./colabMetrics";
 import {
+  blockDependentHandoffTasks,
+  completeHandoffForDependentTasks,
+} from "./handoff";
+import {
   claimNextQueuedTask,
   countQueuedTasks,
   failShotTask,
@@ -65,6 +69,12 @@ export async function executeRenderBatch(
     { task: TaskRow; generation: GenerationRow; params: GenerationParams }
   >();
   const pending: Promise<unknown>[] = [];
+  const drainPendingEvents = async () => {
+    while (pending.length > 0) {
+      const batch = pending.splice(0, pending.length);
+      await Promise.all(batch);
+    }
+  };
   const patchRun = (patch: Partial<typeof runs.$inferInsert>) =>
     p.db.update(runs).set(patch).where(eq(runs.id, p.runId));
   const jobMeta = { session: p.sessionName, gpu: gpuChain(p.gpu ?? "L4") };
@@ -82,12 +92,27 @@ export async function executeRenderBatch(
           const remaining = await countQueuedTasks(p.db);
           const suffix = remaining > 0 ? `（剩余排队 ${remaining} 个）` : "";
           p.log(`[task] 开始渲染：${label}${suffix}`);
+          if (row?.params.sanitizedChanges?.length) {
+            p.log(
+              `[h3] 自动清洗 (${label})：${row.params.sanitizedChanges.join("、")}`
+            );
+          }
           break;
         }
         case "shot_done": {
           const row = taskByGeneration.get(e.shot_id);
           if (row) {
             await finishShotTask(p.db, row, e.path);
+            const handoffs = await completeHandoffForDependentTasks(
+              p.db,
+              row.generation.shotId,
+              row.generation.id
+            );
+            for (const h of handoffs) {
+              p.log(
+                `[chain] 已从「${row.params.shotName || row.generation.shotId}」提取真实尾帧并注入接力镜「${h.shotName || h.shotId}」`
+              );
+            }
             await recordColabShotRun(p.db, {
               runId: p.runId,
               taskId: row.task.id,
@@ -115,6 +140,15 @@ export async function executeRenderBatch(
           const row = taskByGeneration.get(e.shot_id);
           if (row) {
             await failShotTask(p.db, row.task.id, row.generation.id, e.error);
+            const blocked = await blockDependentHandoffTasks(
+              p.db,
+              row.generation.shotId
+            );
+            for (const b of blocked) {
+              p.log(
+                `[chain] 前镜失败，已阻断接力镜「${b.shotName || b.shotId}」`
+              );
+            }
             await recordColabShotRun(p.db, {
               runId: p.runId,
               taskId: row.task.id,
@@ -165,6 +199,7 @@ export async function executeRenderBatch(
       claimNextShot: async (): Promise<DynamicShotSpec | null> => {
         for (;;) {
           if (p.signal.aborted) return null;
+          await drainPendingEvents();
           const row = await claimNextQueuedTask(p.db, p.runId);
           if (!row) return null;
           claimedRows.push(row);
@@ -211,7 +246,7 @@ export async function executeRenderBatch(
     fatal = (err as Error).message;
     p.log(`batch in run ${p.runId} crashed: ${fatal}`);
   }
-  await Promise.all(pending);
+  await drainPendingEvents();
 
   const requeue = summary?.status === "aborted" || summary?.status === "budget";
   await settleUnfinishedTasks(p.db, claimedRows, requeue, fatal ?? summary?.error ?? "未完成");

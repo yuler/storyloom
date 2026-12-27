@@ -13,6 +13,7 @@ import {
   resolveDefaults,
   StitchEpisodeRequestSchema,
   StoryboardKeyframeStrategySchema,
+  StoryboardLongTakeStrategySchema,
   StoryboardModeStrategySchema,
   StoryboardShotRefineRequestSchema,
   upsertShotImageOnCanvas,
@@ -63,7 +64,8 @@ const generateStoryboardSchema = z.object({
   durationSec: z.coerce.number().positive().max(600).nullable().optional(),
   shotCount: z.coerce.number().int().positive().max(50).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
-  keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("rich"),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("balanced"),
+  longTakeStrategy: StoryboardLongTakeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
   projectAssetIds: z.array(z.string()).optional(),
@@ -456,6 +458,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: parsed.data.modeStrategy,
           keyframeStrategy: parsed.data.keyframeStrategy,
+          longTakeStrategy: parsed.data.longTakeStrategy,
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
@@ -510,6 +513,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: parsed.data.modeStrategy,
         keyframeStrategy: parsed.data.keyframeStrategy,
+        longTakeStrategy: parsed.data.longTakeStrategy,
         characterIds: charRows.map((ch) => ch.id),
         characterImageMap: prevImageMap,
         characterStylingMap: effectiveStylingMap,
@@ -898,7 +902,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           keyframeStrategy:
             parsed.data.keyframeStrategy ??
             storyboard?.keyframeStrategy ??
-            "rich",
+            "balanced",
           title: parsed.data.title,
           durationSec: parsed.data.durationSec,
           mode: parsed.data.mode,

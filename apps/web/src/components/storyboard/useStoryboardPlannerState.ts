@@ -9,6 +9,7 @@ import {
   type Project,
   type ProjectAsset,
   type StoryboardKeyframeStrategy,
+  type StoryboardLongTakeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -33,6 +34,7 @@ interface UseStoryboardPlannerStateParams {
     shotCount?: number | null;
     modeStrategy: StoryboardModeStrategy;
     keyframeStrategy?: StoryboardKeyframeStrategy;
+    longTakeStrategy?: StoryboardLongTakeStrategy;
     characterIds: string[];
     characterStylingMap?: Record<string, CharacterStyling>;
     projectAssetIds?: string[];
@@ -97,7 +99,11 @@ export function useStoryboardPlannerState({
   );
   const [keyframeStrategy, setKeyframeStrategy] =
     useState<StoryboardKeyframeStrategy>(
-      storyboard?.keyframeStrategy ?? "rich"
+      storyboard?.keyframeStrategy ?? "balanced"
+    );
+  const [longTakeStrategy, setLongTakeStrategy] =
+    useState<StoryboardLongTakeStrategy>(
+      storyboard?.longTakeStrategy ?? "auto"
     );
   const [styleHint, setStyleHint] = useState(storyboard?.styleHint ?? "");
 
@@ -134,7 +140,8 @@ export function useStoryboardPlannerState({
       storyboard?.shotCount != null ? String(storyboard.shotCount) : ""
     );
     setModeStrategy(storyboard?.modeStrategy ?? "i2v");
-    setKeyframeStrategy(storyboard?.keyframeStrategy ?? "rich");
+    setKeyframeStrategy(storyboard?.keyframeStrategy ?? "balanced");
+    setLongTakeStrategy(storyboard?.longTakeStrategy ?? "auto");
     setStyleHint(storyboard?.styleHint ?? "");
     setSelectedCharIds(defaultCharIds);
     setCharacterStylingMap(storyboard?.characterStylingMap ?? {});
@@ -188,6 +195,7 @@ export function useStoryboardPlannerState({
           : null,
       modeStrategy,
       keyframeStrategy,
+      longTakeStrategy,
       characterIds: selectedCharIds,
       characterImageMap: storyboard?.characterImageMap ?? {},
       characterStylingMap,
@@ -203,6 +211,7 @@ export function useStoryboardPlannerState({
     shotCountStr,
     modeStrategy,
     keyframeStrategy,
+    longTakeStrategy,
     selectedCharIds,
     storyboard?.characterImageMap,
     storyboard?.projectAssetImageMap,
@@ -276,6 +285,7 @@ export function useStoryboardPlannerState({
         shotCount: parsedCount,
         modeStrategy,
         keyframeStrategy,
+        longTakeStrategy,
         characterIds: selectedCharIds,
         characterStylingMap,
         projectAssetIds: selectedAssetIds,
@@ -438,6 +448,8 @@ export function useStoryboardPlannerState({
     setModeStrategy,
     keyframeStrategy,
     setKeyframeStrategy,
+    longTakeStrategy,
+    setLongTakeStrategy,
     styleHint,
     setStyleHint,
     selectedCharIds,

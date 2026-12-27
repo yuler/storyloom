@@ -329,4 +329,151 @@ describe("storyboard helpers", () => {
     expect(charNodes.length).toBe(2);
     expect(charNodes.map((n) => n.data.imageIds)).toEqual([["img_p2"], ["img_p1"]]);
   });
+
+  it("supports two-stage Gemini copy (first_only / followup_only) and skips chained first frames", () => {
+    const chars = new Map([
+      [
+        "chr_1",
+        {
+          id: "chr_1",
+          name: "小林",
+          images: [
+            {
+              id: "img_p1",
+              characterId: "chr_1",
+              kind: "portrait" as const,
+              label: "默认定妆",
+              assetId: "ast_p1",
+              assetUrl: "/api/assets/ast_p1/file",
+              isDefault: true,
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    ]);
+    const assets = new Map([
+      [
+        "pas_scene",
+        {
+          id: "pas_scene",
+          kind: "scene" as const,
+          name: "办公室",
+          description: "开放式工位",
+          imagePrompt: "",
+          images: [
+            {
+              id: "pai_1",
+              projectAssetId: "pas_scene",
+              label: "默认",
+              assetId: "ast_scene",
+              assetUrl: "/api/assets/ast_scene/file",
+              isDefault: true,
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+      [
+        "pas_prop",
+        {
+          id: "pas_prop",
+          kind: "prop" as const,
+          name: "咖啡杯",
+          description: "白色陶瓷杯",
+          imagePrompt: "",
+          images: [
+            {
+              id: "pai_2",
+              projectAssetId: "pas_prop",
+              label: "默认",
+              assetId: "ast_prop",
+              assetUrl: "/api/assets/ast_prop/file",
+              isDefault: true,
+              createdAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const storyboard: EpisodeStoryboard = {
+      story: "办公室连续接力长镜头测试",
+      durationSec: 16,
+      shotCount: 2,
+      modeStrategy: "i2v",
+      characterIds: ["chr_1"],
+      characterImageMap: {},
+      projectAssetIds: ["pas_scene", "pas_prop"],
+      styleHint: "",
+      updatedAt: "2026-01-01T00:00:00Z",
+      shots: [
+        {
+          id: "sb_1",
+          order: 1,
+          title: "起势",
+          durationSec: 8,
+          mode: "i2v",
+          characterIds: ["chr_1"],
+          projectAssetIds: ["pas_scene", "pas_prop"],
+          imagePrompt: "镜1首帧画面",
+          keyframes: [
+            { role: "first", prompt: "镜1首帧画面" },
+            { role: "last", prompt: "镜1尾帧画面" },
+          ],
+          videoPrompt: "镜1动作。",
+          subtitle: "",
+          continueFromPrev: false,
+        },
+        {
+          id: "sb_2",
+          order: 2,
+          title: "接力续拍",
+          durationSec: 8,
+          mode: "i2v",
+          characterIds: ["chr_1"],
+          projectAssetIds: ["pas_scene", "pas_prop"],
+          imagePrompt: "镜2首帧（应被跳过）",
+          keyframes: [
+            { role: "first", prompt: "镜2首帧（应被跳过）" },
+            { role: "last", prompt: "镜2尾帧画面" },
+          ],
+          videoPrompt: "镜2续拍动作。",
+          subtitle: "",
+          continueFromPrev: true,
+        },
+      ],
+    };
+
+    const stage1 = buildGeminiStoryboardCopyAll(
+      storyboard,
+      chars,
+      "",
+      undefined,
+      assets,
+      undefined,
+      { stage: "first_only" }
+    );
+    expect(stage1).toContain("阶段 1：全部独立首帧");
+    expect(stage1).toContain("镜1首帧画面");
+    expect(stage1).not.toContain("镜2首帧（应被跳过）");
+    expect(stage1).not.toContain("镜1尾帧画面");
+
+    const stage2 = buildGeminiStoryboardCopyAll(
+      storyboard,
+      chars,
+      "",
+      undefined,
+      assets,
+      undefined,
+      { stage: "followup_only" }
+    );
+    expect(stage2).toContain("阶段 2：中/尾帧锁首帧局部演进");
+    expect(stage2).toContain("镜1尾帧画面");
+    expect(stage2).toContain("镜2尾帧画面");
+    expect(stage2).toContain("基于镜 1 首帧局部微调");
+    expect(stage2).toContain("基于镜 1 尾帧局部微调");
+    expect(stage2).toContain("咖啡杯");
+    expect(stage2).not.toContain("【场景】办公室");
+  });
 });

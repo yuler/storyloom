@@ -13,8 +13,15 @@ import { getMachineId } from "../config";
 import type { AppDb } from "../db";
 import { assets, episodes, generations, projects, runs, shots, tasks } from "../db/schema";
 import { getAssetStore } from "../lib/assetStore";
+import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
+import {
+  blockDependentHandoffTasks,
+  CHAIN_BLOCKED_ERROR,
+  getHandoffDependencyState,
+  type ExtractLastFrameFn,
+} from "./handoff";
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type GenerationRow = typeof generations.$inferSelect;
@@ -329,7 +336,16 @@ export async function cancelPendingTask(
   const waiting =
     task.status === "running" && !isActiveGeneration(task.generationId, activeGenerations);
   if (task.status !== "queued" && !waiting) return false;
+  const gen = await db.query.generations.findFirst({
+    where: eq(generations.id, task.generationId),
+  });
   await db.delete(generations).where(eq(generations.id, task.generationId));
+  if (gen) {
+    const depState = await getHandoffDependencyState(db, gen.shotId);
+    if (depState.status === "blocked") {
+      await blockDependentHandoffTasks(db, gen.shotId, CHAIN_BLOCKED_ERROR);
+    }
+  }
   return true;
 }
 
@@ -385,43 +401,91 @@ export async function dismissFinishedTasks(db: AppDb): Promise<number> {
   return rows.length;
 }
 
-/** Mark the single earliest queued task as running for this run and return it with parsed params. */
-export async function claimNextQueuedTask(db: AppDb, runId: string) {
-  const [next] = await db
+/** Mark the single earliest runnable queued task as running for this run and return it with parsed params. */
+export async function claimNextQueuedTask(
+  db: AppDb,
+  runId: string,
+  opts?: { extractLastFrameImpl?: ExtractLastFrameFn }
+) {
+  const queued = await db
     .select({ task: tasks, generation: generations })
     .from(tasks)
     .innerJoin(generations, eq(tasks.generationId, generations.id))
     .where(eq(tasks.status, "queued"))
-    .orderBy(asc(tasks.createdAt))
-    .limit(1);
-  if (!next) return null;
+    .orderBy(asc(tasks.createdAt));
 
-  const params = GenerationParamsSchema.parse(
-    parseJson(next.generation.paramsSnapshotJson, {})
-  );
-  const now = nowIso();
-  await db
-    .update(tasks)
-    .set({
-      status: "running",
-      runId,
-      machineId: getMachineId(),
-      attempts: (next.task.attempts ?? 0) + 1,
-      updatedAt: now,
-    })
-    .where(eq(tasks.id, next.task.id));
-  await db
-    .update(generations)
-    .set({ status: "running" })
-    .where(eq(generations.id, next.generation.id));
-  return {
-    task: { ...next.task, status: "running", runId, updatedAt: now },
-    generation: { ...next.generation, status: "running" },
-    params,
-  };
+  const extractImpl = opts?.extractLastFrameImpl ?? extractShotLastFrame;
+
+  for (const next of queued) {
+    let params = GenerationParamsSchema.parse(
+      parseJson(next.generation.paramsSnapshotJson, {})
+    );
+
+    if (params.handoffFromShotId) {
+      const depState = await getHandoffDependencyState(db, params.handoffFromShotId);
+      if (depState.status === "waiting") {
+        // Previous shot is still queued/running; skip this chained shot for now.
+        continue;
+      }
+      if (depState.status === "blocked") {
+        await failShotTask(db, next.task.id, next.generation.id, depState.reason);
+        await blockDependentHandoffTasks(db, next.generation.shotId, depState.reason);
+        continue;
+      }
+      try {
+        const extracted = await extractImpl(db, {
+          shotId: params.handoffFromShotId,
+          action: "attach_next",
+          generationId: depState.sourceGenerationId,
+          targetShotId: next.generation.shotId,
+        });
+        params = {
+          ...params,
+          refImageAssetId: extracted.asset.id,
+        };
+        delete params.handoffFromShotId;
+        await db
+          .update(generations)
+          .set({ paramsSnapshotJson: JSON.stringify(params) })
+          .where(eq(generations.id, next.generation.id));
+      } catch (err) {
+        const msg = `提取前镜真实尾帧失败，接力长镜已阻断：${(err as Error).message}`;
+        await failShotTask(db, next.task.id, next.generation.id, msg);
+        await blockDependentHandoffTasks(db, next.generation.shotId, CHAIN_BLOCKED_ERROR);
+        continue;
+      }
+    }
+
+    const now = nowIso();
+    await db
+      .update(tasks)
+      .set({
+        status: "running",
+        runId,
+        machineId: getMachineId(),
+        attempts: (next.task.attempts ?? 0) + 1,
+        updatedAt: now,
+      })
+      .where(eq(tasks.id, next.task.id));
+    await db
+      .update(generations)
+      .set({ status: "running" })
+      .where(eq(generations.id, next.generation.id));
+    return {
+      task: { ...next.task, status: "running", runId, updatedAt: now },
+      generation: {
+        ...next.generation,
+        status: "running",
+        paramsSnapshotJson: JSON.stringify(params),
+      },
+      params,
+    };
+  }
+
+  return null;
 }
 
-/** Peek up to `limit` upcoming queued tasks in priority order (without claiming them). */
+/** Peek up to `limit` upcoming ready queued tasks in priority order (skipping chained shots waiting on handoff). */
 export async function peekQueuedTasks(db: AppDb, limit: number) {
   if (limit <= 0) return [];
   const queued = await db
@@ -429,13 +493,26 @@ export async function peekQueuedTasks(db: AppDb, limit: number) {
     .from(tasks)
     .innerJoin(generations, eq(tasks.generationId, generations.id))
     .where(eq(tasks.status, "queued"))
-    .orderBy(asc(tasks.createdAt))
-    .limit(limit);
-  return queued.map(({ task, generation }) => ({
-    task,
-    generation,
-    params: GenerationParamsSchema.parse(parseJson(generation.paramsSnapshotJson, {})),
-  }));
+    .orderBy(asc(tasks.createdAt));
+
+  const ready: Array<{
+    task: TaskRow;
+    generation: GenerationRow;
+    params: ReturnType<typeof GenerationParamsSchema.parse>;
+  }> = [];
+
+  for (const { task, generation } of queued) {
+    if (ready.length >= limit) break;
+    const params = GenerationParamsSchema.parse(
+      parseJson(generation.paramsSnapshotJson, {})
+    );
+    if (params.handoffFromShotId) {
+      // Do not pre-upload chained shots until their real last frame has been extracted.
+      continue;
+    }
+    ready.push({ task, generation, params });
+  }
+  return ready;
 }
 
 /** Return true if any queued task in the queue uses `ref2va` mode. */

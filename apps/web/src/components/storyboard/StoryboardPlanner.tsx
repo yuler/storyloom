@@ -9,6 +9,7 @@ import {
   type GenerationView,
   type Project,
   type StoryboardKeyframeStrategy,
+  type StoryboardLongTakeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -54,6 +55,7 @@ interface StoryboardPlannerProps {
     shotCount?: number | null;
     modeStrategy: StoryboardModeStrategy;
     keyframeStrategy?: StoryboardKeyframeStrategy;
+    longTakeStrategy?: StoryboardLongTakeStrategy;
     characterIds: string[];
     characterStylingMap?: Record<string, CharacterStyling>;
     projectAssetIds?: string[];
@@ -341,6 +343,7 @@ export function StoryboardPlanner({
           shotCountStr={state.shotCountStr}
           modeStrategy={state.modeStrategy}
           keyframeStrategy={state.keyframeStrategy}
+          longTakeStrategy={state.longTakeStrategy}
           styleHint={state.styleHint}
           selectedCharIds={state.selectedCharIds}
           characterStylingMap={state.characterStylingMap}
@@ -354,6 +357,7 @@ export function StoryboardPlanner({
           onShotCountChange={state.setShotCountStr}
           onModeStrategyChange={state.setModeStrategy}
           onKeyframeStrategyChange={state.setKeyframeStrategy}
+          onLongTakeStrategyChange={state.setLongTakeStrategy}
           onStyleHintChange={state.setStyleHint}
           onToggleCharacter={state.toggleCharacter}
           onChangeCharacterStyling={state.handleChangeCharacterStyling}

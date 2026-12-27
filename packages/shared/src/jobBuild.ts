@@ -29,6 +29,10 @@ export const GenerationParamsSchema = z.object({
   middleFrames: z.array(GenerationMiddleFrameSchema).optional(),
   /** ref2va character images, in order. */
   refImageAssetIds: z.array(z.string()).optional(),
+  /** When set, this chained long-take shot awaits & extracts the real last frame from this preceding shot before rendering. */
+  handoffFromShotId: z.string().optional(),
+  /** Compile-time lossless H3 sanitization notes (for auditability). */
+  sanitizedChanges: z.array(z.string()).optional(),
 });
 export type GenerationParams = z.infer<typeof GenerationParamsSchema>;
 

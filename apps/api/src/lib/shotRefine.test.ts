@@ -104,7 +104,7 @@ describe("refineShotContent", () => {
     );
 
     expect(capturedSystem).toContain("MiniMax H3");
-    expect(capturedSystem).toContain("防串音与白描化硬性规范");
+    expect(capturedSystem).toContain("防串音与纯中文极简白描规范");
     expect(capturedSystem).toContain("不要在正文中重复抄写角色的固定声线设定");
     expect(res.videoPrompt).toBe(
       "镜头缓慢推进，原野 (S1) 笑着说：<d>[Chinese] 真没想到啊！</d>"

@@ -170,9 +170,18 @@ export function extractEpisodeKeyframeSlots(params: {
   const sbShots = [...(episode.storyboard?.shots ?? [])].sort(
     (a, b) => a.order - b.order,
   );
+  let prevAnchorUrl: string | undefined;
+  let prevAnchorLabel: string | undefined;
+  let prevShotGroupKey: string | undefined;
+
   for (const s of sbShots) {
     if (s.syncedShotId) coveredShotIds.add(s.syncedShotId);
-    if (s.mode === "ref2va") continue;
+    if (s.mode === "ref2va") {
+      prevAnchorUrl = undefined;
+      prevAnchorLabel = undefined;
+      prevShotGroupKey = undefined;
+      continue;
+    }
 
     const seq = String(s.order).padStart(2, "0");
     const shortTitle = s.title?.trim();
@@ -182,7 +191,7 @@ export function extractEpisodeKeyframeSlots(params: {
       ? canvasShotImages.get(s.syncedShotId)
       : undefined;
 
-    const keyframes =
+    const rawKeyframes =
       s.keyframes && s.keyframes.length > 0
         ? [...s.keyframes].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])
         : [
@@ -194,14 +203,22 @@ export function extractEpisodeKeyframeSlots(params: {
             },
           ];
 
-    const isMulti = keyframes.length > 1;
-    let firstFrameUrl: string | undefined;
-    let firstFrameLabel: string | undefined;
+    const inheritsPrev = Boolean(s.continueFromPrev) && Boolean(prevShotGroupKey);
+    const keyframes = inheritsPrev
+      ? rawKeyframes.filter((kf) => kf.role !== "first")
+      : rawKeyframes;
+
+    const isMulti = rawKeyframes.length > 1;
+    let firstFrameUrl: string | undefined = inheritsPrev ? prevAnchorUrl : undefined;
+    let firstFrameLabel: string | undefined = inheritsPrev ? prevAnchorLabel : undefined;
+    const anchorShotGroupKey = inheritsPrev ? prevShotGroupKey : shotGroupKey;
+    let lastFrameUrl: string | undefined;
+    let lastFrameLabel: string | undefined;
 
     for (const kf of keyframes) {
       const roleLabel = formatRoleLabel(kf.role, kf.position);
       const key = kf.role === "first" ? shotGroupKey : `${shotGroupKey}::${kf.role}`;
-      const label = isMulti ? `${baseLabel}（${roleLabel}）` : baseLabel;
+      const label = isMulti || kf.role !== "first" ? `${baseLabel}（${roleLabel}）` : baseLabel;
       const prompt = (kf.prompt?.trim() || s.imagePrompt?.trim() || "").trim();
       const assetUrl =
         resolveApiAssetUrl(apiUrl, kf.assetUrl, kf.assetId) ||
@@ -213,6 +230,10 @@ export function extractEpisodeKeyframeSlots(params: {
       if (kf.role === "first") {
         firstFrameUrl = assetUrl;
         firstFrameLabel = label;
+      }
+      if (kf.role === "last") {
+        lastFrameUrl = assetUrl;
+        lastFrameLabel = label;
       }
 
       const explicitChars = [
@@ -244,47 +265,79 @@ export function extractEpisodeKeyframeSlots(params: {
         ...(kf.role !== "first" && firstFrameUrl
           ? { firstFrameAssetUrl: firstFrameUrl, firstFrameLabel }
           : {}),
+        ...(kf.role !== "first" && anchorShotGroupKey
+          ? { anchorShotGroupKey }
+          : {}),
         characterIds,
         projectAssetIds,
       });
     }
+
+    prevAnchorUrl = lastFrameUrl ?? firstFrameUrl;
+    prevAnchorLabel = lastFrameUrl ? lastFrameLabel : firstFrameLabel;
+    prevShotGroupKey = shotGroupKey;
   }
 
   const orderedShots = [...(episode.shots ?? [])].sort(
     (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
   );
   let nextOrder = slots.length > 0 ? Math.max(...slots.map((s) => s.order)) + 1 : 1;
+  let prevCanvasAnchorUrl: string | undefined;
+  let prevCanvasAnchorLabel: string | undefined;
+  let prevCanvasGroupKey: string | undefined;
 
   for (const shot of orderedShots) {
     if (coveredShotIds.has(shot.id)) continue;
-    if (shot.mode === "ref2va") continue;
+    if (shot.mode === "ref2va") {
+      prevCanvasAnchorUrl = undefined;
+      prevCanvasAnchorLabel = undefined;
+      prevCanvasGroupKey = undefined;
+      continue;
+    }
 
     const seq = String(nextOrder).padStart(2, "0");
     const baseLabel = shot.name?.trim() || `镜头 ${seq}`;
     const shotGroupKey = `sht:${shot.id}`;
     const boundImgs = canvasShotImages.get(shot.id);
 
-    const keyframes =
+    const rawKeyframes =
       shot.keyframePrompts && shot.keyframePrompts.length > 0
         ? [...shot.keyframePrompts].sort(
             (a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role],
           )
         : [{ role: "first" as const, prompt: shot.imagePrompt ?? "" }];
 
-    const isMulti = keyframes.length > 1;
-    let firstFrameUrl: string | undefined;
-    let firstFrameLabel: string | undefined;
+    const inheritsPrev =
+      Boolean(shot.continueFromPrev) && Boolean(prevCanvasGroupKey);
+    const keyframes = inheritsPrev
+      ? rawKeyframes.filter((kf) => kf.role !== "first")
+      : rawKeyframes;
+
+    const isMulti = rawKeyframes.length > 1;
+    let firstFrameUrl: string | undefined = inheritsPrev
+      ? prevCanvasAnchorUrl
+      : undefined;
+    let firstFrameLabel: string | undefined = inheritsPrev
+      ? prevCanvasAnchorLabel
+      : undefined;
+    const anchorShotGroupKey = inheritsPrev ? prevCanvasGroupKey : shotGroupKey;
+    let lastFrameUrl: string | undefined;
+    let lastFrameLabel: string | undefined;
 
     for (const kf of keyframes) {
       const roleLabel = formatRoleLabel(kf.role, kf.position);
       const key = kf.role === "first" ? shotGroupKey : `${shotGroupKey}::${kf.role}`;
-      const label = isMulti ? `${baseLabel}（${roleLabel}）` : baseLabel;
+      const label = isMulti || kf.role !== "first" ? `${baseLabel}（${roleLabel}）` : baseLabel;
       const prompt = (kf.prompt?.trim() || shot.imagePrompt?.trim() || "").trim();
       const assetUrl = boundImgs?.get(kf.role);
 
       if (kf.role === "first") {
         firstFrameUrl = assetUrl;
         firstFrameLabel = label;
+      }
+      if (kf.role === "last") {
+        lastFrameUrl = assetUrl;
+        lastFrameLabel = label;
       }
 
       const explicitChars = canvasShotChars.get(shot.id) ?? [];
@@ -312,10 +365,16 @@ export function extractEpisodeKeyframeSlots(params: {
         ...(kf.role !== "first" && firstFrameUrl
           ? { firstFrameAssetUrl: firstFrameUrl, firstFrameLabel }
           : {}),
+        ...(kf.role !== "first" && anchorShotGroupKey
+          ? { anchorShotGroupKey }
+          : {}),
         characterIds,
         projectAssetIds,
       });
     }
+    prevCanvasAnchorUrl = lastFrameUrl ?? firstFrameUrl;
+    prevCanvasAnchorLabel = lastFrameUrl ? lastFrameLabel : firstFrameLabel;
+    prevCanvasGroupKey = shotGroupKey;
     nextOrder += 1;
   }
 
@@ -368,6 +427,43 @@ export function resolveReferenceCandidates(params: {
     (project?.cast ?? []).map((c) => [c.characterId, c.portraitImageId]),
   );
 
+  const lockFirstFrameForFollowup = targetSlots.some(
+    (slot) =>
+      (slot.frameRole === "middle" || slot.frameRole === "last") &&
+      Boolean(slot.firstFrameAssetUrl),
+  );
+
+  const firstFrameCandidates: ReferenceImageCandidate[] = [];
+  const seenFirstFrames = new Set<string>();
+  for (const slot of targetSlots) {
+    if (!slot.firstFrameAssetUrl) continue;
+    const dedupeKey = slot.anchorShotGroupKey ?? slot.shotGroupKey;
+    if (seenFirstFrames.has(dedupeKey)) continue;
+    seenFirstFrames.add(dedupeKey);
+    const isFollowupSlot =
+      slot.frameRole === "middle" || slot.frameRole === "last";
+    firstFrameCandidates.push({
+      id: `first:${dedupeKey}`,
+      kind: "first_frame",
+      label:
+        targetSlots.length === 1
+          ? slot.anchorShotGroupKey && slot.anchorShotGroupKey !== slot.shotGroupKey
+            ? `前段锚点·${slot.firstFrameLabel ?? "首帧"}`
+            : "同镜首帧"
+          : `首帧·${slot.firstFrameLabel ?? slot.label}`,
+      sublabel: isFollowupSlot
+        ? "主底图·锁定机位与背景布局"
+        : "锁定机位与坐姿",
+      assetUrl: slot.firstFrameAssetUrl,
+      defaultSelected: isFollowupSlot,
+    });
+  }
+
+  // Stage 2 (middle/last with first frame anchor): put first_frame FIRST as 图 1.
+  if (lockFirstFrameForFollowup) {
+    candidates.push(...firstFrameCandidates);
+  }
+
   const charIds = dedupeStrings(targetSlots.flatMap((s) => s.characterIds));
   for (const charId of charIds) {
     const ch = charById.get(charId);
@@ -418,30 +514,22 @@ export function resolveReferenceCandidates(params: {
     const url = resolveApiAssetUrl(apiUrl, chosen.assetUrl, undefined);
     if (!url) continue;
     const kindLabel = ASSET_KIND_LABELS[pas.kind] ?? "素材";
+    // For Stage 2 follow-up frames anchored on first_frame, uncheck scene refs by default
+    // so Gemini does not redraw the locked camera perspective/background from the scene sheet.
+    const defaultSelected =
+      lockFirstFrameForFollowup && pas.kind === "scene" ? false : true;
     candidates.push({
       id: `pas:${pas.id}:${chosen.id}`,
       kind: "project_asset",
       label: `${kindLabel}·${pas.name}`,
       sublabel: kindLabel,
       assetUrl: url,
-      defaultSelected: true,
+      defaultSelected,
     });
   }
 
-  // Same-shot first frame toggle(s) for middle/last frames
-  const seenFirstFrames = new Set<string>();
-  for (const slot of targetSlots) {
-    if (!slot.firstFrameAssetUrl) continue;
-    if (seenFirstFrames.has(slot.shotGroupKey)) continue;
-    seenFirstFrames.add(slot.shotGroupKey);
-    candidates.push({
-      id: `first:${slot.shotGroupKey}`,
-      kind: "first_frame",
-      label: targetSlots.length === 1 ? "同镜首帧" : `首帧·${slot.firstFrameLabel ?? slot.label}`,
-      sublabel: "锁定机位与坐姿",
-      assetUrl: slot.firstFrameAssetUrl,
-      defaultSelected: false,
-    });
+  if (!lockFirstFrameForFollowup) {
+    candidates.push(...firstFrameCandidates);
   }
 
   // Current image toggle (single-frame local micro-edit)
@@ -474,6 +562,11 @@ export function buildGeminiPatchPrompt(params: {
 
   const lines: string[] = [];
 
+  const firstFrameRefIdx = selectedRefs.findIndex((r) => r.kind === "first_frame");
+  const isFollowupLock =
+    firstFrameRefIdx >= 0 &&
+    slots.some((s) => s.frameRole === "middle" || s.frameRole === "last");
+
   if (selectedRefs.length > 0) {
     lines.push("【附件参考图说明】");
     selectedRefs.forEach((ref, idx) => {
@@ -483,7 +576,9 @@ export function buildGeminiPatchPrompt(params: {
           : ref.kind === "project_asset"
             ? `${ref.label}（保持场景/道具视觉一致）`
             : ref.kind === "first_frame"
-              ? `${ref.label}（保持同一机位、环境光线与角色位置衔接）`
+              ? isFollowupLock
+                ? `${ref.label}（主底图：严格锁定同一机位轴线、透视关系与背景布局）`
+                : `${ref.label}（保持同一机位、环境光线与角色位置衔接）`
               : `${ref.label}（待局部修改的原图）`;
       lines.push(`- 图${idx + 1}：${desc}`);
     });
@@ -508,6 +603,15 @@ export function buildGeminiPatchPrompt(params: {
         `请参考附件中的「当前旧图」与角色/场景参考图，修正画面细节使其严格符合以下镜头描述（${slot.label}）：`,
       );
       lines.push(slot.prompt);
+    } else if (isFollowupLock) {
+      if (refineNote) {
+        lines.push(`【特别微调要求】${refineNote}`);
+        lines.push("");
+      }
+      lines.push(
+        `请严格以图${firstFrameRefIdx + 1}（同镜首帧）为构图、机位轴线、透视与背景布局底图做局部演进，不要重绘背景或切换机位，仅调整人物姿态、表情与道具状态，生成 1 张独立的关键帧图片（${slot.label}）：`,
+      );
+      lines.push(slot.prompt);
     } else {
       if (refineNote) {
         lines.push(`【特别微调要求】${refineNote}`);
@@ -521,7 +625,9 @@ export function buildGeminiPatchPrompt(params: {
 
   // Multi-frame small-batch mode
   lines.push(
-    `请严格按以下顺序逐张生成共 ${slots.length} 张独立关键帧图片（每张单独出图，不要拼图、不要漏帧、不要自行续写额外剧情）：`,
+    isFollowupLock
+      ? `请严格以图${firstFrameRefIdx + 1}（同镜首帧）为构图、机位轴线、透视与背景布局底图做局部演进，不要重绘背景或切换机位，仅调整人物姿态、表情与道具状态，按以下顺序逐张生成共 ${slots.length} 张独立关键帧图片（不要拼图、不要漏帧）：`
+      : `请严格按以下顺序逐张生成共 ${slots.length} 张独立关键帧图片（每张单独出图，不要拼图、不要漏帧、不要自行续写额外剧情）：`,
   );
   if (refineNote) {
     lines.push(`【本批统一微调要求】${refineNote}`);

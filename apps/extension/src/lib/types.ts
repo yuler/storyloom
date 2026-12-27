@@ -149,6 +149,7 @@ export type StoryloomStoryboardShot = Pick<
       | "imageAssetId"
       | "imageAssetUrl"
       | "syncedShotId"
+      | "continueFromPrev"
     >
   > & {
     mode?: string;
@@ -180,6 +181,7 @@ export interface StoryloomEpisodeDetail {
     id: string;
     name: string;
     mode?: string;
+    continueFromPrev?: boolean;
     imagePrompt?: string;
     projectAssetIds?: string[];
     keyframePrompts?: Array<
@@ -197,6 +199,8 @@ export interface EpisodeKeyframeSlot extends EpisodeShotOption {
   assetUrl?: string;
   firstFrameAssetUrl?: string;
   firstFrameLabel?: string;
+  /** Shot group key whose frame anchors this slot (defaults to shotGroupKey; prev shot for chained long takes). */
+  anchorShotGroupKey?: string;
   characterIds: string[];
   projectAssetIds: string[];
 }

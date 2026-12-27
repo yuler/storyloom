@@ -437,6 +437,80 @@ describe("formatH3SpokenDialogue", () => {
       "Speaker voice profiles: (S3) 王总：低沉浑厚中年男声；(S1) 小林：清亮高亢青年男声。"
     );
   });
+
+  it("extracts explicit and standalone trailing soundscape into overall_soundscape", () => {
+    const explicit = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_snd_explicit",
+        name: "Explicit Soundscape",
+        prompt:
+          "全景镜头中，小林猛蹬地面站起。小林 (S1) 大喊：<d>[Chinese] 拔网线！</d> 音效：转椅滚轮快速滑动摩擦声与急促脚步声。",
+        mode: "i2v",
+        seed: 31,
+        length: 124,
+      }
+    );
+    expect(explicit.extractedSoundscape).toBe("转椅滚轮快速滑动摩擦声与急促脚步声");
+    expect(explicit.prompt).toContain(
+      "integrated_multimodal_description: [Shot 1] 全景镜头中，小林猛蹬地面站起。小林 (S1) 大喊：<d>[Chinese] 拔网线！</d>"
+    );
+    expect(explicit.prompt).toContain(
+      "Ambient & foley: 转椅滚轮快速滑动摩擦声与急促脚步声."
+    );
+    expect(explicit.prompt).not.toMatch(/integrated_multimodal_description:[^\n]*转椅滚轮快速滑动摩擦声/);
+
+    const implicit = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_snd_implicit",
+        name: "Implicit Soundscape",
+        prompt:
+          "小林 (S1) 有气无力地问：<d>[Chinese] 下周谁干？</d> 室内安静，伴随办公椅受压轻响。",
+        mode: "i2v",
+        seed: 32,
+        length: 124,
+      }
+    );
+    expect(implicit.extractedSoundscape).toBe("室内安静，伴随办公椅受压轻响");
+    expect(implicit.prompt).toContain("Ambient & foley: 室内安静，伴随办公椅受压轻响.");
+  });
+
+  it("silently sanitizes inline voice profiles and Chinese onomatopoeia outside <d> without touching dialogue", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_sanitize",
+        name: "Sanitize",
+        prompt:
+          "白天老板办公室，王总右手啪地拍在桌上，滑轮椅向后滚出哐当一声，低沉浑厚带磁性的中低音男声、中气十足，王总 (S3) 喊：<d>[Chinese] 咳！咔嚓一声也不怕！</d> 音效：拍桌闷响。",
+        mode: "i2v",
+        seed: 33,
+        length: 124,
+        speakerVoices: [
+          { name: "王总", voiceProfile: "低沉浑厚中年男声", linked: true },
+        ],
+      }
+    );
+
+    expect(resolved.sanitizedChanges && resolved.sanitizedChanges.length).toBeGreaterThan(0);
+    // Dialogue inside <d> must remain 100% untouched (including 咔嚓)
+    expect(resolved.prompt).toContain("<d>[Chinese] 咳！咔嚓一声也不怕！</d>");
+    // Narrative outside <d> has voice profile & onomatopoeia stripped
+    const descLine = resolved.prompt
+      .split("\n")
+      .find((l) => l.startsWith("integrated_multimodal_description:")) ?? "";
+    expect(descLine).not.toContain("低沉浑厚带磁性的中低音男声");
+    expect(descLine).not.toContain("中气十足");
+    expect(descLine).not.toContain("啪地");
+    expect(descLine).not.toContain("哐当");
+    // Voice profile still injected cleanly in overall_soundscape
+    expect(resolved.prompt).toContain("Speaker voice profiles: (S3) 王总：低沉浑厚中年男声。");
+    expect(resolved.prompt).toContain("Ambient & foley: 拍桌闷响.");
+  });
 });
 
 describe("JobSchema", () => {

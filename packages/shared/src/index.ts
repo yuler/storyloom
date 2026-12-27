@@ -5,6 +5,7 @@ export * from "./keyframes";
 export * from "./character";
 export * from "./projectAsset";
 export * from "./job";
+export * from "./h3Sanitize";
 export * from "./resolve";
 export * from "./storyboard";
 export * from "./storyboardCanvas";

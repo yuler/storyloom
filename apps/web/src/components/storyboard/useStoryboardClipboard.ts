@@ -4,6 +4,7 @@ import {
   buildGeminiStoryboardCopyAll,
   type Character,
   type EpisodeStoryboard,
+  type GeminiStoryboardCopyStage,
   type Project,
   type ProjectAsset,
   type resolveEpisodeGeminiRefs,
@@ -83,7 +84,7 @@ export function useStoryboardClipboard({
     }
   };
 
-  const handleCopyAllPrompt = () => {
+  const handleCopyAllPrompt = (stage: GeminiStoryboardCopyStage = "all") => {
     if (i2vShotsCount === 0) return;
     const text = buildGeminiStoryboardCopyAll(
       effectiveStoryboard,
@@ -91,10 +92,26 @@ export function useStoryboardClipboard({
       styleContext,
       projectCast,
       projectAssetsById,
-      targetAspect
+      targetAspect,
+      { stage }
     );
-    if (!text) return;
-    void copyText("__all__", text);
+    if (!text) {
+      toast.add({
+        type: "warning",
+        title:
+          stage === "followup_only"
+            ? "本集暂无中/尾帧可复制"
+            : "本集暂无独立首帧可复制",
+      });
+      return;
+    }
+    const key =
+      stage === "first_only"
+        ? "__first_only__"
+        : stage === "followup_only"
+          ? "__followup_only__"
+          : "__all__";
+    void copyText(key, text);
   };
 
   const handleCopyMissingAssetsPrompt = () => {

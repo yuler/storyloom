@@ -671,7 +671,7 @@ export function buildGeminiShotCopy(
       `构图与画幅硬性要求：`,
       ...(isMultiFrame
         ? [
-            `0. 同镜多帧一致性与独立输出：这 ${effectiveKeyframes.length} 张图属于同一镜头的连续时间节点，必须严格保持完全一致的场景环境、道具布局、光影色调与角色发型服装，仅呈现动作、表情、人物位置或机位的自然演进；每张单独输出 1 张 ${ar.label} 满画幅图并在图前注明「镜 ${shot.order} 首帧 / 中间帧 / 尾帧」，严禁合并成多宫格或分屏图；`,
+            `0. 同镜多帧锁机位与独立输出：这 ${effectiveKeyframes.length} 张图属于同一镜头的连续时间节点，必须严格锁定同一机位轴线、透视关系、场景背景布局、光影色调与角色发型服装，仅呈现动作、表情、道具状态与局部小位移/轻微推拉的自然演进，严禁换机位、反打或重绘背景布局；每张单独输出 1 张 ${ar.label} 满画幅图并在图前注明「镜 ${shot.order} 首帧 / 中间帧 / 尾帧」，严禁合并成多宫格或分屏图；`,
           ]
         : []),
       `1. 满画幅无边框（full-bleed edge-to-edge）：画面内容与背景必须完整顶满 ${ar.label} 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
@@ -712,6 +712,8 @@ export function buildGeminiShotCopy(
   return parts.join("\n\n");
 }
 
+export type GeminiStoryboardCopyStage = "all" | "first_only" | "followup_only";
+
 /**
  * Build a combined prompt containing full story context, character-to-image mapping,
  * and every i2v shot's keyframe descriptions (first / optional middle / optional last)
@@ -724,8 +726,10 @@ export function buildGeminiStoryboardCopyAll(
   styleContext?: string,
   projectCast?: readonly ProjectCastMember[],
   projectAssetsById?: ReadonlyMap<string, ProjectAssetLike>,
-  aspectRatio?: { width?: number | null; height?: number | null }
+  aspectRatio?: { width?: number | null; height?: number | null },
+  options?: { stage?: GeminiStoryboardCopyStage }
 ): string {
+  const stage: GeminiStoryboardCopyStage = options?.stage ?? "all";
   const ar = describeAspectRatio(aspectRatio?.width, aspectRatio?.height);
   const i2vShots = storyboard.shots.filter(
     (shot) => (shot.mode ?? "i2v") !== "ref2va"
@@ -757,42 +761,76 @@ export function buildGeminiStoryboardCopyAll(
   const shotFrames = i2vShots.map((shot, idx) => {
     const prevShot = idx > 0 ? i2vShots[idx - 1] : null;
     const prevKeyframes = prevShot ? resolveShotKeyframes(prevShot) : [];
-    const sharesPrevLast =
-      Boolean(shot.continueFromPrev) &&
-      prevShot !== null &&
-      prevKeyframes.some((k) => k.role === "last");
+    const prevHasLast = prevKeyframes.some((k) => k.role === "last");
+    const inheritsPrevFrame =
+      Boolean(shot.continueFromPrev) && prevShot !== null;
     const rawKeyframes = resolveShotKeyframes(shot);
-    const keyframes = sharesPrevLast
+    const baseKeyframes = inheritsPrevFrame
       ? rawKeyframes.filter((k) => k.role !== "first")
       : rawKeyframes;
+    const keyframes =
+      stage === "first_only"
+        ? baseKeyframes.filter((k) => k.role === "first")
+        : stage === "followup_only"
+          ? baseKeyframes.filter((k) => k.role !== "first")
+          : baseKeyframes;
     return {
       shot,
       keyframes,
-      sharesPrevLast,
+      inheritsPrevFrame,
       prevOrder: prevShot?.order ?? null,
+      prevAnchorLabel: prevHasLast ? "尾帧" : "首帧",
     };
   });
   const totalImages = shotFrames.reduce((sum, s) => sum + s.keyframes.length, 0);
+  if (totalImages === 0 && stage !== "all") return "";
   const hasMultiFrameShot = shotFrames.some((s) => s.keyframes.length > 1);
 
-  parts.push(
-    [
-      hasMultiFrameShot
-        ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
-        : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
-      `生成要求：`,
-      `1. 每个关键帧单独输出 1 张满画幅图（共 ${totalImages} 张），绝对不要合并成多宫格或分屏拼图；`,
-      hasMultiFrameShot
-        ? `2. 每张图前请注明对应的镜号、帧位与标题（例如「镜 1 首帧：xxx」「镜 2 中间帧 50%：xxx」「镜 2 尾帧：xxx」），方便逐张核对回填；`
-        : `2. 每张图前请注明对应的镜号与标题（例如「镜 1：xxx」），方便逐镜核对保存；`,
-      `3. 满画幅无边框（full-bleed edge-to-edge）：每张图的场景与背景必须完整顶满 ${ar.label} 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
-      `4. 镜头感与视频衔接：按真实摄影机机位、透视与景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出构图呼吸空间，避免正面呆板摆拍；`,
-      `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景、多视图版式、文字标注或色卡；画面中不要出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号；`,
-      hasMultiFrameShot
-        ? `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致；同一镜头包含多张关键帧（首帧 / 中间帧 / 尾帧）时，场景布局、光线与角色穿搭必须完全一致，仅呈现该时间节点的动作、表情或机位变化。`
-        : `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致。`,
-    ].join("\n")
-  );
+  if (stage === "first_only") {
+    parts.push(
+      [
+        `【阶段 1：全部独立首帧】请根据以下分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格首帧图（已自动跳过接力长镜复用首帧${skippedRef2va > 0 ? `及 ${skippedRef2va} 个 ref2va 镜头` : ""}）。`,
+        `生成要求：`,
+        `1. 每镜独立输出 1 张满画幅首帧图（共 ${totalImages} 张），严禁合并成多宫格或分屏拼图；`,
+        `2. 每张图前请注明对应的镜号与标题（例如「镜 1 首帧：xxx」），方便逐镜核对回填；`,
+        `3. 满画幅无边框（full-bleed edge-to-edge）：画面内容与背景必须完整顶满 ${ar.label} 四条边缘，严禁纸张留白、边距、花边、画框或装饰边；`,
+        `4. 镜头感与视频衔接：按真实摄影机机位、透视与景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频与阶段 2 中/尾帧演进留出构图空间；`,
+        `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭与场景/道具造型，画面中不要出现任何文字、标签、箭头、色卡、字幕、水印或分镜编号；`,
+        `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致。`,
+      ].join("\n")
+    );
+  } else if (stage === "followup_only") {
+    parts.push(
+      [
+        `【阶段 2：中/尾帧锁首帧局部演进】请基于各镜已生成的首帧图（或接力前段尾帧/首帧）与角色定妆照，按顺序逐张生成以下 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格中间帧/尾帧图（默认仅附带同镜首帧 + 角色定妆照即可，勿以场景设定图重绘背景布局）。`,
+        `生成要求：`,
+        `1. 严格锁机位与底图：每张中/尾帧必须严格锁定对应首帧（或接力前段锚点帧）的同一机位轴线、透视关系、场景背景布局与光影色调，严禁重绘背景、换机位或反打，仅做人物动作、表情、道具状态与局部小位移/轻微推拉的自然演进；`,
+        `2. 每个关键帧单独输出 1 张满画幅图（共 ${totalImages} 张），绝对不要合并成多宫格或分屏拼图；`,
+        `3. 每张图前请注明对应的镜号、帧位与标题（例如「镜 2 中间帧 50%：xxx」「镜 2 尾帧：xxx」），方便逐张核对回填；`,
+        `4. 满画幅无边框（full-bleed edge-to-edge）：画面完整顶满 ${ar.label} 四条边缘，画面中不要出现任何文字、标签、箭头、色卡、字幕、水印或分镜编号；`,
+        `5. 保持角色五官、发型与服装与同镜首帧及角色定妆照严格一致。`,
+      ].join("\n")
+    );
+  } else {
+    parts.push(
+      [
+        hasMultiFrameShot
+          ? `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号与镜内时间顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格关键帧图（共 ${shotCount} 镜${skippedRef2va > 0 ? `，已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头` : ""}）。`
+          : `请根据以下完整分镜脚本${hasAnyImage ? "与随本消息附上的角色/场景/道具设定图" : ""}，按镜号顺序逐张生成 ${totalImages} 张独立的 ${ar.promptLabel}高清电影/动画成片截帧风格首帧图${skippedRef2va > 0 ? `（已自动跳过 ${skippedRef2va} 个 ref2va 角色参考镜头）` : ""}。`,
+        `生成要求：`,
+        `1. 每个关键帧单独输出 1 张满画幅图（共 ${totalImages} 张），绝对不要合并成多宫格或分屏拼图；`,
+        hasMultiFrameShot
+          ? `2. 每张图前请注明对应的镜号、帧位与标题（例如「镜 1 首帧：xxx」「镜 2 中间帧 50%：xxx」「镜 2 尾帧：xxx」），方便逐张核对回填；`
+          : `2. 每张图前请注明对应的镜号与标题（例如「镜 1：xxx」），方便逐镜核对保存；`,
+        `3. 满画幅无边框（full-bleed edge-to-edge）：每张图的场景与背景必须完整顶满 ${ar.label} 四条边缘，严禁出现任何纸张留白、米白/纯白边距、水彩晕染花边、不规则羽化边缘、画框、暗角边框或绘本插画式装饰边；`,
+        `4. 镜头感与视频衔接：按真实摄影机机位、透视与景深层次成像，呈现自然抓拍的动作瞬间，为后续图生视频（i2v）的动作和运镜留出构图呼吸空间，避免正面呆板摆拍；`,
+        `5. 参考图隔离与画面洁净：参考图仅用于提取角色五官/发型/穿搭以及场景/道具造型；若下文指定了「整体画风要求」，请严格以画风要求为准，严禁继承参考图的纸张底纹、水彩晕染边缘、留白背景、多视图版式、文字标注或色卡；画面中不要出现任何文字、标签、箭头、色卡、字幕、水印、对话框或分镜编号；`,
+        hasMultiFrameShot
+          ? `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致；同一镜头包含多张关键帧（首帧 / 中间帧 / 尾帧）时，必须严格锁定同一机位轴线、透视关系与背景布局，严禁换机位或重绘背景，仅呈现人物动作、表情、道具状态与局部小位移的自然演进。`
+          : `6. 全片保持统一的画风、光影色调、场景连贯性与角色外貌/服装一致。`,
+      ].join("\n")
+    );
+  }
 
   if (storyboard.story.trim()) {
     parts.push(`故事背景 / 剧情概要：\n${storyboard.story.trim()}`);
@@ -811,41 +849,69 @@ export function buildGeminiStoryboardCopyAll(
     parts.push(charSection);
   }
 
+  const effectiveAssetRefs =
+    stage === "followup_only"
+      ? projectAssetRefs.filter((r) => r.projectAsset.kind !== "scene")
+      : projectAssetRefs;
   const assetSection = formatProjectAssetSection(
-    projectAssetRefs,
-    "本集场景/道具/元素参考图对照"
+    effectiveAssetRefs,
+    stage === "followup_only"
+      ? "本集道具/元素参考图对照（阶段 2 默认不附带场景设定图，直接锁定同镜首帧背景布局）"
+      : "本集场景/道具/元素参考图对照"
   );
   if (assetSection) {
     parts.push(assetSection);
   }
 
   const shotBlocks: string[] = [];
-  for (const { shot, keyframes, sharesPrevLast, prevOrder } of shotFrames) {
+  for (const {
+    shot,
+    keyframes,
+    inheritsPrevFrame,
+    prevOrder,
+    prevAnchorLabel,
+  } of shotFrames) {
     const charLabels = formatShotCharacterInline(
       shot,
       refByCharId,
       overrideSlotByKey
     );
-    const assetLabels = formatShotProjectAssetInline(shot, refByAssetId);
-    const shotHasMulti = keyframes.length > 1 || sharesPrevLast;
-    if (sharesPrevLast && keyframes.length === 0) {
+    const assetLabels =
+      stage === "followup_only"
+        ? formatShotProjectAssetInline(
+            {
+              projectAssetIds: (shot.projectAssetIds ?? []).filter(
+                (id) => refByAssetId.get(id)?.projectAsset.kind !== "scene"
+              ),
+            },
+            refByAssetId
+          )
+        : formatShotProjectAssetInline(shot, refByAssetId);
+    const shotHasMulti = keyframes.length > 1 || inheritsPrevFrame;
+    if (stage === "all" && inheritsPrevFrame && keyframes.length === 0) {
       shotBlocks.push(
-        `【镜 ${shot.order}：${shot.title}】建议时长 ${shot.durationSec}s · 接力长镜（直接复用镜 ${prevOrder} 尾帧作为本镜首帧，无需重复出图）`
+        `【镜 ${shot.order}：${shot.title}】建议时长 ${shot.durationSec}s · 接力长镜（直接复用镜 ${prevOrder} 成片尾帧作为本镜首帧，无需重复出图）`
       );
       continue;
     }
     for (const kf of keyframes) {
       const roleLabel = formatFrameAnchorLabel(kf.role, kf.position);
       const titleTag =
-        shotHasMulti || kf.role !== "first"
+        shotHasMulti || kf.role !== "first" || stage === "first_only"
           ? `【镜 ${shot.order} ${roleLabel}：${shot.title}】`
           : `【镜 ${shot.order}：${shot.title}】`;
+      const anchorHint =
+        stage === "followup_only"
+          ? inheritsPrevFrame
+            ? `基于镜 ${prevOrder} ${prevAnchorLabel}局部微调：严格锁定同一机位轴线、透视与背景布局，仅变化人物动作/表情/道具状态（附带镜 ${prevOrder} ${prevAnchorLabel} + 角色定妆照，勿附带场景图）`
+            : `基于镜 ${shot.order} 首帧局部微调：严格锁定同一机位轴线、透视与背景布局，仅变化人物动作/表情/道具状态（附带本镜首帧 + 角色定妆照，勿附带场景图）`
+          : inheritsPrevFrame
+            ? `接力长镜（首帧复用镜 ${prevOrder} 成片尾帧，仅出本帧）`
+            : null;
       const header = [
         titleTag,
         `建议时长 ${shot.durationSec}s`,
-        sharesPrevLast
-          ? `接力长镜（首帧复用镜 ${prevOrder} 尾帧，仅出本帧）`
-          : null,
+        anchorHint,
         charLabels.length > 0 ? `出场：${charLabels.join("、")}` : null,
         assetLabels.length > 0 ? `素材：${assetLabels.join("、")}` : null,
       ]
@@ -856,9 +922,13 @@ export function buildGeminiStoryboardCopyAll(
   }
 
   parts.push(
-    hasMultiFrameShot
-      ? `分镜关键帧列表（共 ${shotCount} 镜、${totalImages} 张关键帧图，请严格按以下顺序逐张独立出图）：\n\n${shotBlocks.join("\n\n")}`
-      : `分镜画面列表（共 ${totalImages} 镜需要首帧图，请按顺序逐镜出图）：\n\n${shotBlocks.join("\n\n")}`
+    stage === "first_only"
+      ? `阶段 1 首帧列表（共 ${totalImages} 张独立首帧，请按顺序逐张出图）：\n\n${shotBlocks.join("\n\n")}`
+      : stage === "followup_only"
+        ? `阶段 2 中/尾帧列表（共 ${totalImages} 张，请严格锁首帧逐张独立出图）：\n\n${shotBlocks.join("\n\n")}`
+        : hasMultiFrameShot
+          ? `分镜关键帧列表（共 ${shotCount} 镜、${totalImages} 张关键帧图，请严格按以下顺序逐张独立出图）：\n\n${shotBlocks.join("\n\n")}`
+          : `分镜画面列表（共 ${totalImages} 镜需要首帧图，请按顺序逐镜出图）：\n\n${shotBlocks.join("\n\n")}`
   );
   return parts.join("\n\n");
 }

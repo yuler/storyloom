@@ -4,6 +4,7 @@ import {
   type CharacterStyling,
   type Project,
   type StoryboardKeyframeStrategy,
+  type StoryboardLongTakeStrategy,
   type StoryboardModeStrategy,
 } from "@storyloom/shared";
 import {
@@ -38,6 +39,7 @@ interface StoryboardFormSidebarProps {
   shotCountStr: string;
   modeStrategy: StoryboardModeStrategy;
   keyframeStrategy: StoryboardKeyframeStrategy;
+  longTakeStrategy: StoryboardLongTakeStrategy;
   styleHint: string;
   selectedCharIds: string[];
   characterStylingMap: Record<string, CharacterStyling>;
@@ -51,6 +53,7 @@ interface StoryboardFormSidebarProps {
   onShotCountChange: (v: string) => void;
   onModeStrategyChange: (v: StoryboardModeStrategy) => void;
   onKeyframeStrategyChange: (v: StoryboardKeyframeStrategy) => void;
+  onLongTakeStrategyChange: (v: StoryboardLongTakeStrategy) => void;
   onStyleHintChange: (v: string) => void;
   onToggleCharacter: (id: string) => void;
   onChangeCharacterStyling: (
@@ -73,6 +76,12 @@ const KEYFRAME_LABELS: Record<StoryboardKeyframeStrategy, string> = {
   rich: "丰富多帧",
   balanced: "适度多帧",
   first_only: "仅首帧",
+};
+
+const LONG_TAKE_LABELS: Record<StoryboardLongTakeStrategy, string> = {
+  auto: "自动长镜",
+  none: "不规划长镜",
+  more: "积极长镜",
 };
 
 const STYLE_HINT_NONE = "不补充";
@@ -106,6 +115,7 @@ export function StoryboardFormSidebar({
   shotCountStr,
   modeStrategy,
   keyframeStrategy,
+  longTakeStrategy,
   styleHint,
   selectedCharIds,
   characterStylingMap,
@@ -119,6 +129,7 @@ export function StoryboardFormSidebar({
   onShotCountChange,
   onModeStrategyChange,
   onKeyframeStrategyChange,
+  onLongTakeStrategyChange,
   onStyleHintChange,
   onToggleCharacter,
   onChangeCharacterStyling,
@@ -161,6 +172,9 @@ export function StoryboardFormSidebar({
             </Badge>
             <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
               {KEYFRAME_LABELS[keyframeStrategy]}
+            </Badge>
+            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+              {LONG_TAKE_LABELS[longTakeStrategy]}
             </Badge>
             <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
               角色 {selectedCharIds.length}
@@ -328,11 +342,11 @@ export function StoryboardFormSidebar({
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="balanced">
+                        适度多帧（默认，30%~45% 多帧）
+                      </SelectItem>
                       <SelectItem value="rich">
                         丰富多帧（积极首尾/三帧）
-                      </SelectItem>
-                      <SelectItem value="balanced">
-                        适度多帧（30%~50% 多帧）
                       </SelectItem>
                       <SelectItem value="first_only">
                         仅首帧（每镜 1 张）
@@ -340,6 +354,37 @@ export function StoryboardFormSidebar({
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs">长镜头策略（接力一镜到底）</Label>
+                <Select
+                  value={longTakeStrategy}
+                  onValueChange={(value) => {
+                    if (value) {
+                      onLongTakeStrategyChange(
+                        value as StoryboardLongTakeStrategy
+                      );
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue>
+                      {LONG_TAKE_LABELS[longTakeStrategy]}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">
+                      自动（≥45s 自动规划 1~2 组接力长镜）
+                    </SelectItem>
+                    <SelectItem value="none">
+                      不规划（常规切镜，除非故事概要指定）
+                    </SelectItem>
+                    <SelectItem value="more">
+                      积极规划（多组 2~3 段连续长镜）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="space-y-1.5">

@@ -227,6 +227,9 @@ export function renderComposer(
   els.autoBtn.hidden = isAutoRunning;
   els.stopBtn.hidden = !isAutoRunning;
   els.autoBtn.disabled = state.isBusy || !state.ctx.apiOnline || queueCount === 0;
+  if (els.pauseAfterFirstCheckbox) {
+    els.pauseAfterFirstCheckbox.disabled = isAutoRunning || state.isBusy;
+  }
   els.autoBtn.textContent =
     queueCount > 0 ? `自动逐张出图（${queueCount} 帧）` : "自动逐张出图";
 }

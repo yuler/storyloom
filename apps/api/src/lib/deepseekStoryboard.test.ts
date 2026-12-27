@@ -62,7 +62,7 @@ describe("generateEpisodeStoryboard", () => {
     expect(systemPrompt).toContain("不要加「角色名：」或「人名：」前缀");
     expect(systemPrompt).toContain("每个分镜都必须有适当的声音");
     expect(systemPrompt).toContain("不要每个分镜都强行开口");
-    expect(systemPrompt).toContain("彻底去文学化/白描化");
+    expect(systemPrompt).toContain("纯中文极简白描");
     expect(systemPrompt).toContain("严禁使用中文拟声词/象声词");
     expect(systemPrompt).toContain("禁止正文抄写固定声线设定");
     expect(systemPrompt).not.toContain("必要时可带说话人");
@@ -339,21 +339,22 @@ describe("generateEpisodeStoryboard", () => {
     expect(shots.map((s) => s.durationSec)).toEqual([7, 8, 10]);
   });
 
-  it("defaults to rich multi-keyframe strategy and enforces first_only when requested", async () => {
+  it("defaults to balanced multi-keyframe strategy and enforces first_only and longTakeStrategy when requested", async () => {
     process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
-    let richSystem = "";
+    let balancedSystem = "";
     let firstOnlySystem = "";
 
-    const richShots = await generateEpisodeStoryboard(
+    const balancedShots = await generateEpisodeStoryboard(
       {
         story: "三人深夜斗地主连环炸弹高潮",
+        longTakeStrategy: "more",
         characters: [],
       },
       (async (_url, init) => {
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           messages: Array<{ content: string }>;
         };
-        richSystem = body.messages[0]?.content ?? "";
+        balancedSystem = body.messages[0]?.content ?? "";
         return new Response(
           JSON.stringify({
             choices: [
@@ -383,9 +384,10 @@ describe("generateEpisodeStoryboard", () => {
       }) as typeof fetch
     );
 
-    expect(richSystem).toContain("丰富多帧");
-    expect(richSystem).toContain("严禁整集 0 个 3 帧镜头");
-    expect(richShots[0].keyframes?.map((k) => k.role)).toEqual([
+    expect(balancedSystem).toContain("适度多帧");
+    expect(balancedSystem).toContain("同镜多帧红线");
+    expect(balancedSystem).toContain("接力长镜头策略（more：积极规划）");
+    expect(balancedShots[0].keyframes?.map((k) => k.role)).toEqual([
       "first",
       "middle",
       "last",

@@ -296,7 +296,7 @@ export function createShotsRoutes(
         {
           target: parsed.data.target,
           instruction: parsed.data.instruction,
-          keyframeStrategy: storyboard?.keyframeStrategy ?? "rich",
+          keyframeStrategy: storyboard?.keyframeStrategy ?? "balanced",
           title: existing.name,
           durationSec,
           mode: existing.mode as "i2v" | "ref2va" | "t2v",

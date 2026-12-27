@@ -289,8 +289,24 @@
 
 .patch-auto-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.patch-pause-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.patch-pause-toggle input {
+  margin: 0;
 }
 
 .patch-auto-btn {

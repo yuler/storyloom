@@ -290,6 +290,15 @@ export type StoryboardKeyframeStrategy = z.infer<
   typeof StoryboardKeyframeStrategySchema
 >;
 
+export const StoryboardLongTakeStrategySchema = z.enum([
+  "auto",
+  "none",
+  "more",
+]);
+export type StoryboardLongTakeStrategy = z.infer<
+  typeof StoryboardLongTakeStrategySchema
+>;
+
 export const StoryboardShotModeSchema = z.enum(["i2v", "ref2va"]);
 export type StoryboardShotMode = z.infer<typeof StoryboardShotModeSchema>;
 
@@ -337,6 +346,7 @@ export const EpisodeStoryboardSchema = z.object({
   shotCount: z.number().int().positive().nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
   keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
+  longTakeStrategy: StoryboardLongTakeStrategySchema.optional(),
   characterIds: z.array(z.string()).default([]),
   characterImageMap: z.record(z.string()).default({}),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),

@@ -30,6 +30,7 @@ import {
   type ShotKeyframePrompt,
   type ShotMode,
   type StoryboardKeyframeStrategy,
+  type StoryboardLongTakeStrategy,
   type StoryboardModeStrategy,
   type StoryboardShotPlan,
 } from "@storyloom/shared";
@@ -112,6 +113,7 @@ export function useEpisodeStoryboard({
       shotCount?: number | null;
       modeStrategy: StoryboardModeStrategy;
       keyframeStrategy?: StoryboardKeyframeStrategy;
+      longTakeStrategy?: StoryboardLongTakeStrategy;
       characterIds: string[];
       characterStylingMap?: Record<string, CharacterStyling>;
       projectAssetIds?: string[];

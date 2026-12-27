@@ -43,8 +43,35 @@ export interface AutoPatchLoopResult {
   totalCount: number;
   completedKeys: string[];
   aborted: boolean;
+  /** True when `pauseAfterFirstStage` stopped after finishing all `first` frames while Stage 2 frames remain. */
+  pausedAfterFirstStage?: boolean;
   error?: string;
   failedSlotLabel?: string;
+}
+
+const STAGE_ROLE_ORDER: Record<string, number> = {
+  first: 0,
+  middle: 1,
+  last: 2,
+};
+
+/**
+ * Order slots into two stages:
+ * Stage 1: all `first` frames (in original order)
+ * Stage 2: all `middle` frames, then all `last` frames (in original order)
+ */
+export function orderAutoPatchSlotsTwoStage(
+  slots: readonly EpisodeKeyframeSlot[],
+): EpisodeKeyframeSlot[] {
+  return slots
+    .map((slot, index) => ({ slot, index }))
+    .sort((a, b) => {
+      const ra = STAGE_ROLE_ORDER[a.slot.frameRole ?? "first"] ?? 0;
+      const rb = STAGE_ROLE_ORDER[b.slot.frameRole ?? "first"] ?? 0;
+      if (ra !== rb) return ra - rb;
+      return a.index - b.index;
+    })
+    .map((item) => item.slot);
 }
 
 export interface AutoPatchLoopDeps {
@@ -75,7 +102,7 @@ export interface AutoPatchLoopDeps {
     slot: EpisodeKeyframeSlot;
     image: ExtractedImage;
     fetched: FetchBinaryResult;
-  }) => Promise<void>;
+  }) => Promise<string | void>;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -150,6 +177,10 @@ export async function runAutoPatchLoop(params: {
   apiUrl: string;
   refineNote: string;
   resolveRefsForSlot: (slot: EpisodeKeyframeSlot) => ReferenceImageCandidate[];
+  /** Optional live slot lookup so Stage 2 picks up freshly backfilled firstFrameAssetUrl after Stage 1. */
+  getLatestSlot?: (slotKey: string) => EpisodeKeyframeSlot | undefined;
+  /** When true, pause after finishing all Stage 1 (`first`) frames if Stage 2 (`middle`/`last`) frames remain. */
+  pauseAfterFirstStage?: boolean;
   signal: AbortSignal;
   onProgress?: (event: AutoPatchProgressEvent) => void;
   onSlotCompleted?: (slotKey: string) => Promise<void> | void;
@@ -159,14 +190,30 @@ export async function runAutoPatchLoop(params: {
   deps?: Partial<AutoPatchLoopDeps>;
 }): Promise<AutoPatchLoopResult> {
   const deps: AutoPatchLoopDeps = { ...DEFAULT_DEPS, ...params.deps };
-  const total = params.slots.length;
+  const orderedSlots = orderAutoPatchSlotsTwoStage(params.slots);
+  const total = orderedSlots.length;
   const completedKeys: string[] = [];
+  const uploadedFirstUrlByGroup = new Map<string, { url: string; label: string }>();
   const postInjectDelayMs = params.postInjectDelayMs ?? DEFAULT_POST_INJECT_DELAY_MS;
   const betweenTurnsDelayMs = params.betweenTurnsDelayMs ?? DEFAULT_BETWEEN_TURNS_DELAY_MS;
   const waitTimeoutMs = params.waitTimeoutMs ?? DEFAULT_WAIT_IMAGE_TIMEOUT_MS;
 
   for (let i = 0; i < total; i += 1) {
-    const slot = params.slots[i]!;
+    const baseSlot = orderedSlots[i]!;
+    const latestSlot = params.getLatestSlot?.(baseSlot.key) ?? baseSlot;
+    const anchorKey = latestSlot.anchorShotGroupKey ?? latestSlot.shotGroupKey;
+    const freshAnchor =
+      (latestSlot.frameRole === "middle" || latestSlot.frameRole === "last")
+        ? uploadedFirstUrlByGroup.get(anchorKey)
+        : undefined;
+    const slot: EpisodeKeyframeSlot =
+      freshAnchor && !latestSlot.firstFrameAssetUrl
+        ? {
+            ...latestSlot,
+            firstFrameAssetUrl: freshAnchor.url,
+            firstFrameLabel: latestSlot.firstFrameLabel ?? freshAnchor.label,
+          }
+        : latestSlot;
     const stepPrefix = `自动出图 ${i + 1}/${total}`;
 
     if (params.signal.aborted) {
@@ -373,13 +420,23 @@ export async function runAutoPatchLoop(params: {
         message: `${stepPrefix}：正在回填到 Storyloom（${slot.label}）...`,
       });
       const fetched = await deps.fetchImage(generated, params.tabId);
-      await deps.uploadSlotImage({
+      const uploadedUrl = await deps.uploadSlotImage({
         apiUrl: params.apiUrl,
         episodeId: params.episodeId,
         slot,
         image: generated,
         fetched,
       });
+      if (
+        typeof uploadedUrl === "string" &&
+        uploadedUrl &&
+        ((slot.frameRole ?? "first") === "first" || slot.frameRole === "last")
+      ) {
+        uploadedFirstUrlByGroup.set(slot.shotGroupKey, {
+          url: uploadedUrl,
+          label: slot.label,
+        });
+      }
 
       await deps.clearBaseline(params.episodeId);
       completedKeys.push(slot.key);
@@ -392,6 +449,22 @@ export async function runAutoPatchLoop(params: {
         step: "done",
         message: `${stepPrefix}：${slot.label} 已完成`,
       });
+
+      const nextSlot = orderedSlots[i + 1];
+      if (
+        params.pauseAfterFirstStage &&
+        (slot.frameRole ?? "first") === "first" &&
+        nextSlot &&
+        (nextSlot.frameRole === "middle" || nextSlot.frameRole === "last")
+      ) {
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: false,
+          pausedAfterFirstStage: true,
+        };
+      }
 
       if (i + 1 < total) {
         await deps.sleep(betweenTurnsDelayMs, params.signal);

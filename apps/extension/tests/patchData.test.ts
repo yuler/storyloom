@@ -150,14 +150,27 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
     });
 
     const defaults = refs.filter((r) => r.defaultSelected);
+    // Stage 2 follow-up frame pins first_frame as 图1 (defaultSelected: true),
+    // keeps character portraits ON, and turns scene project assets OFF by default.
     expect(defaults.map((r) => r.label)).toEqual([
+      "同镜首帧",
       "角色·小林",
       "角色·阿智",
-      "场景·开放式办公区",
     ]);
+    expect(refs[0]?.kind).toBe("first_frame");
+    expect(refs[0]?.defaultSelected).toBe(true);
     expect(refs.some((r) => r.isSecondary)).toBe(true);
-    expect(refs.some((r) => r.kind === "first_frame" && !r.defaultSelected)).toBe(true);
+    expect(
+      refs.some((r) => r.kind === "project_asset" && r.label === "场景·开放式办公区" && !r.defaultSelected),
+    ).toBe(true);
     expect(refs.some((r) => r.kind === "current_image" && !r.defaultSelected)).toBe(true);
+
+    const followupPrompt = buildGeminiPatchPrompt({
+      slots: [middleSlot],
+      selectedRefs: defaults,
+    });
+    expect(followupPrompt).toContain("图1：同镜首帧（主底图：严格锁定同一机位轴线、透视关系与背景布局）");
+    expect(followupPrompt).toContain("请严格以图1（同镜首帧）为构图、机位轴线、透视与背景布局底图做局部演进");
 
     const currentRef = refs.find((r) => r.kind === "current_image")!;
     const prompt = buildGeminiPatchPrompt({
@@ -170,6 +183,50 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
     expect(prompt).toContain("图4：当前旧图（待局部修改的原图）");
     expect(prompt).toContain("给阿智加上黑框眼镜，保持两人坐姿");
     expect(prompt).toContain("阿智播报数据，小林发愣。");
+  });
+
+  test("skips chained shot first frame and inherits previous shot anchor", () => {
+    const slots = extractEpisodeKeyframeSlots({
+      episode: {
+        id: "ep_chain",
+        name: "EP Chain",
+        storyboard: {
+          shots: [
+            {
+              id: "sb_1",
+              order: 1,
+              title: "起势",
+              mode: "i2v",
+              characterIds: ["char_lin"],
+              keyframes: [
+                { role: "first", prompt: "镜1首帧", assetUrl: "/api/assets/f1/file" },
+                { role: "last", prompt: "镜1尾帧", assetUrl: "/api/assets/l1/file" },
+              ],
+            },
+            {
+              id: "sb_2",
+              order: 2,
+              title: "接力段",
+              mode: "i2v",
+              continueFromPrev: true,
+              characterIds: ["char_lin"],
+              keyframes: [
+                { role: "first", prompt: "镜2首帧应跳过" },
+                { role: "last", prompt: "镜2尾帧" },
+              ],
+            },
+          ],
+        },
+      },
+      apiUrl: API_URL,
+      characters: CHARACTERS,
+      project: PROJECT,
+    });
+
+    expect(slots.map((s) => s.key)).toEqual(["sb:sb_1", "sb:sb_1::last", "sb:sb_2::last"]);
+    const chainedLast = slots[2]!;
+    expect(chainedLast.firstFrameAssetUrl).toBe(`${API_URL}/api/assets/l1/file`);
+    expect(chainedLast.anchorShotGroupKey).toBe("sb:sb_1");
   });
 
   test("builds ordered multi-frame batch prompt", () => {

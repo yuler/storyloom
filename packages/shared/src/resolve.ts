@@ -1,3 +1,4 @@
+import { extractH3Soundscape, sanitizeH3Prompt } from "./h3Sanitize";
 import {
   DEFAULT_VIDEO_PARAMS,
   type Episode,
@@ -27,6 +28,10 @@ export interface ResolvedShot {
   fps: number;
   gpu: string;
   ref_image_size?: string;
+  /** Compile-time lossless sanitization changes applied outside `<d>` tags (for observability). */
+  sanitizedChanges?: string[];
+  /** Objective ambient/foley text extracted into `overall_soundscape`. */
+  extractedSoundscape?: string;
 }
 
 export const NO_BGM_PROMPT = "无背景音乐。";
@@ -296,8 +301,14 @@ function officialFields(
   ].join("\n\n");
 }
 
-/** Wrap a shot body in MiniMax H3's official multimodal prompt structure. */
-export function formatH3OfficialPrompt(
+export interface H3CompiledPrompt {
+  prompt: string;
+  sanitizedChanges: string[];
+  extractedSoundscape: string;
+}
+
+/** Compile a shot body into MiniMax H3's official multimodal prompt structure with observability metadata. */
+export function compileH3OfficialPrompt(
   mode: ShotMode,
   prompt: string,
   opts?: {
@@ -305,27 +316,45 @@ export function formatH3OfficialPrompt(
     hasLastFrame?: boolean;
     speakerVoices?: readonly ShotSpeakerVoice[];
   }
-): string {
+): H3CompiledPrompt {
   const spoken = formatH3SpokenDialogue(prompt);
-  const cleaned = stripLegacyGuards(spoken);
-  if (!cleaned) return "";
+  const legacyCleaned = stripLegacyGuards(spoken);
+  if (!legacyCleaned) {
+    return { prompt: "", sanitizedChanges: [], extractedSoundscape: "" };
+  }
+
+  const isAlreadyOfficial = OFFICIAL_PROMPT_RE.test(legacyCleaned);
+  const sanitized = isAlreadyOfficial
+    ? { text: legacyCleaned, changes: [] }
+    : sanitizeH3Prompt(legacyCleaned);
+  const split = isAlreadyOfficial
+    ? { body: sanitized.text, soundscape: "" }
+    : extractH3Soundscape(sanitized.text);
+  const cleaned = split.body || sanitized.text;
+  const extractedSoundscape = split.body ? split.soundscape : "";
 
   const hasDialogue = /<d>/i.test(cleaned);
   const { text: withSpeaker, bindings } = hasDialogue
     ? bindSpeakersAndVoices(cleaned, opts?.speakerVoices)
     : { text: cleaned, bindings: [] };
   const voiceClause = formatVoiceProfileClause(bindings);
-  const soundscape = hasDialogue
-    ? voiceClause
-      ? `${H3_DEFAULT_SOUNDSCAPE} ${voiceClause}`
-      : H3_DEFAULT_SOUNDSCAPE
+  const foleyClause = extractedSoundscape
+    ? `Ambient & foley: ${extractedSoundscape}.`
+    : "";
+
+  const baseSoundscape = hasDialogue
+    ? H3_DEFAULT_SOUNDSCAPE
     : H3_SILENT_SOUNDSCAPE;
-  const music = BGM_MENTION_RE.test(cleaned)
+  const soundscape = [baseSoundscape, foleyClause, voiceClause]
+    .filter(Boolean)
+    .join(" ");
+
+  const music = BGM_MENTION_RE.test(sanitized.text)
     ? "The background music described in the shot."
     : "N/A";
 
   let body = cleaned;
-  if (OFFICIAL_PROMPT_RE.test(cleaned)) {
+  if (isAlreadyOfficial) {
     body = withSpeaker
       .replace(SUBTITLE_BAN_RE, "")
       .replaceAll(NO_SUBTITLES_PROMPT, "")
@@ -344,13 +373,33 @@ export function formatH3OfficialPrompt(
     body = officialFields(withRef, soundscape, music);
   }
 
-  if (mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)) {
-    const alignment = opts?.hasLastFrame
-      ? `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}`
-      : H3_I2VA_ALIGNMENT;
-    return `${alignment}\n\n${body}`;
+  const finalPrompt =
+    mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)
+      ? `${
+          opts?.hasLastFrame
+            ? `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}`
+            : H3_I2VA_ALIGNMENT
+        }\n\n${body}`
+      : body;
+
+  return {
+    prompt: finalPrompt,
+    sanitizedChanges: sanitized.changes,
+    extractedSoundscape,
+  };
+}
+
+/** Wrap a shot body in MiniMax H3's official multimodal prompt structure. */
+export function formatH3OfficialPrompt(
+  mode: ShotMode,
+  prompt: string,
+  opts?: {
+    refCount?: number;
+    hasLastFrame?: boolean;
+    speakerVoices?: readonly ShotSpeakerVoice[];
   }
-  return body;
+): string {
+  return compileH3OfficialPrompt(mode, prompt, opts).prompt;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
@@ -387,7 +436,7 @@ export function resolveShot(
   const length = shot.length ?? merged.length;
   const explicitSteps = episode?.defaults?.steps ?? project.defaults?.steps;
   const steps = explicitSteps ?? defaultStepsForMode(shot.mode);
-  const prompt = formatH3OfficialPrompt(
+  const compiled = compileH3OfficialPrompt(
     shot.mode,
     joinPromptParts(
       project.stylePrefix ?? "",
@@ -406,7 +455,7 @@ export function resolveShot(
     name: shot.name,
     mode: shot.mode,
     seed: shot.seed,
-    prompt,
+    prompt: compiled.prompt,
     width: merged.width,
     height: merged.height,
     length,
@@ -414,5 +463,11 @@ export function resolveShot(
     fps: merged.fps,
     gpu: merged.gpu,
     ...(merged.ref_image_size ? { ref_image_size: merged.ref_image_size } : {}),
+    ...(compiled.sanitizedChanges.length > 0
+      ? { sanitizedChanges: compiled.sanitizedChanges }
+      : {}),
+    ...(compiled.extractedSoundscape
+      ? { extractedSoundscape: compiled.extractedSoundscape }
+      : {}),
   };
 }

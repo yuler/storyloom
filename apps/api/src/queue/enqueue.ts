@@ -12,7 +12,7 @@ import {
   type ShotReviewStatus,
   type ShotSpeakerVoice,
 } from "@storyloom/shared";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { AppDb } from "../db";
 import {
   characterImages,
@@ -23,7 +23,9 @@ import {
   shots,
   tasks,
 } from "../db/schema";
+import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import type { ExtractLastFrameFn } from "./handoff";
 
 function nextUnusedSeed(usedSeeds: Set<number>): number {
   for (let attempt = 0; attempt < 16; attempt++) {
@@ -107,6 +109,8 @@ export async function enqueueShots(
     filter?: EnqueueFilter;
     statuses?: ShotReviewStatus[];
     note?: string;
+    extractLastFrameImpl?: ExtractLastFrameFn;
+    log?: (line: string) => void;
   }
 ): Promise<EnqueueResult> {
   const rawShotRows = input.shotIds?.length
@@ -153,9 +157,15 @@ export async function enqueueShots(
   }
 
   const result: EnqueueResult = { queued: [], skipped: [] };
+  const extractImpl = input.extractLastFrameImpl ?? extractShotLastFrame;
+  const enqueuedInBatchShotIds = new Set<string>();
   const episodeCache = new Map<
     string,
-    { episode: typeof episodes.$inferSelect; project: typeof projects.$inferSelect }
+    {
+      episode: typeof episodes.$inferSelect;
+      project: typeof projects.$inferSelect;
+      orderedShots: Array<typeof shots.$inferSelect>;
+    }
   >();
 
   for (const shot of shotRows.sort(
@@ -178,10 +188,15 @@ export async function enqueueShots(
         skip("找不到所属分集或项目");
         continue;
       }
-      ctx = { episode, project };
+      const orderedShots = await db
+        .select()
+        .from(shots)
+        .where(eq(shots.episodeId, shot.episodeId))
+        .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+      ctx = { episode, project, orderedShots };
       episodeCache.set(shot.episodeId, ctx);
     }
-    const { episode, project } = ctx;
+    const { episode, project, orderedShots } = ctx;
 
     const pending = await db
       .select({ id: tasks.id })
@@ -219,13 +234,17 @@ export async function enqueueShots(
       ({ node }) => node.type === "image" && typeof node.data.assetId === "string"
     );
     let firstFrameAssetId: string | undefined;
+    let firstFrameNode: CanvasData["nodes"][number] | undefined;
     let lastFrameAssetId: string | undefined;
     const middleFrames: GenerationMiddleFrame[] = [];
     for (const { edge, node } of imagePairs) {
       const assetId = node.data.assetId as string;
       const anchor = readImageEdgeAnchor(edge.data);
       if (anchor.role === "first") {
-        if (!firstFrameAssetId) firstFrameAssetId = assetId;
+        if (!firstFrameAssetId) {
+          firstFrameAssetId = assetId;
+          firstFrameNode = node;
+        }
       } else if (anchor.role === "last") {
         if (!lastFrameAssetId) lastFrameAssetId = assetId;
       } else {
@@ -234,8 +253,79 @@ export async function enqueueShots(
     }
     if (!firstFrameAssetId && imagePairs.length > 0) {
       firstFrameAssetId = imagePairs[0].node.data.assetId as string;
+      firstFrameNode = imagePairs[0].node;
     }
     middleFrames.sort((a, b) => a.position - b.position);
+
+    let handoffFromShotId: string | undefined;
+    if (shot.mode === "i2v" && shot.continueFromPrev) {
+      const shotIdx = orderedShots.findIndex((s) => s.id === shot.id);
+      const prevShot = shotIdx > 0 ? orderedShots[shotIdx - 1] : undefined;
+      if (prevShot) {
+        const prevPendingInDb =
+          enqueuedInBatchShotIds.has(prevShot.id) ||
+          (
+            await db
+              .select({ id: tasks.id })
+              .from(tasks)
+              .innerJoin(generations, eq(tasks.generationId, generations.id))
+              .where(
+                and(
+                  eq(generations.shotId, prevShot.id),
+                  inArray(tasks.status, ["queued", "running"])
+                )
+              )
+              .limit(1)
+          ).length > 0;
+
+        if (prevPendingInDb) {
+          handoffFromShotId = prevShot.id;
+        } else {
+          const prevDoneGens = await db
+            .select({ id: generations.id, assetId: generations.assetId })
+            .from(generations)
+            .where(
+              and(
+                eq(generations.shotId, prevShot.id),
+                eq(generations.status, "done"),
+                isNull(generations.discardedAt)
+              )
+            )
+            .orderBy(desc(generations.completedAt), desc(generations.createdAt))
+            .limit(1);
+          const prevDone = prevDoneGens.find((g) => Boolean(g.assetId));
+          const hasManualCustomFirstFrame = Boolean(
+            firstFrameNode && !firstFrameNode.data.extractedFromShotId
+          );
+
+          if (prevDone) {
+            if (!hasManualCustomFirstFrame) {
+              try {
+                const extracted = await extractImpl(db, {
+                  shotId: prevShot.id,
+                  action: "attach_next",
+                  generationId: prevDone.id,
+                  targetShotId: shot.id,
+                });
+                firstFrameAssetId = extracted.asset.id;
+                const refreshedEpisode = await db.query.episodes.findFirst({
+                  where: eq(episodes.id, shot.episodeId),
+                });
+                if (refreshedEpisode) {
+                  ctx.episode = refreshedEpisode;
+                }
+              } catch (err) {
+                skip(`自动提取前镜尾帧失败：${(err as Error).message}`);
+                continue;
+              }
+            }
+          } else if (!firstFrameAssetId) {
+            skip("前镜尚未生成视频且不在队列中，请先渲染前镜或一并入队");
+            continue;
+          }
+        }
+      }
+    }
 
     const charNodes = incomingPairs
       .map(({ node }) => node)
@@ -266,7 +356,7 @@ export async function enqueueShots(
       ),
     ].slice(0, MAX_SHOT_REF_IMAGES);
 
-    if (shot.mode === "i2v" && !firstFrameAssetId) {
+    if (shot.mode === "i2v" && !firstFrameAssetId && !handoffFromShotId) {
       skip("缺少首帧图（i2v 需要图片节点连到分镜）");
       continue;
     }
@@ -349,6 +439,11 @@ export async function enqueueShots(
         ...(speakerVoices.length > 0 ? { speakerVoices } : {}),
       }
     );
+    if (resolved.sanitizedChanges?.length) {
+      input.log?.(
+        `[h3] 入队自动清洗 (${shot.name}): ${resolved.sanitizedChanges.join("、")}`
+      );
+    }
     const params: GenerationParams = {
       shotName: shot.name,
       mode,
@@ -363,12 +458,16 @@ export async function enqueueShots(
       ...(resolved.ref_image_size ? { ref_image_size: resolved.ref_image_size } : {}),
       ...(mode === "i2v"
         ? {
-            refImageAssetId: firstFrameAssetId!,
+            ...(firstFrameAssetId ? { refImageAssetId: firstFrameAssetId } : {}),
             ...(lastFrameAssetId ? { lastFrameAssetId } : {}),
             ...(middleFrames.length > 0 ? { middleFrames } : {}),
+            ...(handoffFromShotId ? { handoffFromShotId } : {}),
           }
         : {}),
       ...(mode === "ref2va" ? { refImageAssetIds } : {}),
+      ...(resolved.sanitizedChanges?.length
+        ? { sanitizedChanges: resolved.sanitizedChanges }
+        : {}),
     };
 
     const generationId = newId("gen");
@@ -389,6 +488,7 @@ export async function enqueueShots(
       createdAt: now,
       updatedAt: now,
     });
+    enqueuedInBatchShotIds.add(shot.id);
     result.queued.push({ shotId: shot.id, generationId, taskId });
   }
 
