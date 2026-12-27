@@ -333,9 +333,9 @@ export function useEpisodeCanvas({
 
   const onEdgesChange: OnEdgesChange = useCallback(
     (changes) => {
-      if (changes.some((c) => c.type === "remove")) {
-        recordHistory();
-      }
+      // Edge removals are recorded by onEdgesDelete, which runs first and still
+      // sees the pre-delete edges. Recording here as well would push the
+      // post-delete state and make the first undo a no-op.
       const nextEdges = applyEdgeChanges(changes, latestStateRef.current.edges);
       latestStateRef.current = { ...latestStateRef.current, edges: nextEdges };
       setEdges(nextEdges);
@@ -344,7 +344,7 @@ export function useEpisodeCanvas({
         scheduleSave();
       }
     },
-    [recordHistory, scheduleSave]
+    [scheduleSave]
   );
 
   const onConnect = useCallback(
@@ -382,6 +382,12 @@ export function useEpisodeCanvas({
 
   const onNodesDelete = useCallback(
     (deleted: StoryFlowNode[]) => {
+      // Node deletion is guarded by a confirmation dialog and is not undoable.
+      // Drop history so a later undo cannot jump back to a snapshot from before
+      // the deletion (which could resurrect deleted nodes or their edges).
+      if (deleted.length > 0) {
+        resetHistory();
+      }
       const deletedIds = new Set(deleted.map((n) => n.id));
       const nextNodes = latestStateRef.current.nodes.filter(
         (n) => !deletedIds.has(n.id)
@@ -400,7 +406,7 @@ export function useEpisodeCanvas({
       syncInferredModes(nextNodes, nextEdges);
       scheduleSave();
     },
-    [onDeleteShot, scheduleSave, syncInferredModes]
+    [onDeleteShot, resetHistory, scheduleSave, syncInferredModes]
   );
 
   const onEdgesDelete = useCallback(
@@ -480,6 +486,8 @@ export function useEpisodeCanvas({
     (nodeId: string) => {
       const target = latestStateRef.current.nodes.find((n) => n.id === nodeId);
       if (!target) return;
+      // Same as keyboard deletion: node removal is not undoable, so clear history.
+      resetHistory();
       const nextNodes = latestStateRef.current.nodes
         .filter((n) => n.id !== nodeId)
         .map((n) => {
@@ -507,7 +515,7 @@ export function useEpisodeCanvas({
       syncInferredModes(nextNodes, nextEdges);
       scheduleSave();
     },
-    [onDeleteShot, scheduleSave, syncInferredModes]
+    [onDeleteShot, resetHistory, scheduleSave, syncInferredModes]
   );
 
   const addShotNode = useCallback(
