@@ -633,6 +633,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         }
         right.appendChild(imgEl);
 
+        card.dataset.slotKey = pair.slot.key;
         card.append(left, right);
         backfillList.appendChild(card);
       }
@@ -720,10 +721,37 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       await callbacks.onEpisodeMutated();
       setStatus(`已精准回填 ${succeeded} 帧到 Storyloom！`, "success");
     } catch (err) {
-      setStatus(
-        `回填失败：${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (doneKeys.length > 0) {
+        const doneSet = new Set(doneKeys);
+        for (const k of doneKeys) {
+          queueKeys.delete(k);
+        }
+        await persistQueue();
+        if (pendingBackfill) {
+          pendingBackfill = {
+            ...pendingBackfill,
+            pairs: pendingBackfill.pairs.filter((p) => !doneSet.has(p.slot.key)),
+          };
+          for (const card of Array.from(backfillList.children)) {
+            const key = (card as HTMLElement).dataset?.slotKey;
+            if (key && doneSet.has(key)) {
+              card.remove();
+            }
+          }
+        }
+        try {
+          await callbacks.onEpisodeMutated();
+        } catch {
+          // Preserve original upload failure message if refresh also fails
+        }
+        setStatus(
+          `部分回填失败（已成功 ${succeeded}/${validPairs.length} 帧，已移出队列，可重试剩余帧）：${errMsg}`,
+          "error",
+        );
+      } else {
+        setStatus(`回填失败：${errMsg}`, "error");
+      }
     } finally {
       isBusy = false;
       backfillConfirmBtn.disabled = false;

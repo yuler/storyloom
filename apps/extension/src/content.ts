@@ -54,12 +54,11 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   }
 
   if (message?.type === "INJECT_GEMINI_COMPOSER") {
-    const result = injectIntoGeminiComposer(document, {
+    void injectIntoGeminiComposer(document, {
       prompt: message.prompt,
       files: message.files ?? [],
-    });
-    sendResponse(result);
-    return false;
+    }).then(sendResponse);
+    return true;
   }
 
   return false;
