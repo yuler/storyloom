@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { ActiveSessionBanner } from "./ActiveSessionBanner";
 import { QueueDrawer } from "./QueueDrawer";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -152,14 +153,15 @@ export function QueuePanel({
     return () => clearInterval(id);
   }, [session?.idleDeadlineAt]);
 
-  useEffect(() => {
-    if (!taskDrawerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTaskDrawerOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [taskDrawerOpen]);
+  useHotkeys(
+    [
+      {
+        key: "Escape",
+        handler: () => setTaskDrawerOpen(false),
+      },
+    ],
+    { scope: "global", enabled: taskDrawerOpen }
+  );
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);

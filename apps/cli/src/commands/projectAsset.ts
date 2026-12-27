@@ -27,7 +27,7 @@ export function registerProjectAssetCommands(
       if (opts.missingFirst) qs.set("missingFirst", "true");
       const query = qs.toString();
       const data = await api.get<ProjectAsset[]>(
-        `/api/projects/${projectId}/assets${query ? `?${query}` : ""}`
+        `/api/projects/${encodeURIComponent(projectId)}/assets${query ? `?${query}` : ""}`
       );
       emitResult(rt, data, () => {
         if (data.length === 0) return "No project assets.";
@@ -43,7 +43,9 @@ export function registerProjectAssetCommands(
     .description("Get project asset details")
     .action(async (id: string) => {
       const { rt, api } = getCtx();
-      const data = await api.get<ProjectAsset>(`/api/project-assets/${id}`);
+      const data = await api.get<ProjectAsset>(
+        `/api/project-assets/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data);
     });
 
@@ -57,7 +59,7 @@ export function registerProjectAssetCommands(
     .action(async (projectId: string, opts) => {
       const { rt, api } = getCtx();
       const data = await api.post<ProjectAsset>(
-        `/api/projects/${projectId}/assets`,
+        `/api/projects/${encodeURIComponent(projectId)}/assets`,
         {
           kind: opts.kind,
           name: opts.name,
@@ -82,7 +84,10 @@ export function registerProjectAssetCommands(
       if (opts.name !== undefined) body.name = opts.name;
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
-      const data = await api.patch<ProjectAsset>(`/api/project-assets/${id}`, body);
+      const data = await api.patch<ProjectAsset>(
+        `/api/project-assets/${encodeURIComponent(id)}`,
+        body
+      );
       emitResult(rt, data, () => `Updated project asset ${data.id} (${data.name})`);
     });
 
@@ -93,7 +98,9 @@ export function registerProjectAssetCommands(
       const { rt, api } = getCtx();
       let summary = `Permanently delete project asset ${id} and all its images.`;
       try {
-        const existing = await api.get<ProjectAsset>(`/api/project-assets/${id}`);
+        const existing = await api.get<ProjectAsset>(
+          `/api/project-assets/${encodeURIComponent(id)}`
+        );
         summary = `Permanently delete project asset "${existing.name}" (${id}, ${existing.kind}) with ${existing.images.length} image(s).`;
       } catch {
         // Fallback to generic summary
@@ -103,7 +110,9 @@ export function registerProjectAssetCommands(
         target: id,
         summary,
       });
-      const data = await api.delete<{ ok: boolean }>(`/api/project-assets/${id}`);
+      const data = await api.delete<{ ok: boolean }>(
+        `/api/project-assets/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data, () => `Deleted project asset ${id}`);
     });
 
@@ -124,7 +133,7 @@ export function registerProjectAssetCommands(
       if (opts.label) form.append("label", opts.label);
       if (opts.default === false) form.append("setDefault", "false");
       const data = await api.postForm(
-        `/api/project-assets/${projectAssetId}/images`,
+        `/api/project-assets/${encodeURIComponent(projectAssetId)}/images`,
         form
       );
       emitResult(rt, data, () => `Uploaded image to project asset ${projectAssetId}`);
@@ -136,7 +145,7 @@ export function registerProjectAssetCommands(
     .action(async (projectAssetId: string, imageId: string) => {
       const { rt, api } = getCtx();
       const data = await api.patch(
-        `/api/project-assets/${projectAssetId}/images/${imageId}`,
+        `/api/project-assets/${encodeURIComponent(projectAssetId)}/images/${encodeURIComponent(imageId)}`,
         { isDefault: true }
       );
       emitResult(rt, data, () => `Set image ${imageId} as default`);
@@ -153,7 +162,7 @@ export function registerProjectAssetCommands(
         summary: `Delete image ${imageId} from project asset ${projectAssetId}.`,
       });
       const data = await api.delete<{ ok: boolean }>(
-        `/api/project-assets/${projectAssetId}/images/${imageId}`
+        `/api/project-assets/${encodeURIComponent(projectAssetId)}/images/${encodeURIComponent(imageId)}`
       );
       emitResult(rt, data, () => `Deleted image ${imageId}`);
     });

@@ -84,7 +84,7 @@ export function registerStorageCommands(
         const data = await api.post<StorageSyncResult>("/api/storage/sync", {
           direction,
           scope: opts.scope,
-          dryRun: Boolean(opts.dryRun),
+          dryRun: Boolean(opts.dryRun || rt.dryRun),
         });
         emitResult(rt, data, () => formatSyncSummary(data));
       });

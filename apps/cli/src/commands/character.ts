@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { Command } from "commander";
-import type { ApiClient, CliRuntime } from "../client";
+import { DryRunAbort, type ApiClient, type CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
 import { emitResult, formatTable, parseCsv, readTextInput } from "../io";
 
@@ -47,7 +47,7 @@ export function registerCharacterCommands(
     .description("Get character details")
     .action(async (id: string) => {
       const { rt, api } = getCtx();
-      const data = await api.get<CharacterInfo>(`/api/characters/${id}`);
+      const data = await api.get<CharacterInfo>(`/api/characters/${encodeURIComponent(id)}`);
       emitResult(rt, data);
     });
 
@@ -84,16 +84,19 @@ export function registerCharacterCommands(
       if (opts.description !== undefined) body.description = opts.description;
       if (opts.summary !== undefined) body.summary = opts.summary;
       if (opts.voiceProfile !== undefined) body.voiceProfile = opts.voiceProfile;
-      const data = await api.patch<CharacterInfo>(`/api/characters/${id}`, body);
+      const data = await api.patch<CharacterInfo>(
+        `/api/characters/${encodeURIComponent(id)}`,
+        body
+      );
       emitResult(rt, data, () => `Updated character ${data.id} (${data.name})`);
     });
 
   character
-    .command("reorder <ids>")
-    .description("Reorder characters (comma-separated character IDs)")
-    .action(async (idsArg: string) => {
+    .command("reorder <ids...>")
+    .description("Reorder characters by listing IDs (space or comma separated)")
+    .action(async (idsArgs: string[]) => {
       const { rt, api } = getCtx();
-      const ids = parseCsv(idsArg) ?? [];
+      const ids = idsArgs.flatMap((arg) => parseCsv(arg) ?? []);
       const data = await api.put("/api/characters/order", { ids });
       emitResult(rt, data, () => `Reordered ${ids.length} character(s)`);
     });
@@ -105,7 +108,9 @@ export function registerCharacterCommands(
       const { rt, api } = getCtx();
       let summary = `Permanently delete character ${id} and all its images.`;
       try {
-        const existing = await api.get<CharacterInfo>(`/api/characters/${id}`);
+        const existing = await api.get<CharacterInfo>(
+          `/api/characters/${encodeURIComponent(id)}`
+        );
         summary = `Permanently delete character "${existing.name}" (${id}) with ${existing.images?.length ?? 0} image(s).`;
       } catch {
         // Use generic summary
@@ -115,7 +120,9 @@ export function registerCharacterCommands(
         target: id,
         summary,
       });
-      const data = await api.delete<{ ok: boolean }>(`/api/characters/${id}`);
+      const data = await api.delete<{ ok: boolean }>(
+        `/api/characters/${encodeURIComponent(id)}`
+      );
       emitResult(rt, data, () => `Deleted character ${id}`);
     });
 
@@ -126,7 +133,9 @@ export function registerCharacterCommands(
     .action(async (id: string, opts) => {
       const { rt, api } = getCtx();
       try {
-        const existing = await api.get<CharacterInfo>(`/api/characters/${id}`);
+        const existing = await api.get<CharacterInfo>(
+          `/api/characters/${encodeURIComponent(id)}`
+        );
         if (existing.geminiPrompts?.items?.length) {
           await requireConfirmation(rt, {
             action: "character generate-prompts",
@@ -135,11 +144,19 @@ export function registerCharacterCommands(
           });
         }
       } catch (err) {
-        if (err instanceof Error && err.name === "CliError") throw err;
+        if (
+          err instanceof DryRunAbort ||
+          (err instanceof Error && err.name === "CliError")
+        ) {
+          throw err;
+        }
       }
-      const data = await api.post(`/api/characters/${id}/generate-prompts`, {
-        hint: opts.hint ?? "",
-      });
+      const data = await api.post(
+        `/api/characters/${encodeURIComponent(id)}/generate-prompts`,
+        {
+          hint: opts.hint ?? "",
+        }
+      );
       emitResult(rt, data);
     });
 
@@ -155,7 +172,8 @@ export function registerCharacterCommands(
     )
     .option("--kind <kind>", "Prompt kind (real, avatar, portrait)", "real")
     .option("--prompt <text>", "Prompt text")
-    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("-f, --file <path>", "Read prompt from file or '-' for stdin")
+    .option("--prompt-file <path>", "Alias of --file: read prompt from file or '-' for stdin")
     .option("--label <label>", "Optional display label for this prompt")
     .option("--key <key>", "Optional item key (defaults to kind)")
     .action(async (characterId: string, opts) => {
@@ -165,13 +183,14 @@ export function registerCharacterCommands(
         throw new Error(`Invalid --kind "${kind}". Expected real, avatar, or portrait.`);
       }
       let text = "";
-      if (opts.promptFile !== undefined) {
-        text = (await readTextInput(rt, opts.promptFile)).trim();
+      const promptFile = opts.file ?? opts.promptFile;
+      if (promptFile !== undefined) {
+        text = (await readTextInput(rt, promptFile)).trim();
       } else if (opts.prompt !== undefined) {
         text = String(opts.prompt).trim();
       }
       if (!text) {
-        throw new Error("Provide --prompt <text> or --prompt-file <path>.");
+        throw new Error("Provide --prompt <text> or -f/--file <path>.");
       }
 
       const defaultLabels: Record<string, string> = {
@@ -185,7 +204,7 @@ export function registerCharacterCommands(
         prompt: text,
       };
       const data = await api.put<CharacterInfo>(
-        `/api/characters/${characterId}/prompts`,
+        `/api/characters/${encodeURIComponent(characterId)}/prompts`,
         { kind, items: [item] }
       );
       emitResult(
@@ -212,7 +231,10 @@ export function registerCharacterCommands(
       form.append("label", opts.label ?? basename(filePath));
       form.append("kind", opts.kind);
       if (opts.default) form.append("isDefault", "true");
-      const data = await api.postForm(`/api/characters/${characterId}/images`, form);
+      const data = await api.postForm(
+        `/api/characters/${encodeURIComponent(characterId)}/images`,
+        form
+      );
       emitResult(rt, data);
     });
 
@@ -229,7 +251,7 @@ export function registerCharacterCommands(
       if (opts.kind !== undefined) body.kind = opts.kind;
       if (opts.default) body.isDefault = true;
       const data = await api.patch(
-        `/api/characters/${characterId}/images/${imageId}`,
+        `/api/characters/${encodeURIComponent(characterId)}/images/${encodeURIComponent(imageId)}`,
         body
       );
       emitResult(rt, data);
@@ -246,7 +268,7 @@ export function registerCharacterCommands(
         summary: `Permanently delete image ${imageId} from character ${characterId}.`,
       });
       const data = await api.delete(
-        `/api/characters/${characterId}/images/${imageId}`
+        `/api/characters/${encodeURIComponent(characterId)}/images/${encodeURIComponent(imageId)}`
       );
       emitResult(rt, data);
     });

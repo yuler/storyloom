@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
+import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
@@ -735,41 +736,11 @@ export function StoryboardPlanner({
         )}
 
         <div className="flex shrink-0 items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="视图切换"
-            className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onBackToCanvas}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <LayoutGrid className="size-3.5" />
-              画布
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              className="inline-flex items-center gap-1 rounded-md bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
-            >
-              <ListOrdered className="size-3.5 text-primary" />
-              分镜
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onOpenPolish}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <Clapperboard className="size-3.5" />
-              审片
-            </button>
-          </div>
+          <EpisodeViewTabs
+            active="storyboard"
+            onSelectCanvas={onBackToCanvas}
+            onSelectReview={onOpenPolish}
+          />
           <Button
             variant="outline"
             size="sm"

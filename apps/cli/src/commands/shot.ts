@@ -4,6 +4,7 @@ import { requireConfirmation } from "../confirm";
 import {
   emitResult,
   formatTable,
+  parseCsv,
   parseOptionalInt,
   readTextInput,
 } from "../io";
@@ -70,12 +71,15 @@ export function registerShotCommands(
     .option("--sort-order <n>", "Sort order integer")
     .option("--image-prompt <text>", "Keyframe image prompt text")
     .option("--prompt <text>", "Video prompt text")
-    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("-f, --file <path>", "Read prompt from file or '-' for stdin")
+    .option("--prompt-file <path>", "Alias of --file: read prompt from file or '-' for stdin")
     .option("--subtitle <text>", "Subtitle text")
     .option("--mode <mode>", "t2v | i2v | ref2va")
     .option("--mode-manual", "Lock mode from automatic inference")
+    .option("--no-mode-manual", "Allow automatic mode inference")
     .option("--seed <n>", "Random seed integer")
     .option("--continue-from-prev", "Mark as a chained long-take continuing from the previous shot")
+    .option("--no-continue-from-prev", "Do not chain from the previous shot")
     .option("--length <frames>", "Frame length integer")
     .option(
       "--review-status <status>",
@@ -89,8 +93,9 @@ export function registerShotCommands(
       const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
       if (sortOrder !== undefined) body.sortOrder = sortOrder;
       if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
-      if (opts.promptFile !== undefined) {
-        body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
+      const promptFile = opts.file ?? opts.promptFile;
+      if (promptFile !== undefined) {
+        body.prompt = (await readTextInput(rt, promptFile)).trim();
       } else if (opts.prompt !== undefined) {
         body.prompt = opts.prompt;
       }
@@ -118,12 +123,15 @@ export function registerShotCommands(
     .option("--sort-order <n>", "Sort order integer")
     .option("--image-prompt <text>", "Keyframe image prompt text")
     .option("--prompt <text>", "Video prompt text")
-    .option("--prompt-file <path>", "Read prompt from file or '-' for stdin")
+    .option("-f, --file <path>", "Read prompt from file or '-' for stdin")
+    .option("--prompt-file <path>", "Alias of --file: read prompt from file or '-' for stdin")
     .option("--subtitle <text>", "Subtitle text")
     .option("--mode <mode>", "t2v | i2v | ref2va")
-    .option("--mode-manual <bool>", "true | false")
+    .option("--mode-manual", "Lock mode from automatic inference")
+    .option("--no-mode-manual", "Allow automatic mode inference")
     .option("--seed <n>", "Random seed integer")
-    .option("--continue-from-prev <bool>", "true | false (chain seamlessly from previous shot)")
+    .option("--continue-from-prev", "Chain seamlessly from previous shot")
+    .option("--no-continue-from-prev", "Do not chain from previous shot")
     .option("--length <frames>", "Frame length integer (or 'null' to clear)")
     .option(
       "--review-status <status>",
@@ -137,20 +145,21 @@ export function registerShotCommands(
       const sortOrder = parseOptionalInt(opts.sortOrder, "--sort-order");
       if (sortOrder !== undefined) body.sortOrder = sortOrder;
       if (opts.imagePrompt !== undefined) body.imagePrompt = opts.imagePrompt;
-      if (opts.promptFile !== undefined) {
-        body.prompt = (await readTextInput(rt, opts.promptFile)).trim();
+      const promptFile = opts.file ?? opts.promptFile;
+      if (promptFile !== undefined) {
+        body.prompt = (await readTextInput(rt, promptFile)).trim();
       } else if (opts.prompt !== undefined) {
         body.prompt = opts.prompt;
       }
       if (opts.subtitle !== undefined) body.subtitle = opts.subtitle;
       if (opts.mode !== undefined) body.mode = opts.mode;
       if (opts.modeManual !== undefined) {
-        body.modeManual = opts.modeManual === "true";
+        body.modeManual = Boolean(opts.modeManual);
       }
       const seed = parseOptionalInt(opts.seed, "--seed");
       if (seed !== undefined) body.seed = seed;
       if (opts.continueFromPrev !== undefined) {
-        body.continueFromPrev = opts.continueFromPrev === "true";
+        body.continueFromPrev = Boolean(opts.continueFromPrev);
       }
       if (opts.length === "null") {
         body.length = null;
@@ -161,15 +170,16 @@ export function registerShotCommands(
       if (opts.reviewStatus !== undefined) body.reviewStatus = opts.reviewStatus;
       if (opts.reviewNote !== undefined) body.reviewNote = opts.reviewNote;
 
-      const data = await api.patch<ShotItem>(`/api/shots/${id}`, body);
+      const data = await api.patch<ShotItem>(`/api/shots/${encodeURIComponent(id)}`, body);
       emitResult(rt, data, () => `Updated shot ${data.id} (${data.name})`);
     });
 
   shot
     .command("reorder <episodeId> <shotIds...>")
-    .description("Reorder shots in an episode by listing their IDs in desired order")
-    .action(async (episodeId: string, shotIds: string[]) => {
+    .description("Reorder shots in an episode by listing their IDs (space or comma separated)")
+    .action(async (episodeId: string, shotIdsArgs: string[]) => {
       const { rt, api } = getCtx();
+      const shotIds = shotIdsArgs.flatMap((item) => parseCsv(item) ?? []);
       const data = await api.put<ShotItem[]>("/api/shots/order", {
         episodeId,
         shotIds,
@@ -211,7 +221,7 @@ export function registerShotCommands(
           videoPrompt?: string;
           subtitle?: string;
         };
-      }>(`/api/shots/${id}/refine`, {
+      }>(`/api/shots/${encodeURIComponent(id)}/refine`, {
         target,
         instruction: opts.instruction ?? "",
       });
@@ -242,7 +252,7 @@ export function registerShotCommands(
         asset: { id: string; url: string; filename: string };
         targetShot: ShotItem | null;
         createdShot: boolean;
-      }>(`/api/shots/${id}/extract-last-frame`, body);
+      }>(`/api/shots/${encodeURIComponent(id)}/extract-last-frame`, body);
       emitResult(rt, data, () => {
         if (data.createdShot && data.targetShot) {
           return `Extracted last frame (${data.asset.id}) and created chained shot ${data.targetShot.id} (${data.targetShot.name})`;
@@ -271,7 +281,7 @@ export function registerShotCommands(
         shot: ShotItem;
         activeGenerationId: string;
         discardedCount: number;
-      }>(`/api/shots/${id}/accept-version`, body);
+      }>(`/api/shots/${encodeURIComponent(id)}/accept-version`, body);
       emitResult(
         rt,
         data,
@@ -290,7 +300,7 @@ export function registerShotCommands(
         target: id,
         summary: `Permanently delete shot ${id} and its associated generation records.`,
       });
-      const data = await api.delete<{ ok: boolean }>(`/api/shots/${id}`);
+      const data = await api.delete<{ ok: boolean }>(`/api/shots/${encodeURIComponent(id)}`);
       emitResult(rt, data, () => `Deleted shot ${id}`);
     });
 }

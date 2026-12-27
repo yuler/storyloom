@@ -7,6 +7,7 @@ import {
 } from "@storyloom/shared";
 import { ChevronDown, Play, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { cn } from "@/lib/utils";
 
 interface BatchEnqueueButtonProps {
@@ -30,16 +31,16 @@ export function BatchEnqueueButton({
     const onPointerDown = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
     window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
+
+  useHotkeys(
+    [{ key: "Escape", allowInInput: true, handler: () => setOpen(false) }],
+    { scope: "dialog", enabled: open }
+  );
 
   const counts = useMemo(() => {
     let needsRerun = 0;

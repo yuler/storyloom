@@ -1,30 +1,10 @@
+import {
+  GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
+  GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
+  GEMINI_DROP_TARGET_SELECTORS as DROP_TARGET_SELECTORS,
+  GEMINI_EDITOR_SELECTORS as EDITOR_SELECTORS,
+} from "./geminiSelectors.ts";
 import type { InjectComposerFile, InjectComposerResponse } from "./types.ts";
-
-const EDITOR_SELECTORS = [
-  "rich-textarea div.ql-editor[contenteditable='true']",
-  "rich-textarea [contenteditable='true']",
-  "div.ql-editor[contenteditable='true']",
-  "div[role='textbox'][contenteditable='true']",
-  "[contenteditable='true'][aria-label]",
-  "textarea",
-];
-
-const DROP_TARGET_SELECTORS = [
-  "input-area-v2",
-  "input-area",
-  ".input-area-container",
-  "rich-textarea",
-];
-
-const ATTACHMENT_CONTAINER_SELECTOR = [
-  "uploader-file-preview",
-  "file-preview",
-  "[data-test-id*='file-preview']",
-  "[data-test-id*='upload-file']",
-  ".file-preview-container",
-].join(", ");
-
-const ATTACHMENT_IMAGE_SELECTOR = "img[src^='blob:'], img[src^='data:image/']";
 
 const DEFAULT_PASTE_VERIFY_TIMEOUT_MS = 450;
 

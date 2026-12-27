@@ -1,4 +1,5 @@
-import { CliError, type CliRuntime } from "./client";
+import { CliError, DryRunAbort, type CliRuntime } from "./client";
+import { emitResult } from "./io";
 
 export interface ConfirmActionSpec {
   action: string;
@@ -8,6 +9,7 @@ export interface ConfirmActionSpec {
 
 /**
  * Guard irreversible operations (delete, overwrite, stop GPU session).
+ * - If `--dry-run` is passed, emit the confirmation summary and exit 0 without mutating.
  * - If `--yes` is passed, proceed immediately.
  * - If running in an interactive TTY, prompt `y/N`.
  * - If non-TTY (AI Agent / script) without `--yes`, refuse with a structured error.
@@ -16,6 +18,20 @@ export async function requireConfirmation(
   rt: CliRuntime,
   spec: ConfirmActionSpec
 ): Promise<void> {
+  if (rt.dryRun) {
+    emitResult(
+      rt,
+      {
+        dryRun: true,
+        action: spec.action,
+        target: spec.target,
+        summary: spec.summary,
+      },
+      () => `[DRY-RUN] ${spec.action} (${spec.target})\n  ${spec.summary}`
+    );
+    throw new DryRunAbort();
+  }
+
   if (rt.yes) return;
 
   if (!rt.isTTY) {

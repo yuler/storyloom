@@ -15,6 +15,7 @@ export function getPopupElements() {
     refreshBtn: document.getElementById("refresh-btn") as HTMLButtonElement,
     noticeBox: document.getElementById("notice-box") as HTMLElement,
     storageWarn: document.getElementById("storage-warn") as HTMLElement,
+    selectorHealthWarn: document.getElementById("selector-health-warn") as HTMLElement,
     noticeText: document.getElementById("notice-text") as HTMLElement,
     mainControls: document.getElementById("main-controls") as HTMLElement,
     modeProjBtn: document.getElementById("mode-project-btn") as HTMLButtonElement,

@@ -1,3 +1,10 @@
+import {
+  GEMINI_CHAT_TITLE_SELECTORS as CHAT_TITLE_SELECTORS,
+  GEMINI_EXCLUDED_ANCESTOR_SELECTORS as EXCLUDED_ANCESTOR_SELECTORS,
+  GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR as EXPLICIT_GENERATED_IMAGE_SELECTOR,
+  GEMINI_MODEL_RESPONSE_SELECTORS as MODEL_RESPONSE_SELECTORS,
+  GEMINI_TURN_CONTAINER_SELECTORS as TURN_CONTAINER_SELECTORS,
+} from "./geminiSelectors.ts";
 import type { ExtractedImage, ScanResult } from "./types.ts";
 import {
   canonicalImageKey,
@@ -5,52 +12,6 @@ import {
   isGoogleAvatarUrl,
   upgradeToFullResUrl,
 } from "./url.ts";
-
-const EXCLUDED_ANCESTOR_SELECTORS = [
-  "user-query",
-  "user-query-content",
-  "query-content",
-  "[data-user-query]",
-  "[class*='user-query']",
-  "input-area",
-  "input-area-v2",
-  "rich-textarea",
-  "bard-sidenav",
-  "mat-sidenav",
-  "nav",
-  "header",
-  "aside",
-  "[role='navigation']",
-  "[role='banner']",
-].join(", ");
-
-const TURN_CONTAINER_SELECTORS = [
-  "model-response",
-  "response-container",
-  "[data-response-id]",
-].join(", ");
-
-const MODEL_RESPONSE_SELECTORS = [
-  TURN_CONTAINER_SELECTORS,
-  "generated-image",
-  "ucs-generated-image",
-  "single-image",
-].join(", ");
-
-const EXPLICIT_GENERATED_IMAGE_SELECTOR = [
-  "generated-image",
-  "ucs-generated-image",
-  "single-image",
-  ".generated-image",
-].join(", ");
-
-const CHAT_TITLE_SELECTORS = [
-  ".conversation-title",
-  "[data-test-id='conversation-title']",
-  "conversation-actions-menu .title",
-  "bard-sidenav .selected .conversation-title",
-  "a.conversation.selected",
-];
 
 const MIN_CONTENT_IMAGE_PX = 128;
 

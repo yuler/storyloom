@@ -6,6 +6,7 @@ import {
   Plus,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import type { ProjectWithEpisodes } from "@/lib/api";
 
 interface ProjectSwitcherProps {
@@ -41,16 +42,16 @@ export function ProjectSwitcher({
         setOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [open]);
+
+  useHotkeys(
+    [{ key: "Escape", allowInInput: true, handler: () => setOpen(false) }],
+    { scope: "dialog", enabled: open }
+  );
 
   return (
     <div ref={containerRef} className="relative shrink-0 border-b px-2.5 py-2.5">

@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { ApiClient, CliError, type CliRuntime } from "./client";
+import { ApiClient, CliError, DryRunAbort, type CliRuntime } from "./client";
 import { registerAssetCommands } from "./commands/asset";
 import { registerCharacterCommands } from "./commands/character";
 import { registerEpisodeCommands } from "./commands/episode";
@@ -64,6 +64,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     .option("--api-url <url>", "Storyloom API base URL", defaultApiUrl)
     .option("--json", "Force JSON output even in a TTY", false)
     .option("-y, --yes", "Confirm irreversible operations without prompting", false)
+    .option("--dry-run", "Preview destructive/overwrite operations without executing (exit 0)", false)
     .exitOverride()
     .configureOutput({
       writeOut,
@@ -71,11 +72,17 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     });
 
   const getCtx = (): { rt: CliRuntime; api: ApiClient } => {
-    const opts = program.opts<{ apiUrl: string; json: boolean; yes: boolean }>();
+    const opts = program.opts<{
+      apiUrl: string;
+      json: boolean;
+      yes: boolean;
+      dryRun: boolean;
+    }>();
     const rt: CliRuntime = {
       apiUrl: opts.apiUrl,
       forceJson: Boolean(opts.json),
       yes: Boolean(opts.yes),
+      dryRun: Boolean(opts.dryRun),
       isTTY,
       fetchImpl,
       writeOut,
@@ -128,6 +135,9 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     await program.parseAsync(options.argv, { from: "user" });
     return 0;
   } catch (err) {
+    if (err instanceof DryRunAbort) {
+      return 0;
+    }
     // Commander exits cleanly for --help / --version
     if (
       typeof err === "object" &&

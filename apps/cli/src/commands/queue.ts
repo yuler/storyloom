@@ -103,7 +103,14 @@ export function registerQueueCommands(
     )
     .action(async (taskId: string) => {
       const { rt, api } = getCtx();
-      const data = await api.delete(`/api/queue/tasks/${taskId}`);
+      await requireConfirmation(rt, {
+        action: "queue remove-task",
+        target: taskId,
+        summary: `Remove task ${taskId} from the render queue.`,
+      });
+      const data = await api.delete(
+        `/api/queue/tasks/${encodeURIComponent(taskId)}`
+      );
       emitResult(rt, data, () => `Removed task ${taskId}`);
     });
 
@@ -271,7 +278,10 @@ export function registerQueueCommands(
       if (opts.note !== undefined) body.note = opts.note;
       if (opts.discard) body.discarded = true;
       if (opts.restore) body.discarded = false;
-      const data = await api.patch(`/api/generations/${id}`, body);
+      const data = await api.patch(
+        `/api/generations/${encodeURIComponent(id)}`,
+        body
+      );
       emitResult(rt, data, () => `Updated generation ${id}`);
     });
 

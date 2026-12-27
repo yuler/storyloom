@@ -11,12 +11,20 @@ export interface ExtractedImage {
   turnIndex?: number;
 }
 
+export interface GeminiSelectorHealth {
+  ok: boolean;
+  editorFound: boolean;
+  composerAreaFound: boolean;
+  warnings: string[];
+}
+
 export interface ScanResult {
   extractorVersion?: number;
   chatTitle: string;
   chatId: string;
   pageUrl: string;
   images: ExtractedImage[];
+  selectorHealth?: GeminiSelectorHealth;
 }
 
 export interface InjectComposerFile {

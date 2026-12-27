@@ -23,9 +23,9 @@ import {
 import { ShotLinkedImages } from "@/components/inspector/ShotLinkedImages";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
-import { isEditableEventTarget } from "@/lib/mediaClipboard";
 import { cn } from "@/lib/utils";
 import type { StoryFlowNode } from "@/types/canvas";
 import { PolishCompareView } from "./PolishCompareView";
@@ -182,30 +182,32 @@ export function PolishStage({
   }, [syncPlaying]);
 
   // Space toggles play/pause on the active video (never auto-plays on shot switch).
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isEditableEventTarget(e.target)) return;
-      if (document.querySelector('[role="dialog"]')) return;
-      if (compareMode && playableVersions.length >= 2) {
-        e.preventDefault();
-        toggleSyncPlayback();
-        return;
-      }
-      const vid = singleVideoRef.current;
-      if (!vid) return;
-      e.preventDefault();
-      if (vid.paused || vid.ended) {
-        if (vid.ended) vid.currentTime = 0;
-        setPlaybackEnded(false);
-        void vid.play();
-      } else {
-        vid.pause();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [compareMode, playableVersions.length, toggleSyncPlayback]);
+  useHotkeys(
+    [
+      {
+        key: (e) => e.code === "Space",
+        noModifiers: true,
+        handler: (e) => {
+          if (compareMode && playableVersions.length >= 2) {
+            e.preventDefault();
+            toggleSyncPlayback();
+            return;
+          }
+          const vid = singleVideoRef.current;
+          if (!vid) return;
+          e.preventDefault();
+          if (vid.paused || vid.ended) {
+            if (vid.ended) vid.currentTime = 0;
+            setPlaybackEnded(false);
+            void vid.play();
+          } else {
+            vid.pause();
+          }
+        },
+      },
+    ],
+    { scope: "review" }
+  );
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyAction(key);

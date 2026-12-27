@@ -750,6 +750,7 @@ async function runScan(): Promise<void> {
     selectedIndices.clear();
     els.subtitleEl.textContent = "非 Gemini 页面";
     els.subtitleEl.title = "未检测到 Gemini 页面";
+    els.selectorHealthWarn.hidden = true;
     showNotice("请先打开 https://gemini.google.com/ 对话页面，再点击扩展图标。");
     applyTopTabView(prefs.topTab);
     setStatus("");
@@ -772,6 +773,13 @@ async function runScan(): Promise<void> {
       }
     }
     lastScan = result;
+    const healthWarnings = result.selectorHealth?.warnings ?? [];
+    if (result.selectorHealth && !result.selectorHealth.ok && healthWarnings.length > 0) {
+      els.selectorHealthWarn.textContent = `选择器健康告警：${healthWarnings.join(" ")}`;
+      els.selectorHealthWarn.hidden = false;
+    } else {
+      els.selectorHealthWarn.hidden = true;
+    }
     const allIndices = result.images.map((img) => img.index);
     selectedIndices =
       prefs.targetMode === "character"

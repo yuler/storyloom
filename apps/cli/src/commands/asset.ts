@@ -32,7 +32,7 @@ export function registerAssetCommands(
     .description("Get asset metadata")
     .action(async (id: string) => {
       const { rt, api } = getCtx();
-      const data = await api.get(`/api/assets/${id}`);
+      const data = await api.get(`/api/assets/${encodeURIComponent(id)}`);
       emitResult(rt, data);
     });
 
@@ -42,7 +42,7 @@ export function registerAssetCommands(
     .action(async (id: string, outPath: string) => {
       const { rt, api } = getCtx();
       const { bytes, contentType } = await api.requestBytes(
-        `/api/assets/${id}/file`
+        `/api/assets/${encodeURIComponent(id)}/file`
       );
       await writeFile(outPath, bytes);
       emitResult(

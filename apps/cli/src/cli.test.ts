@@ -291,4 +291,96 @@ describe("Storyloom CLI", () => {
     expect(purgeOk.code).toBe(0);
     expect(JSON.parse(purgeOk.out).deletedCount).toBe(1);
   });
+
+  it("supports --dry-run on destructive commands, episode list, --no-* booleans, and variadic character reorder", async () => {
+    const created = await execCli(["project", "create", "--name", "Agent CLI"]);
+    expect(created.code).toBe(0);
+    const proj = JSON.parse(created.out) as {
+      id: string;
+      episodes: Array<{ id: string }>;
+    };
+    const epId = proj.episodes[0].id;
+
+    // episode list
+    const epList = await execCli(["episode", "list", proj.id]);
+    expect(epList.code).toBe(0);
+    const episodes = JSON.parse(epList.out) as Array<{ id: string }>;
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0].id).toBe(epId);
+
+    // shot create & update with --mode-manual / --no-mode-manual and -f -
+    const s1 = await execCli(
+      [
+        "shot",
+        "create",
+        epId,
+        "--name",
+        "S1",
+        "--mode-manual",
+        "--continue-from-prev",
+        "-f",
+        "-",
+      ],
+      { stdin: "Prompt from stdin\n" }
+    );
+    expect(s1.code).toBe(0);
+    const shot1 = JSON.parse(s1.out) as {
+      id: string;
+      modeManual: boolean;
+      continueFromPrev: boolean;
+      prompt: string;
+    };
+    expect(shot1.modeManual).toBe(true);
+    expect(shot1.continueFromPrev).toBe(true);
+    expect(shot1.prompt).toBe("Prompt from stdin");
+
+    const s1Upd = await execCli([
+      "shot",
+      "update",
+      shot1.id,
+      "--no-mode-manual",
+      "--no-continue-from-prev",
+    ]);
+    expect(s1Upd.code).toBe(0);
+    const shot1Upd = JSON.parse(s1Upd.out) as {
+      modeManual: boolean;
+      continueFromPrev: boolean;
+    };
+    expect(shot1Upd.modeManual).toBe(false);
+    expect(shot1Upd.continueFromPrev).toBe(false);
+
+    // --dry-run previews destructive delete with exit 0 and does not delete
+    const dryDel = await execCli(["--dry-run", "shot", "delete", shot1.id]);
+    expect(dryDel.code).toBe(0);
+    const dryPayload = JSON.parse(dryDel.out) as {
+      dryRun: boolean;
+      action: string;
+      target: string;
+    };
+    expect(dryPayload.dryRun).toBe(true);
+    expect(dryPayload.action).toBe("shot delete");
+    expect(dryPayload.target).toBe(shot1.id);
+
+    const stillThere = await execCli(["shot", "list", epId]);
+    expect((JSON.parse(stillThere.out) as unknown[]).length).toBe(1);
+
+    // queue remove-task requires confirmation (exit 3) and supports --dry-run (exit 0)
+    const rmDenied = await execCli(["queue", "remove-task", "tsk_fake"]);
+    expect(rmDenied.code).toBe(3);
+    const rmDry = await execCli(["--dry-run", "queue", "remove-task", "tsk_fake"]);
+    expect(rmDry.code).toBe(0);
+    expect(JSON.parse(rmDry.out).dryRun).toBe(true);
+
+    // character reorder accepts variadic space-separated IDs
+    const c1 = JSON.parse(
+      (await execCli(["character", "create", "--name", "A"])).out
+    ) as { id: string };
+    const c2 = JSON.parse(
+      (await execCli(["character", "create", "--name", "B"])).out
+    ) as { id: string };
+    const reorderSpace = await execCli(["character", "reorder", c2.id, c1.id]);
+    expect(reorderSpace.code).toBe(0);
+    const reorderCsv = await execCli(["character", "reorder", `${c1.id},${c2.id}`]);
+    expect(reorderCsv.code).toBe(0);
+  });
 });
