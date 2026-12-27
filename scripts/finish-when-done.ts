@@ -4,11 +4,11 @@
  *
  *   bun scripts/finish-when-done.ts
  *
- * Env: API_URL (default http://127.0.0.1:3001), POLL_MS (default 10000).
+ * Env: API_URL (default http://127.0.0.1:17321), POLL_MS (default 10000).
  */
 import type { QueueSnapshot } from "@storyloom/shared";
 
-const API = process.env.API_URL ?? "http://127.0.0.1:3001";
+const API = process.env.API_URL ?? `http://127.0.0.1:${process.env.STORYLOOM_API_PORT?.trim() || "17321"}`;
 const POLL_MS = Number(process.env.POLL_MS ?? 10_000);
 const MAX_API_DOWN_MS = 5 * 60_000;
 const MAX_START_ATTEMPTS = 5;
