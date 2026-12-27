@@ -16,6 +16,18 @@ const DROP_TARGET_SELECTORS = [
   "rich-textarea",
 ];
 
+const ATTACHMENT_CONTAINER_SELECTOR = [
+  "uploader-file-preview",
+  "file-preview",
+  "[data-test-id*='file-preview']",
+  "[data-test-id*='upload-file']",
+  ".file-preview-container",
+].join(", ");
+
+const ATTACHMENT_IMAGE_SELECTOR = "img[src^='blob:'], img[src^='data:image/']";
+
+const DEFAULT_PASTE_VERIFY_TIMEOUT_MS = 450;
+
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -106,11 +118,88 @@ function setEditorPromptText(doc: Document, editor: HTMLElement, prompt: string)
   }
 }
 
-function attachFilesViaPaste(editor: HTMLElement, files: readonly File[]): boolean {
+function findComposerRoot(doc: Document, editor: HTMLElement): ParentNode {
+  for (const selector of DROP_TARGET_SELECTORS) {
+    const closest = editor.closest(selector);
+    if (closest) return closest;
+  }
+  for (const selector of DROP_TARGET_SELECTORS) {
+    const el = doc.querySelector(selector);
+    if (el) return el;
+  }
+  return editor.closest("form") ?? doc;
+}
+
+export function countComposerAttachments(doc: Document, editor: HTMLElement): number {
+  const root = findComposerRoot(doc, editor);
+  const previewEls = root.querySelectorAll(ATTACHMENT_CONTAINER_SELECTOR);
+  if (previewEls.length > 0) return previewEls.length;
+  const previewImgs = Array.from(root.querySelectorAll(ATTACHMENT_IMAGE_SELECTOR)).filter(
+    (img) => !editor.contains(img),
+  );
+  return previewImgs.length;
+}
+
+function waitForAttachmentIncrease(
+  doc: Document,
+  editor: HTMLElement,
+  beforeCount: number,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (countComposerAttachments(doc, editor) > beforeCount) {
+    return Promise.resolve(true);
+  }
+  if (timeoutMs <= 0) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      observer?.disconnect();
+      if (timer !== null) clearTimeout(timer);
+      resolve(ok);
+    };
+
+    const check = () => {
+      if (countComposerAttachments(doc, editor) > beforeCount) {
+        finish(true);
+      }
+    };
+
+    const root = findComposerRoot(doc, editor);
+    if (typeof MutationObserver !== "undefined" && root instanceof Node) {
+      observer = new MutationObserver(check);
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src"],
+      });
+    }
+
+    timer = setTimeout(() => {
+      finish(countComposerAttachments(doc, editor) > beforeCount);
+    }, timeoutMs);
+  });
+}
+
+async function attachFilesViaPaste(
+  doc: Document,
+  editor: HTMLElement,
+  files: readonly File[],
+  verifyTimeoutMs: number,
+): Promise<boolean> {
   if (typeof DataTransfer === "undefined" || typeof ClipboardEvent === "undefined") {
     return false;
   }
   try {
+    const beforeCount = countComposerAttachments(doc, editor);
     const dt = new DataTransfer();
     for (const file of files) {
       dt.items.add(file);
@@ -122,7 +211,7 @@ function attachFilesViaPaste(editor: HTMLElement, files: readonly File[]): boole
       clipboardData: dt,
     });
     editor.dispatchEvent(pasteEvent);
-    return dt.files.length === files.length;
+    return await waitForAttachmentIncrease(doc, editor, beforeCount, verifyTimeoutMs);
   } catch {
     return false;
   }
@@ -186,13 +275,14 @@ function attachFilesViaDrop(doc: Document, editor: HTMLElement, files: readonly 
  * Injects prompt text and optional reference image files into Gemini's composer
  * without clicking send, so the user can review/tweak before submitting.
  */
-export function injectIntoGeminiComposer(
+export async function injectIntoGeminiComposer(
   doc: Document,
   params: {
     prompt: string;
     files: readonly InjectComposerFile[];
+    pasteVerifyTimeoutMs?: number;
   },
-): InjectComposerResponse {
+): Promise<InjectComposerResponse> {
   const editor = findGeminiEditor(doc);
   if (!editor) {
     return {
@@ -208,8 +298,10 @@ export function injectIntoGeminiComposer(
 
   if (params.files.length > 0) {
     const fileObjects = buildFiles(params.files);
+    const verifyTimeoutMs =
+      params.pasteVerifyTimeoutMs ?? DEFAULT_PASTE_VERIFY_TIMEOUT_MS;
     const attached =
-      attachFilesViaPaste(editor, fileObjects) ||
+      (await attachFilesViaPaste(doc, editor, fileObjects, verifyTimeoutMs)) ||
       attachFilesViaFileInput(doc, fileObjects) ||
       attachFilesViaDrop(doc, editor, fileObjects);
     if (attached) {

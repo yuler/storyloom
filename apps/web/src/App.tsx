@@ -900,8 +900,22 @@ function WorkspaceView() {
       note?: string;
     }) => {
       // Enqueue reads the saved canvas (connections), so let pending saves land first.
-      for (let i = 0; i < 50 && saveStatusRef.current !== "saved"; i++) {
+      for (
+        let i = 0;
+        i < 50 &&
+        saveStatusRef.current !== "saved" &&
+        saveStatusRef.current !== "error";
+        i++
+      ) {
         await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (saveStatusRef.current === "error") {
+        toast.add({
+          type: "error",
+          title: "画布尚未保存成功",
+          description: "请先点击顶部「重试」保存画布后再加入队列。",
+        });
+        return;
       }
       try {
         const res = await api.queue.enqueue(input);
@@ -1413,6 +1427,10 @@ function WorkspaceView() {
                       projectAssets={canvasProjectAssets}
                       initialViewport={canvas.initialViewport}
                       saveStatus={canvas.saveStatus}
+                      saveError={canvas.saveError}
+                      onRetrySave={() => {
+                        void canvas.retrySave();
+                      }}
                       onNodesChange={canvas.onNodesChange}
                       onEdgesChange={canvas.onEdgesChange}
                       onConnect={canvas.onConnect}

@@ -5,7 +5,7 @@ description: Operate Storyloom projects, episodes, characters, storyboards, shot
 
 # Storyloom CLI
 
-Use the `storyloom` CLI to inspect and modify Storyloom data through the local Storyloom API (`http://127.0.0.1:3001` by default, overridable via `STORYLOOM_API_URL` or `--api-url`).
+Use the `storyloom` CLI to inspect and modify Storyloom data through the local Storyloom API (`http://127.0.0.1:17321` by default, overridable via `STORYLOOM_API_URL`, `STORYLOOM_API_PORT`, or `--api-url`).
 
 When stdout is non-TTY (such as an AI Agent shell), `storyloom` automatically outputs structured JSON. Pass `--json` to force JSON in a TTY.
 
@@ -25,7 +25,7 @@ The CLI refuses destructive or overwrite operations in non-interactive mode (exi
 
 **HARD RULE for AI Agents:**
 - **NEVER** pass `--yes` / `-y` on your own initiative.
-- Before running any irreversible command below, first inspect the affected resource (`get` / `list`), tell the user **what will be deleted or overwritten** (name, ID, item count), and wait for explicit user confirmation.
+- Before running any irreversible command below, either inspect the affected resource (`get` / `list`) or run the command **once without `--yes`** to get the structured exit code `3` (`CONFIRMATION_REQUIRED`) summary (`action`, `target`, `summary`), show the user **what will be deleted or overwritten**, and wait for explicit user confirmation.
 - Only pass `--yes` **after** the user explicitly approves.
 
 Irreversible commands requiring user confirmation:
@@ -36,13 +36,11 @@ Irreversible commands requiring user confirmation:
 - `storyloom episode canvas set <episodeId>`
 - `storyloom episode storyboard set <episodeId>` (when existing draft has shots)
 - `storyloom episode storyboard generate <episodeId>` (when existing draft has shots)
-- `storyloom episode sync-canvas <episodeId> --mode replace` (when it would delete shots that have no video and are not in the storyboard draft; shots with a video or still in the draft are kept, missing draft shots are re-inserted; the confirmation lists them)
 - `storyloom shot delete <id>`
 - `storyloom generation purge-discarded`
 - `storyloom character delete <id>`
 - `storyloom character generate-prompts <id>` (when prompts already exist)
 - `storyloom character image delete <characterId> <imageId>`
-- `storyloom character outfit delete <characterId> <outfitId>`
 - `storyloom session stop`
 - `storyloom session stop-external <name>`
 
@@ -59,9 +57,9 @@ storyloom project cast remove <projectId> <characterId>
 storyloom episode get <episodeId>
 ```
 
-### 2. Edit a Script / Storyboard and Sync to Canvas
+### 2. Edit a Script / Storyboard
 
-Read the current storyboard, modify it, and pipe JSON via stdin (`-`) or `--file`:
+Read the current storyboard, modify it, and pipe JSON via stdin (`-`) or `--file`. Storyboard and canvas share a single source of truth, so updates take effect on the canvas immediately without a separate sync step:
 
 ```bash
 storyloom episode storyboard get <episodeId>
@@ -91,9 +89,6 @@ cat <<'EOF' | storyloom episode storyboard set <episodeId> -f -
   "updatedAt": "2026-12-22T00:00:00.000Z"
 }
 EOF
-
-# Sync storyboard shots to canvas nodes & edges (append is non-destructive; replace requires confirmation)
-storyloom episode sync-canvas <episodeId> --mode append
 ```
 
 Changes made through the CLI automatically trigger live refresh in any open Storyloom Web tab via `/api/events`.
@@ -190,14 +185,15 @@ storyloom episode import-bundle <projectId> episode.zip
 | Domain          | Subcommands                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------ |
 | `health`        | `storyloom health`                                                                                           |
-| `project`       | `list`, `get`, `create`, `update`, `delete`                                                                  |
-| `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload/set-default/delete`                               |
-| `episode`       | `get`, `create`, `update`, `delete`, `sync-canvas`, `stitch`, `export-bundle`, `import-bundle`               |
+| `project`       | `list`, `get`, `create`, `update`, `delete`, `cast add\|remove`                                              |
+| `project-asset` | `list`, `get`, `create`, `update`, `delete`, `image upload\|set-default\|delete`                             |
+| `episode`       | `get`, `create`, `update`, `delete`, `stitch`, `export-bundle`, `import-bundle`                              |
 | `episode *`     | `canvas get\|set`, `storyboard get\|set\|generate\|extract-assets`, `subtitles generate`                     |
-| `shot`          | `list`, `create`, `update`, `accept-version`, `refine`, `extract-last-frame`, `delete`                       |
+| `shot`          | `list`, `create`, `update`, `reorder`, `accept-version`, `refine`, `extract-last-frame`, `delete`            |
 | `character`     | `list`, `get`, `create`, `update`, `reorder`, `delete`, `generate-prompts`                                   |
-| `character *`   | `prompt set`, `image add\|update\|delete`, `outfit add\|update\|delete\|generate-prompt`                     |
+| `character *`   | `prompt set`, `image add\|update\|delete`                                                                    |
 | `asset`         | `upload`, `get`, `download`                                                                                  |
+| `storage`       | `status`, `push`, `pull`                                                                                     |
 | `queue`         | `status`, `sync`, `balance`, `enqueue`, `start`, `stop`, `remove-task`, `clear-finished`                     |
 | `session`       | `start`, `extend`, `auto-stop`, `stop`, `stop-external`                                                      |
 | `generation`    | `list`, `update`, `purge-discarded`                                                                          |

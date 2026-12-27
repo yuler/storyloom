@@ -12,11 +12,11 @@
 
 ### P0 — 高风险 / 低成本
 
-- [ ] `[docs][S]` 修正文档偏差：删除已不存在的 `episode sync-canvas`、`character outfit *`；默认端口 3001 → 17321；命令表补 `project cast`、`storage status|push|pull`、`character prompt set`；写明「不带 `--yes` 跑一次拿 exit 3 摘要」的用法 — `skills/storyloom/SKILL.md:8,39,95-96,195`、`AGENTS.md`、`README.md:21`、`docs/design.md`（Q22）、`scripts/finish-when-done.ts`
-- [ ] `[web][S]` 画布 Backspace/Delete 删除 shot 节点前弹确认框（目前直接删 DB shot + 生成记录，「清空画布」却有确认）— `apps/web/src/components/canvas/StoryCanvas.tsx:441`、`hooks/useEpisodeCanvas.ts:357-361`
-- [ ] `[web][S]` 画布保存失败对用户可见：toast + 重试 + `beforeunload` 提醒，保存状态徽标更醒目（目前只 `console.error`）— `hooks/useEpisodeCanvas.ts:204-207,565`、`StoryCanvas.tsx:341-346`
-- [ ] `[extension][S]` 修 `attachFilesViaPaste` 恒真判断（`dt.files.length === files.length`），改为检测 Gemini 附件缩略图 DOM 是否出现，失败再走 file-input / drop 兜底 — `apps/extension/src/lib/injector.ts:109-128`
-- [ ] `[extension][S]` 回填部分失败时，已成功的槽位移出队列并触发 `onEpisodeMutated`，避免重试重复上传 — `apps/extension/src/lib/patchPanel.ts:670-733`
+- [x] `[docs][S]` 修正文档偏差：删除已不存在的 `episode sync-canvas`、`character outfit *`；默认端口 3001 → 17321；命令表补 `project cast`、`storage status|push|pull`、`character prompt set`；写明「不带 `--yes` 跑一次拿 exit 3 摘要」的用法 — `skills/storyloom/SKILL.md:8,39,95-96,195`、`AGENTS.md`、`README.md:21`、`docs/design.md`（Q22）、`scripts/finish-when-done.ts`
+- [x] `[web][S]` 画布 Backspace/Delete 删除 shot 节点前弹确认框（目前直接删 DB shot + 生成记录，「清空画布」却有确认）— `apps/web/src/components/canvas/StoryCanvas.tsx:441`、`hooks/useEpisodeCanvas.ts:357-361`
+- [x] `[web][S]` 画布保存失败对用户可见：toast + 重试 + `beforeunload` 提醒，保存状态徽标更醒目（目前只 `console.error`）— `hooks/useEpisodeCanvas.ts:204-207,565`、`StoryCanvas.tsx:341-346`
+- [x] `[extension][S]` 修 `attachFilesViaPaste` 恒真判断（`dt.files.length === files.length`），改为检测 Gemini 附件缩略图 DOM 是否出现，失败再走 file-input / drop 兜底 — `apps/extension/src/lib/injector.ts:109-128`
+- [x] `[extension][S]` 回填部分失败时，已成功的槽位移出队列并触发 `onEpisodeMutated`，避免重试重复上传 — `apps/extension/src/lib/patchPanel.ts:670-733`
 
 ### P1 — 结构与体验主线
 

@@ -31,6 +31,7 @@ import {
   type Shot,
 } from "@storyloom/shared";
 import {
+  AlertCircle,
   Check,
   ChevronRight,
   Clapperboard,
@@ -43,6 +44,7 @@ import {
   Minus,
   Plus,
   Lock,
+  RotateCw,
   Unlock,
   Film,
   Loader2,
@@ -52,6 +54,8 @@ import {
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import type { CanvasSaveStatus } from "@/hooks/useEpisodeCanvas";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
 import type { CanvasReviewFilter } from "./CanvasContext";
 import { isValidStoryloomConnection } from "./canvasRules";
@@ -90,7 +94,9 @@ interface StoryCanvasProps {
   /** Episode-linked project assets displayed as isolated read-only cards above the graph. */
   projectAssets?: ProjectAssetNodeData[];
   initialViewport?: Viewport;
-  saveStatus: "saved" | "saving" | "dirty";
+  saveStatus: CanvasSaveStatus;
+  saveError?: string | null;
+  onRetrySave?: () => void;
   onNodesChange: OnNodesChange<StoryFlowNode>;
   onEdgesChange: OnEdgesChange;
   onConnect: (connection: Connection) => void;
@@ -126,6 +132,8 @@ export function StoryCanvas({
   projectAssets = [],
   initialViewport,
   saveStatus,
+  saveError = null,
+  onRetrySave,
   onNodesChange,
   onEdgesChange,
   onConnect,
@@ -154,6 +162,7 @@ export function StoryCanvas({
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
   const { screenToFlowPosition, fitView } = useReactFlow();
+  const { confirm, confirmDialog } = useConfirm();
 
   // Defer mounting React Flow by two frames so the header + loading overlay paint first.
   useEffect(() => {
@@ -233,6 +242,31 @@ export function StoryCanvas({
       }
     },
     [onNodesChange]
+  );
+
+  const handleBeforeDelete = useCallback(
+    async ({ nodes: toDelete }: { nodes: Node[]; edges: Edge[] }) => {
+      const shotNodes = toDelete.filter(
+        (n): n is StoryFlowNode & { type: "shot" } =>
+          !n.id.startsWith(VIRTUAL_ASSET_PREFIX) && n.type === "shot"
+      );
+      if (shotNodes.length === 0) return true;
+      const shotNameById = new globalThis.Map(shots.map((s) => [s.id, s.name]));
+      const names = shotNodes
+        .map((n) => shotNameById.get(n.data.shotId) ?? n.data.shotId)
+        .slice(0, 5);
+      const extra =
+        shotNodes.length > 5 ? ` 等 ${shotNodes.length} 个分镜` : "";
+      return confirm({
+        title:
+          shotNodes.length === 1
+            ? `删除分镜「${names[0]}」`
+            : `删除 ${shotNodes.length} 个分镜`,
+        description: `将从画布移除并永久删除分镜（${names.join("、")}${extra}）及其关联的生成记录。此操作不可撤销。`,
+        confirmLabel: "确认删除",
+      });
+    },
+    [confirm, shots]
   );
 
   const handleNodesDelete = useCallback(
@@ -336,15 +370,47 @@ export function StoryCanvas({
         </button>
         <span
           role="status"
-          className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+          aria-live="polite"
+          title={
+            saveStatus === "error"
+              ? (saveError ?? "画布保存失败，点击重试")
+              : undefined
+          }
+          className={
+            saveStatus === "error"
+              ? "flex shrink-0 items-center gap-1.5 rounded-full border border-destructive/40 bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive"
+              : saveStatus === "dirty"
+                ? "flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
+                : saveStatus === "saving"
+                  ? "flex shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary"
+                  : "flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+          }
         >
-          {saveStatus === "saving" ? (
+          {saveStatus === "error" ? (
+            <>
+              <AlertCircle className="size-3.5 shrink-0" />
+              <span>保存失败</span>
+              {onRetrySave && (
+                <button
+                  type="button"
+                  onClick={onRetrySave}
+                  className="ml-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] font-semibold underline decoration-destructive/60 underline-offset-2 hover:bg-destructive/15"
+                >
+                  <RotateCw className="size-3" />
+                  重试
+                </button>
+              )}
+            </>
+          ) : saveStatus === "saving" ? (
             <>
               <Loader2 className="size-3.5 animate-spin" />
-              保存中
+              <span>保存中</span>
             </>
           ) : saveStatus === "dirty" ? (
-            "待保存"
+            <>
+              <span className="size-1.5 rounded-full bg-amber-500" />
+              <span>未保存</span>
+            </>
           ) : (
             <>
               <Check
@@ -432,6 +498,7 @@ export function StoryCanvas({
             onNodesChange={handleNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onBeforeDelete={handleBeforeDelete}
             onNodesDelete={handleNodesDelete}
             onEdgesDelete={onEdgesDelete}
             isValidConnection={isValidConnection}
@@ -552,6 +619,7 @@ export function StoryCanvas({
           </div>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }

@@ -18,7 +18,7 @@ mise run dev
 ```
 
 - Web UI: `http://127.0.0.1:5173` (proxies `/api` to API)
-- API: `http://127.0.0.1:3001` (override data dir via `STORYLOOM_HOME`)
+- API: `http://127.0.0.1:17321` (override port via `STORYLOOM_API_PORT`, data dir via `STORYLOOM_HOME`)
 - Offline queue demo (no Colab, no CU): `STORYLOOM_COLAB_DRY_RUN=1 mise run dev`
 - Run a job.json directly: `bun run --cwd packages/colab colab <job.json> [--dry-run] [--gpu L4,A100] [--budget 20]`
 
