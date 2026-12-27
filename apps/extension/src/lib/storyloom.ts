@@ -1,4 +1,9 @@
 import {
+  StoryloomApiError,
+  StoryloomHttpClient,
+  type FetchLike,
+} from "@storyloom/shared";
+import {
   fetchSingleImage,
   type DownloadFailure,
   type DownloadProgress,
@@ -14,6 +19,8 @@ import type {
   StoryloomProjectAsset,
   UploadItemTarget,
 } from "./types.ts";
+
+export type { FetchLike };
 
 declare const __STORYLOOM_DEFAULT_API_URL__: string | undefined;
 
@@ -39,51 +46,28 @@ export function normalizeApiUrl(
   }
 }
 
-async function readErrorMessage(res: Response): Promise<string> {
-  const text = await res.text().catch(() => "");
-  if (!text) return `HTTP ${res.status}`;
-  try {
-    const parsed = JSON.parse(text) as { error?: unknown };
-    if (typeof parsed.error === "string" && parsed.error) {
-      return parsed.error;
-    }
-  } catch {
-    // Plain text fallback
-  }
-  return text.slice(0, 160);
-}
-
 export interface HealthCheckResult {
   ok: boolean;
   error?: string;
 }
 
-export type FetchLike = (
-  input: RequestInfo | URL,
-  init?: RequestInit,
-) => Promise<Response>;
-
 export class StoryloomClient {
-  private readonly baseUrl: string;
-  private readonly fetchImpl: FetchLike;
+  private readonly http: StoryloomHttpClient;
 
   constructor(baseUrl: string, fetchImpl?: FetchLike) {
-    this.baseUrl = normalizeApiUrl(baseUrl);
-    this.fetchImpl =
-      fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.http = new StoryloomHttpClient(normalizeApiUrl(baseUrl), fetchImpl);
   }
 
   async checkHealth(): Promise<HealthCheckResult> {
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/api/health`);
-      if (!res.ok) {
-        return { ok: false, error: `HTTP ${res.status}` };
-      }
-      const body = (await res.json()) as { ok?: boolean };
-      return body.ok === true
+      const body = await this.http.get<{ ok?: boolean }>("/api/health");
+      return body?.ok === true
         ? { ok: true }
         : { ok: false, error: "Unexpected health response" };
     } catch (err) {
+      if (err instanceof StoryloomApiError && !err.isNetworkError) {
+        return { ok: false, error: `HTTP ${err.status}` };
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
@@ -92,39 +76,29 @@ export class StoryloomClient {
   }
 
   async listCharacters(): Promise<StoryloomCharacter[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/characters`);
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomCharacter[];
+    return await this.http.get<StoryloomCharacter[]>("/api/characters");
   }
 
   async getCharacter(characterId: string): Promise<StoryloomCharacter> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/characters/${encodeURIComponent(characterId)}`,
+    return await this.http.get<StoryloomCharacter>(
+      `/api/characters/${encodeURIComponent(characterId)}`,
     );
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomCharacter;
   }
 
   async listProjects(): Promise<StoryloomProject[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}/api/projects`);
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomProject[];
+    return await this.http.get<StoryloomProject[]>("/api/projects");
   }
 
   async getProject(projectId: string): Promise<StoryloomProject> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}`,
+    return await this.http.get<StoryloomProject>(
+      `/api/projects/${encodeURIComponent(projectId)}`,
     );
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomProject;
   }
 
   async getEpisode(episodeId: string): Promise<StoryloomEpisodeDetail> {
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}`,
+    return await this.http.get<StoryloomEpisodeDetail>(
+      `/api/episodes/${encodeURIComponent(episodeId)}`,
     );
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomEpisodeDetail;
   }
 
   async listProjectAssets(
@@ -135,11 +109,9 @@ export class StoryloomClient {
     if (options?.episodeId) qs.set("episodeId", options.episodeId);
     if (options?.missingFirst) qs.set("missingFirst", "true");
     const query = qs.toString();
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/assets${query ? `?${query}` : ""}`,
+    return await this.http.get<StoryloomProjectAsset[]>(
+      `/api/projects/${encodeURIComponent(projectId)}/assets${query ? `?${query}` : ""}`,
     );
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    return (await res.json()) as StoryloomProjectAsset[];
   }
 
   async uploadProjectAssetImage(params: {
@@ -157,13 +129,10 @@ export class StoryloomClient {
     form.append("label", params.label);
     form.append("setDefault", "true");
 
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/project-assets/${encodeURIComponent(params.projectAssetId)}/images`,
-      { method: "POST", body: form },
+    await this.http.postForm<unknown>(
+      `/api/project-assets/${encodeURIComponent(params.projectAssetId)}/images`,
+      form,
     );
-    if (!res.ok) {
-      throw new Error(await readErrorMessage(res));
-    }
   }
 
   async uploadCharacterImage(params: {
@@ -186,13 +155,10 @@ export class StoryloomClient {
       form.append("replace", "true");
     }
 
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/characters/${encodeURIComponent(params.characterId)}/images`,
-      { method: "POST", body: form },
+    await this.http.postForm<unknown>(
+      `/api/characters/${encodeURIComponent(params.characterId)}/images`,
+      form,
     );
-    if (!res.ok) {
-      throw new Error(await readErrorMessage(res));
-    }
   }
 
   async uploadEpisodeCanvasImage(params: {
@@ -225,13 +191,10 @@ export class StoryloomClient {
       form.append("framePosition", String(params.framePosition));
     }
 
-    const res = await this.fetchImpl(
-      `${this.baseUrl}/api/episodes/${encodeURIComponent(params.episodeId)}/canvas/images`,
-      { method: "POST", body: form },
+    await this.http.postForm<unknown>(
+      `/api/episodes/${encodeURIComponent(params.episodeId)}/canvas/images`,
+      form,
     );
-    if (!res.ok) {
-      throw new Error(await readErrorMessage(res));
-    }
   }
 }
 
