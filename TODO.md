@@ -39,8 +39,8 @@
 
 ### 性能风险（待验证，未实测）
 
-- [ ] `[web]` App.tsx 任何状态变化都会重渲整棵树（画布 + Inspector + Sidebar），拆分后用 React Profiler 验证
-- [ ] `[web]` SSE 事件触发整体 invalidate `["episode"]`，大剧集（几十个 shot）下可能频繁全量 refetch
+- [x] `[web]` App.tsx 任何状态变化都会重渲整棵树（画布 + Inspector + Sidebar），拆分后用 React Profiler 验证
+- [x] `[web]` SSE 事件触发整体 invalidate `["episode"]`，大剧集（几十个 shot）下可能频繁全量 refetch
 
 ### 备注
 

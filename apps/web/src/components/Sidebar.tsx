@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import type { Character } from "@storyloom/shared";
 import { BarChart3, Layers, Settings, Users } from "lucide-react";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
@@ -14,6 +14,7 @@ import {
 import { SidebarEpisodesSection } from "@/components/sidebar/SidebarEpisodesSection";
 import { SidebarProjectCharactersSection } from "@/components/sidebar/SidebarProjectCharactersSection";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useCreateProjectDialogOpen } from "@/hooks/useWorkspacePanels";
 import type { ProjectWithEpisodes } from "@/lib/api";
 import type { SelectionTarget } from "@/types/canvas";
 
@@ -34,8 +35,8 @@ interface SidebarProps {
   activeEpisodeId: string | null;
   activeCharacterId: string | null;
   selection: SelectionTarget;
-  createProjectDialogOpen: boolean;
-  onCreateProjectDialogOpenChange: (open: boolean) => void;
+  createProjectDialogOpen?: boolean;
+  onCreateProjectDialogOpenChange?: (open: boolean) => void;
   onSelectProject: (projectId: string) => void;
   onOpenLobby: () => void;
   onSelectEpisode: (projectId: string, episodeId: string) => void;
@@ -74,7 +75,7 @@ function nextDefaultName(base: string, existingNames: string[]) {
   return `${base} ${i}`;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activeSection,
   projects,
   activeProject,
@@ -82,8 +83,8 @@ export function Sidebar({
   activeEpisodeId,
   activeCharacterId,
   selection,
-  createProjectDialogOpen,
-  onCreateProjectDialogOpenChange,
+  createProjectDialogOpen: createProjectDialogOpenProp,
+  onCreateProjectDialogOpenChange: onCreateProjectDialogOpenChangeProp,
   onSelectProject,
   onOpenLobby,
   onSelectEpisode,
@@ -107,6 +108,11 @@ export function Sidebar({
   onDeleteCharacter,
   onReorderCharacters,
 }: SidebarProps) {
+  const [storeDialogOpen, setStoreDialogOpen] = useCreateProjectDialogOpen();
+  const createProjectDialogOpen =
+    createProjectDialogOpenProp ?? storeDialogOpen;
+  const onCreateProjectDialogOpenChange =
+    onCreateProjectDialogOpenChangeProp ?? setStoreDialogOpen;
   const [characterDialogOpen, setCharacterDialogOpen] = useState(false);
   const [characterDialogProject, setCharacterDialogProject] =
     useState<ProjectWithEpisodes | null>(null);
@@ -336,4 +342,4 @@ export function Sidebar({
       />
     </aside>
   );
-}
+});

@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getTextModelConfig } from "./config";
 import type { AppDb } from "./db";
-import { createDataEventBus, resolveMutationResources } from "./lib/events";
+import {
+  createDataEventBus,
+  getDataEventHint,
+  resolveMutationResources,
+} from "./lib/events";
 import { formatLogPrefix } from "./lib/log";
 import {
   createDbTextModelUsageRecorder,
@@ -48,7 +52,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
     cors({
       origin: (origin) => (ALLOWED_ORIGIN_RE.test(origin) ? origin : ""),
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type"],
+      allowHeaders: ["Content-Type", "X-Storyloom-Client-Id"],
     })
   );
 
@@ -69,7 +73,14 @@ export function createApp(db: AppDb, options?: AppOptions) {
     if (MUTATION_METHODS.has(c.req.method) && c.res.status < 400) {
       const changed = resolveMutationResources(c.req.path);
       if (changed) {
-        dataEvents.emit(changed);
+        const hint = getDataEventHint(c);
+        const clientId = c.req.header("x-storyloom-client-id") || undefined;
+        dataEvents.emit({
+          ...changed,
+          ...hint,
+          resources: hint?.resources ?? changed.resources,
+          ...(clientId ? { clientId } : {}),
+        });
       }
     }
   });

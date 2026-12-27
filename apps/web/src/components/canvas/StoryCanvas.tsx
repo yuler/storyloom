@@ -1,4 +1,5 @@
 import {
+  memo,
   startTransition,
   useCallback,
   useEffect,
@@ -128,7 +129,7 @@ interface StoryCanvasProps {
   onImportEpisodeBundle?: (file: File) => void;
 }
 
-export function StoryCanvas({
+export const StoryCanvas = memo(function StoryCanvas({
   episodeName,
   projectName,
   isLoading = false,
@@ -678,7 +679,7 @@ export function StoryCanvas({
       {confirmDialog}
     </div>
   );
-}
+});
 
 function ZoomTools() {
   const zoom = useStore((state) => Math.round(state.transform[2] * 100));

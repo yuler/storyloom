@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Character } from "@storyloom/shared";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -13,20 +7,18 @@ import {
   useNavigate,
   useOutletContext,
   useParams,
-  useSearchParams,
 } from "react-router";
 import { CollapsiblePane } from "@/components/CollapsiblePane";
 import { QueuePanel } from "@/components/QueuePanel";
 import { QueryErrorState } from "@/components/shared/QueryErrorState";
-import { ShortcutHelpDialog } from "@/components/ShortcutHelpDialog";
+import { ShortcutHelpController } from "@/components/ShortcutHelpDialog";
 import { Sidebar, type SidebarSection } from "@/components/Sidebar";
 import { SidebarToggleProvider } from "@/components/SidebarToggle";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/confirm-dialog";
 import { useEpisodeActions } from "@/hooks/useEpisodeActions";
-import { hasOpenModalDialog, useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useProjectActions } from "@/hooks/useProjectActions";
-import { useQueue } from "@/hooks/useQueue";
+import { QueueEventSync } from "@/hooks/useQueue";
 import { api, type ProjectWithEpisodes } from "@/lib/api";
 import {
   ACTIVE_EPISODE_KEY,
@@ -46,10 +38,6 @@ export interface WorkspaceContextValue {
   lastProjectId: string | null;
   lastEpisodeId: string | null;
   textModelConfigured: boolean;
-  queue: ReturnType<typeof useQueue>;
-  topFloatingPanel: "inspector" | "queue";
-  setTopFloatingPanel: (panel: "inspector" | "queue") => void;
-  setCreateProjectDialogOpen: (open: boolean) => void;
   expandSidebar: () => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
   projectActions: ReturnType<typeof useProjectActions>;
@@ -58,7 +46,6 @@ export interface WorkspaceContextValue {
   selectEpisode: (projectId: string, episodeId: string) => void;
   selectProjectCharacter: (projectId: string, characterId: string) => void;
   selectGlobalCharacter: (characterId: string) => void;
-  registerEnqueueAll: (handler: (() => void) | null) => void;
 }
 
 export function useWorkspaceContext(): WorkspaceContextValue {
@@ -73,7 +60,6 @@ export function WorkspaceLayout() {
     characterId?: string;
     view?: string;
   }>();
-  const [searchParams] = useSearchParams();
 
   const isUsagePage = Boolean(useMatch("/usage/*"));
   const isLobbyPage = Boolean(useMatch("/projects"));
@@ -107,42 +93,12 @@ export function WorkspaceLayout() {
   const [lastEpisodeId, setLastEpisodeId] = useState<string | null>(() =>
     localStorage.getItem(ACTIVE_EPISODE_KEY)
   );
-  const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
-  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedBool(
     "storyloom:sidebarCollapsed",
     false
   );
-  const [topFloatingPanel, setTopFloatingPanel] = useState<
-    "inspector" | "queue"
-  >("inspector");
-  const enqueueAllRef = useRef<(() => void) | null>(null);
-  const [hasEnqueueAll, setHasEnqueueAll] = useState(false);
-
-  const registerEnqueueAll = useCallback((handler: (() => void) | null) => {
-    enqueueAllRef.current = handler;
-    setHasEnqueueAll(Boolean(handler));
-  }, []);
 
   const { confirm, confirmDialog } = useConfirm();
-  const queue = useQueue();
-
-  useHotkeys(
-    [
-      {
-        key: "?",
-        preventDefault: true,
-        handler: () =>
-          setShortcutHelpOpen((prev) => {
-            // Dialog scope keeps `?` able to close the help dialog, but don't
-            // open it on top of some other modal dialog.
-            if (!prev && hasOpenModalDialog()) return prev;
-            return !prev;
-          }),
-      },
-    ],
-    { scope: "dialog" }
-  );
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
 
@@ -221,16 +177,14 @@ export function WorkspaceLayout() {
     return projects.find((p) => !p.archivedAt) ?? null;
   }, [projects, params.projectId, lastProjectId]);
 
-  const selectedNodeId = searchParams.get("node");
   const selection: SelectionTarget = useMemo(() => {
-    if (selectedNodeId) return { kind: "node", nodeId: selectedNodeId };
     if (params.characterId) {
       return { kind: "character", id: params.characterId };
     }
     if (params.episodeId) return { kind: "episode", id: params.episodeId };
     if (params.projectId) return { kind: "project", id: params.projectId };
     return null;
-  }, [selectedNodeId, params.characterId, params.episodeId, params.projectId]);
+  }, [params.characterId, params.episodeId, params.projectId]);
 
   const selectProject = useCallback(
     (projectId: string) => {
@@ -280,6 +234,21 @@ export function WorkspaceLayout() {
     [navigate]
   );
 
+  const openLobby = useCallback(() => navigate("/projects"), [navigate]);
+  const openProjectAssets = useCallback(
+    (projectId: string) => navigate(`/projects/${projectId}/assets`),
+    [navigate]
+  );
+  const openProjectSettings = useCallback(
+    (projectId: string) => navigate(`/projects/${projectId}/settings`),
+    [navigate]
+  );
+  const openGlobalCharacters = useCallback(
+    () => navigate("/characters"),
+    [navigate]
+  );
+  const openUsage = useCallback(() => navigate("/usage"), [navigate]);
+
   const projectActions = useProjectActions({
     projects,
     charactersById,
@@ -302,9 +271,30 @@ export function WorkspaceLayout() {
     setLastEpisodeId,
   });
 
+  const handleCreateCharacter = useCallback(
+    async (data: Parameters<typeof projectActions.createCharacter>[0]) => {
+      const created = await projectActions.createCharacter(data);
+      if (data.projectId) {
+        navigate(`/projects/${data.projectId}/characters/${created.id}`);
+      } else if (isGlobalCharactersPage) {
+        navigate(`/characters/${created.id}`);
+      }
+      return created;
+    },
+    [isGlobalCharactersPage, navigate, projectActions]
+  );
+
   const expandSidebar = useCallback(
     () => setSidebarCollapsed(false),
     [setSidebarCollapsed]
+  );
+
+  const sidebarToggleValue = useMemo(
+    () => ({
+      collapsed: sidebarCollapsed,
+      expand: expandSidebar,
+    }),
+    [sidebarCollapsed, expandSidebar]
   );
 
   const outletContext = useMemo<WorkspaceContextValue>(
@@ -319,10 +309,6 @@ export function WorkspaceLayout() {
       lastProjectId,
       lastEpisodeId,
       textModelConfigured: healthQuery.data?.textModelConfigured ?? true,
-      queue,
-      topFloatingPanel,
-      setTopFloatingPanel,
-      setCreateProjectDialogOpen,
       expandSidebar,
       confirm,
       projectActions,
@@ -331,7 +317,6 @@ export function WorkspaceLayout() {
       selectEpisode,
       selectProjectCharacter,
       selectGlobalCharacter,
-      registerEnqueueAll,
     }),
     [
       projects,
@@ -344,8 +329,6 @@ export function WorkspaceLayout() {
       lastProjectId,
       lastEpisodeId,
       healthQuery.data?.textModelConfigured,
-      queue,
-      topFloatingPanel,
       expandSidebar,
       confirm,
       projectActions,
@@ -354,12 +337,13 @@ export function WorkspaceLayout() {
       selectEpisode,
       selectProjectCharacter,
       selectGlobalCharacter,
-      registerEnqueueAll,
     ]
   );
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <QueueEventSync />
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <CollapsiblePane
           side="left"
@@ -377,21 +361,15 @@ export function WorkspaceLayout() {
             activeEpisodeId={activeEpisodeId}
             activeCharacterId={params.characterId ?? null}
             selection={selection}
-            createProjectDialogOpen={createProjectDialogOpen}
-            onCreateProjectDialogOpenChange={setCreateProjectDialogOpen}
             onSelectProject={selectProject}
-            onOpenLobby={() => navigate("/projects")}
+            onOpenLobby={openLobby}
             onSelectEpisode={selectEpisode}
             onSelectProjectCharacter={selectProjectCharacter}
-            onOpenProjectAssets={(projectId) =>
-              navigate(`/projects/${projectId}/assets`)
-            }
-            onOpenProjectSettings={(projectId) =>
-              navigate(`/projects/${projectId}/settings`)
-            }
-            onOpenGlobalCharacters={() => navigate("/characters")}
+            onOpenProjectAssets={openProjectAssets}
+            onOpenProjectSettings={openProjectSettings}
+            onOpenGlobalCharacters={openGlobalCharacters}
             onSelectGlobalCharacter={selectGlobalCharacter}
-            onOpenUsage={() => navigate("/usage")}
+            onOpenUsage={openUsage}
             onCreateProject={projectActions.createProject}
             onUpdateEpisode={episodeActions.updateEpisode}
             onArchiveEpisode={episodeActions.archiveEpisode}
@@ -399,15 +377,7 @@ export function WorkspaceLayout() {
             onExportEpisode={episodeActions.exportEpisodeBundle}
             onImportEpisodeBundle={episodeActions.importEpisodeBundle}
             onDeleteEpisode={episodeActions.deleteEpisode}
-            onCreateCharacter={async (data) => {
-              const created = await projectActions.createCharacter(data);
-              if (data.projectId) {
-                navigate(`/projects/${data.projectId}/characters/${created.id}`);
-              } else if (isGlobalCharactersPage) {
-                navigate(`/characters/${created.id}`);
-              }
-              return created;
-            }}
+            onCreateCharacter={handleCreateCharacter}
             onQuickCreateCharacter={projectActions.createCharacter}
             onAddProjectCharacters={projectActions.addProjectCharacters}
             onRemoveProjectCharacter={projectActions.removeProjectCharacter}
@@ -416,12 +386,7 @@ export function WorkspaceLayout() {
           />
         </CollapsiblePane>
 
-        <SidebarToggleProvider
-          value={{
-            collapsed: sidebarCollapsed,
-            expand: expandSidebar,
-          }}
-        >
+        <SidebarToggleProvider value={sidebarToggleValue}>
           <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {projectsQuery.isError ? (
               <QueryErrorState
@@ -436,19 +401,9 @@ export function WorkspaceLayout() {
         </SidebarToggleProvider>
       </div>
 
-      <QueuePanel
-        queue={queue}
-        drawerZIndex={topFloatingPanel === "queue" ? 42 : 40}
-        onDrawerFocus={() => setTopFloatingPanel("queue")}
-        onEnqueueAll={
-          hasEnqueueAll ? () => enqueueAllRef.current?.() : undefined
-        }
-      />
+      <QueuePanel />
 
-      <ShortcutHelpDialog
-        open={shortcutHelpOpen}
-        onOpenChange={setShortcutHelpOpen}
-      />
+      <ShortcutHelpController />
 
       {confirmDialog}
     </div>

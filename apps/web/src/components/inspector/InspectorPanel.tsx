@@ -1,3 +1,4 @@
+import { memo, useCallback } from "react";
 import {
   DEFAULT_VIDEO_PARAMS,
   readImageEdgeAnchor,
@@ -22,6 +23,11 @@ import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useFloatingPanel } from "@/hooks/useFloatingPanel";
+import { useQueueSnapshot } from "@/hooks/useQueue";
+import {
+  bringFloatingPanelToFront,
+  useFloatingPanelZ,
+} from "@/hooks/useWorkspacePanels";
 import { countShotRefImages } from "@/lib/characterRefs";
 import { FLOATING_RESIZE_HANDLES } from "@/lib/floatingRect";
 import { cn } from "@/lib/utils";
@@ -110,10 +116,10 @@ interface InspectorPanelProps {
   onClose?: () => void;
 }
 
-export function InspectorPanel({
+export const InspectorPanel = memo(function InspectorPanel({
   open,
-  zIndex = 41,
-  onBringToFront,
+  zIndex: zIndexProp,
+  onBringToFront: onBringToFrontProp,
   activeTab,
   selection,
   projects,
@@ -123,7 +129,7 @@ export function InspectorPanel({
   projectAssetsById,
   shotsById,
   generationsByShotId,
-  queue,
+  queue: queueProp,
   nodes,
   edges,
   textModelConfigured,
@@ -145,6 +151,15 @@ export function InspectorPanel({
   onHighlightNode,
   onClose,
 }: InspectorPanelProps) {
+  const liveQueue = useQueueSnapshot(open && queueProp === undefined);
+  const queue = queueProp !== undefined ? queueProp : liveQueue;
+  const liveZIndex = useFloatingPanelZ("inspector");
+  const zIndex = zIndexProp ?? liveZIndex;
+  const defaultBringToFront = useCallback(
+    () => bringFloatingPanelToFront("inspector"),
+    []
+  );
+  const onBringToFront = onBringToFrontProp ?? defaultBringToFront;
   const { rect, interacting, onDragPointerDown, getResizePointerDown, reset } =
     useFloatingPanel({
       storageKey: INSPECTOR_RECT_KEY,
@@ -459,4 +474,4 @@ export function InspectorPanel({
       </ScrollArea>
     </aside>
   );
-}
+});

@@ -16,6 +16,7 @@ import type { AppDb } from "../db";
 import { characters, episodes, generations, projects, shots } from "../db/schema";
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { setDataEventHint } from "../lib/events";
 import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
 import { refineShotContent } from "../lib/shotRefine";
 import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
@@ -103,6 +104,7 @@ export function createShotsRoutes(
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
     const { episodeId, shotIds } = parsed.data;
+    setDataEventHint(c, { episodeId });
     const now = nowIso();
     for (let i = 0; i < shotIds.length; i++) {
       await db
@@ -126,6 +128,7 @@ export function createShotsRoutes(
       where: eq(episodes.id, parsed.data.episodeId),
     });
     if (!ep) return c.json({ error: "Episode not found" }, 404);
+    setDataEventHint(c, { episodeId: ep.id });
 
     const existingShots = await db
       .select()
@@ -235,6 +238,7 @@ export function createShotsRoutes(
     }
 
     await db.update(shots).set(updated).where(eq(shots.id, id));
+    setDataEventHint(c, { episodeId: existing.episodeId, shotId: id });
     const row = await db.query.shots.findFirst({ where: eq(shots.id, id) });
     return c.json(row ? toShotDto(row) : null);
   });
@@ -397,6 +401,12 @@ export function createShotsRoutes(
         generationId: parsed.data.generationId,
         targetShotId: parsed.data.targetShotId,
       });
+      if (result.targetShot?.episodeId) {
+        setDataEventHint(c, {
+          episodeId: result.targetShot.episodeId,
+          shotId: id,
+        });
+      }
       return c.json(result, result.createdShot ? 201 : 200);
     } catch (err) {
       const message = err instanceof Error ? err.message : "提取尾帧失败";
@@ -473,6 +483,11 @@ export function createShotsRoutes(
       .where(eq(shots.id, id));
 
     await setCanvasActiveVersionForShot(db, existing.episodeId, id, target.id);
+    setDataEventHint(c, {
+      resources: ["shots", "episodes", "generations"],
+      episodeId: existing.episodeId,
+      shotId: id,
+    });
 
     const updatedRow = await db.query.shots.findFirst({
       where: eq(shots.id, id),
@@ -491,6 +506,7 @@ export function createShotsRoutes(
     });
     if (!existing) return c.json({ error: "Shot not found" }, 404);
     await db.delete(shots).where(eq(shots.id, id));
+    setDataEventHint(c, { episodeId: existing.episodeId, shotId: id });
     return c.json({ ok: true });
   });
 

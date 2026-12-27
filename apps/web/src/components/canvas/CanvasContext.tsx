@@ -15,6 +15,7 @@ import {
   type ShotReviewStatus,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
+import { useQueueSnapshot } from "@/hooks/useQueue";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import type { StoryFlowNode } from "@/types/canvas";
 
@@ -43,7 +44,6 @@ export interface CanvasContextValue {
     patch: { reviewStatus?: ShotReviewStatus; reviewNote?: string; touchReview?: boolean }
   ) => void;
   generationsByShotId: Map<string, GenerationView[]>;
-  queue: QueueSnapshot | undefined;
   /** Queue a generation for these shots (does not start the run). */
   enqueueShots: (shotIds: string[]) => void;
   highlightedNodeId: string | null;
@@ -159,7 +159,7 @@ export function useCanvasGenerations(
 
 /** Subscribe to live queue snapshots only when the node actually displays queue status. */
 export function useCanvasQueue(enabled: boolean): QueueSnapshot | undefined {
-  return useCanvasSelector((s) => (enabled ? s.queue : undefined));
+  return useQueueSnapshot(enabled);
 }
 
 export function useCanvasVideoDefaults(): {

@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
+import { useQueueSnapshot } from "@/hooks/useQueue";
 import type { EpisodeDetail } from "@/lib/api";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { labelGenerations } from "@/lib/generations";
@@ -102,7 +103,7 @@ export function PolishWorkspace({
   charactersById,
   characterRefsContext,
   generationsByShotId,
-  queue,
+  queue: queueProp,
   textModelConfigured,
   onOpenCanvas,
   onJumpToCanvasNode,
@@ -119,6 +120,8 @@ export function PolishWorkspace({
   onUpdateImageNodeData,
   onRemoveKeyframeSlot,
 }: PolishWorkspaceProps) {
+  const liveQueue = useQueueSnapshot(queueProp === undefined);
+  const queue = queueProp !== undefined ? queueProp : liveQueue;
   const [autoAdvance, setAutoAdvance] = usePersistedBool(
     "storyloom:polishAutoAdvance",
     true

@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { AppDb } from "../db";
 import { assets, generations, shots } from "../db/schema";
 import { toAssetDto } from "../lib/assets";
-import type { DataEventBus } from "../lib/events";
+import { setDataEventHint, type DataEventBus } from "../lib/events";
 import {
   purgeDiscardedGenerations,
   updateGenerationReview,
@@ -307,6 +307,16 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
     );
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
     const result = await purgeDiscardedGenerations(db, parsed.data);
+    if (parsed.data.episodeId) {
+      setDataEventHint(c, { episodeId: parsed.data.episodeId });
+    } else if (parsed.data.shotId) {
+      const shot = await db.query.shots.findFirst({
+        where: eq(shots.id, parsed.data.shotId),
+      });
+      if (shot) {
+        setDataEventHint(c, { episodeId: shot.episodeId, shotId: shot.id });
+      }
+    }
     scheduler?.notify();
     return c.json({ ok: true, ...result });
   });
@@ -324,6 +334,12 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
     if (outcome.status === "rendering") {
       return c.json({ error: "该版本正在渲染中，无法作废" }, 409);
     }
+    const shot = await db.query.shots.findFirst({
+      where: eq(shots.id, outcome.generation.shotId),
+    });
+    if (shot) {
+      setDataEventHint(c, { episodeId: shot.episodeId, shotId: shot.id });
+    }
     scheduler?.notify();
     return c.json({
       id: outcome.generation.id,
@@ -337,19 +353,36 @@ export function createGenerationsRoutes(db: AppDb, scheduler?: Scheduler) {
 
   app.delete("/:id", async (c) => {
     const id = c.req.param("id");
+    const existingGen = await db.query.generations.findFirst({
+      where: eq(generations.id, id),
+    });
+    const existingShot = existingGen
+      ? await db.query.shots.findFirst({
+          where: eq(shots.id, existingGen.shotId),
+        })
+      : null;
     if (scheduler) {
       const outcome = await scheduler.deleteGeneration(id);
       if (outcome === "not_found") return c.json({ error: "生成记录不存在" }, 404);
       if (outcome === "rendering") {
         return c.json({ error: "该版本正在渲染中，无法删除" }, 409);
       }
+      if (existingShot) {
+        setDataEventHint(c, {
+          episodeId: existingShot.episodeId,
+          shotId: existingShot.id,
+        });
+      }
       return c.json({ ok: true });
     }
-    const row = await db.query.generations.findFirst({
-      where: eq(generations.id, id),
-    });
-    if (!row) return c.json({ error: "生成记录不存在" }, 404);
+    if (!existingGen) return c.json({ error: "生成记录不存在" }, 404);
     await db.delete(generations).where(eq(generations.id, id));
+    if (existingShot) {
+      setDataEventHint(c, {
+        episodeId: existingShot.episodeId,
+        shotId: existingShot.id,
+      });
+    }
     return c.json({ ok: true });
   });
 

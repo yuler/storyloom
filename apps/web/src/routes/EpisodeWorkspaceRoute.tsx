@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   EnqueueFilter,
   GenerationView,
+  QueueSnapshot,
   Shot,
   ShotReviewStatus,
 } from "@storyloom/shared";
@@ -27,6 +28,11 @@ import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
 import { toast } from "@/components/ui/toast";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
+import { QUEUE_KEY } from "@/hooks/useQueue";
+import {
+  bringFloatingPanelToFront,
+  registerEnqueueAllHandler,
+} from "@/hooks/useWorkspacePanels";
 import { useWorkspaceContext } from "@/layouts/WorkspaceLayout";
 import { api } from "@/lib/api";
 import { EpisodeCanvasStage } from "@/routes/EpisodeCanvasStage";
@@ -61,15 +67,11 @@ export function EpisodeWorkspaceRoute() {
     charactersById,
     activeProject,
     textModelConfigured,
-    queue,
-    topFloatingPanel,
-    setTopFloatingPanel,
     expandSidebar,
     confirm,
     projectActions,
     episodeActions,
     selectProjectCharacter,
-    registerEnqueueAll,
   } = useWorkspaceContext();
 
   const episodeId = params.episodeId;
@@ -88,20 +90,26 @@ export function EpisodeWorkspaceRoute() {
   const [highlightNonce, setHighlightNonce] = useState(0);
   const [stitchOpen, setStitchOpen] = useState(false);
 
-  const setSelectedNodeId = useCallback(
-    (nodeId: string | null) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (nodeId) next.set("node", nodeId);
-          else next.delete("node");
-          return next;
-        },
-        { replace: true }
-      );
-    },
-    [setSearchParams]
+  const bumpHighlight = useCallback(
+    () => setHighlightNonce((n) => n + 1),
+    []
   );
+  const openStitch = useCallback(() => setStitchOpen(true), []);
+
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
+
+  const setSelectedNodeId = useCallback((nodeId: string | null) => {
+    setSearchParamsRef.current(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nodeId) next.set("node", nodeId);
+        else next.delete("node");
+        return next;
+      },
+      { replace: true }
+    );
+  }, []);
 
   // Highlight & focus only when a cross-view jump (e.g. from Review) asked for it via
   // navigation state. Plain canvas selection also writes `?node=`, and must not re-fit the view.
@@ -112,7 +120,7 @@ export function EpisodeWorkspaceRoute() {
     if (view === "canvas" && selectedNodeId && highlightNodeFromJump) {
       setHighlightedNodeId(selectedNodeId);
       setHighlightNonce((n) => n + 1);
-      setTopFloatingPanel("inspector");
+      bringFloatingPanelToFront("inspector");
       // Consume the flag so later selections on this history entry don't re-trigger it.
       navigate(
         { pathname: location.pathname, search: location.search },
@@ -125,7 +133,6 @@ export function EpisodeWorkspaceRoute() {
     view,
     selectedNodeId,
     highlightNodeFromJump,
-    setTopFloatingPanel,
     navigate,
     location.pathname,
     location.search,
@@ -179,8 +186,6 @@ export function EpisodeWorkspaceRoute() {
 
   const saveStatusRef = useRef(canvas.saveStatus);
   saveStatusRef.current = canvas.saveStatus;
-  const queueRef = useRef(queue);
-  queueRef.current = queue;
 
   const handleEnqueue = useCallback(
     async (input: {
@@ -209,7 +214,8 @@ export function EpisodeWorkspaceRoute() {
       }
       try {
         const res = await api.queue.enqueue(input);
-        const sessStatus = queueRef.current?.session?.status;
+        const sessStatus =
+          queryClient.getQueryData<QueueSnapshot>(QUEUE_KEY)?.session?.status;
         const queuedHint =
           sessStatus === "ready" || sessStatus === "rendering"
             ? "正在当前 Session 上自动渲染"
@@ -245,12 +251,14 @@ export function EpisodeWorkspaceRoute() {
 
   useEffect(() => {
     if (!activeEpisode) {
-      registerEnqueueAll(null);
+      registerEnqueueAllHandler(null);
       return;
     }
-    registerEnqueueAll(() => void handleEnqueue({ episodeId: activeEpisode.id }));
-    return () => registerEnqueueAll(null);
-  }, [activeEpisode, handleEnqueue, registerEnqueueAll]);
+    registerEnqueueAllHandler(
+      () => void handleEnqueue({ episodeId: activeEpisode.id })
+    );
+    return () => registerEnqueueAllHandler(null);
+  }, [activeEpisode, handleEnqueue]);
 
   const canvasCharacterIds = useMemo(
     () =>
@@ -343,7 +351,6 @@ export function EpisodeWorkspaceRoute() {
             charactersById={charactersById}
             characterRefsContext={characterRefsContext}
             generationsByShotId={generationsByShotId}
-            queue={queue}
             textModelConfigured={textModelConfigured}
             onOpenCanvas={() =>
               navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
@@ -487,7 +494,6 @@ export function EpisodeWorkspaceRoute() {
           generationsByShotId={generationsByShotId}
           characterRefsContext={characterRefsContext}
           videoDefaults={videoDefaults}
-          queue={queue}
           textModelConfigured={textModelConfigured}
           canvas={canvas}
           selectedNodeId={selectedNodeId}
@@ -495,16 +501,14 @@ export function EpisodeWorkspaceRoute() {
           highlightedNodeId={highlightedNodeId}
           setHighlightedNodeId={setHighlightedNodeId}
           highlightNonce={highlightNonce}
-          bumpHighlight={() => setHighlightNonce((n) => n + 1)}
-          topFloatingPanel={topFloatingPanel}
-          setTopFloatingPanel={setTopFloatingPanel}
+          bumpHighlight={bumpHighlight}
           expandSidebar={expandSidebar}
           confirm={confirm}
           projectActions={projectActions}
           episodeActions={episodeActions}
           selectProjectCharacter={selectProjectCharacter}
           onEnqueue={handleEnqueue}
-          onOpenStitch={() => setStitchOpen(true)}
+          onOpenStitch={openStitch}
         />
       )}
 

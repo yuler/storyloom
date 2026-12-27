@@ -7,7 +7,10 @@ import type {
 import type { QueryClient } from "@tanstack/react-query";
 import type { EpisodeDetail } from "@/lib/api";
 
-function taskChanged(prev: QueueTaskView | undefined, next: QueueTaskView): boolean {
+function taskChanged(
+  prev: QueueTaskView | undefined,
+  next: QueueTaskView
+): boolean {
   if (!prev) return true;
   return (
     prev.status !== next.status ||
@@ -21,7 +24,7 @@ function taskChanged(prev: QueueTaskView | undefined, next: QueueTaskView): bool
 
 /**
  * Patch cached `["generations", episodeId]` entries directly from changed queue
- * tasks. Returns `allPatched = true` if every task matched an existing cached
+ * tasks. Returns `allMatched = true` if every task matched an existing cached
  * generation (no newly-added generation missing from cache).
  */
 export function patchGenerationsFromTasks(
@@ -73,12 +76,14 @@ export function patchGenerationsFromTasks(
 }
 
 /**
- * Patch cached `["episode", episodeId]` shot review metadata directly from
- * changed queue tasks when present.
+ * Patch cached `["episode", episodeId]` shot review metadata AND newly-completed
+ * video node `activeVersionId` directly from changed queue tasks, avoiding full
+ * episode refetches during batch rendering.
  */
 export function patchEpisodeShotsFromTasks(
   episode: EpisodeDetail,
-  tasks: readonly QueueTaskView[]
+  tasks: readonly QueueTaskView[],
+  newlyDoneTasks: readonly QueueTaskView[] = []
 ): { next: EpisodeDetail; changed: boolean } {
   const taskByShotId = new Map<string, QueueTaskView>();
   for (const task of tasks) {
@@ -89,31 +94,87 @@ export function patchEpisodeShotsFromTasks(
       taskByShotId.set(task.shotId, task);
     }
   }
-  if (taskByShotId.size === 0) {
+
+  let shotsChanged = false;
+  const nextShots =
+    taskByShotId.size === 0
+      ? episode.shots
+      : episode.shots.map((shot) => {
+          const task = taskByShotId.get(shot.id);
+          if (!task) return shot;
+          const nextStatus = task.shotReviewStatus ?? shot.reviewStatus;
+          const nextNote =
+            task.shotReviewNote !== undefined
+              ? task.shotReviewNote
+              : shot.reviewNote;
+          if (
+            shot.reviewStatus === nextStatus &&
+            shot.reviewNote === nextNote
+          ) {
+            return shot;
+          }
+          shotsChanged = true;
+          return {
+            ...shot,
+            reviewStatus: nextStatus,
+            reviewNote: nextNote,
+          };
+        });
+
+  // Mirror server's `setCanvasActiveVersionForShot` for newly completed tasks so
+  // the canvas video node switches to the fresh render without refetching the episode.
+  let canvasChanged = false;
+  let nextCanvas = episode.canvas;
+  if (newlyDoneTasks.length > 0 && episode.canvas.nodes.length > 0) {
+    const doneGenByShotId = new Map<string, string>();
+    for (const task of newlyDoneTasks) {
+      doneGenByShotId.set(task.shotId, task.generationId);
+    }
+    const shotNodeIdToGenId = new Map<string, string>();
+    for (const node of episode.canvas.nodes) {
+      if (node.type === "shot" && typeof node.data?.shotId === "string") {
+        const genId = doneGenByShotId.get(node.data.shotId);
+        if (genId) shotNodeIdToGenId.set(node.id, genId);
+      }
+    }
+    if (shotNodeIdToGenId.size > 0) {
+      const videoNodeIdToGenId = new Map<string, string>();
+      for (const edge of episode.canvas.edges) {
+        const genId = shotNodeIdToGenId.get(edge.source);
+        if (genId) videoNodeIdToGenId.set(edge.target, genId);
+      }
+      if (videoNodeIdToGenId.size > 0) {
+        const nextNodes = episode.canvas.nodes.map((node) => {
+          if (node.type !== "video") return node;
+          const genId = videoNodeIdToGenId.get(node.id);
+          if (!genId || node.data.activeVersionId === genId) return node;
+          canvasChanged = true;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              activeVersionId: genId,
+            },
+          };
+        });
+        if (canvasChanged) {
+          nextCanvas = { ...episode.canvas, nodes: nextNodes };
+        }
+      }
+    }
+  }
+
+  if (!shotsChanged && !canvasChanged) {
     return { next: episode, changed: false };
   }
 
-  let changed = false;
-  const nextShots = episode.shots.map((shot) => {
-    const task = taskByShotId.get(shot.id);
-    if (!task) return shot;
-    const nextStatus = task.shotReviewStatus ?? shot.reviewStatus;
-    const nextNote =
-      task.shotReviewNote !== undefined ? task.shotReviewNote : shot.reviewNote;
-    if (shot.reviewStatus === nextStatus && shot.reviewNote === nextNote) {
-      return shot;
-    }
-    changed = true;
-    return {
-      ...shot,
-      reviewStatus: nextStatus,
-      reviewNote: nextNote,
-    };
-  });
-
   return {
-    next: changed ? { ...episode, shots: nextShots } : episode,
-    changed,
+    next: {
+      ...episode,
+      ...(shotsChanged ? { shots: nextShots } : {}),
+      ...(canvasChanged ? { canvas: nextCanvas } : {}),
+    },
+    changed: true,
   };
 }
 
@@ -131,8 +192,8 @@ export function syncQueueSnapshotToCache(
   const nextById = new Map(next.tasks.map((t) => [t.id, t]));
 
   const changedByEpisode = new Map<string, QueueTaskView[]>();
+  const newlyDoneByEpisode = new Map<string, QueueTaskView[]>();
   const needsGenInvalidateEpisodes = new Set<string>();
-  const newlyDoneEpisodes = new Set<string>();
 
   for (const task of next.tasks) {
     const oldTask = prevById.get(task.id);
@@ -150,8 +211,10 @@ export function syncQueueSnapshotToCache(
     changedByEpisode.set(task.episodeId, list);
 
     if (task.status === "done" && oldTask?.status !== "done") {
-      newlyDoneEpisodes.add(task.episodeId);
-      // Hydrate server-populated fields like completedAt / assetSize.
+      const doneList = newlyDoneByEpisode.get(task.episodeId) ?? [];
+      doneList.push(task);
+      newlyDoneByEpisode.set(task.episodeId, doneList);
+      // Hydrate server-populated generation fields like completedAt / assetSize.
       needsGenInvalidateEpisodes.add(task.episodeId);
     }
   }
@@ -181,7 +244,11 @@ export function syncQueueSnapshotToCache(
     const epKey = ["episode", episodeId] as const;
     const cachedEp = queryClient.getQueryData<EpisodeDetail>(epKey);
     if (cachedEp) {
-      const patchedEp = patchEpisodeShotsFromTasks(cachedEp, tasks);
+      const patchedEp = patchEpisodeShotsFromTasks(
+        cachedEp,
+        tasks,
+        newlyDoneByEpisode.get(episodeId)
+      );
       if (patchedEp.changed) {
         queryClient.setQueryData(epKey, patchedEp.next);
       }
@@ -193,22 +260,22 @@ export function syncQueueSnapshotToCache(
       queryKey: ["generations", episodeId],
     });
   }
-
-  for (const episodeId of newlyDoneEpisodes) {
-    void queryClient.invalidateQueries({
-      queryKey: ["episode", episodeId],
-    });
-  }
 }
 
 /**
  * Scope `data_changed` SSE invalidations by `episodeId` / `projectId` whenever
- * the payload provides them.
+ * the payload provides them, and ignore self-originated echoes whose local
+ * mutation already updated the cache.
  */
 export function applyDataChangedToCache(
   queryClient: QueryClient,
-  payload: DataChangedEvent
+  payload: DataChangedEvent,
+  localClientId?: string
 ): void {
+  if (localClientId && payload.clientId && payload.clientId === localClientId) {
+    return;
+  }
+
   const resources = new Set(payload.resources);
 
   if (resources.has("projects")) {
@@ -231,7 +298,7 @@ export function applyDataChangedToCache(
       void queryClient.invalidateQueries({
         queryKey: ["projectAssets", payload.projectId],
       });
-    } else {
+    } else if (resources.has("assets")) {
       void queryClient.invalidateQueries({ queryKey: ["projectAssets"] });
     }
   }

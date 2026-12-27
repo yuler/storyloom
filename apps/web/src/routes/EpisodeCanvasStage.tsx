@@ -1,10 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type {
   Character,
   EnqueueFilter,
   GenerationView,
   ProjectAsset,
-  QueueSnapshot,
   Shot,
   ShotReviewStatus,
 } from "@storyloom/shared";
@@ -28,6 +27,7 @@ import type { useEpisodeActions } from "@/hooks/useEpisodeActions";
 import type { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import type { useProjectActions } from "@/hooks/useProjectActions";
+import { bringFloatingPanelToFront } from "@/hooks/useWorkspacePanels";
 import { api, type EpisodeDetail, type ProjectWithEpisodes } from "@/lib/api";
 import { arrangeCanvasNodes } from "@/lib/arrangeCanvas";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
@@ -45,7 +45,6 @@ interface EpisodeCanvasStageProps {
   generationsByShotId: Map<string, GenerationView[]>;
   characterRefsContext: ResolveNodeImagesContext;
   videoDefaults: { width: number; height: number; fps: number; length: number };
-  queue?: QueueSnapshot;
   textModelConfigured: boolean;
   canvas: ReturnType<typeof useEpisodeCanvas>;
   selectedNodeId: string | null;
@@ -54,8 +53,6 @@ interface EpisodeCanvasStageProps {
   setHighlightedNodeId: (nodeId: string | null) => void;
   highlightNonce: number;
   bumpHighlight: () => void;
-  topFloatingPanel: "inspector" | "queue";
-  setTopFloatingPanel: (panel: "inspector" | "queue") => void;
   expandSidebar: () => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
   projectActions: ReturnType<typeof useProjectActions>;
@@ -69,6 +66,8 @@ interface EpisodeCanvasStageProps {
   onOpenStitch: () => void;
 }
 
+const EMPTY_SHOTS: Shot[] = [];
+
 export function EpisodeCanvasStage({
   projects,
   activeProject,
@@ -80,7 +79,6 @@ export function EpisodeCanvasStage({
   generationsByShotId,
   characterRefsContext,
   videoDefaults,
-  queue,
   textModelConfigured,
   canvas,
   selectedNodeId,
@@ -89,8 +87,6 @@ export function EpisodeCanvasStage({
   setHighlightedNodeId,
   highlightNonce,
   bumpHighlight,
-  topFloatingPanel,
-  setTopFloatingPanel,
   expandSidebar,
   confirm,
   projectActions,
@@ -211,7 +207,6 @@ export function EpisodeCanvasStage({
         }
       ) => episodeActions.updateShot(shotId, patch),
       generationsByShotId,
-      queue,
       enqueueShots: (shotIds: string[]) => void onEnqueue({ shotIds }),
       highlightedNodeId,
       selectedNodeId,
@@ -227,7 +222,6 @@ export function EpisodeCanvasStage({
       canvas.updateNodeData,
       episodeActions,
       generationsByShotId,
-      queue,
       onEnqueue,
       highlightedNodeId,
       selectedNodeId,
@@ -241,11 +235,202 @@ export function EpisodeCanvasStage({
     ? (activeProject.episodes.find((ep) => ep.id === episodeId) ?? null)
     : null;
 
-  const selection: SelectionTarget = selectedNodeId
-    ? { kind: "node", nodeId: selectedNodeId }
-    : episodeId
-      ? { kind: "episode", id: episodeId }
-      : null;
+  const selection: SelectionTarget = useMemo(
+    () =>
+      selectedNodeId
+        ? { kind: "node", nodeId: selectedNodeId }
+        : episodeId
+          ? { kind: "episode", id: episodeId }
+          : null,
+    [selectedNodeId, episodeId]
+  );
+
+  // Refs for rare action callbacks so StoryCanvas stays memoized across selection
+  // and inspector open/close transitions.
+  const latestRef = useRef({
+    activeProject,
+    activeEpisode,
+    episodeId,
+    selectedNodeId,
+    highlightedNodeId,
+    canvas,
+    videoDefaults,
+    shotsById,
+  });
+  latestRef.current = {
+    activeProject,
+    activeEpisode,
+    episodeId,
+    selectedNodeId,
+    highlightedNodeId,
+    canvas,
+    videoDefaults,
+    shotsById,
+  };
+
+  const handleRetrySave = useCallback(() => {
+    void latestRef.current.canvas.retrySave();
+  }, []);
+
+  const handleSelectNode = useCallback(
+    (nodeId: string | null) => {
+      setSelectedNodeId(nodeId);
+      setHighlightedNodeId(null);
+      setEpisodeInspectorOpen(false);
+      if (nodeId) bringFloatingPanelToFront("inspector");
+    },
+    [setSelectedNodeId, setHighlightedNodeId]
+  );
+
+  const handleInspectEpisodeToggle = useCallback(() => {
+    const hadSelectedNode = Boolean(latestRef.current.selectedNodeId);
+    setSelectedNodeId(null);
+    bringFloatingPanelToFront("inspector");
+    setEpisodeInspectorOpen((prev) => (hadSelectedNode ? true : !prev));
+  }, [setSelectedNodeId]);
+
+  const handleOpenStoryboard = useCallback(() => {
+    const { activeProject: proj, activeEpisode: ep, episodeId: epId } =
+      latestRef.current;
+    const targetEpId = ep?.id ?? epId;
+    if (!targetEpId) return;
+    navigate(episodePath(proj.id, targetEpId, "storyboard"));
+  }, [navigate]);
+
+  const handleOpenPolish = useCallback(() => {
+    const { activeProject: proj, activeEpisode: ep, episodeId: epId } =
+      latestRef.current;
+    const targetEpId = ep?.id ?? epId;
+    if (!targetEpId) return;
+    navigate(episodePath(proj.id, targetEpId, "review"));
+  }, [navigate]);
+
+  const handleEnqueueEpisode = useCallback(
+    (filter: EnqueueFilter) => {
+      const ep = latestRef.current.activeEpisode;
+      if (!ep) return;
+      void onEnqueue({ episodeId: ep.id, filter });
+    },
+    [onEnqueue]
+  );
+
+  const handleArrangeCanvas = useCallback(() => {
+    const { activeEpisode: ep, canvas: c, videoDefaults: vd } =
+      latestRef.current;
+    if (!ep) return;
+    const arranged = arrangeCanvasNodes(c.nodes, c.edges, ep.shots, {
+      width: vd.width,
+      height: vd.height,
+    });
+    void c.replaceCanvas(arranged, c.edges);
+    toast.add({
+      type: "success",
+      title: "已按分镜顺序整理画布",
+    });
+  }, []);
+
+  const handleClearCanvas = useCallback(async () => {
+    const c = latestRef.current.canvas;
+    const shotCount = c.nodes.filter((n) => n.type === "shot").length;
+    const ok = await confirm({
+      title: "清空画布",
+      description: `将移除画布上全部 ${c.nodes.length} 个节点和连线，并删除其中 ${shotCount} 个分镜及其生成记录。此操作不可撤销。`,
+      confirmLabel: "确认清空",
+    });
+    if (!ok) return;
+    setSelectedNodeId(null);
+    await c.clearCanvas();
+    toast.add({ type: "success", title: "画布已清空" });
+  }, [confirm, setSelectedNodeId]);
+
+  const handleDropCharacter = useCallback(
+    (charId: string, pos: { x: number; y: number }) => {
+      const id = latestRef.current.canvas.addCharacterNode(charId, pos);
+      setSelectedNodeId(id);
+    },
+    [setSelectedNodeId]
+  );
+
+  const handleImportEpisodeBundle = useCallback(
+    (file: File) => {
+      void episodeActions.importEpisodeBundle(
+        latestRef.current.activeProject.id,
+        file
+      );
+    },
+    [episodeActions]
+  );
+
+  const handleInspectorOpenStoryboard = useCallback(() => {
+    const { activeProject: proj, episodeId: epId } = latestRef.current;
+    if (!epId) return;
+    setEpisodeInspectorOpen(false);
+    navigate(episodePath(proj.id, epId, "storyboard"));
+  }, [navigate]);
+
+  const handleInspectorInspectEpisode = useCallback(() => {
+    setSelectedNodeId(null);
+    bringFloatingPanelToFront("inspector");
+    setEpisodeInspectorOpen(true);
+  }, [setSelectedNodeId]);
+
+  const handleEnqueueShot = useCallback(
+    (shotId: string) => void onEnqueue({ shotIds: [shotId] }),
+    [onEnqueue]
+  );
+
+  const handleOpenCharacter = useCallback(
+    (charId: string) =>
+      selectProjectCharacter(latestRef.current.activeProject.id, charId),
+    [selectProjectCharacter]
+  );
+
+  const handleOpenProjectAssets = useCallback(
+    () => navigate(`/projects/${latestRef.current.activeProject.id}/assets`),
+    [navigate]
+  );
+
+  const handleHighlightNode = useCallback(
+    (nodeId: string) => {
+      setHighlightedNodeId(nodeId);
+      bumpHighlight();
+    },
+    [setHighlightedNodeId, bumpHighlight]
+  );
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      const {
+        canvas: c,
+        shotsById: shotsMap,
+        selectedNodeId: selId,
+        highlightedNodeId: hiId,
+      } = latestRef.current;
+      const target = c.nodes.find((n) => n.id === nodeId);
+      const shot =
+        target?.type === "shot" ? shotsMap.get(target.data.shotId) : null;
+      const desc =
+        target?.type === "shot"
+          ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
+          : "确定要从画布移除该节点吗？";
+      void confirm({
+        title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
+        description: desc,
+        confirmLabel: "确认删除",
+      }).then((ok) => {
+        if (!ok) return;
+        c.deleteNodeById(nodeId);
+        if (selId === nodeId) setSelectedNodeId(null);
+        if (hiId === nodeId) setHighlightedNodeId(null);
+      });
+    },
+    [confirm, setSelectedNodeId, setHighlightedNodeId]
+  );
+
+  const handleCloseInspector = useCallback(() => {
+    setSelectedNodeId(null);
+    setEpisodeInspectorOpen(false);
+  }, [setSelectedNodeId]);
 
   return (
     <>
@@ -259,7 +444,7 @@ export function EpisodeCanvasStage({
             isLoading={!activeEpisode || isEpisodePending}
             nodes={canvas.nodes}
             edges={canvas.edges}
-            shots={activeEpisode?.shots ?? []}
+            shots={activeEpisode?.shots ?? EMPTY_SHOTS}
             generationsByShotId={generationsByShotId}
             reviewFilter={canvasReviewFilter}
             onReviewFilterChange={setCanvasReviewFilter}
@@ -267,96 +452,36 @@ export function EpisodeCanvasStage({
             initialViewport={canvas.initialViewport}
             saveStatus={canvas.saveStatus}
             saveError={canvas.saveError}
-            onRetrySave={() => {
-              void canvas.retrySave();
-            }}
+            onRetrySave={handleRetrySave}
             onNodesChange={canvas.onNodesChange}
             onEdgesChange={canvas.onEdgesChange}
             onConnect={canvas.onConnect}
             onNodesDelete={canvas.onNodesDelete}
             onEdgesDelete={canvas.onEdgesDelete}
             onViewportChange={canvas.onViewportChange}
-            onSelectNode={(nodeId) => {
-              setSelectedNodeId(nodeId);
-              setHighlightedNodeId(null);
-              setEpisodeInspectorOpen(false);
-              if (nodeId) setTopFloatingPanel("inspector");
-            }}
+            onSelectNode={handleSelectNode}
             highlightedNodeId={highlightedNodeId}
             highlightNonce={highlightNonce}
-            onInspectEpisode={() => {
-              setSelectedNodeId(null);
-              setTopFloatingPanel("inspector");
-              setEpisodeInspectorOpen((prev) =>
-                selectedNodeId ? true : !prev
-              );
-            }}
-            onOpenStoryboard={() => {
-              const targetEpId = activeEpisode?.id ?? episodeId;
-              if (!targetEpId) return;
-              navigate(episodePath(activeProject.id, targetEpId, "storyboard"));
-            }}
-            onOpenPolish={() => {
-              const targetEpId = activeEpisode?.id ?? episodeId;
-              if (!targetEpId) return;
-              navigate(episodePath(activeProject.id, targetEpId, "review"));
-            }}
+            onInspectEpisode={handleInspectEpisodeToggle}
+            onOpenStoryboard={handleOpenStoryboard}
+            onOpenPolish={handleOpenPolish}
             onOpenStitch={onOpenStitch}
-            onEnqueueEpisode={(filter) => {
-              if (!activeEpisode) return;
-              void onEnqueue({ episodeId: activeEpisode.id, filter });
-            }}
+            onEnqueueEpisode={handleEnqueueEpisode}
             canUndo={canvas.canUndo}
             canRedo={canvas.canRedo}
             onUndo={canvas.undo}
             onRedo={canvas.redo}
-            onArrangeCanvas={() => {
-              if (!activeEpisode) return;
-              const arranged = arrangeCanvasNodes(
-                canvas.nodes,
-                canvas.edges,
-                activeEpisode.shots,
-                {
-                  width: videoDefaults.width,
-                  height: videoDefaults.height,
-                }
-              );
-              void canvas.replaceCanvas(arranged, canvas.edges);
-              toast.add({
-                type: "success",
-                title: "已按分镜顺序整理画布",
-              });
-            }}
-            onClearCanvas={async () => {
-              const shotCount = canvas.nodes.filter(
-                (n) => n.type === "shot"
-              ).length;
-              const ok = await confirm({
-                title: "清空画布",
-                description: `将移除画布上全部 ${canvas.nodes.length} 个节点和连线，并删除其中 ${shotCount} 个分镜及其生成记录。此操作不可撤销。`,
-                confirmLabel: "确认清空",
-              });
-              if (!ok) return;
-              setSelectedNodeId(null);
-              await canvas.clearCanvas();
-              toast.add({ type: "success", title: "画布已清空" });
-            }}
-            onDropCharacter={(charId, pos) => {
-              const id = canvas.addCharacterNode(charId, pos);
-              setSelectedNodeId(id);
-            }}
+            onArrangeCanvas={handleArrangeCanvas}
+            onClearCanvas={handleClearCanvas}
+            onDropCharacter={handleDropCharacter}
             onFocusCharacters={expandSidebar}
-            onImportEpisodeBundle={(file) =>
-              void episodeActions.importEpisodeBundle(activeProject.id, file)
-            }
+            onImportEpisodeBundle={handleImportEpisodeBundle}
           />
         </CanvasProvider>
       </ReactFlowProvider>
 
       <InspectorPanel
         open={inspectorOpen}
-        zIndex={topFloatingPanel === "inspector" ? 42 : 40}
-        onBringToFront={() => setTopFloatingPanel("inspector")}
         activeTab="projects"
         selection={selection}
         projects={projects}
@@ -366,63 +491,26 @@ export function EpisodeCanvasStage({
         projectAssetsById={projectAssetsById}
         shotsById={shotsById}
         generationsByShotId={generationsByShotId}
-        queue={queue}
         nodes={canvas.nodes}
         edges={canvas.edges}
         textModelConfigured={textModelConfigured}
         onUpdateProject={projectActions.updateProject}
         onUpdateEpisode={episodeActions.updateEpisode}
-        onOpenStoryboard={() => {
-          if (!episodeId) return;
-          setEpisodeInspectorOpen(false);
-          navigate(episodePath(activeProject.id, episodeId, "storyboard"));
-        }}
-        onInspectEpisode={() => {
-          setSelectedNodeId(null);
-          setTopFloatingPanel("inspector");
-          setEpisodeInspectorOpen(true);
-        }}
+        onOpenStoryboard={handleInspectorOpenStoryboard}
+        onInspectEpisode={handleInspectorInspectEpisode}
         onExportEpisode={episodeActions.exportEpisodeBundle}
-        onEnqueueShot={(shotId) => void onEnqueue({ shotIds: [shotId] })}
+        onEnqueueShot={handleEnqueueShot}
         onUpdateShot={episodeActions.updateShot}
-        onOpenCharacter={(charId) =>
-          selectProjectCharacter(activeProject.id, charId)
-        }
-        onOpenProjectAssets={() =>
-          navigate(`/projects/${activeProject.id}/assets`)
-        }
+        onOpenCharacter={handleOpenCharacter}
+        onOpenProjectAssets={handleOpenProjectAssets}
         onUpdateNodeData={canvas.updateNodeData}
         onUpdateGeneration={episodeActions.updateGeneration}
         onAcceptShotVersion={episodeActions.acceptShotVersion}
         onDeleteGeneration={episodeActions.deleteGeneration}
         highlightedNodeId={highlightedNodeId}
-        onHighlightNode={(nodeId) => {
-          setHighlightedNodeId(nodeId);
-          bumpHighlight();
-        }}
-        onDeleteNode={(nodeId) => {
-          const target = canvas.nodes.find((n) => n.id === nodeId);
-          const shot =
-            target?.type === "shot" ? shotsById.get(target.data.shotId) : null;
-          const desc =
-            target?.type === "shot"
-              ? `确定要删除分镜「${shot?.name ?? target.data.shotId}」及其生成记录吗？此操作不可撤销。`
-              : "确定要从画布移除该节点吗？";
-          void confirm({
-            title: target?.type === "shot" ? "删除分镜节点" : "移除画布节点",
-            description: desc,
-            confirmLabel: "确认删除",
-          }).then((ok) => {
-            if (!ok) return;
-            canvas.deleteNodeById(nodeId);
-            if (selectedNodeId === nodeId) setSelectedNodeId(null);
-            if (highlightedNodeId === nodeId) setHighlightedNodeId(null);
-          });
-        }}
-        onClose={() => {
-          setSelectedNodeId(null);
-          setEpisodeInspectorOpen(false);
-        }}
+        onHighlightNode={handleHighlightNode}
+        onDeleteNode={handleDeleteNode}
+        onClose={handleCloseInspector}
       />
     </>
   );

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Keyboard } from "lucide-react";
 import {
   Dialog,
@@ -6,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { hasOpenModalDialog, useHotkeys } from "@/hooks/useHotkeys";
 
 interface ShortcutHelpDialogProps {
   open: boolean;
@@ -93,4 +95,26 @@ export function ShortcutHelpDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Self-contained `?` hotkey listener + help dialog so toggling it never re-renders WorkspaceLayout. */
+export function ShortcutHelpController() {
+  const [open, setOpen] = useState(false);
+
+  useHotkeys(
+    [
+      {
+        key: "?",
+        preventDefault: true,
+        handler: () =>
+          setOpen((prev) => {
+            if (!prev && hasOpenModalDialog()) return prev;
+            return !prev;
+          }),
+      },
+    ],
+    { scope: "dialog" }
+  );
+
+  return <ShortcutHelpDialog open={open} onOpenChange={setOpen} />;
 }

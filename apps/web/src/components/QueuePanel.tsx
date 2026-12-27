@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { QueueSnapshot } from "@storyloom/shared";
 import {
   AlertTriangle,
@@ -30,22 +30,36 @@ import {
 } from "./queue/queueHelpers";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
+import { useQueueSnapshot } from "@/hooks/useQueue";
+import {
+  bringFloatingPanelToFront,
+  useEnqueueAllHandler,
+  useFloatingPanelZ,
+} from "@/hooks/useWorkspacePanels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface QueuePanelProps {
-  queue: QueueSnapshot | undefined;
+  queue?: QueueSnapshot | undefined;
   drawerZIndex?: number;
   onDrawerFocus?: () => void;
   onEnqueueAll?: () => void;
 }
 
-export function QueuePanel({
-  queue,
-  drawerZIndex = 40,
-  onDrawerFocus,
-  onEnqueueAll,
+export const QueuePanel = memo(function QueuePanel({
+  queue: queueProp,
+  drawerZIndex: drawerZIndexProp,
+  onDrawerFocus: onDrawerFocusProp,
+  onEnqueueAll: onEnqueueAllProp,
 }: QueuePanelProps) {
+  const liveQueue = useQueueSnapshot(queueProp === undefined);
+  const queue = queueProp !== undefined ? queueProp : liveQueue;
+  const liveZIndex = useFloatingPanelZ("queue");
+  const drawerZIndex = drawerZIndexProp ?? liveZIndex;
+  const onDrawerFocus =
+    onDrawerFocusProp ?? (() => bringFloatingPanelToFront("queue"));
+  const registeredEnqueueAll = useEnqueueAllHandler();
+  const onEnqueueAll = onEnqueueAllProp ?? registeredEnqueueAll;
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
   const [gpu, setGpu] = useState("A100");
@@ -400,4 +414,4 @@ export function QueuePanel({
       {confirmDialog}
     </section>
   );
-}
+});

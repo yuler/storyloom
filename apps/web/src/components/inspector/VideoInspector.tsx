@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   describeAspectRatio,
   isGenerationDiscarded,
@@ -56,6 +57,7 @@ export function VideoInspector({
   onDeleteGeneration,
   onDeleteNode,
 }: VideoInspectorProps) {
+  const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -185,6 +187,10 @@ export function VideoInspector({
         ...(active?.status === "done" && !showUploaded
           ? { generationId: active.id }
           : {}),
+      });
+      const targetEpId = res.targetShot?.episodeId;
+      void queryClient.invalidateQueries({
+        queryKey: targetEpId ? ["episode", targetEpId] : ["episode"],
       });
       setExtractNotice(
         res.createdShot

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AppDb } from "../db";
 import { projectAssetImages, projectAssets } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
+import { setDataEventHint } from "../lib/events";
 import { newId, nowIso } from "../lib/ids";
 import {
   loadProjectAssetFull,
@@ -52,6 +53,7 @@ export function createProjectAssetsRoutes(db: AppDb) {
       .where(eq(projectAssets.id, id));
 
     const updated = await loadProjectAssetFull(db, id);
+    setDataEventHint(c, { projectId: existing.projectId });
     return c.json(updated);
   });
 
@@ -62,6 +64,7 @@ export function createProjectAssetsRoutes(db: AppDb) {
     });
     if (!existing) return c.json({ error: "Project asset not found" }, 404);
     await db.delete(projectAssets).where(eq(projectAssets.id, id));
+    setDataEventHint(c, { projectId: existing.projectId });
     return c.json({ ok: true });
   });
 
@@ -118,6 +121,7 @@ export function createProjectAssetsRoutes(db: AppDb) {
       .set({ updatedAt: now })
       .where(eq(projectAssets.id, projectAssetId));
 
+    setDataEventHint(c, { projectId: existing.projectId });
     return c.json(toProjectAssetImageDto(inserted), 201);
   });
 
@@ -151,6 +155,12 @@ export function createProjectAssetsRoutes(db: AppDb) {
       .set(updated)
       .where(eq(projectAssetImages.id, imageId));
 
+    const parentAsset = await db.query.projectAssets.findFirst({
+      where: eq(projectAssets.id, projectAssetId),
+    });
+    if (parentAsset) {
+      setDataEventHint(c, { projectId: parentAsset.projectId });
+    }
     return c.json(toProjectAssetImageDto({ ...existing, ...updated }));
   });
 
@@ -184,6 +194,12 @@ export function createProjectAssetsRoutes(db: AppDb) {
       }
     }
 
+    const parentAsset = await db.query.projectAssets.findFirst({
+      where: eq(projectAssets.id, projectAssetId),
+    });
+    if (parentAsset) {
+      setDataEventHint(c, { projectId: parentAsset.projectId });
+    }
     return c.json({ ok: true });
   });
 

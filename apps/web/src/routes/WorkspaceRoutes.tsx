@@ -5,6 +5,7 @@ import { ProjectAssetsView } from "@/components/ProjectAssetsView";
 import { ProjectSettingsPage } from "@/components/ProjectSettingsPage";
 import { ProjectsLobby } from "@/components/ProjectsLobby";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
+import { setCreateProjectDialogOpen } from "@/hooks/useWorkspacePanels";
 import { useWorkspaceContext } from "@/layouts/WorkspaceLayout";
 import { episodePath } from "@/routes/routes";
 
@@ -104,7 +105,6 @@ export function ProjectsLobbyRoute() {
     projects,
     charactersById,
     selectProject,
-    setCreateProjectDialogOpen,
     projectActions,
   } = useWorkspaceContext();
 

@@ -48,6 +48,8 @@ export const DataChangedEventSchema = z.object({
   episodeId: z.string().optional(),
   projectId: z.string().optional(),
   characterId: z.string().optional(),
+  shotId: z.string().optional(),
+  clientId: z.string().optional(),
   at: z.string(),
 });
 export type DataChangedEvent = z.infer<typeof DataChangedEventSchema>;
