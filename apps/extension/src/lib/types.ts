@@ -1,3 +1,22 @@
+import type {
+  CanvasEdge,
+  CanvasNode,
+  Character,
+  CharacterImage,
+  CharacterImageKind,
+  FrameAnchorRole,
+  Project,
+  ProjectAsset,
+  ProjectAssetImage,
+  ProjectAssetKind,
+  ProjectCastMember,
+  ShotKeyframePrompt,
+  StoryboardShotKeyframe,
+  StoryboardShotPlan,
+} from "@storyloom/shared";
+
+export type { CharacterImageKind, FrameAnchorRole, ProjectAssetKind };
+
 export interface ExtractedImage {
   /** 1-based sequence number in DOM response order */
   index: number;
@@ -84,38 +103,27 @@ export interface FetchBlobResponse {
   error?: string;
 }
 
-export type CharacterImageKind = "real" | "portrait" | "avatar";
-
-export type ProjectAssetKind = "scene" | "prop" | "element";
-
-export interface StoryloomProjectAsset {
-  id: string;
-  projectId: string;
-  kind: ProjectAssetKind;
-  name: string;
-  description?: string;
-  images?: Array<{ id: string; isDefault?: boolean; assetUrl?: string }>;
-}
-
-export type FrameAnchorRole = "first" | "middle" | "last";
-
 export type EpisodeFillStrategy = "skip_filled" | "overwrite_from";
 
-export interface StoryloomCharacterImage {
-  id: string;
-  kind: string;
-  label?: string;
-  isDefault?: boolean;
-  assetId?: string;
-  assetUrl?: string;
-}
+export type StoryloomProjectAssetImage = Pick<ProjectAssetImage, "id"> &
+  Partial<Pick<ProjectAssetImage, "isDefault" | "assetUrl">>;
 
-export interface StoryloomCharacter {
-  id: string;
-  name: string;
-  summary?: string;
-  images?: StoryloomCharacterImage[];
-}
+export type StoryloomProjectAsset = Pick<
+  ProjectAsset,
+  "id" | "projectId" | "kind" | "name"
+> &
+  Partial<Pick<ProjectAsset, "description">> & {
+    images?: StoryloomProjectAssetImage[];
+  };
+
+export type StoryloomCharacterImage = Pick<CharacterImage, "id"> & {
+  kind: CharacterImageKind | string;
+} & Partial<Pick<CharacterImage, "label" | "isDefault" | "assetId" | "assetUrl">>;
+
+export type StoryloomCharacter = Pick<Character, "id" | "name"> &
+  Partial<Pick<Character, "summary">> & {
+    images?: StoryloomCharacterImage[];
+  };
 
 export interface StoryloomEpisodeSummary {
   id: string;
@@ -123,50 +131,50 @@ export interface StoryloomEpisodeSummary {
   archivedAt?: string | null;
 }
 
-export interface StoryloomProject {
-  id: string;
-  name: string;
-  archivedAt?: string | null;
+export type StoryloomProject = Pick<Project, "id" | "name" | "archivedAt"> & {
   episodes?: StoryloomEpisodeSummary[];
-  cast?: Array<{ characterId: string; portraitImageId?: string | null }>;
-}
+  cast?: Array<Pick<ProjectCastMember, "characterId" | "portraitImageId">>;
+};
+
+export type StoryloomStoryboardShot = Pick<
+  StoryboardShotPlan,
+  "id" | "order" | "title"
+> &
+  Partial<
+    Pick<
+      StoryboardShotPlan,
+      | "characterIds"
+      | "projectAssetIds"
+      | "imagePrompt"
+      | "imageAssetId"
+      | "imageAssetUrl"
+      | "syncedShotId"
+    >
+  > & {
+    mode?: string;
+    keyframes?: Array<
+      Pick<StoryboardShotKeyframe, "role"> &
+        Partial<
+          Pick<StoryboardShotKeyframe, "position" | "prompt" | "assetId" | "assetUrl">
+        >
+    >;
+  };
 
 export interface StoryloomEpisodeDetail {
   id: string;
   name: string;
   canvas?: {
-    nodes?: Array<{
-      id: string;
-      type: string;
-      data?: Record<string, unknown>;
-    }>;
-    edges?: Array<{
-      source: string;
-      target: string;
-      data?: Record<string, unknown>;
-    }>;
+    nodes?: Array<
+      Pick<CanvasNode, "id"> & {
+        type: CanvasNode["type"] | string;
+        data?: CanvasNode["data"];
+      }
+    >;
+    edges?: Array<Pick<CanvasEdge, "source" | "target" | "data">>;
   };
   storyboard?: {
     characterIds?: string[];
-    shots?: Array<{
-      id: string;
-      order: number;
-      title: string;
-      mode?: string;
-      imagePrompt?: string;
-      characterIds?: string[];
-      projectAssetIds?: string[];
-      imageAssetId?: string | null;
-      imageAssetUrl?: string | null;
-      keyframes?: Array<{
-        role: FrameAnchorRole;
-        position?: number;
-        prompt?: string;
-        assetId?: string | null;
-        assetUrl?: string | null;
-      }>;
-      syncedShotId?: string | null;
-    }>;
+    shots?: StoryloomStoryboardShot[];
   } | null;
   shots?: Array<{
     id: string;
@@ -174,11 +182,10 @@ export interface StoryloomEpisodeDetail {
     mode?: string;
     imagePrompt?: string;
     projectAssetIds?: string[];
-    keyframePrompts?: Array<{
-      role: FrameAnchorRole;
-      position?: number;
-      prompt?: string;
-    }>;
+    keyframePrompts?: Array<
+      Pick<ShotKeyframePrompt, "role"> &
+        Partial<Pick<ShotKeyframePrompt, "position" | "prompt">>
+    >;
     sortOrder?: number;
   }>;
 }

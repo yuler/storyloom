@@ -1,3 +1,9 @@
+import {
+  StoryloomApiError,
+  StoryloomHttpClient,
+  type FetchLike,
+} from "@storyloom/shared";
+
 export interface CliRuntime {
   apiUrl: string;
   forceJson: boolean;
@@ -32,73 +38,46 @@ export class CliError extends Error {
 
 export class ApiClient {
   private readonly baseUrl: string;
-  private readonly fetchImpl: typeof fetch;
+  private readonly http: StoryloomHttpClient;
 
-  constructor(baseUrl: string, fetchImpl: typeof fetch = fetch) {
+  constructor(baseUrl: string, fetchImpl: FetchLike = fetch) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.fetchImpl = fetchImpl;
+    this.http = new StoryloomHttpClient(this.baseUrl, fetchImpl);
+  }
+
+  private translateError(err: unknown): never {
+    if (err instanceof StoryloomApiError) {
+      if (err.isNetworkError) {
+        throw new CliError(
+          `Cannot reach Storyloom API at ${this.baseUrl} (${err.message}). Start the API server with: mise run api:dev`,
+          2
+        );
+      }
+      throw new CliError(`API ${err.status}: ${err.message}`, 1, {
+        status: err.status,
+        ...(err.code ? { code: err.code } : {}),
+        body: err.body ?? err.message,
+      });
+    }
+    throw err;
   }
 
   async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const url = `${this.baseUrl}${path}`;
-    let res: Response;
     try {
-      res = await this.fetchImpl(url, init);
+      return await this.http.request<T>(path, init);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new CliError(
-        `Cannot reach Storyloom API at ${this.baseUrl} (${msg}). Start the API server with: mise run api:dev`,
-        2
-      );
+      this.translateError(err);
     }
-
-    if (!res.ok) {
-      const raw = await res.text().catch(() => res.statusText);
-      let parsed: unknown = raw;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        // Keep raw text
-      }
-      const errMsg =
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "error" in parsed &&
-        typeof (parsed as { error: unknown }).error === "string"
-          ? (parsed as { error: string }).error
-          : typeof parsed === "string"
-            ? parsed
-            : JSON.stringify(parsed);
-      throw new CliError(`API ${res.status}: ${errMsg}`, 1, {
-        status: res.status,
-        body: parsed,
-      });
-    }
-
-    return (await res.json()) as T;
   }
 
-  async requestBytes(path: string): Promise<{ bytes: Uint8Array; contentType: string }> {
-    const url = `${this.baseUrl}${path}`;
-    let res: Response;
+  async requestBytes(
+    path: string
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
     try {
-      res = await this.fetchImpl(url);
+      return await this.http.requestBytes(path);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new CliError(
-        `Cannot reach Storyloom API at ${this.baseUrl} (${msg}). Start the API server with: mise run api:dev`,
-        2
-      );
+      this.translateError(err);
     }
-    if (!res.ok) {
-      const raw = await res.text().catch(() => res.statusText);
-      throw new CliError(`API ${res.status}: ${raw}`, 1);
-    }
-    const buf = await res.arrayBuffer();
-    return {
-      bytes: new Uint8Array(buf),
-      contentType: res.headers.get("content-type") ?? "application/octet-stream",
-    };
   }
 
   get<T>(path: string): Promise<T> {
