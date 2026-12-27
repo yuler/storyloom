@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import {
   Navigate,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
@@ -47,6 +48,7 @@ export function EpisodeWorkspaceRoute() {
     view?: string;
   }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
 
   const {
     projects,
@@ -97,16 +99,33 @@ export function EpisodeWorkspaceRoute() {
     [setSearchParams]
   );
 
-  // When navigating directly to `/canvas?node=<id>` (e.g. jump from Review), highlight & focus it.
+  // Highlight & focus only when a cross-view jump (e.g. from Review) asked for it via
+  // navigation state. Plain canvas selection also writes `?node=`, and must not re-fit the view.
+  const highlightNodeFromJump = Boolean(
+    (location.state as { highlightNode?: boolean } | null)?.highlightNode
+  );
   useEffect(() => {
-    if (view === "canvas" && selectedNodeId) {
+    if (view === "canvas" && selectedNodeId && highlightNodeFromJump) {
       setHighlightedNodeId(selectedNodeId);
       setHighlightNonce((n) => n + 1);
       setTopFloatingPanel("inspector");
+      // Consume the flag so later selections on this history entry don't re-trigger it.
+      navigate(
+        { pathname: location.pathname, search: location.search },
+        { replace: true, state: null }
+      );
     } else if (view !== "canvas") {
       setHighlightedNodeId(null);
     }
-  }, [view, selectedNodeId, setTopFloatingPanel]);
+  }, [
+    view,
+    selectedNodeId,
+    highlightNodeFromJump,
+    setTopFloatingPanel,
+    navigate,
+    location.pathname,
+    location.search,
+  ]);
 
   const episodeQuery = useQuery({
     queryKey: ["episode", episodeId],
@@ -327,7 +346,8 @@ export function EpisodeWorkspaceRoute() {
             }
             onJumpToCanvasNode={(nodeId) =>
               navigate(
-                episodePath(activeProject.id, activeEpisode.id, "canvas", nodeId)
+                episodePath(activeProject.id, activeEpisode.id, "canvas", nodeId),
+                { state: { highlightNode: true } }
               )
             }
             onOpenStoryboard={() =>

@@ -23,7 +23,7 @@ import { Sidebar, type SidebarSection } from "@/components/Sidebar";
 import { SidebarToggleProvider } from "@/components/SidebarToggle";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/confirm-dialog";
 import { useEpisodeActions } from "@/hooks/useEpisodeActions";
-import { useHotkeys } from "@/hooks/useHotkeys";
+import { hasOpenModalDialog, useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useProjectActions } from "@/hooks/useProjectActions";
 import { useQueue } from "@/hooks/useQueue";
@@ -132,10 +132,16 @@ export function WorkspaceLayout() {
       {
         key: "?",
         preventDefault: true,
-        handler: () => setShortcutHelpOpen((prev) => !prev),
+        handler: () =>
+          setShortcutHelpOpen((prev) => {
+            // Dialog scope keeps `?` able to close the help dialog, but don't
+            // open it on top of some other modal dialog.
+            if (!prev && hasOpenModalDialog()) return prev;
+            return !prev;
+          }),
       },
     ],
-    { scope: "global" }
+    { scope: "dialog" }
   );
 
   const activeEpisodeId = params.episodeId ?? lastEpisodeId;
