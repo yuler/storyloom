@@ -40,6 +40,27 @@ export interface InjectComposerResponse {
   error?: string;
 }
 
+export interface SubmitComposerResponse {
+  ok: boolean;
+  method?: "button" | "enter";
+  error?: string;
+}
+
+export interface WaitForGeminiImageResponse {
+  ok: boolean;
+  images: ExtractedImage[];
+  aborted?: boolean;
+  timedOut?: boolean;
+  error?: string;
+}
+
+export interface PersistedPatchBaseline {
+  keys: string[];
+  tabId?: number;
+  chatId?: string;
+  updatedAt: number;
+}
+
 export type ExtensionMessage =
   | { type: "SCAN_GEMINI_IMAGES_V2" }
   | { type: "FETCH_BLOB_IMAGE"; url: string }
@@ -47,7 +68,14 @@ export type ExtensionMessage =
       type: "INJECT_GEMINI_COMPOSER";
       prompt: string;
       files: InjectComposerFile[];
-    };
+    }
+  | { type: "SUBMIT_GEMINI_COMPOSER" }
+  | {
+      type: "WAIT_FOR_GEMINI_IMAGE";
+      baselineKeys: string[];
+      timeoutMs?: number;
+    }
+  | { type: "ABORT_WAIT_GEMINI_IMAGE" };
 
 export interface FetchBlobResponse {
   ok: boolean;

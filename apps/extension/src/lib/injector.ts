@@ -1,12 +1,24 @@
+import { extractGeminiModelImages } from "./extractor.ts";
 import {
+  findGeminiSendButton,
   GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
   GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
   GEMINI_DROP_TARGET_SELECTORS as DROP_TARGET_SELECTORS,
   GEMINI_EDITOR_SELECTORS as EDITOR_SELECTORS,
 } from "./geminiSelectors.ts";
-import type { InjectComposerFile, InjectComposerResponse } from "./types.ts";
+import type {
+  ExtractedImage,
+  InjectComposerFile,
+  InjectComposerResponse,
+  SubmitComposerResponse,
+  WaitForGeminiImageResponse,
+} from "./types.ts";
+import { canonicalImageKey } from "./url.ts";
 
 const DEFAULT_PASTE_VERIFY_TIMEOUT_MS = 450;
+const DEFAULT_WAIT_IMAGE_TIMEOUT_MS = 90_000;
+const DEFAULT_WAIT_IMAGE_SETTLE_MS = 1_500;
+const DEFAULT_WAIT_IMAGE_POLL_MS = 1_000;
 
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -307,4 +319,174 @@ export async function injectIntoGeminiComposer(
     filesAttached,
     ...(fileError ? { error: fileError } : {}),
   };
+}
+
+/**
+ * Clicks Gemini's enabled send button, falling back to dispatching Enter on the editor.
+ */
+export function submitGeminiComposer(doc: Document): SubmitComposerResponse {
+  const sendBtn = findGeminiSendButton<HTMLElement>(doc);
+  if (sendBtn && typeof sendBtn.click === "function") {
+    sendBtn.click();
+    return { ok: true, method: "button" };
+  }
+
+  const editor = findGeminiEditor(doc);
+  if (editor) {
+    editor.focus();
+    const keyInit: KeyboardEventInit = {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+    };
+    editor.dispatchEvent(new KeyboardEvent("keydown", keyInit));
+    editor.dispatchEvent(new KeyboardEvent("keyup", keyInit));
+    return { ok: true, method: "enter" };
+  }
+
+  return {
+    ok: false,
+    error: "未找到 Gemini 发送按钮或输入框，无法自动发送。",
+  };
+}
+
+function findNewModelImages(
+  doc: Document,
+  pageUrl: string,
+  baselineSet: ReadonlySet<string>,
+): ExtractedImage[] {
+  const scan = extractGeminiModelImages(doc, pageUrl);
+  return scan.images.filter((img) => {
+    const key = canonicalImageKey(img.originalUrl);
+    return Boolean(key) && !baselineSet.has(key);
+  });
+}
+
+/**
+ * Watches the Gemini DOM via MutationObserver + periodic polling until a new
+ * model-generated image (not present in `baselineKeys`) appears, then waits briefly
+ * for the full-resolution URL to settle before returning.
+ */
+export function waitForNewGeminiImage(
+  doc: Document,
+  pageUrl: string,
+  baselineKeys: readonly string[],
+  options?: {
+    timeoutMs?: number;
+    settleMs?: number;
+    pollMs?: number;
+    signal?: AbortSignal;
+  },
+): Promise<WaitForGeminiImageResponse> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_WAIT_IMAGE_TIMEOUT_MS;
+  const settleMs = options?.settleMs ?? DEFAULT_WAIT_IMAGE_SETTLE_MS;
+  const pollMs = options?.pollMs ?? DEFAULT_WAIT_IMAGE_POLL_MS;
+  const signal = options?.signal;
+  const baselineSet = new Set(baselineKeys.filter(Boolean));
+
+  if (signal?.aborted) {
+    return Promise.resolve({
+      ok: false,
+      images: [],
+      aborted: true,
+      error: "已手动停止等待出图。",
+    });
+  }
+
+  return new Promise<WaitForGeminiImageResponse>((resolve) => {
+    let finished = false;
+    let observer: MutationObserver | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      observer?.disconnect();
+      observer = null;
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (timeoutTimer !== null) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const finish = (response: WaitForGeminiImageResponse) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve(response);
+    };
+
+    const onAbort = () => {
+      finish({
+        ok: false,
+        images: [],
+        aborted: true,
+        error: "已手动停止等待出图。",
+      });
+    };
+
+    const check = () => {
+      if (finished) return;
+      const found = findNewModelImages(doc, pageUrl, baselineSet);
+      if (found.length === 0) return;
+
+      if (settleMs <= 0) {
+        finish({ ok: true, images: found });
+        return;
+      }
+
+      if (settleTimer === null) {
+        settleTimer = setTimeout(() => {
+          const settledImages = findNewModelImages(doc, pageUrl, baselineSet);
+          finish({
+            ok: true,
+            images: settledImages.length > 0 ? settledImages : found,
+          });
+        }, settleMs);
+      }
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const root = doc.body ?? doc.documentElement;
+    if (typeof MutationObserver !== "undefined" && root instanceof Node) {
+      observer = new MutationObserver(check);
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "srcset"],
+      });
+    }
+
+    pollTimer = setInterval(check, pollMs);
+    timeoutTimer = setTimeout(() => {
+      const lastChance = findNewModelImages(doc, pageUrl, baselineSet);
+      if (lastChance.length > 0) {
+        finish({ ok: true, images: lastChance });
+      } else {
+        finish({
+          ok: false,
+          images: [],
+          timedOut: true,
+          error: `等待 Gemini 出图超时（${Math.round(timeoutMs / 1000)}s）。`,
+        });
+      }
+    }, timeoutMs);
+
+    // Run an immediate check in case the image already appeared before observing.
+    check();
+  });
 }

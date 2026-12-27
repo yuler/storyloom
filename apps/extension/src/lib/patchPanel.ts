@@ -1,3 +1,4 @@
+import { runAutoPatchLoop } from "./autoPatchLoop.ts";
 import { fetchSingleImage } from "./downloader.ts";
 import {
   buildGeminiPatchPrompt,
@@ -6,6 +7,11 @@ import {
   resolveReferenceCandidates,
   selectLatestGeneratedImages,
 } from "./patchData.ts";
+import {
+  clearPatchBaseline,
+  loadPatchBaseline,
+  savePatchBaseline,
+} from "./patchStorage.ts";
 import {
   fetchAssetAsComposerFile,
   injectGeminiTab,
@@ -66,6 +72,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   const statusEl = document.getElementById("patch-status") as HTMLElement;
   const injectBtn = document.getElementById("patch-inject-btn") as HTMLButtonElement;
   const grabBtn = document.getElementById("patch-grab-btn") as HTMLButtonElement;
+  const autoRowEl = document.getElementById("patch-auto-row") as HTMLElement;
+  const autoBtn = document.getElementById("patch-auto-btn") as HTMLButtonElement;
+  const stopBtn = document.getElementById("patch-stop-btn") as HTMLButtonElement;
 
   // Preview modal elements
   const previewModal = document.getElementById("patch-preview-modal") as HTMLElement;
@@ -107,6 +116,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   let refOverrides = new Map<string, boolean>();
   let previewIndex = -1;
   let isBusy = false;
+  let autoLoopAbort: AbortController | null = null;
 
   // Captured right before injecting into Gemini so "grab latest" diffs accurately
   let baselineImageKeys: Set<string> | null = null;
@@ -142,13 +152,13 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     return current ? [current] : [];
   }
 
-  function getResolvedRefs(): {
+  function getResolvedRefsForSlots(targetSlots: readonly EpisodeKeyframeSlot[]): {
     all: ReferenceImageCandidate[];
     selected: ReferenceImageCandidate[];
     hasSecondary: boolean;
   } {
     const all = resolveReferenceCandidates({
-      targetSlots: getTargetSlots(),
+      targetSlots,
       characters: ctx.characters,
       projectAssets: ctx.projectAssets,
       project: ctx.project,
@@ -160,6 +170,14 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     });
     const hasSecondary = all.some((r) => r.isSecondary);
     return { all, selected, hasSecondary };
+  }
+
+  function getResolvedRefs(): {
+    all: ReferenceImageCandidate[];
+    selected: ReferenceImageCandidate[];
+    hasSecondary: boolean;
+  } {
+    return getResolvedRefsForSlots(getTargetSlots());
   }
 
   async function persistQueue(): Promise<void> {
@@ -369,6 +387,14 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       feedMode === "batch"
         ? `填入 Gemini（${targets.length} 帧 · ${selected.length} 图）`
         : `填入 Gemini（${selected.length} 图）`;
+
+    const isAutoRunning = autoLoopAbort !== null;
+    autoRowEl.hidden = !isAutoRunning && queueCount === 0;
+    autoBtn.hidden = isAutoRunning;
+    stopBtn.hidden = !isAutoRunning;
+    autoBtn.disabled = isBusy || !ctx.apiOnline || queueCount === 0;
+    autoBtn.textContent =
+      queueCount > 0 ? `自动逐张出图（${queueCount} 帧）` : "自动逐张出图";
   }
 
   function renderAll(): void {
@@ -447,10 +473,13 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       // Snapshot existing Gemini images before injection for accurate latest-turn diffing
       try {
         const preScan = await scanGeminiTab(tabId);
-        baselineImageKeys = new Set(
-          preScan.images
-            .map((img) => canonicalImageKey(img.originalUrl))
-            .filter(Boolean),
+        const keys = preScan.images
+          .map((img) => canonicalImageKey(img.originalUrl))
+          .filter(Boolean);
+        baselineImageKeys = new Set(keys);
+        await savePatchBaseline(
+          { episodeId: ctx.episodeId, tabId, chatId: preScan.chatId },
+          keys,
         );
       } catch {
         baselineImageKeys = null;
@@ -533,6 +562,16 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
 
     try {
       const scan = await scanGeminiTab(tabId);
+      if (!baselineImageKeys && ctx.episodeId) {
+        const persisted = await loadPatchBaseline({
+          episodeId: ctx.episodeId,
+          tabId,
+          chatId: scan.chatId,
+        });
+        if (persisted && persisted.keys.length > 0) {
+          baselineImageKeys = new Set(persisted.keys);
+        }
+      }
       const { images: latest, source } = selectLatestGeneratedImages({
         scan,
         baselineKeys: baselineImageKeys,
@@ -716,6 +755,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       }
 
       baselineImageKeys = null;
+      await clearPatchBaseline(ctx.episodeId);
       refineInput.value = "";
       closeBackfillModal();
       await callbacks.onEpisodeMutated();
@@ -801,8 +841,82 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     renderComposer();
   });
 
+  async function handleAutoPatchLoop(): Promise<void> {
+    if (isBusy || autoLoopAbort !== null) return;
+    const queuedSlots = slots.filter((s) => queueKeys.has(s.key));
+    if (queuedSlots.length === 0) return;
+
+    const tabId = await resolveActiveGeminiTabId();
+    if (!tabId) {
+      setStatus("请先切到 https://gemini.google.com/ 对话页面。", "error");
+      return;
+    }
+
+    const controller = new AbortController();
+    autoLoopAbort = controller;
+    isBusy = true;
+    renderAll();
+
+    try {
+      const result = await runAutoPatchLoop({
+        slots: queuedSlots,
+        tabId,
+        episodeId: ctx.episodeId,
+        apiUrl: ctx.apiUrl,
+        refineNote: refineInput.value,
+        resolveRefsForSlot: (slot) => getResolvedRefsForSlots([slot]).selected,
+        signal: controller.signal,
+        onProgress: (event) => {
+          activeKey = event.slot.key;
+          setStatus(event.message, event.step === "done" ? "success" : "normal");
+          renderFrameList();
+        },
+        onSlotCompleted: async (slotKey) => {
+          queueKeys.delete(slotKey);
+          await persistQueue();
+          const nextQueued = slots.find((s) => queueKeys.has(s.key));
+          if (nextQueued) {
+            activeKey = nextQueued.key;
+          }
+          await callbacks.onEpisodeMutated();
+        },
+      });
+
+      baselineImageKeys = null;
+      if (result.aborted) {
+        setStatus(
+          `已停止自动出图（已完成 ${result.completedCount}/${result.totalCount} 帧）。`,
+          "normal",
+        );
+      } else if (result.error) {
+        const where = result.failedSlotLabel ? `（${result.failedSlotLabel}）` : "";
+        setStatus(
+          `自动出图中断${where}：${result.error}（已完成 ${result.completedCount}/${result.totalCount} 帧）`,
+          "error",
+        );
+      } else {
+        refineInput.value = "";
+        setStatus(
+          `自动逐张出图完成！已回填 ${result.completedCount}/${result.totalCount} 帧到 Storyloom。`,
+          "success",
+        );
+      }
+    } finally {
+      autoLoopAbort = null;
+      isBusy = false;
+      renderAll();
+    }
+  }
+
   injectBtn.addEventListener("click", () => void handleInjectToGemini());
   grabBtn.addEventListener("click", () => void handleGrabLatestAndConfirm());
+  autoBtn.addEventListener("click", () => void handleAutoPatchLoop());
+  stopBtn.addEventListener("click", () => {
+    if (autoLoopAbort) {
+      setStatus("正在停止自动出图...");
+      autoLoopAbort.abort();
+    }
+  });
 
   previewCloseBtn.addEventListener("click", closePreview);
   previewPrevBtn.addEventListener("click", () => openPreview(previewIndex - 1));
@@ -840,6 +954,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
 
   return {
     root,
+    isBusy: () => isBusy || autoLoopAbort !== null,
     async syncContext(next: PatchPanelContext): Promise<void> {
       const episodeChanged = next.episodeId !== ctx.episodeId;
       ctx = next;
@@ -853,11 +968,17 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         : [];
 
       if (episodeChanged) {
-        const saved = await loadPatchQueue(next.episodeId);
+        const [saved, persistedBaseline] = await Promise.all([
+          loadPatchQueue(next.episodeId),
+          loadPatchBaseline({ episodeId: next.episodeId }),
+        ]);
         const validKeys = new Set(slots.map((s) => s.key));
         queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
         refOverrides.clear();
-        baselineImageKeys = null;
+        baselineImageKeys =
+          persistedBaseline && persistedBaseline.keys.length > 0
+            ? new Set(persistedBaseline.keys)
+            : null;
         lastAnchorKey = null;
         activeKey =
           slots.find((s) => queueKeys.has(s.key))?.key ?? slots[0]?.key ?? "";
