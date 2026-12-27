@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   hasNewVersionToReview,
   readImageEdgeAnchor,
@@ -24,6 +24,42 @@ function reviewProgressKey(episodeId: string): string {
   return `storyloom:reviewLastShot:${episodeId}`;
 }
 
+function readSavedReviewShot(episodeId: string): string | null {
+  try {
+    return localStorage.getItem(reviewProgressKey(episodeId));
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedReviewShot(episodeId: string, shotId: string) {
+  try {
+    localStorage.setItem(reviewProgressKey(episodeId), shotId);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function resolveInitialShotId(args: {
+  episodeId: string;
+  orderedShots: Shot[];
+  urlShot: string | null;
+  generationsByShotId: Map<string, GenerationView[]>;
+}): string | null {
+  const { episodeId, orderedShots, urlShot, generationsByShotId } = args;
+  if (orderedShots.length === 0) return null;
+  const validIds = new Set(orderedShots.map((s) => s.id));
+  if (urlShot && validIds.has(urlShot)) return urlShot;
+  const savedShot = readSavedReviewShot(episodeId);
+  if (savedShot && validIds.has(savedShot)) return savedShot;
+  const firstAttention = orderedShots.find(
+    (s) =>
+      (s.reviewStatus ?? "unreviewed") !== "ok" ||
+      hasNewVersionToReview(s, generationsByShotId.get(s.id))
+  );
+  return firstAttention?.id ?? orderedShots[0].id;
+}
+
 export function useReviewProgress({
   episode,
   nodes,
@@ -42,8 +78,6 @@ export function useReviewProgress({
       ? initialFilterParam
       : "all"
   );
-  const [selectedShotId, setSelectedShotIdState] = useState<string | null>(null);
-  const initializedEpisodeRef = useRef<string | null>(null);
 
   const orderedShots = useMemo<Shot[]>(() => {
     const sorted = [...episode.shots].sort(
@@ -72,6 +106,22 @@ export function useReviewProgress({
     return ordered;
   }, [episode.shots, episode.storyboard]);
 
+  const [selection, setSelection] = useState<{
+    episodeId: string;
+    shotId: string | null;
+  }>(() => ({
+    episodeId: episode.id,
+    shotId: resolveInitialShotId({
+      episodeId: episode.id,
+      orderedShots,
+      urlShot: searchParams.get("shot"),
+      generationsByShotId,
+    }),
+  }));
+
+  const selectedShotId =
+    selection.episodeId === episode.id ? selection.shotId : null;
+
   const visibleShots = useMemo(
     () =>
       orderedShots.filter((s) =>
@@ -99,13 +149,9 @@ export function useReviewProgress({
 
   const setSelectedShotId = useCallback(
     (nextId: string | null) => {
-      setSelectedShotIdState(nextId);
+      setSelection({ episodeId: episode.id, shotId: nextId });
       if (nextId) {
-        try {
-          localStorage.setItem(reviewProgressKey(episode.id), nextId);
-        } catch {
-          // Ignore storage quota errors
-        }
+        writeSavedReviewShot(episode.id, nextId);
       }
       syncUrlParams(nextId, filter);
     },
@@ -122,54 +168,50 @@ export function useReviewProgress({
 
   useEffect(() => {
     if (orderedShots.length === 0) {
-      setSelectedShotIdState(null);
+      if (selection.episodeId !== episode.id || selection.shotId !== null) {
+        setSelection({ episodeId: episode.id, shotId: null });
+      }
       return;
     }
+
     const validIds = new Set(orderedShots.map((s) => s.id));
-    if (initializedEpisodeRef.current === episode.id) {
-      if (selectedShotId && validIds.has(selectedShotId)) return;
-      setSelectedShotId(visibleShots[0]?.id ?? orderedShots[0]?.id ?? null);
+    const urlShot = searchParams.get("shot");
+
+    // Episode changed or current selection is missing/deleted: resolve fresh (StrictMode-safe).
+    if (
+      selection.episodeId !== episode.id ||
+      !selection.shotId ||
+      !validIds.has(selection.shotId)
+    ) {
+      const next = resolveInitialShotId({
+        episodeId: episode.id,
+        orderedShots,
+        urlShot,
+        generationsByShotId,
+      });
+      setSelection({ episodeId: episode.id, shotId: next });
+      if (next) {
+        writeSavedReviewShot(episode.id, next);
+      }
+      if (urlShot !== next) {
+        syncUrlParams(next, filter);
+      }
       return;
     }
-    initializedEpisodeRef.current = episode.id;
 
-    const urlShot = searchParams.get("shot");
-    let savedShot: string | null = null;
-    try {
-      savedShot = localStorage.getItem(reviewProgressKey(episode.id));
-    } catch {
-      savedShot = null;
-    }
-    const firstAttention = orderedShots.find(
-      (s) =>
-        (s.reviewStatus ?? "unreviewed") !== "ok" ||
-        hasNewVersionToReview(s, generationsByShotId.get(s.id))
-    );
-
-    const initial =
-      (urlShot && validIds.has(urlShot) ? urlShot : null) ??
-      (savedShot && validIds.has(savedShot) ? savedShot : null) ??
-      firstAttention?.id ??
-      orderedShots[0].id;
-
-    setSelectedShotIdState(initial);
-    try {
-      localStorage.setItem(reviewProgressKey(episode.id), initial);
-    } catch {
-      // Ignore storage errors
-    }
-    if (urlShot !== initial) {
-      syncUrlParams(initial, filter);
+    // Valid selection for this episode: keep localStorage and URL in sync.
+    writeSavedReviewShot(episode.id, selection.shotId);
+    if (urlShot !== selection.shotId) {
+      syncUrlParams(selection.shotId, filter);
     }
   }, [
     episode.id,
     orderedShots,
-    visibleShots,
-    selectedShotId,
+    selection.episodeId,
+    selection.shotId,
     searchParams,
     generationsByShotId,
     filter,
-    setSelectedShotId,
     syncUrlParams,
   ]);
 
@@ -274,12 +316,8 @@ export function useReviewProgress({
         ) {
           setFilterState("all");
           syncUrlParams(candidate.id, "all");
-          setSelectedShotIdState(candidate.id);
-          try {
-            localStorage.setItem(reviewProgressKey(episode.id), candidate.id);
-          } catch {
-            // Ignore storage errors
-          }
+          setSelection({ episodeId: episode.id, shotId: candidate.id });
+          writeSavedReviewShot(episode.id, candidate.id);
           return;
         }
         setSelectedShotId(candidate.id);

@@ -117,17 +117,17 @@ export function PolishShotList({
       className="flex shrink-0 flex-col border-t bg-card/85"
     >
       {/* Timeline toolbar: progress + status filter + shortcut hints */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-[11px]">
             <span className="font-medium text-foreground">审片时间线</span>
-            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
+            <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-emerald-500 transition-all duration-300"
                 style={{ width: `${okPct}%` }}
               />
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
               {counts.ok}/{shots.length} OK
             </span>
           </div>
@@ -142,7 +142,7 @@ export function PolishShotList({
                   type="button"
                   onClick={() => onFilterChange(pill.key)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
                     active
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -153,7 +153,7 @@ export function PolishShotList({
                   </span>
                   <span
                     className={cn(
-                      "font-mono text-[10px] tabular-nums",
+                      "font-mono text-[9px] tabular-nums",
                       active
                         ? "text-primary-foreground/85"
                         : "text-muted-foreground"
@@ -167,19 +167,19 @@ export function PolishShotList({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {onJumpNextPending && hasPendingToReview && (
             <button
               type="button"
               onClick={onJumpNextPending}
               title="跳到下一个未审 / 有新版 / 待重跑的镜头"
-              className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/8 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15"
+              className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/15"
             >
-              <SkipForward className="size-3" />
+              <SkipForward className="size-2.5" />
               <span>下一待审</span>
             </button>
           )}
-          <span className="hidden text-[11px] text-muted-foreground xl:inline">
+          <span className="hidden text-[10px] text-muted-foreground xl:inline">
             ← / → 切镜跳过 · Space 播/停 · 1 OK · 2 待重跑 · 3 待定
           </span>
         </div>
@@ -188,10 +188,10 @@ export function PolishShotList({
       {/* Horizontal filmstrip track */}
       <div
         ref={trackWheelRef}
-        className="flex items-stretch gap-2.5 overflow-x-auto px-4 py-2.5"
+        className="flex items-stretch gap-1.5 overflow-x-auto px-3 py-1.5"
       >
         {visibleShots.length === 0 ? (
-          <div className="flex h-28 w-full items-center justify-center text-xs text-muted-foreground">
+          <div className="flex h-16 w-full items-center justify-center text-xs text-muted-foreground">
             当前筛选下没有镜头
           </div>
         ) : (
@@ -219,6 +219,13 @@ export function PolishShotList({
               frames > 0 && fps > 0
                 ? `${String(Math.round(frames / fps)).padStart(2, "0")}s`
                 : null;
+            const tooltip = [
+              `#${String(orderIdx).padStart(2, "0")} ${shot.name}`,
+              shot.reviewNote?.trim() ? `备注：${shot.reviewNote.trim()}` : null,
+              latestDone ? `${activeGens.length} 个可用版本` : "尚未出片",
+            ]
+              .filter(Boolean)
+              .join("\n");
 
             return (
               <button
@@ -228,19 +235,20 @@ export function PolishShotList({
                   else itemRefs.current.delete(shot.id);
                 }}
                 type="button"
+                title={tooltip}
                 onClick={() => onSelectShot(shot.id)}
                 className={cn(
-                  "group relative flex w-44 shrink-0 flex-col overflow-hidden rounded-lg border bg-background text-left transition-all",
+                  "group relative flex w-28 shrink-0 flex-col overflow-hidden rounded-md border bg-background text-left transition-all",
                   isSelected
-                    ? "border-primary ring-2 ring-primary/40 shadow-sm"
-                    : "border-border hover:border-primary/50 hover:shadow-xs"
+                    ? "border-primary ring-2 ring-primary/40 shadow-xs"
+                    : "border-border hover:border-primary/50"
                 )}
               >
                 {/* Color-coded NLE status strip */}
-                <div className={cn("h-1 w-full shrink-0", statusDot)} />
+                <div className={cn("h-0.5 w-full shrink-0", statusDot)} />
 
-                {/* 16:9 clip thumbnail */}
-                <div className="relative aspect-video w-full overflow-hidden bg-zinc-950">
+                {/* Compact horizontal clip thumbnail */}
+                <div className="relative h-14 w-full overflow-hidden bg-zinc-950">
                   {posterUrl ? (
                     <img
                       src={posterUrl}
@@ -260,71 +268,48 @@ export function PolishShotList({
                     />
                   ) : (
                     <div className="flex size-full items-center justify-center text-zinc-500">
-                      <Film className="size-5 opacity-50" />
+                      <Film className="size-4 opacity-50" />
                     </div>
                   )}
 
-                  <span className="absolute top-1 left-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white tabular-nums">
+                  <span className="absolute top-0.5 left-0.5 rounded bg-black/65 px-1 py-px font-mono text-[9px] font-medium text-white tabular-nums">
                     #{String(orderIdx).padStart(2, "0")}
                   </span>
 
-                  <div className="absolute top-1 right-1 flex items-center gap-1">
+                  <div className="absolute top-0.5 right-0.5 flex items-center gap-0.5">
                     {isNew && (
                       <span
                         title="有新版本待复审"
-                        className="inline-flex items-center gap-0.5 rounded bg-sky-600/90 px-1 py-0.5 text-[9px] font-medium text-white"
+                        className="inline-flex items-center rounded bg-sky-600/90 px-1 py-px text-[8px] font-medium text-white"
                       >
-                        <Sparkles className="size-2.5" />
-                        新版
+                        <Sparkles className="size-2" />
                       </span>
                     )}
                     {inQueue && (
-                      <span className="rounded bg-blue-600/90 px-1 py-0.5 text-[9px] font-medium text-white">
+                      <span className="rounded bg-blue-600/90 px-1 py-px text-[8px] font-medium text-white">
                         队列
                       </span>
                     )}
                     {latestLabel && (
-                      <span className="rounded bg-black/65 px-1 py-0.5 font-mono text-[9px] text-white">
+                      <span className="rounded bg-black/65 px-1 py-px font-mono text-[8px] text-white">
                         {latestLabel}
                       </span>
                     )}
                   </div>
 
                   {secLabel && (
-                    <span className="absolute right-1 bottom-1 rounded bg-black/65 px-1 py-0.5 font-mono text-[9px] text-white/90 tabular-nums">
+                    <span className="absolute right-0.5 bottom-0.5 rounded bg-black/65 px-1 py-px font-mono text-[8px] text-white/90 tabular-nums">
                       {secLabel}
                     </span>
                   )}
                 </div>
 
-                {/* Metadata footer */}
-                <div className="flex flex-col gap-1 px-2 py-1.5">
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground"
-                      title={shot.name}
-                    >
-                      {shot.name}
-                    </span>
-                    <ShotReviewBadge status={status} compact />
-                  </div>
-                  {shot.reviewNote?.trim() ? (
-                    <p
-                      className={cn(
-                        "truncate text-[10px]",
-                        status === "ok"
-                          ? "text-muted-foreground/60"
-                          : "text-amber-700 dark:text-amber-300"
-                      )}
-                      title={shot.reviewNote}
-                    >
-                      {shot.reviewNote}
-                    </p>
-                  ) : (
-                    <p className="truncate text-[10px] text-muted-foreground/60">
-                      {latestDone ? `${activeGens.length} 个可用版本` : "尚未出片"}
-                    </p>
-                  )}
+                {/* Single-line metadata footer */}
+                <div className="flex items-center justify-between gap-1 px-1.5 py-1">
+                  <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-foreground">
+                    {shot.name}
+                  </span>
+                  <ShotReviewBadge status={status} compact />
                 </div>
               </button>
             );

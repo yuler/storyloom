@@ -1,6 +1,5 @@
 import {
   clampMiddleFramePosition,
-  ensureShotKeyframePlaceholders,
   formatFrameAnchorLabel,
   readImageEdgeAnchor,
   type CanvasData,
@@ -14,19 +13,14 @@ export function hydrateEpisodeCanvas(episode: EpisodeDetail): {
   nodes: StoryFlowNode[];
   edges: Edge[];
 } {
-  const ensured = ensureShotKeyframePlaceholders({
-    shots: episode.shots,
-    nodes: episode.canvas.nodes,
-    edges: episode.canvas.edges,
-  });
   return {
-    nodes: ensured.nodes.map((n) => ({
+    nodes: episode.canvas.nodes.map((n) => ({
       id: n.id,
       type: n.type,
       position: n.position,
       data: n.data,
     })) as StoryFlowNode[],
-    edges: ensured.edges.map((e) => ({
+    edges: episode.canvas.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,

@@ -57,8 +57,15 @@ export function PolishCompareView({
     },
   ];
 
+  const isPortrait = orientation === "portrait";
+
   return (
-    <div className="flex w-full max-w-5xl flex-col gap-2.5">
+    <div
+      className={cn(
+        "flex flex-col gap-2.5",
+        isPortrait ? "items-center" : "w-full max-w-5xl"
+      )}
+    >
       <div className="flex items-center justify-center">
         <Button
           type="button"
@@ -75,17 +82,31 @@ export function PolishCompareView({
           {syncPlaying ? "暂停对比播放" : "双屏同步播放（不循环）"}
         </Button>
       </div>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div
+        className={cn(
+          isPortrait
+            ? "flex flex-wrap items-start justify-center gap-3"
+            : "grid w-full grid-cols-1 gap-3 md:grid-cols-2"
+        )}
+      >
         {panes.map((pane) => (
           <div
             key={pane.side}
-            className="flex flex-col gap-1.5 rounded-xl border bg-card p-2.5 shadow-xs"
+            className={cn(
+              "flex flex-col gap-1.5 rounded-xl border bg-card p-2.5 shadow-xs",
+              isPortrait && "w-fit max-w-full"
+            )}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">
+            <div
+              className={cn(
+                "flex items-center justify-between gap-2",
+                isPortrait && "w-0 min-w-full"
+              )}
+            >
+              <span className="truncate text-[11px] font-medium text-muted-foreground">
                 {pane.side}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 {playableVersions.map((v) => (
                   <button
                     key={v.id}
@@ -110,16 +131,14 @@ export function PolishCompareView({
                 </button>
               </div>
             </div>
-            <div className="flex w-full justify-center">
+            <div className="flex justify-center">
               <div
                 style={{
                   aspectRatio: `${aspectRatio.width} / ${aspectRatio.height}`,
                 }}
                 className={cn(
                   "overflow-hidden rounded-lg bg-zinc-950",
-                  orientation === "portrait"
-                    ? "h-[46vh] max-w-full"
-                    : "max-h-[48vh] w-full"
+                  isPortrait ? "h-[50vh] max-w-full" : "max-h-[50vh] w-full"
                 )}
               >
                 <video
@@ -134,8 +153,13 @@ export function PolishCompareView({
                 />
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-              <span>
+            <div
+              className={cn(
+                "flex items-center justify-between gap-2 text-[10px] text-muted-foreground",
+                isPortrait && "w-0 min-w-full"
+              )}
+            >
+              <span className="shrink-0">
                 {pane.ver.mode} · seed {pane.ver.seed}
               </span>
               <span className="truncate" title={pane.ver.note || undefined}>

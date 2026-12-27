@@ -5,7 +5,11 @@ import type {
   Shot,
   ShotReviewStatus,
 } from "@storyloom/shared";
-import { DEFAULT_VIDEO_PARAMS, resolveDefaults } from "@storyloom/shared";
+import {
+  DEFAULT_VIDEO_PARAMS,
+  normalizeShotKeyframePrompts,
+  resolveDefaults,
+} from "@storyloom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import {
@@ -386,6 +390,48 @@ export function EpisodeWorkspaceRoute() {
               void handleEnqueue({ episodeId: activeEpisode.id, filter })
             }
             onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
+            onUpdateImageNodeData={canvas.updateNodeData}
+            onRemoveKeyframeSlot={async ({
+              shotId,
+              shotNodeId,
+              nodeId,
+              edgeId,
+              frameRole,
+            }) => {
+              const targetShot = shotsById.get(shotId);
+              if (
+                targetShot &&
+                (frameRole === "middle" || frameRole === "last")
+              ) {
+                const normalized = normalizeShotKeyframePrompts({
+                  imagePrompt: targetShot.imagePrompt,
+                  keyframePrompts: targetShot.keyframePrompts,
+                  mode: targetShot.mode,
+                });
+                const nextPrompts = normalized.filter(
+                  (k) => k.role !== frameRole
+                );
+                episodeActions.updateShot(targetShot.id, {
+                  keyframePrompts: nextPrompts,
+                });
+              }
+              const nextEdges = canvas.edges.filter((e) =>
+                edgeId
+                  ? e.id !== edgeId
+                  : !(e.source === nodeId && e.target === shotNodeId)
+              );
+              const stillReferenced = nextEdges.some(
+                (e) => e.source === nodeId || e.target === nodeId
+              );
+              const stillMirrored = canvas.nodes.some(
+                (n) => n.type === "image" && n.data.mirrorOfNodeId === nodeId
+              );
+              const nextNodes =
+                stillReferenced || stillMirrored
+                  ? canvas.nodes
+                  : canvas.nodes.filter((n) => n.id !== nodeId);
+              await canvas.replaceCanvas(nextNodes, nextEdges);
+            }}
           />
         ) : (
           renderLoading("加载审片中...")

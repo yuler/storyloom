@@ -5,6 +5,7 @@ import {
   resolveDefaults,
   type Character,
   type EnqueueFilter,
+  type FrameAnchorRole,
   type GenerationView,
   type Project,
   type QueueSnapshot,
@@ -82,6 +83,15 @@ interface PolishWorkspaceProps {
   onSelectActiveVersion: (shotId: string, generationId: string) => void;
   onEnqueueEpisode: (filter: EnqueueFilter) => void;
   onEnqueueShot: (shotId: string) => void;
+  onUpdateImageNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onRemoveKeyframeSlot: (args: {
+    shotId: string;
+    shotNodeId: string;
+    nodeId: string;
+    edgeId?: string;
+    frameRole: FrameAnchorRole;
+    framePosition?: number;
+  }) => Promise<void> | void;
 }
 
 export function PolishWorkspace({
@@ -106,6 +116,8 @@ export function PolishWorkspace({
   onSelectActiveVersion,
   onEnqueueEpisode,
   onEnqueueShot,
+  onUpdateImageNodeData,
+  onRemoveKeyframeSlot,
 }: PolishWorkspaceProps) {
   const [autoAdvance, setAutoAdvance] = usePersistedBool(
     "storyloom:polishAutoAdvance",
@@ -393,6 +405,8 @@ export function PolishWorkspace({
                       title: discarded ? "已软作废该版本" : "已恢复该版本",
                     });
                   }}
+                  onUpdateImageNodeData={onUpdateImageNodeData}
+                  onRemoveKeyframeSlot={onRemoveKeyframeSlot}
                 />
 
                 {editorOpen && (

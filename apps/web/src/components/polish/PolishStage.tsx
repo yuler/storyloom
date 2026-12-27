@@ -3,33 +3,25 @@ import {
   describeAspectRatio,
   isGenerationDiscarded,
   type Character,
+  type FrameAnchorRole,
   type GenerationView,
   type QueueSnapshot,
   type Shot,
   type ShotReviewStatus,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import {
-  Archive,
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Film,
-  Loader2,
-  PanelRightClose,
-  PanelRightOpen,
-  RectangleHorizontal,
-} from "lucide-react";
+import { Film, Loader2 } from "lucide-react";
 import { ShotLinkedImages } from "@/components/inspector/ShotLinkedImages";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
 import { cn } from "@/lib/utils";
 import type { StoryFlowNode } from "@/types/canvas";
 import { PolishCompareView } from "./PolishCompareView";
+import { PolishKeyframeRail } from "./PolishKeyframeRail";
 import { PolishReviewBar } from "./PolishReviewBar";
+import { PolishStageHeader } from "./PolishStageHeader";
 import { PolishSubtitleRail } from "./PolishSubtitleRail";
 
 interface PolishStageProps {
@@ -58,6 +50,15 @@ interface PolishStageProps {
   onSetReviewStatus: (status: ShotReviewStatus) => void;
   onAcceptAndDiscardOthers: (generationId: string) => Promise<void>;
   onToggleDiscardVersion: (generationId: string, discarded: boolean) => Promise<void>;
+  onUpdateImageNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onRemoveKeyframeSlot: (args: {
+    shotId: string;
+    shotNodeId: string;
+    nodeId: string;
+    edgeId?: string;
+    frameRole: FrameAnchorRole;
+    framePosition?: number;
+  }) => Promise<void> | void;
 }
 
 export function PolishStage({
@@ -86,6 +87,8 @@ export function PolishStage({
   onSetReviewStatus,
   onAcceptAndDiscardOthers,
   onToggleDiscardVersion,
+  onUpdateImageNodeData,
+  onRemoveKeyframeSlot,
 }: PolishStageProps) {
   const allVersions = useMemo(() => labelGenerations(generations), [generations]);
   const activeVersions = useMemo(
@@ -220,173 +223,32 @@ export function PolishStage({
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/15">
-      {/* Top monitor bar: shot info + version pills + compare toggle + prev/next skip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/70 px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            {shotPositionLabel}
-          </span>
-          <span className="text-xs font-semibold">{shot.name}</span>
-          <span className="text-border">·</span>
-          {activeVersions.length === 0 ? (
-            <span className="text-xs text-muted-foreground">暂无可用版本</span>
-          ) : (
-            activeVersions.map((ver) => {
-              const isSelected = current?.id === ver.id;
-              return (
-                <button
-                  key={ver.id}
-                  type="button"
-                  onClick={() => onSelectActiveVersion(ver.id)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
-                    isSelected
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <span>{ver.label}</span>
-                  {ver.status !== "done" && (
-                    <span className="text-[10px] opacity-80">
-                      {generationStatusLabel(ver, queue)}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-          {discardedVersions.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowDiscarded((v) => !v)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-[11px] transition-colors",
-                showDiscarded
-                  ? "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                  : "border-border text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Archive className="size-3" />
-              <span>已作废 ({discardedVersions.length})</span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {playableVersions.length >= 2 && (
-            <div className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setCompareMode(false)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition",
-                  !compareMode
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <RectangleHorizontal className="size-3" />
-                单屏
-              </button>
-              <button
-                type="button"
-                onClick={() => setCompareMode(true)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition",
-                  compareMode
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Columns2 className="size-3" />
-                双屏对比
-              </button>
-            </div>
-          )}
-
-          <div className="inline-flex items-center gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!hasPrev}
-              onClick={onPrevShot}
-              className="h-7 gap-0.5 px-2 text-xs"
-              title="上一镜 (←)"
-            >
-              <ChevronLeft className="size-3.5" />
-              上一镜
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!hasNext}
-              onClick={onNextShot}
-              className="h-7 gap-0.5 px-2 text-xs"
-              title="跳过 / 下一镜 (→)"
-            >
-              下一镜
-              <ChevronRight className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              onClick={onToggleEditor}
-              title={editorOpen ? "收起右侧精修栏（扩大审片视野）" : "展开右侧精修栏"}
-              className="size-7 text-muted-foreground hover:text-foreground"
-            >
-              {editorOpen ? (
-                <PanelRightClose className="size-4" />
-              ) : (
-                <PanelRightOpen className="size-4" />
-              )}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Discarded collapsed tray */}
-      {showDiscarded && discardedVersions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b bg-amber-500/5 px-4 py-1.5 text-xs">
-          <span className="text-[11px] text-amber-700 dark:text-amber-300">
-            已作废版本（点击可预览或恢复）：
-          </span>
-          {discardedVersions.map((ver) => (
-            <span
-              key={ver.id}
-              className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-background px-1.5 py-0.5 font-mono text-[11px]"
-            >
-              <button
-                type="button"
-                onClick={() => onSelectActiveVersion(ver.id)}
-                className={cn(
-                  "line-through decoration-amber-600/70",
-                  current?.id === ver.id
-                    ? "font-semibold text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {ver.label}
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                title={`恢复 ${ver.label}`}
-                onClick={() =>
-                  void runAction(`restore:${ver.id}`, () =>
-                    onToggleDiscardVersion(ver.id, false)
-                  )
-                }
-                className="text-primary hover:underline"
-              >
-                恢复
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+      <PolishStageHeader
+        shotPositionLabel={shotPositionLabel}
+        shotName={shot.name}
+        activeVersions={activeVersions}
+        discardedVersions={discardedVersions}
+        playableCount={playableVersions.length}
+        currentId={current?.id}
+        queue={queue}
+        showDiscarded={showDiscarded}
+        compareMode={compareMode}
+        hasPrev={hasPrev}
+        hasNext={hasNext}
+        editorOpen={editorOpen}
+        busyAction={busyAction}
+        onSelectActiveVersion={onSelectActiveVersion}
+        onToggleShowDiscarded={() => setShowDiscarded((v) => !v)}
+        onSetCompareMode={setCompareMode}
+        onPrevShot={onPrevShot}
+        onNextShot={onNextShot}
+        onToggleEditor={onToggleEditor}
+        onRestoreVersion={(verId) =>
+          void runAction(`restore:${verId}`, () =>
+            onToggleDiscardVersion(verId, false)
+          )
+        }
+      />
 
       {/* Video Monitor Stage (never auto-plays, never loops) */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto p-3">
@@ -407,9 +269,112 @@ export function PolishStage({
             onSelectActiveVersion={onSelectActiveVersion}
           />
         ) : (
-          <div className="grid w-full max-w-6xl grid-cols-1 items-center gap-3 lg:grid-cols-[200px_minmax(0,1fr)_220px] xl:grid-cols-[224px_minmax(0,1fr)_248px]">
-            {/* Left of monitor: Keyframes & Character Refs */}
-            <div className="max-h-[48vh] overflow-y-auto rounded-xl border bg-card/85 p-2.5">
+          <div className="grid w-full max-w-6xl grid-cols-1 items-center gap-3 lg:grid-cols-[auto_minmax(0,1fr)_188px] xl:grid-cols-[auto_minmax(0,1fr)_204px]">
+            {/* Left of monitor: Editable Keyframes */}
+            <div className="max-h-[54vh] w-fit max-w-full overflow-y-auto rounded-xl border bg-card/85 p-2.5 lg:max-w-[268px] xl:max-w-[288px]">
+              {shotNodeId ? (
+                <PolishKeyframeRail
+                  shotId={shot.id}
+                  shotNodeId={shotNodeId}
+                  nodes={nodes}
+                  edges={edges}
+                  charactersById={charactersById}
+                  characterRefsContext={characterRefsContext}
+                  targetAspect={targetAspect}
+                  onJumpToCanvasNode={onJumpToCanvasNode}
+                  onUpdateImageNodeData={onUpdateImageNodeData}
+                  onRemoveKeyframeSlot={onRemoveKeyframeSlot}
+                />
+              ) : (
+                <p className="py-4 text-center text-[11px] text-muted-foreground">
+                  画布未关联此分镜
+                </p>
+              )}
+            </div>
+
+            {/* Center: Video Monitor + Subtitles */}
+            <div className="flex min-w-0 flex-col items-center gap-2">
+              {current?.assetUrl ? (
+                <>
+                  <div
+                    style={{
+                      aspectRatio: `${aspectInfo.width} / ${aspectInfo.height}`,
+                    }}
+                    className={cn(
+                      "relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm",
+                      aspectInfo.orientation === "portrait"
+                        ? "h-[48vh] max-w-full"
+                        : "max-h-[50vh] w-full"
+                    )}
+                  >
+                    <video
+                      ref={singleVideoRef}
+                      key={current.assetUrl}
+                      src={current.assetUrl}
+                      poster={posterUrl}
+                      controls
+                      preload="metadata"
+                      onPlay={() => setPlaybackEnded(false)}
+                      onEnded={() => setPlaybackEnded(true)}
+                      className="size-full object-contain"
+                    />
+                    {isGenerationDiscarded(current) && (
+                      <Badge
+                        variant="destructive"
+                        className="absolute top-2 left-2 text-[10px]"
+                      >
+                        已作废版本
+                      </Badge>
+                    )}
+                    {playbackEnded && (
+                      <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] text-white">
+                        已播完 · 按 1/2/3 审片或点下一镜
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    <span className="font-mono font-medium text-foreground">
+                      {current.label}
+                    </span>
+                    {current.mode && <span>{current.mode}</span>}
+                    {current.seed ? <span>seed {current.seed}</span> : null}
+                    <span>
+                      {new Date(
+                        current.completedAt ?? current.createdAt
+                      ).toLocaleString("zh-CN", { hour12: false })}
+                    </span>
+                    {current.note?.trim() && (
+                      <span className="text-foreground/85">
+                        · 备注：{current.note}
+                      </span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/60 px-8 py-12 text-center text-muted-foreground">
+                  {current &&
+                  (current.status === "queued" ||
+                    current.status === "running") ? (
+                    <Loader2 className="size-6 animate-spin text-primary" />
+                  ) : (
+                    <Film className="size-6 opacity-60" />
+                  )}
+                  <p className="text-xs font-medium text-foreground">
+                    {current
+                      ? `${current.label} · ${generationStatusLabel(current, queue)}`
+                      : "本镜暂无可用视频"}
+                  </p>
+                  <p className="text-[11px]">
+                    可在右侧修改备注或 Prompt 后入队，或点右上角「下一镜」先跳过。
+                  </p>
+                </div>
+              )}
+
+              <PolishSubtitleRail subtitle={shot.subtitle} />
+            </div>
+
+            {/* Right of monitor: Character Reference Images */}
+            <div className="max-h-[54vh] overflow-y-auto rounded-xl border bg-card/85 p-2.5">
               {shotNodeId ? (
                 <ShotLinkedImages
                   shotNodeId={shotNodeId}
@@ -423,6 +388,7 @@ export function PolishStage({
                   onHighlightNode={onJumpToCanvasNode}
                   preferPreviewOnClick
                   layout="rail"
+                  section="characterRefs"
                 />
               ) : (
                 <p className="py-4 text-center text-[11px] text-muted-foreground">
@@ -430,85 +396,6 @@ export function PolishStage({
                 </p>
               )}
             </div>
-
-            {/* Center: Video Monitor */}
-            {current?.assetUrl ? (
-              <div className="flex min-w-0 flex-col items-center gap-2">
-                <div
-                  style={{
-                    aspectRatio: `${aspectInfo.width} / ${aspectInfo.height}`,
-                  }}
-                  className={cn(
-                    "relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm",
-                    aspectInfo.orientation === "portrait"
-                      ? "h-[46vh] max-w-full"
-                      : "max-h-[48vh] w-full"
-                  )}
-                >
-                  <video
-                    ref={singleVideoRef}
-                    key={current.assetUrl}
-                    src={current.assetUrl}
-                    poster={posterUrl}
-                    controls
-                    preload="metadata"
-                    onPlay={() => setPlaybackEnded(false)}
-                    onEnded={() => setPlaybackEnded(true)}
-                    className="size-full object-contain"
-                  />
-                  {isGenerationDiscarded(current) && (
-                    <Badge
-                      variant="destructive"
-                      className="absolute top-2 left-2 text-[10px]"
-                    >
-                      已作废版本
-                    </Badge>
-                  )}
-                  {playbackEnded && (
-                    <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] text-white">
-                      已播完 · 按 1/2/3 审片或点下一镜
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  <span className="font-mono font-medium text-foreground">
-                    {current.label}
-                  </span>
-                  {current.mode && <span>{current.mode}</span>}
-                  {current.seed ? <span>seed {current.seed}</span> : null}
-                  <span>
-                    {new Date(
-                      current.completedAt ?? current.createdAt
-                    ).toLocaleString("zh-CN", { hour12: false })}
-                  </span>
-                  {current.note?.trim() && (
-                    <span className="text-foreground/85">
-                      · 备注：{current.note}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/60 px-8 py-12 text-center text-muted-foreground">
-                {current &&
-                (current.status === "queued" || current.status === "running") ? (
-                  <Loader2 className="size-6 animate-spin text-primary" />
-                ) : (
-                  <Film className="size-6 opacity-60" />
-                )}
-                <p className="text-xs font-medium text-foreground">
-                  {current
-                    ? `${current.label} · ${generationStatusLabel(current, queue)}`
-                    : "本镜暂无可用视频"}
-                </p>
-                <p className="text-[11px]">
-                  可在右侧修改备注或 Prompt 后入队，或点右上角「下一镜」先跳过。
-                </p>
-              </div>
-            )}
-
-            {/* Right of monitor: Shot Subtitles */}
-            <PolishSubtitleRail subtitle={shot.subtitle} />
           </div>
         )}
       </div>

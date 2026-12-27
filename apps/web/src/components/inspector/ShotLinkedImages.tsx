@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  describeAspectRatio,
   formatFrameAnchorLabel,
   MAX_SHOT_REF_IMAGES,
   type Character,
@@ -32,6 +33,8 @@ interface ShotLinkedImagesProps {
   preferPreviewOnClick?: boolean;
   /** "rail" stacks keyframes vertically for narrow side columns next to the video monitor. */
   layout?: "grid" | "rail";
+  /** Restrict which group is rendered (defaults to "all"). */
+  section?: "all" | "frames" | "characterRefs";
 }
 
 interface PreviewTarget {
@@ -52,6 +55,7 @@ export function ShotLinkedImages({
   onHighlightNode,
   preferPreviewOnClick = false,
   layout = "grid",
+  section = "all",
 }: ShotLinkedImagesProps) {
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
@@ -62,10 +66,20 @@ export function ShotLinkedImages({
     charactersById,
     characterRefsContext
   );
-  const frames = images.filter((img) => img.role === "firstFrame");
-  const characterRefs = images.filter((img) => img.role === "characterRef");
+  const showFrames = section === "all" || section === "frames";
+  const showCharacterRefs = section === "all" || section === "characterRefs";
+  const frames = showFrames
+    ? images.filter((img) => img.role === "firstFrame")
+    : [];
+  const characterRefs = showCharacterRefs
+    ? images.filter((img) => img.role === "characterRef")
+    : [];
   const overRefLimit =
     shotMode === "ref2va" && characterRefs.length > MAX_SHOT_REF_IMAGES;
+  const targetInfo = targetAspect
+    ? describeAspectRatio(targetAspect.width, targetAspect.height)
+    : null;
+  const isPortrait = targetInfo?.orientation === "portrait";
 
   const openPreview = (img: ShotLinkedImage, badge: string) => {
     if (!img.assetUrl) return;
@@ -77,6 +91,19 @@ export function ShotLinkedImages({
   };
 
   if (frames.length === 0 && characterRefs.length === 0) {
+    if (section === "characterRefs") {
+      return (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium">角色参考图</span>
+            <span className="text-[11px] text-muted-foreground">未关联</span>
+          </div>
+          <p className="rounded-md border border-dashed px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+            当前分镜未连接角色参考图。
+          </p>
+        </div>
+      );
+    }
     return (
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
@@ -118,6 +145,8 @@ export function ShotLinkedImages({
                 <div
                   key={`${img.nodeId}-${img.edgeId ?? "frame"}-${idx}`}
                   className={`group relative overflow-hidden rounded-lg border bg-card transition-shadow ${
+                    isPortrait ? "mx-auto w-fit max-w-full" : "w-full"
+                  } ${
                     active
                       ? "border-primary ring-2 ring-primary/30"
                       : "border-border hover:border-primary/50"
@@ -141,14 +170,18 @@ export function ShotLinkedImages({
                   >
                     <div
                       style={
-                        targetAspect
+                        targetInfo
                           ? {
-                              aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+                              aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
                             }
                           : undefined
                       }
-                      className={`relative flex w-full items-center justify-center bg-muted ${
-                        targetAspect ? "max-h-40" : "aspect-video"
+                      className={`relative flex items-center justify-center bg-muted ${
+                        isPortrait
+                          ? "h-44 max-w-full"
+                          : targetInfo
+                            ? "w-full"
+                            : "aspect-video w-full"
                       }`}
                     >
                       {img.assetUrl ? (
@@ -167,7 +200,7 @@ export function ShotLinkedImages({
                         {roleLabel}
                       </span>
                     </div>
-                    <div className="truncate px-2 py-1.5 text-[11px] text-muted-foreground">
+                    <div className="w-0 min-w-full truncate px-2 py-1.5 text-[11px] text-muted-foreground">
                       {img.label}
                     </div>
                   </button>
