@@ -30,12 +30,12 @@
 
 ### P2 — 增强与清理
 
-- [ ] `[web][L]` 画布层 undo/redo（只管拖动、连线、布局，nodes/edges 快照栈，⌘Z / ⌘⇧Z）；删除已有确认框兜底
-- [ ] `[web][M]` SSE 精准失效：按 shotId/episodeId `setQueryData`，不再整体 invalidate `["episode"]`；本地 dirty 时合并远端变更，避免覆盖后台生成结果 — `hooks/useQueue.ts:50-88`、`useEpisodeCanvas.ts:147-180`
-- [ ] `[shared][M]` Extension / CLI 改用 `@storyloom/shared` 类型与 zod schema，删除 `apps/extension/src/lib/types.ts` 重复定义；抽一份公用 fetch client + 错误解析 — `apps/cli/src/client.ts`、`apps/extension/src/lib/storyloom.ts`
-- [ ] `[extension][L]` 自动逐张出图循环（对应上面 Gemini 批量被拒）：注入 → 自动发送 → MutationObserver 等出图 → 持久化 baseline（存 `chrome.storage`）抓取 → 回填；订阅 `/api/events` SSE 自动刷新侧栏
-- [ ] `[test][M]` 补测试：CLI 加 queue / session / character / project-asset / stitch 用例（沿用 `createApp` 进程内集成测试）；extension 用 happy-dom 测 injector 与 patchPanel 流程
-- [ ] `[repo][M]` 拆分超过 20KB（5k token）的文件：web `StoryboardPlanner.tsx` 47KB、`QueuePanel.tsx` 30KB、`StoryboardFormSidebar.tsx` 25KB、`Sidebar.tsx` 24KB、`StoryboardShotCard.tsx` 23KB、`CharacterProfileCard.tsx` 23KB、`EpisodeStitchDialog.tsx` 22KB、`lib/api.ts` 21KB、`ShotInspector.tsx` 20.5KB；extension `popup.ts` 38KB、`patchPanel.ts` 29KB、`popup.css` 28KB
+- [x] `[web][L]` 画布层 undo/redo（只管拖动、连线、布局，nodes/edges 快照栈，⌘Z / ⌘⇧Z）；删除已有确认框兜底
+- [x] `[web][M]` SSE 精准失效：按 shotId/episodeId `setQueryData`，不再整体 invalidate `["episode"]`；本地 dirty 时合并远端变更，避免覆盖后台生成结果 — `hooks/useQueue.ts:50-88`、`useEpisodeCanvas.ts:147-180`
+- [x] `[shared][M]` Extension / CLI 改用 `@storyloom/shared` 类型与 zod schema，删除 `apps/extension/src/lib/types.ts` 重复定义；抽一份公用 fetch client + 错误解析 — `apps/cli/src/client.ts`、`apps/extension/src/lib/storyloom.ts`
+- [x] `[extension][L]` 自动逐张出图循环（对应上面 Gemini 批量被拒）：注入 → 自动发送 → MutationObserver 等出图 → 持久化 baseline（存 `chrome.storage`）抓取 → 回填；订阅 `/api/events` SSE 自动刷新侧栏
+- [x] `[test][M]` 补测试：CLI 加 queue / session / character / project-asset / stitch 用例（沿用 `createApp` 进程内集成测试）；extension 用 happy-dom 测 injector 与 patchPanel 流程
+- [x] `[repo][M]` 拆分超过 20KB（5k token）的文件：web `StoryboardPlanner.tsx` 47KB、`QueuePanel.tsx` 30KB、`StoryboardFormSidebar.tsx` 25KB、`Sidebar.tsx` 24KB、`StoryboardShotCard.tsx` 23KB、`CharacterProfileCard.tsx` 23KB、`EpisodeStitchDialog.tsx` 22KB、`lib/api.ts` 21KB、`ShotInspector.tsx` 20.5KB；extension `popup.ts` 38KB、`patchPanel.ts` 29KB、`popup.css` 28KB
 
 ### 性能风险（待验证，未实测）
 

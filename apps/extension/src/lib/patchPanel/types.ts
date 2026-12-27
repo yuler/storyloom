@@ -1,0 +1,154 @@
+import type {
+  EpisodeKeyframeSlot,
+  ExtractedImage,
+  ReferenceImageCandidate,
+  StoryloomCharacter,
+  StoryloomEpisodeDetail,
+  StoryloomEpisodeSummary,
+  StoryloomProject,
+  StoryloomProjectAsset,
+} from "../types.ts";
+
+export interface PatchPanelContext {
+  apiUrl: string;
+  apiOnline: boolean;
+  project: StoryloomProject | null;
+  episodes: StoryloomEpisodeSummary[];
+  episodeId: string;
+  episodeDetail: StoryloomEpisodeDetail | null;
+  characters: StoryloomCharacter[];
+  projectAssets: StoryloomProjectAsset[];
+}
+
+export interface PatchPanelCallbacks {
+  onSelectEpisode: (episodeId: string) => void;
+  onEpisodeMutated: () => Promise<void>;
+}
+
+export interface BackfillPair {
+  slot: EpisodeKeyframeSlot;
+  image: ExtractedImage | null;
+}
+
+export interface PendingBackfill {
+  tabId: number;
+  totalInChat: number;
+  pairs: BackfillPair[];
+  candidates: ExtractedImage[];
+}
+
+export interface PatchPanelElements {
+  root: HTMLElement;
+  episodeSelect: HTMLSelectElement;
+  filterAllBtn: HTMLButtonElement;
+  filterQueueBtn: HTMLButtonElement;
+  clearQueueBtn: HTMLButtonElement;
+  frameListEl: HTMLElement;
+  modeSingleBtn: HTMLButtonElement;
+  modeBatchBtn: HTMLButtonElement;
+  activeLabelEl: HTMLElement;
+  batchWarnEl: HTMLElement;
+  refsWrapEl: HTMLElement;
+  refsMoreBtn: HTMLButtonElement;
+  refineInput: HTMLTextAreaElement;
+  statusEl: HTMLElement;
+  injectBtn: HTMLButtonElement;
+  grabBtn: HTMLButtonElement;
+  autoRowEl: HTMLElement;
+  autoBtn: HTMLButtonElement;
+  stopBtn: HTMLButtonElement;
+  previewModal: HTMLElement;
+  previewTitle: HTMLElement;
+  previewQueueBtn: HTMLButtonElement;
+  previewCloseBtn: HTMLButtonElement;
+  previewPrevBtn: HTMLButtonElement;
+  previewNextBtn: HTMLButtonElement;
+  previewImg: HTMLImageElement;
+  previewEmpty: HTMLElement;
+  previewPrompt: HTMLElement;
+  backfillModal: HTMLElement;
+  backfillMeta: HTMLElement;
+  backfillWarn: HTMLElement;
+  backfillList: HTMLElement;
+  backfillCancelBtn: HTMLButtonElement;
+  backfillConfirmBtn: HTMLButtonElement;
+}
+
+export function getPatchPanelElements(): PatchPanelElements {
+  return {
+    root: document.getElementById("patch-view") as HTMLElement,
+    episodeSelect: document.getElementById("patch-episode-select") as HTMLSelectElement,
+    filterAllBtn: document.getElementById("patch-filter-all") as HTMLButtonElement,
+    filterQueueBtn: document.getElementById("patch-filter-queue") as HTMLButtonElement,
+    clearQueueBtn: document.getElementById("patch-clear-queue") as HTMLButtonElement,
+    frameListEl: document.getElementById("patch-frame-list") as HTMLElement,
+    modeSingleBtn: document.getElementById("patch-mode-single") as HTMLButtonElement,
+    modeBatchBtn: document.getElementById("patch-mode-batch") as HTMLButtonElement,
+    activeLabelEl: document.getElementById("patch-active-label") as HTMLElement,
+    batchWarnEl: document.getElementById("patch-batch-warn") as HTMLElement,
+    refsWrapEl: document.getElementById("patch-refs-list") as HTMLElement,
+    refsMoreBtn: document.getElementById("patch-refs-more") as HTMLButtonElement,
+    refineInput: document.getElementById("patch-refine-input") as HTMLTextAreaElement,
+    statusEl: document.getElementById("patch-status") as HTMLElement,
+    injectBtn: document.getElementById("patch-inject-btn") as HTMLButtonElement,
+    grabBtn: document.getElementById("patch-grab-btn") as HTMLButtonElement,
+    autoRowEl: document.getElementById("patch-auto-row") as HTMLElement,
+    autoBtn: document.getElementById("patch-auto-btn") as HTMLButtonElement,
+    stopBtn: document.getElementById("patch-stop-btn") as HTMLButtonElement,
+    previewModal: document.getElementById("patch-preview-modal") as HTMLElement,
+    previewTitle: document.getElementById("patch-preview-title") as HTMLElement,
+    previewQueueBtn: document.getElementById("patch-preview-queue-btn") as HTMLButtonElement,
+    previewCloseBtn: document.getElementById("patch-preview-close") as HTMLButtonElement,
+    previewPrevBtn: document.getElementById("patch-preview-prev") as HTMLButtonElement,
+    previewNextBtn: document.getElementById("patch-preview-next") as HTMLButtonElement,
+    previewImg: document.getElementById("patch-preview-img") as HTMLImageElement,
+    previewEmpty: document.getElementById("patch-preview-empty") as HTMLElement,
+    previewPrompt: document.getElementById("patch-preview-prompt") as HTMLElement,
+    backfillModal: document.getElementById("patch-backfill-modal") as HTMLElement,
+    backfillMeta: document.getElementById("patch-backfill-meta") as HTMLElement,
+    backfillWarn: document.getElementById("patch-backfill-warn") as HTMLElement,
+    backfillList: document.getElementById("patch-backfill-list") as HTMLElement,
+    backfillCancelBtn: document.getElementById("patch-backfill-cancel") as HTMLButtonElement,
+    backfillConfirmBtn: document.getElementById("patch-backfill-confirm") as HTMLButtonElement,
+  };
+}
+
+export interface PatchPanelState {
+  ctx: PatchPanelContext;
+  slots: EpisodeKeyframeSlot[];
+  queueKeys: Set<string>;
+  activeKey: string;
+  lastAnchorKey: string | null;
+  filterMode: "all" | "queue";
+  feedMode: "single" | "batch";
+  showSecondaryRefs: boolean;
+  refOverrides: Map<string, boolean>;
+  previewIndex: number;
+  isBusy: boolean;
+  autoLoopAbort: AbortController | null;
+  baselineImageKeys: Set<string> | null;
+  pendingBackfill: PendingBackfill | null;
+  previewBlobUrls: string[];
+}
+
+export interface ResolvedRefs {
+  all: ReferenceImageCandidate[];
+  selected: ReferenceImageCandidate[];
+  hasSecondary: boolean;
+}
+
+export interface PatchPanelHelpers {
+  setStatus: (message: string, tone?: "normal" | "success" | "error") => void;
+  getActiveSlot: () => EpisodeKeyframeSlot | null;
+  getTargetSlots: () => EpisodeKeyframeSlot[];
+  getResolvedRefsForSlots: (targetSlots: readonly EpisodeKeyframeSlot[]) => ResolvedRefs;
+  getResolvedRefs: () => ResolvedRefs;
+  persistQueue: () => Promise<void>;
+  revokeBackfillBlobs: () => void;
+  openPreview: (index: number) => void;
+  closePreview: () => void;
+  closeBackfillModal: () => void;
+  renderAll: () => void;
+  renderFrameList: () => void;
+  renderComposer: () => void;
+}

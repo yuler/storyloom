@@ -1,25 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { getCharacterAvatarImage, type Character } from "@storyloom/shared";
-import {
-  Archive,
-  ArchiveRestore,
-  BarChart3,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  GripVertical,
-  Layers,
-  Pencil,
-  Plus,
-  Settings,
-  Trash2,
-  Upload,
-  UserMinus,
-  UserPlus,
-  Users,
-} from "lucide-react";
-import { CharacterAvatar } from "@/components/CharacterAvatar";
-import { InlineRename } from "@/components/InlineRename";
+import type { Character } from "@storyloom/shared";
+import { BarChart3, Layers, Settings, Users } from "lucide-react";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { SidebarCharacterList } from "@/components/SidebarCharacterList";
@@ -30,10 +11,11 @@ import {
   type CreateCharacterInput,
   type CreateProjectInput,
 } from "@/components/SidebarCreateDialogs";
-import { Button } from "@/components/ui/button";
+import { SidebarEpisodesSection } from "@/components/sidebar/SidebarEpisodesSection";
+import { SidebarProjectCharactersSection } from "@/components/sidebar/SidebarProjectCharactersSection";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { ProjectWithEpisodes } from "@/lib/api";
-import { CHARACTER_DND_MIME, type SelectionTarget } from "@/types/canvas";
+import type { SelectionTarget } from "@/types/canvas";
 
 export type SidebarSection =
   | "episode"
@@ -84,6 +66,14 @@ interface SidebarProps {
   onReorderCharacters: (ids: string[]) => void;
 }
 
+function nextDefaultName(base: string, existingNames: string[]) {
+  const taken = new Set(existingNames);
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base} ${i}`)) i += 1;
+  return `${base} ${i}`;
+}
+
 export function Sidebar({
   activeSection,
   projects,
@@ -123,8 +113,6 @@ export function Sidebar({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [episodeDialogProject, setEpisodeDialogProject] =
     useState<ProjectWithEpisodes | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [showArchivedEpisodes, setShowArchivedEpisodes] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const charactersById = useMemo(
@@ -147,24 +135,9 @@ export function Sidebar({
     return out;
   }, [activeProject, charactersById]);
 
-  const activeEpisodes = useMemo(
-    () => (activeProject?.episodes ?? []).filter((ep) => !ep.archivedAt),
-    [activeProject]
-  );
-  const archivedEpisodes = useMemo(
-    () => (activeProject?.episodes ?? []).filter((ep) => ep.archivedAt),
-    [activeProject]
-  );
-
-  const nextDefaultName = (base: string, existingNames: string[]) => {
-    const taken = new Set(existingNames);
-    if (!taken.has(base)) return base;
-    let i = 2;
-    while (taken.has(`${base} ${i}`)) i += 1;
-    return `${base} ${i}`;
-  };
-
-  const openCreateCharacterForProject = (project: ProjectWithEpisodes | null) => {
+  const openCreateCharacterForProject = (
+    project: ProjectWithEpisodes | null
+  ) => {
     setCharacterDialogProject(project);
     setCharacterDialogOpen(true);
   };
@@ -194,279 +167,31 @@ export function Sidebar({
       ) : activeProject ? (
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-4 px-3 py-3">
-            {/* Episodes section */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
-                <span>分集 · {activeEpisodes.length}</span>
-                <div className="flex items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    title="从分集包 (.zip) 导入"
-                    onClick={() => importInputRef.current?.click()}
-                  >
-                    <Upload className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    title="新建分集"
-                    onClick={() => setEpisodeDialogProject(activeProject)}
-                  >
-                    <Plus className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
+            <SidebarEpisodesSection
+              project={activeProject}
+              isEpisodeSection={activeSection === "episode"}
+              activeEpisodeId={activeEpisodeId}
+              onImportClick={() => importInputRef.current?.click()}
+              onCreateEpisodeClick={() => setEpisodeDialogProject(activeProject)}
+              onSelectEpisode={onSelectEpisode}
+              onUpdateEpisode={onUpdateEpisode}
+              onExportEpisode={onExportEpisode}
+              onArchiveEpisode={onArchiveEpisode}
+              onDeleteEpisode={onDeleteEpisode}
+            />
 
-              {activeEpisodes.length === 0 && (
-                <p className="px-2 py-3 text-xs text-muted-foreground">
-                  暂无分集，点击右上角 + 新建
-                </p>
-              )}
-
-              {activeEpisodes.map((ep) => {
-                const isActive =
-                  activeSection === "episode" && ep.id === activeEpisodeId;
-                return (
-                  <div
-                    key={ep.id}
-                    className={`group flex items-center gap-1 rounded-md px-2 py-1.5 text-[13px] ${
-                      isActive
-                        ? "bg-accent font-semibold text-primary"
-                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                    }`}
-                  >
-                    <InlineRename
-                      value={ep.name}
-                      editing={renamingId === ep.id}
-                      onEditingChange={(v) => setRenamingId(v ? ep.id : null)}
-                      onCommit={(name) => onUpdateEpisode(ep.id, { name })}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectEpisode(activeProject.id, ep.id)}
-                        onDoubleClick={() => setRenamingId(ep.id)}
-                        title={ep.name}
-                        className="flex-1 truncate text-left"
-                      >
-                        {ep.name}
-                      </button>
-                    </InlineRename>
-                    <button
-                      type="button"
-                      onClick={() => onExportEpisode(ep.id, ep.name)}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
-                      title="导出分集包 (.zip)"
-                    >
-                      <Download className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRenamingId(ep.id)}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
-                      title="重命名分集"
-                    >
-                      <Pencil className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onArchiveEpisode(ep.id, true)}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
-                      title="归档分集"
-                    >
-                      <Archive className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteEpisode(ep.id)}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
-                      title="删除分集"
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {archivedEpisodes.length > 0 && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowArchivedEpisodes((v) => !v)}
-                    className="flex w-full items-center gap-1 px-1 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    {showArchivedEpisodes ? (
-                      <ChevronDown className="size-3" />
-                    ) : (
-                      <ChevronRight className="size-3" />
-                    )}
-                    已归档 · {archivedEpisodes.length}
-                  </button>
-                  {showArchivedEpisodes &&
-                    archivedEpisodes.map((ep) => {
-                      const isActive =
-                        activeSection === "episode" && ep.id === activeEpisodeId;
-                      return (
-                        <div
-                          key={ep.id}
-                          className={`group flex items-center gap-1 rounded-md px-2 py-1.5 text-[13px] ${
-                            isActive
-                              ? "bg-accent font-semibold text-primary"
-                              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSelectEpisode(activeProject.id, ep.id)
-                            }
-                            title={ep.name}
-                            className="flex-1 truncate text-left"
-                          >
-                            {ep.name}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onArchiveEpisode(ep.id, false)}
-                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground"
-                            title="取消归档"
-                          >
-                            <ArchiveRestore className="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteEpisode(ep.id)}
-                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive"
-                            title="删除分集"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
-            </div>
-
-            {/* Project Characters section */}
-            <div className="space-y-1 border-t pt-3">
-              <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground">
-                <span>本项目角色 · {projectCharacters.length}</span>
-                <div className="flex items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    title="从全局角色库引入"
-                    onClick={() => setPickerOpen(true)}
-                  >
-                    <UserPlus className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    title="新建角色（入库并加入本项目）"
-                    onClick={() => openCreateCharacterForProject(activeProject)}
-                  >
-                    <Plus className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-
-              {projectCharacters.length === 0 ? (
-                <div className="space-y-1.5 rounded-lg border border-dashed px-2.5 py-3 text-center">
-                  <p className="text-[11px] text-muted-foreground">
-                    尚未关联项目角色
-                  </p>
-                  <div className="flex items-center justify-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 px-2 text-[11px]"
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      引入角色
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      className="h-6 px-2 text-[11px]"
-                      onClick={() =>
-                        openCreateCharacterForProject(activeProject)
-                      }
-                    >
-                      新建
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {projectCharacters.map((character) => {
-                    const image = getCharacterAvatarImage(character);
-                    const isActive =
-                      activeSection === "project-character" &&
-                      activeCharacterId === character.id;
-                    return (
-                      <div
-                        key={character.id}
-                        draggable
-                        onDragStart={(event) => {
-                          event.dataTransfer.setData(
-                            CHARACTER_DND_MIME,
-                            character.id
-                          );
-                          event.dataTransfer.effectAllowed = "copy";
-                        }}
-                        className={`group flex cursor-grab items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-[13px] active:cursor-grabbing ${
-                          isActive
-                            ? "bg-accent font-medium text-primary"
-                            : "hover:bg-muted"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          title={`${character.name} · 点击编辑或拖入画布`}
-                          onClick={() =>
-                            onSelectProjectCharacter(
-                              activeProject.id,
-                              character.id
-                            )
-                          }
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <div className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-full border bg-accent text-xs text-primary">
-                            {image?.assetUrl ? (
-                              <CharacterAvatar image={image} alt="" />
-                            ) : (
-                              character.name.slice(0, 1)
-                            )}
-                          </div>
-                          <span className="truncate">{character.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void onRemoveProjectCharacter(
-                              activeProject.id,
-                              character.id
-                            )
-                          }
-                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-destructive"
-                          title="移出本项目（保留在全局角色库）"
-                        >
-                          <UserMinus className="size-3.5" />
-                        </button>
-                        <GripVertical className="size-3.5 shrink-0 text-muted-foreground/50" />
-                      </div>
-                    );
-                  })}
-                  <p className="px-1 pt-0.5 text-[11px] text-muted-foreground">
-                    拖动角色到画布即可引用
-                  </p>
-                </>
-              )}
-            </div>
+            <SidebarProjectCharactersSection
+              projectId={activeProject.id}
+              projectCharacters={projectCharacters}
+              isProjectCharacterSection={activeSection === "project-character"}
+              activeCharacterId={activeCharacterId}
+              onOpenPicker={() => setPickerOpen(true)}
+              onCreateCharacter={() =>
+                openCreateCharacterForProject(activeProject)
+              }
+              onSelectProjectCharacter={onSelectProjectCharacter}
+              onRemoveProjectCharacter={onRemoveProjectCharacter}
+            />
 
             {/* Project Workspace Links */}
             <div className="space-y-0.5 border-t pt-3">

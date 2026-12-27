@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   MAX_SHOT_REF_IMAGES,
-  PROJECT_ASSET_KIND_LABELS,
   compareFrameAnchorRoles,
   durationSecToFrames,
   resolveShotKeyframes,
@@ -15,17 +14,12 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Image as ImageIcon,
   Link2,
-  Loader2,
   Plus,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 import { StoryboardKeyframeSlot } from "./StoryboardKeyframeSlot";
+import { StoryboardShotRefsRow } from "./StoryboardShotRefsRow";
 
 interface StoryboardShotCardProps {
   shot: StoryboardShotPlan;
@@ -106,8 +101,6 @@ export function StoryboardShotCard({
   const [durationStr, setDurationStr] = useState(String(shot.durationSec));
   const [videoPrompt, setVideoPrompt] = useState(shot.videoPrompt);
   const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
-  const [editingChars, setEditingChars] = useState(false);
-  const [editingAssets, setEditingAssets] = useState(false);
   const [colabPromptOpen, setColabPromptOpen] = useState(false);
 
   const toggleProjectAsset = (assetId: string) => {
@@ -217,7 +210,7 @@ export function StoryboardShotCard({
   };
 
   return (
-    <div className="flex flex-col rounded-xl border bg-card p-2.5 shadow-xs space-y-2">
+    <div className="flex flex-col space-y-2 rounded-xl border bg-card p-2.5 shadow-xs">
       {/* Row 1: Order, Title, Duration, Mode, Reorder/Delete */}
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge
@@ -318,177 +311,25 @@ export function StoryboardShotCard({
         </div>
       </div>
 
-      {/* Row 2: Characters + Quick Copy Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex flex-wrap items-center gap-1">
-          {shot.characterIds.map((id) => {
-            const ch = charactersById.get(id);
-            if (!ch) return null;
-            return (
-              <Badge
-                key={id}
-                variant="outline"
-                className="h-5 gap-0.5 px-1.5 pr-0.5 text-[10px]"
-              >
-                <span>{ch.name}</span>
-                <button
-                  type="button"
-                  onClick={() => toggleCharacter(id)}
-                  className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title={`移除 ${ch.name}`}
-                >
-                  <X className="size-2.5" />
-                </button>
-              </Badge>
-            );
-          })}
-
-          {allCharacters.length > 0 && (
-            <Button
-              type="button"
-              variant={editingChars ? "secondary" : "ghost"}
-              size="sm"
-              className="h-5.5 gap-0.5 px-1.5 text-[10px] text-muted-foreground"
-              onClick={() => setEditingChars((v) => !v)}
-            >
-              <Plus className="size-2.5" />
-              人物
-            </Button>
-          )}
-
-          {(shot.projectAssetIds ?? []).map((id) => {
-            const pa = projectAssetsById?.get(id);
-            if (!pa) return null;
-            return (
-              <Badge
-                key={id}
-                variant="secondary"
-                className="h-5 gap-0.5 px-1.5 pr-0.5 text-[10px]"
-              >
-                <span className="opacity-70">
-                  {PROJECT_ASSET_KIND_LABELS[pa.kind]}
-                </span>
-                <span>{pa.name}</span>
-                <button
-                  type="button"
-                  onClick={() => toggleProjectAsset(id)}
-                  className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  title={`移除 ${pa.name}`}
-                >
-                  <X className="size-2.5" />
-                </button>
-              </Badge>
-            );
-          })}
-
-          {allProjectAssets.length > 0 && (
-            <Button
-              type="button"
-              variant={editingAssets ? "secondary" : "ghost"}
-              size="sm"
-              className="h-5.5 gap-0.5 px-1.5 text-[10px] text-muted-foreground"
-              onClick={() => setEditingAssets((v) => !v)}
-            >
-              <Plus className="size-2.5" />
-              素材
-            </Button>
-          )}
-        </div>
-
-        {!isRef2va && (
-          <div className="flex items-center gap-1">
-            {hasCharacterImages && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={copyingImages}
-                title="复制本镜人物图到剪贴板"
-                className="h-6 gap-1 px-2 text-[10px]"
-                onClick={onCopyImages}
-              >
-                {copyingImages ? (
-                  <Loader2 className="size-2.5 animate-spin" />
-                ) : copiedImages ? (
-                  <Check className="size-2.5 text-emerald-600" />
-                ) : (
-                  <ImageIcon className="size-2.5" />
-                )}
-                {copiedImages ? "已复制" : "参考图"}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-6 gap-1 px-2 text-[10px]"
-              onClick={() => onCopyPrompt()}
-            >
-              {copiedPrompt ? (
-                <>
-                  <Check className="size-2.5 text-emerald-600" />
-                  已复制
-                </>
-              ) : (
-                <>
-                  <Copy className="size-2.5" />
-                  {keyframes.length > 1
-                    ? `Prompt (${keyframes.length}帧)`
-                    : "Prompt"}
-                </>
-              )}
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {editingAssets && allProjectAssets.length > 0 && (
-        <div className="flex flex-wrap gap-1 rounded-md border bg-muted/30 p-1.5">
-          {allProjectAssets.map((pa) => {
-            const checked = (shot.projectAssetIds ?? []).includes(pa.id);
-            return (
-              <button
-                key={pa.id}
-                type="button"
-                onClick={() => toggleProjectAsset(pa.id)}
-                className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
-                  checked
-                    ? "border-primary bg-primary/10 font-medium text-primary"
-                    : "border-border bg-background text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {PROJECT_ASSET_KIND_LABELS[pa.kind]} · {pa.name}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {editingChars && allCharacters.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/30 px-2 py-1.5">
-          <span className="mr-1 text-[10px] text-muted-foreground">
-            出场人物：
-          </span>
-          {allCharacters.map((ch) => {
-            const active = shot.characterIds.includes(ch.id);
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => toggleCharacter(ch.id)}
-                className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
-                  active
-                    ? "border-primary bg-primary/10 font-medium text-primary"
-                    : "bg-background text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                {active ? "✓ " : "+ "}
-                {ch.name}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {/* Row 2: Characters, Assets & Quick Copy Actions */}
+      <StoryboardShotRefsRow
+        characterIds={shot.characterIds}
+        projectAssetIds={shot.projectAssetIds ?? []}
+        allCharacters={allCharacters}
+        charactersById={charactersById}
+        allProjectAssets={allProjectAssets}
+        projectAssetsById={projectAssetsById}
+        isRef2va={isRef2va}
+        keyframeCount={keyframes.length}
+        copiedPrompt={copiedPrompt}
+        copiedImages={copiedImages}
+        copyingImages={copyingImages}
+        hasCharacterImages={hasCharacterImages}
+        onToggleCharacter={toggleCharacter}
+        onToggleProjectAsset={toggleProjectAsset}
+        onCopyPrompt={() => onCopyPrompt()}
+        onCopyImages={onCopyImages}
+      />
 
       {isRef2va ? (
         <div className="space-y-2">
