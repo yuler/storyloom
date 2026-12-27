@@ -165,8 +165,30 @@ export function EpisodeCanvasStage({
           setEpisodeInspectorOpen(false);
         },
       },
+      {
+        key: (e) =>
+          (e.metaKey || e.ctrlKey) &&
+          !e.altKey &&
+          ((e.key.toLowerCase() === "z" && e.shiftKey) ||
+            (!e.shiftKey && e.ctrlKey && e.key.toLowerCase() === "y")),
+        preventDefault: true,
+        handler: () => {
+          if (canvas.canRedo) canvas.redo();
+        },
+      },
+      {
+        key: (e) =>
+          (e.metaKey || e.ctrlKey) &&
+          !e.altKey &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === "z",
+        preventDefault: true,
+        handler: () => {
+          if (canvas.canUndo) canvas.undo();
+        },
+      },
     ],
-    { scope: "canvas", enabled: inspectorOpen }
+    { scope: "canvas", enabled: Boolean(activeEpisode) }
   );
 
   const canvasContextValue = useMemo(
@@ -284,6 +306,10 @@ export function EpisodeCanvasStage({
               if (!activeEpisode) return;
               void onEnqueue({ episodeId: activeEpisode.id, filter });
             }}
+            canUndo={canvas.canUndo}
+            canRedo={canvas.canRedo}
+            onUndo={canvas.undo}
+            onRedo={canvas.redo}
             onArrangeCanvas={() => {
               if (!activeEpisode) return;
               const arranged = arrangeCanvasNodes(

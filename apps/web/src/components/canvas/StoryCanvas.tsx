@@ -41,8 +41,10 @@ import {
   Minus,
   Plus,
   Lock,
+  Redo2,
   RotateCw,
   Sparkles,
+  Undo2,
   Unlock,
   Upload,
   Users,
@@ -112,6 +114,10 @@ interface StoryCanvasProps {
   onOpenPolish: () => void;
   onOpenStitch: () => void;
   onEnqueueEpisode: (filter: EnqueueFilter) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onArrangeCanvas?: () => void;
   onClearCanvas?: () => void;
   onDropCharacter: (
@@ -151,6 +157,10 @@ export function StoryCanvas({
   onOpenPolish,
   onOpenStitch,
   onEnqueueEpisode,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onArrangeCanvas,
   onClearCanvas,
   onDropCharacter,
@@ -527,6 +537,30 @@ export function StoryCanvas({
                   </button>
                 ))}
               </div>
+              {onUndo && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="撤销 (⌘Z)"
+                  aria-label="撤销"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                >
+                  <Undo2 />
+                </Button>
+              )}
+              {onRedo && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="重做 (⌘⇧Z)"
+                  aria-label="重做"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                >
+                  <Redo2 />
+                </Button>
+              )}
               {onArrangeCanvas && (
                 <Button
                   variant="ghost"

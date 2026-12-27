@@ -26,6 +26,8 @@ const SHORTCUT_GROUPS: Array<{
   {
     title: "画布",
     items: [
+      { keys: ["⌘Z", "Ctrl+Z"], desc: "撤销画布操作（拖动、连线、布局）" },
+      { keys: ["⌘⇧Z", "Ctrl+Y"], desc: "重做画布操作" },
       { keys: ["Backspace", "Delete"], desc: "删除选中节点或连线（分镜会弹确认）" },
       { keys: ["Space", "拖动"], desc: "平移画布" },
     ],
