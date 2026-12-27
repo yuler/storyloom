@@ -20,13 +20,13 @@
 
 ### P1 — 结构与体验主线
 
-- [ ] `[web][L]` 拆分 App.tsx（61KB 上帝组件，19 个 state/query、30 处 invalidate、Sidebar ~30 个 prop）：改 React Router 嵌套路由 + layout `<Outlet/>`，去掉 pathname 正则判断；handler 下沉为 `useProjectActions` / `useEpisodeActions`。**这是「画板接入 Agent Chat」的前置条件** — `apps/web/src/App.tsx:98-151,1118-1172,1653-1687`
-- [ ] `[web][M]` 统一快捷键层：一个 `useHotkeys`，带作用域（canvas/review/dialog）和统一的输入框/弹窗屏蔽规则（目前 7 处各自 `addEventListener('keydown')`，App 的 Esc 不检查 dialog）；加 `?` 快捷键帮助 — `App.tsx:1084`、`QueuePanel.tsx:157`、`PolishWorkspace.tsx:189`、`PolishStage.tsx:186`、`BatchEnqueueButton.tsx:33`、`ProjectSwitcher.tsx:48`、`CharacterImagePreviewDialog.tsx:43`
-- [ ] `[web][M]` 顶部统一 Tab「画布 | 分镜 | 审片」（design.md Q33）；选中节点写入 URL `?node=`，去掉跨视图跳转的 `setTimeout(50)` 竞态 — `App.tsx:175-179,1259-1269`
-- [ ] `[web][M]` 补齐 loading / error / empty：项目、剧集查询失败给错误页 + 重试（目前 `isError` 只在 usage 里用）；空画布给引导卡片（生成分镜 / 拖入角色 / 导入 bundle）— `StoryCanvas.tsx`、`App.tsx`
-- [ ] `[cli][M]` 面向 agent 改进：destructive 命令加 `--dry-run`（复用 confirm 摘要，exit 0）；布尔参数统一 `--x/--no-x`（`shot create` vs `shot update` 不一致）；列表参数统一格式（`character reorder` 逗号 vs `shot reorder` 变长）；输入文件统一 `-f/--file`；`queue remove-task` 加确认；URL 路径 `encodeURIComponent`；补 `episode list` — `apps/cli/src/commands/shot.ts:76-78,124-126`、`character.ts`、`queue.ts:100`、`project.ts:56,75`、`confirm.ts`、`client.ts`
-- [ ] `[extension][M]` Gemini 选择器集中到 `geminiSelectors.ts`，侧栏启动时做选择器健康检查并显示告警 — `apps/extension/src/lib/extractor.ts:9-53`、`injector.ts:3-16`
-- [ ] `[repo][S]` 删除无人维护的 `pnpm-lock.yaml`，根 `package.json` 声明 `"packageManager": "bun@..."`
+- [x] `[web][L]` 拆分 App.tsx（61KB 上帝组件，19 个 state/query、30 处 invalidate、Sidebar ~30 个 prop）：改 React Router 嵌套路由 + layout `<Outlet/>`，去掉 pathname 正则判断；handler 下沉为 `useProjectActions` / `useEpisodeActions`。**这是「画板接入 Agent Chat」的前置条件** — `apps/web/src/App.tsx:98-151,1118-1172,1653-1687`
+- [x] `[web][M]` 统一快捷键层：一个 `useHotkeys`，带作用域（canvas/review/dialog）和统一的输入框/弹窗屏蔽规则（目前 7 处各自 `addEventListener('keydown')`，App 的 Esc 不检查 dialog）；加 `?` 快捷键帮助 — `App.tsx:1084`、`QueuePanel.tsx:157`、`PolishWorkspace.tsx:189`、`PolishStage.tsx:186`、`BatchEnqueueButton.tsx:33`、`ProjectSwitcher.tsx:48`、`CharacterImagePreviewDialog.tsx:43`
+- [x] `[web][M]` 顶部统一 Tab「画布 | 分镜 | 审片」（design.md Q33）；选中节点写入 URL `?node=`，去掉跨视图跳转的 `setTimeout(50)` 竞态 — `App.tsx:175-179,1259-1269`
+- [x] `[web][M]` 补齐 loading / error / empty：项目、剧集查询失败给错误页 + 重试（目前 `isError` 只在 usage 里用）；空画布给引导卡片（生成分镜 / 拖入角色 / 导入 bundle）— `StoryCanvas.tsx`、`App.tsx`
+- [x] `[cli][M]` 面向 agent 改进：destructive 命令加 `--dry-run`（复用 confirm 摘要，exit 0）；布尔参数统一 `--x/--no-x`（`shot create` vs `shot update` 不一致）；列表参数统一格式（`character reorder` 逗号 vs `shot reorder` 变长）；输入文件统一 `-f/--file`；`queue remove-task` 加确认；URL 路径 `encodeURIComponent`；补 `episode list` — `apps/cli/src/commands/shot.ts:76-78,124-126`、`character.ts`、`queue.ts:100`、`project.ts:56,75`、`confirm.ts`、`client.ts`
+- [x] `[extension][M]` Gemini 选择器集中到 `geminiSelectors.ts`，侧栏启动时做选择器健康检查并显示告警 — `apps/extension/src/lib/extractor.ts:9-53`、`injector.ts:3-16`
+- [x] `[repo][S]` 删除无人维护的 `pnpm-lock.yaml`，根 `package.json` 声明 `"packageManager": "bun@..."`
 
 ### P2 — 增强与清理
 

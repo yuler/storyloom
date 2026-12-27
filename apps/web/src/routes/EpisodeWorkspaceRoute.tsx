@@ -1,0 +1,465 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  EnqueueFilter,
+  GenerationView,
+  Shot,
+  ShotReviewStatus,
+} from "@storyloom/shared";
+import { DEFAULT_VIDEO_PARAMS, resolveDefaults } from "@storyloom/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
+import {
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router";
+import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
+import { PolishWorkspace } from "@/components/polish/PolishWorkspace";
+import { QueryErrorState } from "@/components/shared/QueryErrorState";
+import { SidebarExpandButton } from "@/components/SidebarToggle";
+import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
+import { toast } from "@/components/ui/toast";
+import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
+import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
+import { useWorkspaceContext } from "@/layouts/WorkspaceLayout";
+import { api } from "@/lib/api";
+import { EpisodeCanvasStage } from "@/routes/EpisodeCanvasStage";
+import { episodePath, type EpisodeView } from "@/routes/routes";
+
+function summarizeSkipped(
+  skipped: Array<{ shotName: string; reason: string }>
+): string {
+  if (skipped.length === 0) return "";
+  if (skipped.length <= 3) {
+    return skipped.map((s) => `${s.shotName}：${s.reason}`).join("\n");
+  }
+  const reasons = [...new Set(skipped.map((s) => s.reason))];
+  return `${skipped.length} 个分镜未入队：${reasons.join("、")}`;
+}
+
+export function EpisodeWorkspaceRoute() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const params = useParams<{
+    projectId: string;
+    episodeId: string;
+    view?: string;
+  }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const {
+    projects,
+    projectsLoading,
+    characters,
+    charactersById,
+    activeProject,
+    textModelConfigured,
+    queue,
+    topFloatingPanel,
+    setTopFloatingPanel,
+    expandSidebar,
+    confirm,
+    projectActions,
+    episodeActions,
+    selectProjectCharacter,
+    registerEnqueueAll,
+  } = useWorkspaceContext();
+
+  const episodeId = params.episodeId;
+  const rawView = params.view ?? "canvas";
+  const view: EpisodeView =
+    rawView === "storyboard"
+      ? "storyboard"
+      : rawView === "review" || rawView === "polish"
+        ? "review"
+        : "canvas";
+
+  const selectedNodeId = view === "canvas" ? searchParams.get("node") : null;
+  const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(
+    null
+  );
+  const [highlightNonce, setHighlightNonce] = useState(0);
+  const [stitchOpen, setStitchOpen] = useState(false);
+
+  const setSelectedNodeId = useCallback(
+    (nodeId: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nodeId) next.set("node", nodeId);
+          else next.delete("node");
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  // When navigating directly to `/canvas?node=<id>` (e.g. jump from Review), highlight & focus it.
+  useEffect(() => {
+    if (view === "canvas" && selectedNodeId) {
+      setHighlightedNodeId(selectedNodeId);
+      setHighlightNonce((n) => n + 1);
+      setTopFloatingPanel("inspector");
+    } else if (view !== "canvas") {
+      setHighlightedNodeId(null);
+    }
+  }, [view, selectedNodeId, setTopFloatingPanel]);
+
+  const episodeQuery = useQuery({
+    queryKey: ["episode", episodeId],
+    queryFn: () => api.episodes.get(episodeId!),
+    enabled: Boolean(episodeId),
+  });
+  const activeEpisode = episodeQuery.data ?? null;
+
+  const generationsQuery = useQuery({
+    queryKey: ["generations", episodeId],
+    queryFn: () => api.generations.list(episodeId!),
+    enabled: Boolean(episodeId),
+  });
+  const generationsByShotId = useMemo(() => {
+    const map = new Map<string, GenerationView[]>();
+    for (const g of generationsQuery.data ?? []) {
+      map.set(g.shotId, [...(map.get(g.shotId) ?? []), g]);
+    }
+    return map;
+  }, [generationsQuery.data]);
+
+  const shotsById = useMemo(
+    () =>
+      new Map<string, Shot>((activeEpisode?.shots ?? []).map((s) => [s.id, s])),
+    [activeEpisode]
+  );
+
+  const canvas = useEpisodeCanvas({
+    episode: activeEpisode,
+    shotsById,
+    onCreateShot: episodeActions.createShot,
+    onUpdateShot: episodeActions.updateShot,
+    onDeleteShot: episodeActions.deleteShot,
+  });
+
+  const storyboard = useEpisodeStoryboard({
+    project: activeProject,
+    episode: activeEpisode,
+    charactersById,
+    nodes: canvas.nodes,
+    edges: canvas.edges,
+    shotsById,
+    queryClient,
+    replaceCanvas: canvas.replaceCanvas,
+    onUpdateShot: episodeActions.updateShot,
+  });
+
+  const saveStatusRef = useRef(canvas.saveStatus);
+  saveStatusRef.current = canvas.saveStatus;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+
+  const handleEnqueue = useCallback(
+    async (input: {
+      shotIds?: string[];
+      episodeId?: string;
+      filter?: EnqueueFilter;
+      statuses?: ShotReviewStatus[];
+      note?: string;
+    }) => {
+      for (
+        let i = 0;
+        i < 50 &&
+        saveStatusRef.current !== "saved" &&
+        saveStatusRef.current !== "error";
+        i++
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (saveStatusRef.current === "error") {
+        toast.add({
+          type: "error",
+          title: "画布尚未保存成功",
+          description: "请先点击顶部「重试」保存画布后再加入队列。",
+        });
+        return;
+      }
+      try {
+        const res = await api.queue.enqueue(input);
+        const sessStatus = queueRef.current?.session?.status;
+        const queuedHint =
+          sessStatus === "ready" || sessStatus === "rendering"
+            ? "正在当前 Session 上自动渲染"
+            : sessStatus === "creating"
+              ? "Session 就绪后将自动开始渲染"
+              : "请先在底部点击「创建 Session」申请 GPU";
+        const skippedText = summarizeSkipped(res.skipped);
+        if (res.queued.length > 0) {
+          toast.add({
+            type: "success",
+            title: `已加入队列 ${res.queued.length} 个分镜`,
+            description: [queuedHint, skippedText].filter(Boolean).join("\n"),
+          });
+        } else {
+          toast.add({
+            type: "warning",
+            title: "没有可加入队列的分镜",
+            description: skippedText || undefined,
+          });
+        }
+        void queryClient.invalidateQueries({ queryKey: ["queue"] });
+        void queryClient.invalidateQueries({ queryKey: ["generations"] });
+      } catch (err) {
+        toast.add({
+          type: "error",
+          title: "入队失败",
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [queryClient]
+  );
+
+  useEffect(() => {
+    if (!activeEpisode) {
+      registerEnqueueAll(null);
+      return;
+    }
+    registerEnqueueAll(() => void handleEnqueue({ episodeId: activeEpisode.id }));
+    return () => registerEnqueueAll(null);
+  }, [activeEpisode, handleEnqueue, registerEnqueueAll]);
+
+  const canvasCharacterIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          canvas.nodes
+            .filter((n) => n.type === "character")
+            .map((n) => n.data.characterId)
+        )
+      ),
+    [canvas.nodes]
+  );
+
+  const videoDefaults = useMemo(() => {
+    const resolved = activeProject
+      ? resolveDefaults(activeProject, activeEpisode)
+      : null;
+    return {
+      width: resolved?.width ?? DEFAULT_VIDEO_PARAMS.width,
+      height: resolved?.height ?? DEFAULT_VIDEO_PARAMS.height,
+      fps: resolved?.fps ?? 24,
+      length: resolved?.length ?? 0,
+    };
+  }, [activeProject, activeEpisode]);
+
+  const characterRefsContext = useMemo(
+    () => ({
+      projectCast: activeProject?.cast ?? null,
+      episodeStoryboard: activeEpisode?.storyboard ?? null,
+    }),
+    [activeProject?.cast, activeEpisode?.storyboard]
+  );
+
+  if (rawView === "polish" && params.projectId && episodeId) {
+    return (
+      <Navigate
+        to={episodePath(params.projectId, episodeId, "review")}
+        replace
+      />
+    );
+  }
+
+  if (episodeQuery.isError) {
+    return (
+      <QueryErrorState
+        title="加载分集数据失败"
+        error={episodeQuery.error}
+        onRetry={() => void episodeQuery.refetch()}
+      />
+    );
+  }
+
+  const isEpisodeLoading =
+    projectsLoading || (Boolean(episodeId) && episodeQuery.isPending);
+
+  const renderLoading = (label: string) => (
+    <div
+      role="status"
+      aria-live="polite"
+      className="relative flex flex-1 flex-col items-center justify-center gap-2.5 bg-background p-8 text-center"
+    >
+      <SidebarExpandButton className="absolute left-4 top-4" />
+      <Loader2 className="size-5 animate-spin text-primary" />
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+    </div>
+  );
+
+  if (!activeProject) {
+    if (isEpisodeLoading) return renderLoading("加载项目中...");
+    return (
+      <div className="relative flex flex-1 flex-col items-center justify-center gap-2 bg-muted/20 p-8 text-center">
+        <SidebarExpandButton className="absolute left-4 top-4" />
+        <p className="text-sm font-medium">未找到该项目或分集</p>
+        <p className="text-xs text-muted-foreground">
+          请从左侧切换其他项目，或前往项目大厅新建项目。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {view === "review" ? (
+        activeEpisode ? (
+          <PolishWorkspace
+            project={activeProject}
+            episode={activeEpisode}
+            nodes={canvas.nodes}
+            edges={canvas.edges}
+            charactersById={charactersById}
+            characterRefsContext={characterRefsContext}
+            generationsByShotId={generationsByShotId}
+            queue={queue}
+            textModelConfigured={textModelConfigured}
+            onOpenCanvas={() =>
+              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+            }
+            onJumpToCanvasNode={(nodeId) =>
+              navigate(
+                episodePath(activeProject.id, activeEpisode.id, "canvas", nodeId)
+              )
+            }
+            onOpenStoryboard={() =>
+              navigate(
+                episodePath(activeProject.id, activeEpisode.id, "storyboard")
+              )
+            }
+            onInspectEpisode={() =>
+              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+            }
+            onOpenStitch={() => setStitchOpen(true)}
+            onUpdateShot={episodeActions.updateShot}
+            onAcceptShotVersion={episodeActions.acceptShotVersion}
+            onUpdateGeneration={episodeActions.updateGeneration}
+            onPurgeDiscarded={episodeActions.purgeDiscarded}
+            onSelectActiveVersion={(shotId, generationId) => {
+              const shotNode = canvas.nodes.find(
+                (n) => n.type === "shot" && n.data.shotId === shotId
+              );
+              if (!shotNode) return;
+              const outEdge = canvas.edges.find(
+                (e) => e.source === shotNode.id
+              );
+              const vidNode = outEdge
+                ? canvas.nodes.find(
+                    (n) => n.id === outEdge.target && n.type === "video"
+                  )
+                : undefined;
+              if (vidNode) {
+                canvas.updateNodeData(vidNode.id, {
+                  activeVersionId: generationId,
+                });
+              }
+            }}
+            onEnqueueEpisode={(filter) =>
+              void handleEnqueue({ episodeId: activeEpisode.id, filter })
+            }
+            onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
+          />
+        ) : (
+          renderLoading("加载审片中...")
+        )
+      ) : view === "storyboard" ? (
+        activeEpisode ? (
+          <StoryboardPlanner
+            project={activeProject}
+            episode={activeEpisode}
+            shotPlans={storyboard.shotPlans}
+            characters={characters}
+            charactersById={charactersById}
+            generationsByShotId={generationsByShotId}
+            canvasCharacterIds={canvasCharacterIds}
+            textModelConfigured={textModelConfigured}
+            onBackToCanvas={() =>
+              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+            }
+            onOpenPolish={() =>
+              navigate(episodePath(activeProject.id, activeEpisode.id, "review"))
+            }
+            onInspectEpisode={() =>
+              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+            }
+            onOpenStitch={() => setStitchOpen(true)}
+            onGenerateStoryboard={storyboard.generateStoryboard}
+            onSaveStoryboard={storyboard.saveStoryboard}
+            onUpdateShotPlan={storyboard.updateShotPlan}
+            onAddShot={storyboard.addShot}
+            onDeleteShot={storyboard.deleteShot}
+            onMoveShot={storyboard.moveShot}
+            onUploadShotImage={storyboard.uploadShotImage}
+            onClearShotImage={storyboard.clearShotImage}
+            onBatchUploadImages={storyboard.batchUploadImages}
+            onEnqueueEpisode={(filter) =>
+              void handleEnqueue({ episodeId: activeEpisode.id, filter })
+            }
+            onAddProjectCharacters={projectActions.addProjectCharacters}
+            onCreateCharacter={projectActions.createCharacter}
+          />
+        ) : (
+          renderLoading("加载分镜中...")
+        )
+      ) : (
+        <EpisodeCanvasStage
+          projects={projects}
+          activeProject={activeProject}
+          activeEpisode={activeEpisode}
+          episodeId={episodeId}
+          isEpisodePending={episodeQuery.isPending}
+          charactersById={charactersById}
+          shotsById={shotsById}
+          generationsByShotId={generationsByShotId}
+          characterRefsContext={characterRefsContext}
+          videoDefaults={videoDefaults}
+          queue={queue}
+          textModelConfigured={textModelConfigured}
+          canvas={canvas}
+          selectedNodeId={selectedNodeId}
+          setSelectedNodeId={setSelectedNodeId}
+          highlightedNodeId={highlightedNodeId}
+          setHighlightedNodeId={setHighlightedNodeId}
+          highlightNonce={highlightNonce}
+          bumpHighlight={() => setHighlightNonce((n) => n + 1)}
+          topFloatingPanel={topFloatingPanel}
+          setTopFloatingPanel={setTopFloatingPanel}
+          expandSidebar={expandSidebar}
+          confirm={confirm}
+          projectActions={projectActions}
+          episodeActions={episodeActions}
+          selectProjectCharacter={selectProjectCharacter}
+          onEnqueue={handleEnqueue}
+          onOpenStitch={() => setStitchOpen(true)}
+        />
+      )}
+
+      {activeEpisode && (
+        <EpisodeStitchDialog
+          open={stitchOpen}
+          onOpenChange={setStitchOpen}
+          episode={activeEpisode}
+          generations={generationsQuery.data ?? []}
+          projectDefaults={activeProject.defaults ?? null}
+          defaultWidth={videoDefaults.width}
+          defaultHeight={videoDefaults.height}
+          textModelConfigured={textModelConfigured}
+          onStitched={() => {
+            void queryClient.invalidateQueries({
+              queryKey: ["episode", activeEpisode.id],
+            });
+            void queryClient.invalidateQueries({ queryKey: ["projects"] });
+          }}
+        />
+      )}
+    </>
+  );
+}

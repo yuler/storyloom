@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import {
   CHARACTER_IMAGE_KIND_LABELS,
   type CharacterImage,
@@ -12,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useHotkeys } from "@/hooks/useHotkeys";
 
 interface CharacterImagePreviewDialogProps {
   image: CharacterImage | null;
@@ -38,20 +38,21 @@ export function CharacterImagePreviewDialog({
     if (nextImage) onSelectImage(nextImage);
   };
 
-  useEffect(() => {
-    if (!image || !canNavigate) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        showAdjacent(-1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        showAdjacent(1);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [image, canNavigate, index, gallery, onSelectImage]);
+  useHotkeys(
+    [
+      {
+        key: "ArrowLeft",
+        preventDefault: true,
+        handler: () => showAdjacent(-1),
+      },
+      {
+        key: "ArrowRight",
+        preventDefault: true,
+        handler: () => showAdjacent(1),
+      },
+    ],
+    { scope: "dialog", enabled: Boolean(image && canNavigate) }
+  );
 
   return (
     <Dialog

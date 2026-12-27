@@ -34,18 +34,18 @@ import {
   AlertCircle,
   Check,
   ChevronRight,
-  Clapperboard,
   Filter,
-  LayoutGrid,
   LayoutList,
-  ListOrdered,
   Map,
   Maximize,
   Minus,
   Plus,
   Lock,
   RotateCw,
+  Sparkles,
   Unlock,
+  Upload,
+  Users,
   Film,
   Loader2,
   Settings2,
@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
+import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { CanvasSaveStatus } from "@/hooks/useEpisodeCanvas";
@@ -117,6 +118,8 @@ interface StoryCanvasProps {
     characterId: string,
     position: { x: number; y: number }
   ) => void;
+  onFocusCharacters?: () => void;
+  onImportEpisodeBundle?: (file: File) => void;
 }
 
 export function StoryCanvas({
@@ -151,12 +154,15 @@ export function StoryCanvas({
   onArrangeCanvas,
   onClearCanvas,
   onDropCharacter,
+  onFocusCharacters,
+  onImportEpisodeBundle,
 }: StoryCanvasProps) {
   const [showMap, setShowMap] = useState(false);
   const [locked, setLocked] = useState(true);
   const [flowMounted, setFlowMounted] = useState(false);
   const [flowReady, setFlowReady] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const edgesRef = useRef(edges);
@@ -422,46 +428,12 @@ export function StoryCanvas({
           )}
         </span>
         <div className="flex shrink-0 items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="视图切换"
-            className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              className="inline-flex items-center gap-1 rounded-md bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
-            >
-              <LayoutGrid className="size-3.5 text-primary" />
-              画布
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onOpenStoryboard}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <ListOrdered className="size-3.5" />
-              分镜
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onOpenPolish}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <Clapperboard className="size-3.5" />
-              审片
-              {polishAttentionCount > 0 && (
-                <span className="rounded-full bg-rose-500/15 px-1 font-mono text-[10px] text-rose-600 tabular-nums dark:text-rose-400">
-                  {polishAttentionCount}
-                </span>
-              )}
-            </button>
-          </div>
+          <EpisodeViewTabs
+            active="canvas"
+            attentionCount={polishAttentionCount}
+            onSelectStoryboard={onOpenStoryboard}
+            onSelectReview={onOpenPolish}
+          />
           <Button
             variant="outline"
             size="sm"
@@ -599,6 +571,56 @@ export function StoryCanvas({
               </Button>
             </Panel>
           </ReactFlow>
+        )}
+
+        {!showCanvasLoading && nodes.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+            <div className="pointer-events-auto w-full max-w-md rounded-2xl border bg-card/95 p-6 text-center shadow-lg backdrop-blur-xs">
+              <h3 className="text-sm font-semibold">画布还是空的</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                从 AI 生成分镜、拖入左侧角色，或导入已有分集包开始创作。
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" onClick={onOpenStoryboard}>
+                  <Sparkles className="size-3.5" />
+                  生成分镜
+                </Button>
+                {onFocusCharacters && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onFocusCharacters}
+                  >
+                    <Users className="size-3.5" />
+                    拖入角色
+                  </Button>
+                )}
+                {onImportEpisodeBundle && (
+                  <>
+                    <input
+                      ref={importInputRef}
+                      type="file"
+                      accept=".zip,application/zip"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) onImportEpisodeBundle(file);
+                      }}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => importInputRef.current?.click()}
+                    >
+                      <Upload className="size-3.5" />
+                      导入分集包
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         {showCanvasLoading && (

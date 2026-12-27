@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
+import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
@@ -184,48 +186,50 @@ export function PolishWorkspace({
     [selectedShot, onUpdateShot, autoAdvance, goNextShot]
   );
 
-  // Keyboard shortcuts: ←/→ or ↑/↓ navigate timeline, 1=OK, 2=待重跑, 3=待定
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isEditableEventTarget(e.target)) return;
-      if (document.querySelector('[role="dialog"]')) return;
-      if (navList.length === 0) return;
-
-      if (
-        e.key === "ArrowRight" ||
-        e.key === "ArrowDown" ||
-        e.key === "j" ||
-        e.key === "J"
-      ) {
-        e.preventDefault();
-        goNextShot();
-        return;
-      }
-      if (
-        e.key === "ArrowLeft" ||
-        e.key === "ArrowUp" ||
-        e.key === "k" ||
-        e.key === "K"
-      ) {
-        e.preventDefault();
-        goPrevShot();
-        return;
-      }
-      if (e.key === "1") {
-        e.preventDefault();
-        handleSetReviewStatus("ok");
-      } else if (e.key === "2") {
-        e.preventDefault();
-        handleSetReviewStatus("needs_rerun");
-      } else if (e.key === "3") {
-        e.preventDefault();
-        handleSetReviewStatus("pending");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navList.length, goNextShot, goPrevShot, handleSetReviewStatus]);
+  // Keyboard shortcuts: ←/→ or ↑/↓ or j/k navigate timeline, 1=OK, 2=待重跑, 3=待定
+  useHotkeys(
+    [
+      {
+        key: (e) =>
+          e.key === "ArrowRight" ||
+          e.key === "ArrowDown" ||
+          e.key === "j" ||
+          e.key === "J",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => goNextShot(),
+      },
+      {
+        key: (e) =>
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowUp" ||
+          e.key === "k" ||
+          e.key === "K",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => goPrevShot(),
+      },
+      {
+        key: "1",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => handleSetReviewStatus("ok"),
+      },
+      {
+        key: "2",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => handleSetReviewStatus("needs_rerun"),
+      },
+      {
+        key: "3",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => handleSetReviewStatus("pending"),
+      },
+    ],
+    { scope: "review", enabled: navList.length > 0 }
+  );
 
   const resolvedDefaults = resolveDefaults(project, episode);
   const targetAspect = {
@@ -280,41 +284,11 @@ export function PolishWorkspace({
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="视图切换"
-            className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onOpenCanvas}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <LayoutGrid className="size-3.5" />
-              画布
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={onOpenStoryboard}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium text-muted-foreground transition hover:text-foreground"
-            >
-              <ListOrdered className="size-3.5" />
-              分镜
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              className="inline-flex items-center gap-1 rounded-md bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
-            >
-              <Clapperboard className="size-3.5 text-primary" />
-              审片
-            </button>
-          </div>
+          <EpisodeViewTabs
+            active="review"
+            onSelectCanvas={onOpenCanvas}
+            onSelectStoryboard={onOpenStoryboard}
+          />
 
           {discardedStats.count > 0 && (
             <Button
