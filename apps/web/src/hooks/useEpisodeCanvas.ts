@@ -195,6 +195,10 @@ export function useEpisodeCanvas({
     setSaveError(null);
   }, [episode, resetHistory]);
 
+  const persistCanvasRef = useRef<((epId: string) => Promise<boolean>) | null>(
+    null
+  );
+
   const persistCanvas = useCallback(async (epId: string) => {
     const snapshotBeforeSave = cloneCanvasSnapshot(
       latestStateRef.current.nodes,
@@ -211,6 +215,23 @@ export function useEpisodeCanvas({
       const res = await api.episodes.saveCanvas(epId, payload);
       lastLocalSaveAtRef.current = res.updatedAt;
       lastSyncedRef.current = snapshotBeforeSave;
+      const current = cloneCanvasSnapshot(
+        latestStateRef.current.nodes,
+        latestStateRef.current.edges
+      );
+      if (!canvasSnapshotsEqual(current, snapshotBeforeSave)) {
+        // Local edits or a merged remote update landed while this save was in
+        // flight. Keep the canvas dirty and save again so they are persisted.
+        setSaveStatus("dirty");
+        setSaveError(null);
+        if (!saveTimerRef.current && hydratedIdRef.current === epId) {
+          saveTimerRef.current = setTimeout(() => {
+            saveTimerRef.current = null;
+            void persistCanvasRef.current?.(epId);
+          }, 450);
+        }
+        return true;
+      }
       setSaveStatus("saved");
       setSaveError(null);
       return true;
@@ -227,6 +248,7 @@ export function useEpisodeCanvas({
       return false;
     }
   }, []);
+  persistCanvasRef.current = persistCanvas;
 
   const scheduleSave = useCallback(
     (nextViewport?: Viewport) => {
