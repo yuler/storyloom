@@ -968,17 +968,13 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         : [];
 
       if (episodeChanged) {
-        const [saved, persistedBaseline] = await Promise.all([
-          loadPatchQueue(next.episodeId),
-          loadPatchBaseline({ episodeId: next.episodeId }),
-        ]);
+        const saved = await loadPatchQueue(next.episodeId);
         const validKeys = new Set(slots.map((s) => s.key));
         queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
         refOverrides.clear();
-        baselineImageKeys =
-          persistedBaseline && persistedBaseline.keys.length > 0
-            ? new Set(persistedBaseline.keys)
-            : null;
+        // Leave the baseline unset so "grab latest" restores the persisted one
+        // with the current tab/chat scope instead of trusting another chat's keys.
+        baselineImageKeys = null;
         lastAnchorKey = null;
         activeKey =
           slots.find((s) => queueKeys.has(s.key))?.key ?? slots[0]?.key ?? "";

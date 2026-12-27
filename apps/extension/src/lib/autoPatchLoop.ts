@@ -225,6 +225,7 @@ export async function runAutoPatchLoop(params: {
       });
 
       const files: InjectComposerFile[] = [];
+      const failedRefs: string[] = [];
       for (let r = 0; r < selectedRefs.length; r += 1) {
         if (params.signal.aborted) {
           return {
@@ -242,8 +243,21 @@ export async function runAutoPatchLoop(params: {
           });
           files.push(file);
         } catch {
-          // Continue with remaining reference images if one fails to fetch
+          failedRefs.push(ref.label);
         }
+      }
+
+      // The prompt refers to each selected reference by attachment index, so
+      // sending without one of them would generate and backfill the wrong frame.
+      if (failedRefs.length > 0) {
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: false,
+          failedSlotLabel: slot.label,
+          error: "参考图读取失败（" + failedRefs.join("、") + "），已停止自动发送",
+        };
       }
 
       const injectRes = await deps.injectTab(params.tabId, { prompt, files });
@@ -255,6 +269,25 @@ export async function runAutoPatchLoop(params: {
           aborted: false,
           failedSlotLabel: slot.label,
           error: injectRes.error ?? "注入 Gemini 失败",
+        };
+      }
+      if (
+        files.length > 0 &&
+        (injectRes.error || injectRes.filesAttached < files.length)
+      ) {
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: false,
+          failedSlotLabel: slot.label,
+          error:
+            (injectRes.error ?? "参考图未能全部附加到 Gemini") +
+            "（附件 " +
+            String(injectRes.filesAttached) +
+            "/" +
+            String(files.length) +
+            "），已停止自动发送",
         };
       }
 

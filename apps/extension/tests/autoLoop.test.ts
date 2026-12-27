@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runAutoPatchLoop } from "../src/lib/autoPatchLoop.ts";
+import { submitGeminiComposer } from "../src/lib/injector.ts";
 import {
   findGeminiSendButton,
   isGeminiSendButtonDisabled,
@@ -14,7 +15,11 @@ import {
   computeQueueEventSignature,
   evaluateSseRefresh,
 } from "../src/lib/sseClient.ts";
-import type { EpisodeKeyframeSlot, ExtractedImage } from "../src/lib/types.ts";
+import type {
+  EpisodeKeyframeSlot,
+  ExtractedImage,
+  ReferenceImageCandidate,
+} from "../src/lib/types.ts";
 
 describe("geminiSelectors send button matching", () => {
   test("skips disabled, aria-disabled, and stop buttons and prefers visible send button", () => {
@@ -427,5 +432,143 @@ describe("runAutoPatchLoop", () => {
       failedSlotLabel: "镜头 01",
       error: "等待 Gemini 出图超时（90s）。",
     });
+  });
+
+  const REF: ReferenceImageCandidate = {
+    id: "char:1",
+    kind: "character",
+    label: "阿智",
+    assetUrl: "http://127.0.0.1:17321/api/assets/ref.png",
+    defaultSelected: true,
+  };
+
+  function baseDeps(overrides: Partial<Parameters<typeof runAutoPatchLoop>[0]["deps"]> = {}) {
+    const calls: string[] = [];
+    const deps = {
+      scanTab: async () => ({
+        chatTitle: "Test",
+        chatId: "chat_1",
+        pageUrl: "https://gemini.google.com/app/chat_1",
+        images: [],
+      }),
+      saveBaseline: async () => {},
+      clearBaseline: async () => {},
+      fetchRefFile: async () => ({ name: "r.png", mimeType: "image/png", base64: "" }),
+      injectTab: async () => ({ ok: true, textInjected: true, filesAttached: 1 }),
+      submitTab: async () => {
+        calls.push("submit");
+        return { ok: true as const, method: "button" as const };
+      },
+      waitForImage: async () => ({
+        ok: true,
+        images: [
+          {
+            index: 1,
+            originalUrl: "https://lh3.googleusercontent.com/img1=s512",
+            fullResUrl: "https://lh3.googleusercontent.com/img1=s0",
+            alt: "",
+          },
+        ],
+      }),
+      abortWait: async () => {},
+      fetchImage: async (img: ExtractedImage) => ({
+        bytes: new Uint8Array([1]),
+        contentType: "image/png",
+        usedUrl: img.fullResUrl,
+      }),
+      uploadSlotImage: async () => {
+        calls.push("upload");
+      },
+      sleep: async () => {},
+      ...overrides,
+    };
+    return { deps, calls };
+  }
+
+  test("does not auto-send when a selected reference image fails to download", async () => {
+    const { deps, calls } = baseDeps({
+      fetchRefFile: async () => {
+        throw new Error("HTTP 404");
+      },
+    });
+    const result = await runAutoPatchLoop({
+      slots: SLOTS,
+      tabId: 7,
+      episodeId: "ep_1",
+      apiUrl: "http://127.0.0.1:17321",
+      refineNote: "",
+      resolveRefsForSlot: () => [REF],
+      signal: new AbortController().signal,
+      postInjectDelayMs: 0,
+      betweenTurnsDelayMs: 0,
+      deps,
+    });
+    expect(calls).toEqual([]);
+    expect(result.completedCount).toBe(0);
+    expect(result.failedSlotLabel).toBe("镜头 01");
+    expect(result.error).toContain("参考图读取失败");
+  });
+
+  test("does not auto-send when reference images were not attached", async () => {
+    const { deps, calls } = baseDeps({
+      injectTab: async () => ({
+        ok: true,
+        textInjected: true,
+        filesAttached: 0,
+        error: "参考图自动粘贴失败，请手动粘贴或拖入。",
+      }),
+    });
+    const result = await runAutoPatchLoop({
+      slots: SLOTS,
+      tabId: 7,
+      episodeId: "ep_1",
+      apiUrl: "http://127.0.0.1:17321",
+      refineNote: "",
+      resolveRefsForSlot: () => [REF],
+      signal: new AbortController().signal,
+      postInjectDelayMs: 0,
+      betweenTurnsDelayMs: 0,
+      deps,
+    });
+    expect(calls).toEqual([]);
+    expect(result.failedSlotLabel).toBe("镜头 01");
+    expect(result.error).toContain("已停止自动发送");
+  });
+});
+
+describe("submitGeminiComposer send readiness", () => {
+  function fakeDoc(state: { disabled: boolean; present: boolean; clicks: number }) {
+    const btn = {
+      get disabled() {
+        return state.disabled;
+      },
+      offsetParent: {},
+      getAttribute: () => "Send message",
+      click: () => {
+        state.clicks += 1;
+      },
+    };
+    return {
+      querySelectorAll: (selector: string) =>
+        state.present && selector === "button[data-test-id='send-button']" ? [btn] : [],
+      querySelector: () => null,
+    } as unknown as Document;
+  }
+
+  test("waits for a disabled send button to become enabled before clicking", async () => {
+    const state = { disabled: true, present: true, clicks: 0 };
+    setTimeout(() => {
+      state.disabled = false;
+    }, 30);
+    const res = await submitGeminiComposer(fakeDoc(state), { readyTimeoutMs: 1000, pollMs: 10 });
+    expect(res).toEqual({ ok: true, method: "button" });
+    expect(state.clicks).toBe(1);
+  });
+
+  test("fails instead of falling back to Enter when the send button stays disabled", async () => {
+    const state = { disabled: true, present: true, clicks: 0 };
+    const res = await submitGeminiComposer(fakeDoc(state), { readyTimeoutMs: 40, pollMs: 10 });
+    expect(res.ok).toBe(false);
+    expect(state.clicks).toBe(0);
   });
 });

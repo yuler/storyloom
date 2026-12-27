@@ -71,8 +71,13 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   }
 
   if (message?.type === "SUBMIT_GEMINI_COMPOSER") {
-    sendResponse(submitGeminiComposer(document));
-    return false;
+    void submitGeminiComposer(document).then(sendResponse, (err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return true;
   }
 
   if (message?.type === "ABORT_WAIT_GEMINI_IMAGE") {

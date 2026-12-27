@@ -1,6 +1,7 @@
 import { extractGeminiModelImages } from "./extractor.ts";
 import {
   findGeminiSendButton,
+  GEMINI_SEND_BUTTON_SELECTORS,
   GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
   GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
   GEMINI_DROP_TARGET_SELECTORS as DROP_TARGET_SELECTORS,
@@ -321,14 +322,45 @@ export async function injectIntoGeminiComposer(
   };
 }
 
+const DEFAULT_SEND_READY_TIMEOUT_MS = 20_000;
+const SEND_READY_POLL_MS = 250;
+
+function hasGeminiSendButton(doc: Document): boolean {
+  return GEMINI_SEND_BUTTON_SELECTORS.some(
+    (selector) => doc.querySelectorAll(selector).length > 0,
+  );
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * Clicks Gemini's enabled send button, falling back to dispatching Enter on the editor.
+ * When a send button exists but is disabled (e.g. attachments still uploading), waits
+ * for it to become enabled instead of falling back, and fails if it stays disabled.
  */
-export function submitGeminiComposer(doc: Document): SubmitComposerResponse {
-  const sendBtn = findGeminiSendButton<HTMLElement>(doc);
+export async function submitGeminiComposer(
+  doc: Document,
+  options?: { readyTimeoutMs?: number; pollMs?: number },
+): Promise<SubmitComposerResponse> {
+  const readyTimeoutMs = options?.readyTimeoutMs ?? DEFAULT_SEND_READY_TIMEOUT_MS;
+  const pollMs = options?.pollMs ?? SEND_READY_POLL_MS;
+  let sendBtn = findGeminiSendButton<HTMLElement>(doc);
+  const deadline = Date.now() + readyTimeoutMs;
+  while (!sendBtn && hasGeminiSendButton(doc) && Date.now() < deadline) {
+    await delay(pollMs);
+    sendBtn = findGeminiSendButton<HTMLElement>(doc);
+  }
   if (sendBtn && typeof sendBtn.click === "function") {
     sendBtn.click();
     return { ok: true, method: "button" };
+  }
+  if (!sendBtn && hasGeminiSendButton(doc)) {
+    return {
+      ok: false,
+      error: "Gemini 发送按钮一直不可用（参考图可能仍在上传），未自动发送。",
+    };
   }
 
   const editor = findGeminiEditor(doc);
