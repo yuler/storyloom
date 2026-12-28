@@ -5,6 +5,7 @@
 > - `packages/shared/src/resolve.ts`（MiniMax H3 官方三段式编译与声线注入）
 > - `apps/api/src/lib/deepseekStoryboard.ts`（AI 分镜生成规范）
 > - `apps/api/src/lib/shotRefine.ts`（单镜精修规范）
+> - `apps/api/src/lib/h3VideoRules.ts`（分镜生成与单镜精修共用的 H3 `videoPrompt` 规则）
 
 凡是通过 CLI 直接起草、改写或微调分镜与镜头（`episode storyboard set`、`shot create`、`shot update`），涉及 `imagePrompt`、`videoPrompt`、`keyframes`、`subtitle`、`durationSec`、`continueFromPrev` 时，必须严格遵守本规范。
 
@@ -48,61 +49,75 @@
 
 ## 4. MiniMax H3 `videoPrompt` 防串词与音效拆槽（核心）
 
-沿用 H3 原生架构，**不自造 `<action>` / `<emotion>` 等非原生标签**，坚持 **纯中文极简白描**。
+沿用 H3 原生架构，**不自造 `<action>` / `<emotion>` 等非原生标签**。规则来源：MiniMax 官方提示词写法（描述用英文，`<d>` 内只放语言标签与原话）、Comfy H3 提示词指南（cfg 1 无负向分支）、vllm-omni#8905（中文描述被读进人声轨，改英文描述后消失）。共享规则代码见 `apps/api/src/lib/h3VideoRules.ts`。
 
-### 4.1 固定分区语序
+### 4.1 语言分区（防串词核心）
 
-1. **视觉白描**：镜头运动、可见的肢体幅度/速度、表情与道具物理变化（`i2v` 承接首帧平滑过渡到中/尾帧；`ref2va` 先交代场景、时间段、景别与站位）。
-2. **对白段（如有）**：`角色名 (S1) 简短当镜语气：<d>[Chinese] 台词内容</d>`（同一镜多轮对白按「动作 + 台词」交替）。
-3. **尾句音效拆槽（强制唯一写法）**：放在最后一句，**统一以显式 `音效：` 开头**。
+- **`<d>` 外一律英文**：镜头运动、动作、表情、说话语气、音效全部用简洁英文书写。H3 会把 `<d>` 外的中文描述（如「小林双眼放大」）误读成台词。
+- **`<d>` 内只放中文原话**：`<d>[Chinese] 原话</d>`，不放语气、动作或说明。
+- **角色名保留中文**：紧跟稳定编号，如 `小林 (S1)`，供 `resolve.ts` 绑定声线；除角色名外不出现中文。
+- 历史中文 `videoPrompt` 仍可编译（中文清洗与 `音效：` 拆槽继续兼容），新写或重写一律用英文描述。
+- 项目画风前缀/后缀（`stylePrefix` / `styleSuffix`）只用于 Gemini 关键帧与 `t2v`；`i2v` / `ref2va` 编译时不拼进 H3 提示词（画风已由首帧或参考图决定）。
+- 角色 `voiceProfile` 用英文写年龄、音高、音色、语速与说话习惯，编译时以 `Speaker voice profiles: (S1) 小林: ...` 注入 `overall_soundscape`。
 
-### 4.2 音效拆槽约定（强制 `音效：`）
+### 4.2 固定分区语序
 
-- 每镜末尾统一写：`音效：<纯中文客观物理声源与环境底噪>`。
-- 编译时 `resolve.ts` 会自动将 `音效：...` 从 `integrated_multimodal_description:` 抽离并合入 `overall_soundscape:`。
-- **不要使用 `伴随…声。` / `室内安静，…` 等隐式兜底句式**（仅保留给人类手写与历史数据兼容）；Agent 一律写显式 `音效：...`，确保 100% 命中拆槽。
+1. **视觉白描（英文）**：镜头运动、可见的肢体幅度/速度、表情与道具物理变化（`i2v` 承接首帧平滑过渡到中/尾帧；`ref2va` 先交代场景、时间段、景别与站位）。
+2. **对白段（如有）**：`小林 (S1) <英文当镜语气>: <d>[Chinese] 台词内容</d>`。多轮对白按「动作 + 台词」交替，但两句台词之间的动作尽量短，能挪到第一句台词之前的就挪到前面。
+3. **尾句音效拆槽**：最后一句统一以 `SFX:` 开头，写英文客观物理声源与环境底噪。
 
-### 4.3 画外音标准化模板（区分两类）
+### 4.3 只用正向描述
 
-画外音镜头默认采用 **单首帧 + 轻微推镜**，去掉一切声线形容和背景音绕口令：
+- H3 以 cfg 1 运行、没有负向分支：`no X`、`without X`、`don't`、`silent`、`无对白`、`不要字幕` 都会把 X 加进去。
+- 安静环境写具体底噪：`SFX: faint computer fan hum and distant keyboard taps.`
+- 编译层的 `overall_soundscape` 基础句同样是正向写法（`H3_DEFAULT_SOUNDSCAPE` / `H3_SILENT_SOUNDSCAPE`，见 `resolve.ts`）。
 
-- **① 画面有人物（内心独白 / 人物入画旁白）**：
-  - 标准静止模板：`画面人物保持静止、嘴唇全程紧闭，不张口。画外音 (S1)：<d>[Chinese] ...</d> 音效：...`
-  - 若人物需做无口型小动作（如低头敲键盘、望向窗外），仍**必须**写明「嘴唇全程紧闭，不张口」，再接 `画外音 (S1)：<d>[Chinese] ...</d>`。
-- **② 画面无人物（空镜 / 道具特写）**：
-  - 省去人物闭嘴句，直接写客观画面 + `画外音 (S1)：<d>[Chinese] ...</d> 音效：...`。
+### 4.4 音效拆槽约定（`SFX:`）
 
-### 4.4 编译层无损清洗定位与禁用词替代表
+- 每镜末尾写：`SFX: <objective physical sources and ambience>`。
+- 编译时 `h3Sanitize.ts` 将 `SFX:`（及历史写法 `音效：` / `环境音：`）从 `integrated_multimodal_description:` 抽离，`resolve.ts` 以 `Ambient & foley: ...` 合入 `overall_soundscape:`。
+- 不要用 `伴随…声` 一类隐式句式，确保 100% 命中拆槽。
 
-> **定位声明**：后端 `h3Sanitize.ts` 在发给 H3 前会对 `<d>` 外部做无损静默清洗（剥离固定声线堆砌与高频中文拟声词，绝不触碰 `<d>` 内部台词），并在日志中记录清洗项。**这只是最后兜底防线，Agent 严禁依赖它——所有提示词必须在源头一次写干净。**
+### 4.5 画外音模板
 
-| 禁止类别     | 高频雷区示例（严禁写入 `videoPrompt`）                                                           | 正确白描替代写法                                                    |
-| ------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| **比喻修辞** | `像…一样`、`仿佛`、`宛如`、`像泄了气的皮球`、`像弹簧一样`                                        | 写可见动作幅度与速度：`双肩垮下软靠在椅背上`、`双脚猛蹬地面弹身站起` |
-| **中文拟声词** | `咔嚓`、`哐当`、`咔哒`、`啪地`、`叮地`、`哔`、`哗啦`、`嗡嗡`、`咕噜`、`吱呀`、`滋啦`、`扑腾`、`乒乒乓乓` | 视觉写物理运动，声音放尾句 `音效：`（如 `转椅滚轮快速滑动摩擦声`）  |
-| **内联声线词** | `偏清亮高亢的青年男声`、`冷淡平直的电子AI合成音`、`低沉浑厚带磁性`、`语速偏快`、`字正腔圆`      | 不写！`resolveShot` 自动注入 `Speaker voice profiles:`；只写当镜情绪 |
-| **抽象内心词** | `充满生无可恋`、`心如死灰`、`内心崩溃`                                                           | 写可见表情与视线：`眼神发直、嘴角向下撇`                            |
-| **光色温度词** | `冷蓝环境光`、`屏幕冷光`、`冷光`、`暖黄灯光`、`自然光`、`晨光`                                   | 只写时间段（`白天`/`夜晚`/`清晨`）；光影严格留在 `imagePrompt`      |
-| **禁用指令词** | `无对白`、`无背景音`、`不要字幕`、`无水印`、`讲解`、`解说`、`口播`、`旁白`                       | 直接省略；用客观 `音效：...` 表达安静环境                           |
+画外音镜头默认 **单首帧 + 轻微推镜**：
 
-### 4.5 对白与无对白红线
+- **画面有人物**：`The person on screen stays still with lips closed throughout. Voiceover (S1): <d>[Chinese] ...</d> SFX: ...`（人物做无口型小动作时也必须保留 lips closed 句）。
+- **画面无人物（空镜 / 道具特写）**：省去闭嘴句，直接写客观画面 + `Voiceover (S1): <d>[Chinese] ...</d> SFX: ...`。
 
-- **对白格式**：所有口语台词必须包裹在 `<d>[Chinese] ...</d>` 中，**严禁使用引号**（`“”`、`「」`、`""` 会被 H3 画成画面字幕；引号仅用于真实可见标牌）。严禁写 `张嘴说话`、`聊了几句` 等占位语。
+### 4.6 禁用写法与替代
+
+> 后端 `h3Sanitize.ts` 仍会对 `<d>` 外的中文声线词与中文拟声词做无损清洗，仅为历史数据兜底。Agent 严禁依赖它。
+
+| 禁止类别       | 雷区示例（严禁写入 `videoPrompt`）                                      | 正确写法                                                                    |
+| -------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **中文描述**   | `小林双眼放大`、`镜头缓推`（写在 `<d>` 外）                             | `小林 (S1)'s eyes widen.`、`Slow push-in.`                                  |
+| **比喻修辞**   | `like a deflated balloon`、`as if`、`像…一样`                           | 写可见幅度与速度：`shoulders sag and he slumps back into the chair`         |
+| **拟声词**     | `bang`、`crash`、`whoosh`、`click`、`咔嚓`、`哐当`                      | 视觉写物理运动，声音放尾句 `SFX: office chair casters rolling fast`         |
+| **内联声线词** | `bright high-pitched young male voice`、`fast pace`、`偏清亮高亢的男声` | 不写；`resolveShot` 自动注入 `Speaker voice profiles:`，只写当镜语气        |
+| **抽象内心词** | `in despair`、`heartbroken`、`心如死灰`                                 | 写可见表情：`eyes go blank, mouth corners turn down`                        |
+| **光色温度词** | `cold blue light`、`warm yellow light`、`natural light`                 | 只写时间段（`daytime` / `night` / `early morning`）；光影留在 `imagePrompt` |
+| **否定指令**   | `no dialogue`、`no music`、`no subtitles`、`silent`、`无对白`           | 直接省略；用具体 `SFX: ...` 表达安静环境                                    |
+| **旁白触发词** | `narration`、`commentary`（非画外音镜）                                 | 直接省略                                                                    |
+
+### 4.7 对白与无对白红线
+
+- **对白格式**：台词必须包裹在 `<d>[Chinese] ...</d>` 中，**严禁使用引号**（`“”`、`「」`、`""` 会被 H3 画成画面字幕；引号仅用于真实可见标牌）。严禁写 `talks`、`chats`、`张嘴说话` 等没有原话的占位语。
 - **台词长度**：按 **~3–3.5 字/秒 + 1.2s 气口** 匹配 `durationSec`。
-- **无对白镜头**：纯视觉白描 + 尾句 `音效：...`。
-- **规避画面浮字**：屏幕/手机特写旁避免堆砌抽象四字成语（易触发 H3 悬浮文字气泡）。
+- **无对白镜头**：纯英文视觉白描 + 尾句 `SFX: ...`。
+- **规避画面浮字**：屏幕/手机特写旁避免堆砌抽象形容词，通知写具体动作（`The phone vibrates repeatedly on the desk`）。
 
-### 4.6 正反例对照
+### 4.8 正反例对照
 
 - **对白镜**
   - ❌ Bad：`小林像弹簧一样弹起，转椅被撞得哗啦滑开，偏清亮高亢的青年男声大喊：“把你网线拔了！” 伴随脚步扑腾声。`
-  - ✅ Good：`全景镜头中，小林双脚猛蹬地面瞬间弹身站起，身后转椅被撞得向后急速滑出。小林 (S1) 情绪崩溃地大喊：<d>[Chinese] 把你网线拔了！</d> 音效：转椅滚轮快速滑动摩擦声、急促脚步声与室内低沉空调底噪。`
+  - ✅ Good：`Wide shot. 小林 (S1) kicks off the floor and springs to his feet; the office chair behind him rolls back fast. 小林 (S1) shouts in frustration: <d>[Chinese] 把你网线拔了！</d> SFX: office chair casters rolling fast, hurried footsteps, low air-conditioner hum.`
 - **画外音镜（有人物）**
   - ❌ Bad：`镜头缓推，林晓眼神充满生无可恋，冷淡平直的青年女声旁白响起：<d>[Chinese] 又加班到十一点。</d> 室内安静无背景音。`
-  - ✅ Good：`近景镜头缓慢前推，林晓坐在工位前目光发直，画面人物保持静止、嘴唇全程紧闭，不张口。画外音 (S1)：<d>[Chinese] 又加班到十一点。</d> 音效：室内安静，仅有主机风扇低鸣与远处键盘轻敲声。`
+  - ✅ Good：`Close-up, slow push-in. 林晓 sits at her desk staring blankly. The person on screen stays still with lips closed throughout. Voiceover (S1): <d>[Chinese] 又加班到十一点。</d> SFX: quiet office, faint computer fan hum and distant keyboard taps.`
 - **无对白镜**
   - ❌ Bad：`冷蓝屏幕光下，茶杯哐当倒在桌上，水哗啦流开，无对白。`
-  - ✅ Good：`近景固定机位，夜晚办公桌上陶瓷茶杯被手肘碰倒，杯身翻滚半圈，茶水沿桌面迅速漫开。音效：陶瓷杯撞击木桌闷响与液体洒在桌面的流动声。`
+  - ✅ Good：`Close-up, static camera, night. An elbow knocks a ceramic mug over on the desk; the mug rolls half a turn and tea spreads across the surface. SFX: dull thud of ceramic on wood, liquid spilling across the desk.`
 
 ---
 
@@ -118,9 +133,9 @@
 
 在调用 `episode storyboard set`、`shot create` 或 `shot update` 前，逐镜默默过一遍以下 6 项，全部通过再提交：
 
-1. **纯净白描**：`videoPrompt` 无比喻、无中文拟声词、无内联声线词、无光色词、无否定/字幕触发词。
-2. **台词与字幕**：台词全部包裹在 `<d>[Chinese] ...</d>` 且无引号，与 `subtitle` 逐字一致，含台词镜头 `durationSec ≥ 5`。
-3. **音效拆槽**：每镜尾句统一为显式 `音效：<纯中文客观声源>`，不用 `伴随…声` 兜底句式。
-4. **画外音合规**：有人物入画的画外音已写明「嘴唇全程紧闭，不张口」+ `画外音 (S1)：<d>[Chinese] ...</d>`（默认单首帧微推）；空镜/道具特写省去人物闭嘴句。
+1. **语言分区**：`videoPrompt` 中 `<d>` 外全是英文（除角色中文名），无比喻、拟声词、内联声线词、光色词。
+2. **只用正向描述**：没有 `no` / `without` / `silent` / `无对白` 等否定或禁令句。
+3. **台词与字幕**：台词全部包裹在 `<d>[Chinese] ...</d>` 且无引号，与 `subtitle` 逐字一致，含台词镜头 `durationSec ≥ 5`；尾句为显式 `SFX: ...`。
+4. **画外音合规**：有人物入画的画外音已写 `The person on screen stays still with lips closed throughout.` + `Voiceover (S1): <d>[Chinese] ...</d>`（默认单首帧微推）；空镜/道具特写省去闭嘴句。
 5. **关键帧锁机位**：默认 `balanced` 多帧比例；同镜 `first`/`middle`/`last` 严格锁定同一机位轴线、透视与背景布局（换机位已拆成独立镜头）。
 6. **接力长镜头**：单镜 ≤ 10s；`continueFromPrev: true` 的接力段不依赖独立首帧，前段已配 `last` 交接帧。

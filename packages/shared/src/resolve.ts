@@ -48,18 +48,21 @@ export const H3_I2VA_LAST_FRAME_ALIGNMENT =
 export const H3_CLEAN_FRAME_CUE =
   "Clean full-bleed picture from edge to edge.";
 
+// H3 samples at cfg 1 without a negative branch, so naming what to avoid
+// ("no voiceover", "silent of speech") adds it. Keep both audio fields positive.
 export const H3_DEFAULT_SOUNDSCAPE =
-  "Only the tagged dialogue lines are spoken; no voiceover, off-screen narration, or extra spoken words. Natural room tone and the physical sounds of the visible action continue throughout.";
+  "Speech consists solely of the tagged <d> lines from the listed speakers. Natural room tone and the physical sounds of the visible action continue throughout.";
 
 export const H3_SILENT_SOUNDSCAPE =
-  "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";
+  "Subtle natural ambient room tone and quiet realistic physical foley of the visible action.";
 
 const CJK_TRAILING_PUNCT = /[，。！？；：、”」』）\s]$/;
 const CJK_LEADING_PUNCT = /^[，。！？；：、\s]/;
 const BGM_MENTION_RE =
-  /(?:背景音乐|配乐|\bBGM\b|no\s+bgm|no\s+background\s+music)/i;
+  /(?:背景音乐|配乐|\bBGM\b|background\s+music)/i;
 const OFFICIAL_PROMPT_RE = /integrated_multimodal_description\s*:/i;
 const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/;
+const SPEAKER_WINDOW_CHARS = 240;
 const SUBTITLE_BAN_RE =
   /(?:画面中)?严禁出现任何字幕[^。]*。?|\(?\s*no subtitles[^)\n]*\)?\.?/gi;
 const NO_DIALOGUE_PREFIX_RE =
@@ -211,7 +214,9 @@ function bindSpeakersAndVoices(
   for (const match of prompt.matchAll(/<d>/gi)) {
     const idx = match.index ?? 0;
     const beforeAll = prompt.slice(lastEnd, idx);
-    const windowStart = Math.max(lastEnd, idx - 60);
+    // English descriptions are longer than Chinese ones, so look far enough
+    // back to reach the `名字 (Sx)` that introduces this line.
+    const windowStart = Math.max(lastEnd, idx - SPEAKER_WINDOW_CHARS);
     const windowText = prompt.slice(windowStart, idx);
     const tagMatches = Array.from(windowText.matchAll(/\(S(\d+)\)/gi));
 
@@ -270,8 +275,10 @@ function bindSpeakersAndVoices(
 
 function formatVoiceProfileClause(bindings: readonly SpeakerBinding[]): string {
   if (bindings.length === 0) return "";
-  const items = bindings.map((b) => `(${b.tag}) ${b.name}：${b.voiceProfile}`);
-  return `Speaker voice profiles: ${items.join("；")}。`;
+  const items = bindings.map(
+    (b) => `(${b.tag}) ${b.name}: ${b.voiceProfile.replace(/[。.；;\s]+$/, "")}`
+  );
+  return `Speaker voice profiles: ${items.join(". ")}.`;
 }
 
 export function formatH3Ref2vaAlignment(refCount = 1): string {
@@ -436,12 +443,17 @@ export function resolveShot(
   const length = shot.length ?? merged.length;
   const explicitSteps = episode?.defaults?.steps ?? project.defaults?.steps;
   const steps = explicitSteps ?? defaultStepsForMode(shot.mode);
+  // Project style text is written for Gemini keyframes (often in Chinese). For
+  // i2v/ref2va the look already comes from the first frame or reference
+  // images, and Chinese text outside `<d>` risks being spoken by H3, so only
+  // text-only t2v keeps the project style.
+  const useProjectStyle = shot.mode === "t2v";
   const compiled = compileH3OfficialPrompt(
     shot.mode,
     joinPromptParts(
-      project.stylePrefix ?? "",
+      useProjectStyle ? project.stylePrefix ?? "" : "",
       shot.prompt ?? "",
-      project.styleSuffix ?? ""
+      useProjectStyle ? project.styleSuffix ?? "" : ""
     ),
     {
       refCount: shot.refCount,

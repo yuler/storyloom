@@ -84,7 +84,7 @@ cat <<'EOF' | storyloom episode storyboard set <episodeId> -f -
       "mode": "i2v",
       "characterIds": ["chr_xxx"],
       "imagePrompt": "...",
-      "videoPrompt": "... 音效：...",
+      "videoPrompt": "Medium shot. 小林 (S1) asks weakly: <d>[Chinese] ...</d> SFX: ...",
       "subtitle": "..."
     }
   ],
@@ -100,9 +100,9 @@ Changes made through the CLI automatically trigger live refresh in any open Stor
 **BEFORE** drafting, rewriting, or editing any `imagePrompt`, `videoPrompt`, `keyframes`, or `subtitle` — or running `storyloom episode storyboard set`, `storyloom shot create`, or `storyloom shot update` — you **MUST** read `references/prompt-authoring.md` (inside this skill directory) and complete its 6-item pre-submit checklist.
 
 Fallback red lines (never violate even on quick single-shot edits):
-1. **Pure Chinese plain description for H3**: No similes, no Chinese onomatopoeia, no inline fixed voice profiles, no lighting/color-temp words, and no `<action>`/`<emotion>` custom tags; never rely on backend compile-time sanitization.
-2. **Explicit soundscape slot**: End every `videoPrompt` with explicit `音效：<objective physical/ambient sounds>` so `resolve.ts` splits it cleanly into `overall_soundscape:`.
-3. **Spoken dialogue & voiceover**: Wrap speech in `<d>[Chinese] ...</d>` (never quotes; match `subtitle` verbatim; spoken shots ≥ 5s). For on-screen character voiceover, enforce `嘴唇全程紧闭，不张口。画外音 (S1)：<d>[Chinese] ...</d>` (omit the closed-mouth clause on empty/prop shots).
+1. **English description, Chinese dialogue for H3**: Everything outside `<d>` is plain English (camera, action, expression, delivery, SFX); only `<d>[Chinese] ...</d>` holds Chinese, plus the speaker's Chinese name before `(S1)`. Chinese description outside `<d>` gets read aloud by H3. No similes, onomatopoeia, inline fixed voice profiles, lighting/color-temp words, or `<action>`/`<emotion>` custom tags; never rely on backend compile-time sanitization.
+2. **Positive phrasing + explicit SFX slot**: H3 runs at cfg 1 with no negative branch, so never write "no X / without X / silent / 无对白". End every `videoPrompt` with `SFX: <objective physical/ambient sounds in English>` so `resolve.ts` splits it into `overall_soundscape:` (legacy `音效：` still parses).
+3. **Spoken dialogue & voiceover**: Wrap speech in `<d>[Chinese] ...</d>` (never quotes; match `subtitle` verbatim; spoken shots ≥ 5s). For on-screen character voiceover, use `The person on screen stays still with lips closed throughout. Voiceover (S1): <d>[Chinese] ...</d>` (omit the lips sentence on empty/prop shots).
 4. **Gemini keyframe lock (`balanced` default)**: Same-shot `first`/`middle`/`last` frames MUST lock the exact same camera axis, perspective, and background layout — split into a new shot for angle/cut changes.
 5. **Chained long takes**: Keep every shot 3–10s; for `continueFromPrev: true` segments, rely on the previous shot's `last` frame handoff (no independent first keyframe).
 

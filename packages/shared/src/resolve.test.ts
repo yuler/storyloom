@@ -15,9 +15,9 @@ const REF2VA_ALIGNMENT =
   "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
 const CLEAN_FRAME_CUE = "Clean full-bleed picture from edge to edge.";
 const DEFAULT_SOUNDSCAPE =
-  "Only the tagged dialogue lines are spoken; no voiceover, off-screen narration, or extra spoken words. Natural room tone and the physical sounds of the visible action continue throughout.";
+  "Speech consists solely of the tagged <d> lines from the listed speakers. Natural room tone and the physical sounds of the visible action continue throughout.";
 const SILENT_SOUNDSCAPE =
-  "Silent of any speech, dialogue, voiceover, narration, or vocalizations; only subtle natural ambient room tone and quiet realistic physical foley.";
+  "Subtle natural ambient room tone and quiet realistic physical foley of the visible action.";
 
 function officialPrompt(opts: {
   body: string;
@@ -84,7 +84,7 @@ describe("resolveShot", () => {
       name: "Shot 01",
       mode: "ref2va",
       seed: 5101,
-      prompt: officialPrompt({ ref2va: true, body: "2D 国漫，主角推开门。" }),
+      prompt: officialPrompt({ ref2va: true, body: "主角推开门。" }),
       width: 1280,
       height: 544,
       length: 73,
@@ -92,6 +92,15 @@ describe("resolveShot", () => {
       fps: DEFAULT_VIDEO_PARAMS.fps,
       gpu: "A100,L4",
     });
+  });
+
+  it("keeps project style text only for t2v shots", () => {
+    const project = { stylePrefix: "2D 国漫，", styleSuffix: "", defaults: {} };
+    const base = { id: "s", name: "S", prompt: "A man opens the door.", seed: 1, length: 73 };
+    const t2v = resolveShot(project, { defaults: {} }, { ...base, mode: "t2v" });
+    const i2v = resolveShot(project, { defaults: {} }, { ...base, mode: "i2v" });
+    expect(t2v.prompt).toContain("2D 国漫");
+    expect(i2v.prompt).not.toContain("2D 国漫");
   });
 
   it("wraps i2v prompts in the official H3 structure and drops subtitle ban lists", () => {
@@ -370,7 +379,7 @@ describe("formatH3SpokenDialogue", () => {
     expect(resolved.prompt).toContain("阿智冷静回应：(S2) <d>[Chinese] 已同步全员。</d>");
     expect(resolved.prompt).toContain("小林崩溃：(S1) <d>[Chinese] 快撤回！</d>");
     expect(resolved.prompt).toContain(
-      "Speaker voice profiles: (S1) 小林：27岁年轻男性，清亮高亢快语速；(S2) 阿智：冷淡平直的电子AI合成音。"
+      "Speaker voice profiles: (S1) 小林: 27岁年轻男性，清亮高亢快语速. (S2) 阿智: 冷淡平直的电子AI合成音."
     );
     expect(resolved.prompt).not.toContain("王总");
   });
@@ -393,7 +402,7 @@ describe("formatH3SpokenDialogue", () => {
       }
     );
     expect(spoken.prompt).toContain("(S1) <d>[Chinese] 又要加班。</d>");
-    expect(spoken.prompt).toContain("Speaker voice profiles: (S1) 小林：清亮年轻男声。");
+    expect(spoken.prompt).toContain("Speaker voice profiles: (S1) 小林: 清亮年轻男声.");
 
     const silent = resolveShot(
       { stylePrefix: "", styleSuffix: "", defaults: {} },
@@ -411,7 +420,7 @@ describe("formatH3SpokenDialogue", () => {
       }
     );
     expect(silent.prompt).not.toContain("Speaker voice profiles:");
-    expect(silent.prompt).toContain("Silent of any speech");
+    expect(silent.prompt).toContain("Subtle natural ambient room tone");
   });
 
   it("binds voice profiles when existing (S1)/(S2) tags precede verbs before <d>", () => {
@@ -434,7 +443,7 @@ describe("formatH3SpokenDialogue", () => {
     );
 
     expect(resolved.prompt).toContain(
-      "Speaker voice profiles: (S3) 王总：低沉浑厚中年男声；(S1) 小林：清亮高亢青年男声。"
+      "Speaker voice profiles: (S3) 王总: 低沉浑厚中年男声. (S1) 小林: 清亮高亢青年男声."
     );
   });
 
@@ -478,6 +487,77 @@ describe("formatH3SpokenDialogue", () => {
     expect(implicit.prompt).toContain("Ambient & foley: 室内安静，伴随办公椅受压轻响.");
   });
 
+  it("extracts English SFX: tail and keeps English description in the body", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_sfx_en",
+        name: "English SFX",
+        prompt:
+          "Wide shot. 小林 springs to his feet. 小林 (S1) shouts in frustration: <d>[Chinese] 把你网线拔了！</d> SFX: office chair casters rolling fast, hurried footsteps.",
+        mode: "i2v",
+        seed: 34,
+        length: 124,
+        speakerVoices: [
+          { name: "小林", voiceProfile: "young male, bright voice", linked: true },
+        ],
+      }
+    );
+    expect(resolved.extractedSoundscape).toBe(
+      "office chair casters rolling fast, hurried footsteps"
+    );
+    expect(resolved.prompt).toContain(
+      "integrated_multimodal_description: [Shot 1] Wide shot. 小林 springs to his feet. 小林 (S1) shouts in frustration: <d>[Chinese] 把你网线拔了！</d>"
+    );
+    expect(resolved.prompt).toContain(
+      "Ambient & foley: office chair casters rolling fast, hurried footsteps."
+    );
+    expect(resolved.prompt).not.toMatch(/integrated_multimodal_description:[^\n]*SFX:/);
+
+    const silent = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_sfx_en_silent",
+        name: "English SFX Silent",
+        prompt:
+          "Close-up, static camera, night. A ceramic mug tips over on the desk. SFX: dull thud of ceramic on wood.",
+        mode: "i2v",
+        seed: 35,
+        length: 73,
+      }
+    );
+    expect(silent.extractedSoundscape).toBe("dull thud of ceramic on wood");
+    expect(silent.prompt).toContain(
+      "integrated_multimodal_description: [Shot 1] Close-up, static camera, night. A ceramic mug tips over on the desk."
+    );
+    expect(silent.prompt).not.toMatch(/\bno\s|without|silent of/i);
+  });
+
+  it("binds every speaker when long English description precedes each line", () => {
+    const resolved = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_en_bind",
+        name: "English Bind",
+        prompt:
+          "Wide shot. 王总 (S3) sprays out a mouthful of tea and chokes, his voice cracking: <d>[Chinese] 噗——我负责？！</d> 小林 (S1) slowly straightens up, folds his arms across his chest and smirks, while 王总 keeps coughing with a hand over his mouth. 小林 (S1) fires back, holding back a laugh: <d>[Chinese] 王总，按流程，AI不背锅。</d>",
+        mode: "i2v",
+        seed: 36,
+        length: 158,
+        speakerVoices: [
+          { name: "小林", voiceProfile: "young male, bright tenor.", linked: true },
+          { name: "王总", voiceProfile: "middle-aged male, deep baritone", linked: true },
+        ],
+      }
+    );
+    expect(resolved.prompt).toContain(
+      "Speaker voice profiles: (S3) 王总: middle-aged male, deep baritone. (S1) 小林: young male, bright tenor."
+    );
+  });
+
   it("silently sanitizes inline voice profiles and Chinese onomatopoeia outside <d> without touching dialogue", () => {
     const resolved = resolveShot(
       { stylePrefix: "", styleSuffix: "", defaults: {} },
@@ -508,7 +588,7 @@ describe("formatH3SpokenDialogue", () => {
     expect(descLine).not.toContain("啪地");
     expect(descLine).not.toContain("哐当");
     // Voice profile still injected cleanly in overall_soundscape
-    expect(resolved.prompt).toContain("Speaker voice profiles: (S3) 王总：低沉浑厚中年男声。");
+    expect(resolved.prompt).toContain("Speaker voice profiles: (S3) 王总: 低沉浑厚中年男声.");
     expect(resolved.prompt).toContain("Ambient & foley: 拍桌闷响.");
   });
 });

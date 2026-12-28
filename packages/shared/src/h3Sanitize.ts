@@ -8,7 +8,7 @@
 const H3_DIALOGUE_TAG_RE = /<d>[\s\S]*?<\/d>/gi;
 
 const EXPLICIT_SOUNDSCAPE_TAIL_RE =
-  /(?:^|[\n。！？；;])\s*(?:音效|环境音|现场音效|背景音效|声音)\s*[：:]\s*([^\n]+?)\s*$/;
+  /(?:^|[\n。！？；;.!?])\s*(?:SFX|Sound\s+effects|Ambience|音效|环境音|现场音效|背景音效|声音)\s*[：:]\s*([^\n]+?)\s*$/i;
 
 const IMPLICIT_SOUNDSCAPE_SENTENCE_RE =
   /^(?:伴随(?:着)?|室内安静[，,]|现场响起|结尾伴随(?:着)?|背景(?:只有|仅有)|只有|仅有)[\s\S]*(?:声|底噪|音效|低鸣|回响|蜂鸣|提示音|滴答|摩擦|脚步|碰撞|敲击|轻响|闷响|响声)[。！!]?$/;
@@ -175,12 +175,12 @@ function normalizeSoundscapeText(raw: string): string {
   return raw
     .trim()
     .replace(/^(?:伴随(?:着)?|结尾伴随(?:着)?)\s*/, "")
-    .replace(/[。！!]+$/, "")
+    .replace(/[。！!.]+$/, "")
     .trim();
 }
 
 /**
- * Extract trailing explicit (`音效：` / `环境音：`) or standalone objective
+ * Extract trailing explicit (`SFX:` / `音效：` / `环境音：`) or standalone objective
  * foley/ambient sentence from the shot prompt so it can be placed into H3's
  * `overall_soundscape:` field instead of `integrated_multimodal_description:`.
  */
@@ -201,10 +201,7 @@ export function extractH3Soundscape(prompt: string): H3SoundscapeSplitResult {
   if (explicitMatch && explicitMatch[1]) {
     const matchStart = explicitMatch.index ?? 0;
     const leadChar = tail[matchStart];
-    const keepSep =
-      leadChar === "。" || leadChar === "！" || leadChar === "？"
-        ? leadChar
-        : "";
+    const keepSep = /^[。！？.!?]$/.test(leadChar ?? "") ? leadChar! : "";
     const newTail = (tail.slice(0, matchStart) + keepSep).trim();
     const body = `${head}${newTail ? (head && !/[\s，。！？；：]$/.test(head) ? " " : "") + newTail : ""}`.trim();
     return {
