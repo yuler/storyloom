@@ -33,3 +33,6 @@ __pycache__/
 # Storyloom runtime
 storage/*
 !storage/.gitkeep
+
+# stories
+stories

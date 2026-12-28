@@ -34,6 +34,7 @@ interface StoryboardPlannerToolbarProps {
   onCopyRefImageCaptions: () => void;
   onCopyMissingAssetsPrompt: () => void;
   onCopyAllPrompt: (stage?: GeminiStoryboardCopyStage) => void;
+  onSuperCopy: () => void;
   onOpenBackfill: () => void;
   onExtractProjectAssets: () => void;
   onOpenAssetsDialog: () => void;
@@ -57,6 +58,7 @@ export function StoryboardPlannerToolbar({
   onCopyRefImageCaptions,
   onCopyMissingAssetsPrompt,
   onCopyAllPrompt,
+  onSuperCopy,
   onOpenBackfill,
   onExtractProjectAssets,
   onOpenAssetsDialog,
@@ -265,6 +267,27 @@ export function StoryboardPlannerToolbar({
                 </div>
               )}
             </div>
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={i2vShotsCount === 0 || busyCopyKey !== null}
+              className="h-8 gap-1.5 text-xs"
+              onClick={onSuperCopy}
+              title="同时写入参考合图 (image/png) 与完整镜头 Prompt (text/plain) 到剪贴板"
+            >
+              {busyCopyKey === "__super__" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : copiedKey === "__super__" ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Sparkles className="size-3.5" />
+              )}
+              {copiedKey === "__super__"
+                ? "已复制参考图 + Prompt"
+                : "超级一键复制（参考图 + Prompt）"}
+            </Button>
 
             <Button
               type="button"

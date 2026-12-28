@@ -61,7 +61,8 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 async function writePngBlobToClipboard(
-  blob: Blob | Promise<Blob>
+  blob: Blob | Promise<Blob>,
+  text?: string
 ): Promise<void> {
   if (
     typeof navigator === "undefined" ||
@@ -70,7 +71,11 @@ async function writePngBlobToClipboard(
   ) {
     throw new Error("当前浏览器环境不支持写入图片到剪贴板");
   }
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  const items: Record<string, Blob | Promise<Blob>> = { "image/png": blob };
+  if (text !== undefined) {
+    items["text/plain"] = new Blob([text], { type: "text/plain" });
+  }
+  await navigator.clipboard.write([new ClipboardItem(items)]);
 }
 
 async function renderSingleImagePngBlob(imageUrl: string): Promise<Blob> {
@@ -180,6 +185,20 @@ export function copyCharacterSheetToClipboard(
     return Promise.reject(new Error("当前没有可复制的角色图片"));
   }
   return writePngBlobToClipboard(renderCharacterSheetPngBlob(entries));
+}
+
+/**
+ * Stitch ordered character images into a single PNG contact sheet and write
+ * both `image/png` and `text/plain` into the clipboard simultaneously.
+ */
+export function copyCharacterSheetWithTextToClipboard(
+  entries: readonly CharacterSheetEntry[],
+  text: string
+): Promise<void> {
+  if (entries.length === 0) {
+    return Promise.reject(new Error("当前没有可复制的角色图片"));
+  }
+  return writePngBlobToClipboard(renderCharacterSheetPngBlob(entries), text);
 }
 
 /**

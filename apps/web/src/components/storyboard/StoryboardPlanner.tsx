@@ -155,6 +155,7 @@ export function StoryboardPlanner({
     busyCopyKey,
     copyText,
     handleCopyAllPrompt,
+    handleSuperCopy,
     handleCopyMissingAssetsPrompt,
     handleCopyCharacterFiles,
     handleCopyRefImageCaptions,
@@ -262,6 +263,7 @@ export function StoryboardPlanner({
             onCopyRefImageCaptions={() => void handleCopyRefImageCaptions()}
             onCopyMissingAssetsPrompt={handleCopyMissingAssetsPrompt}
             onCopyAllPrompt={handleCopyAllPrompt}
+            onSuperCopy={() => void handleSuperCopy()}
             onOpenBackfill={() => setBackfillDialogOpen(true)}
             onExtractProjectAssets={() =>
               void state.handleExtractProjectAssets()

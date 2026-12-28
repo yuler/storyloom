@@ -12,7 +12,11 @@ import {
 } from "@storyloom/shared";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage } from "@/lib/api";
-import { copySingleImageToClipboard } from "@/lib/characterSheet";
+import {
+  copyCharacterSheetWithTextToClipboard,
+  copySingleImageToClipboard,
+  slotsToSheetEntries,
+} from "@/lib/characterSheet";
 
 interface UseStoryboardClipboardParams {
   effectiveStoryboard: EpisodeStoryboard;
@@ -112,6 +116,51 @@ export function useStoryboardClipboard({
           ? "__followup_only__"
           : "__all__";
     void copyText(key, text);
+  };
+
+  const handleSuperCopy = async () => {
+    if (i2vShotsCount === 0) return;
+    const text = buildGeminiStoryboardCopyAll(
+      effectiveStoryboard,
+      charactersById,
+      styleContext,
+      projectCast,
+      projectAssetsById,
+      targetAspect,
+      { stage: "all" }
+    );
+    if (!text) return;
+
+    const entries = slotsToSheetEntries(episodeGemini.allImageSlots);
+    if (entries.length === 0) {
+      await copyText("__super__", text);
+      toast.add({
+        type: "info",
+        title: "暂无参考图，已仅复制完整 Prompt",
+        description: "为角色或场景/道具上传设定图后可同时复制参考合图",
+      });
+      return;
+    }
+
+    onClearError();
+    setBusyCopyKey("__super__");
+    try {
+      await copyCharacterSheetWithTextToClipboard(entries, text);
+      markCopied("__super__");
+      toast.add({
+        type: "success",
+        title: "已超级复制（参考合图 + 完整 Prompt）",
+        description: `包含 ${entries.length} 张参考图与 ${i2vShotsCount} 镜关键帧 Prompt，可直接粘贴发送`,
+      });
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "超级一键复制失败",
+        description: getApiErrorMessage(err, "请重试或检查剪贴板权限"),
+      });
+    } finally {
+      setBusyCopyKey(null);
+    }
   };
 
   const handleCopyMissingAssetsPrompt = () => {
@@ -233,6 +282,7 @@ export function useStoryboardClipboard({
     busyCopyKey,
     copyText,
     handleCopyAllPrompt,
+    handleSuperCopy,
     handleCopyMissingAssetsPrompt,
     handleCopyCharacterFiles,
     handleCopyRefImageCaptions,
