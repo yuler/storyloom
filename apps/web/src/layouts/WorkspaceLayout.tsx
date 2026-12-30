@@ -62,6 +62,7 @@ export function WorkspaceLayout() {
   }>();
 
   const isUsagePage = Boolean(useMatch("/usage/*"));
+  const isStoragePage = Boolean(useMatch("/storage/*"));
   const isLobbyPage = Boolean(useMatch("/projects"));
   const isGlobalCharactersPage = Boolean(useMatch("/characters/*"));
   const isProjectAssetsPage = Boolean(useMatch("/projects/:projectId/assets"));
@@ -75,7 +76,9 @@ export function WorkspaceLayout() {
 
   const activeSection: SidebarSection = isUsagePage
     ? "usage"
-    : isGlobalCharactersPage
+    : isStoragePage
+      ? "storage"
+      : isGlobalCharactersPage
       ? "characters"
       : isLobbyPage
         ? "lobby"
@@ -248,6 +251,7 @@ export function WorkspaceLayout() {
     [navigate]
   );
   const openUsage = useCallback(() => navigate("/usage"), [navigate]);
+  const openStorage = useCallback(() => navigate("/storage"), [navigate]);
 
   const projectActions = useProjectActions({
     projects,
@@ -370,6 +374,7 @@ export function WorkspaceLayout() {
             onOpenGlobalCharacters={openGlobalCharacters}
             onSelectGlobalCharacter={selectGlobalCharacter}
             onOpenUsage={openUsage}
+            onOpenStorage={openStorage}
             onCreateProject={projectActions.createProject}
             onUpdateEpisode={episodeActions.updateEpisode}
             onArchiveEpisode={episodeActions.archiveEpisode}

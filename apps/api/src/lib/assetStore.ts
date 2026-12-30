@@ -11,6 +11,12 @@ import {
 import path from "node:path";
 import { getAssetStorageConfig, type AssetStorageConfig } from "../config";
 
+export interface StoredAssetEntry {
+  relPath: string;
+  size: number;
+  modifiedAt: string | null;
+}
+
 export interface AssetStore {
   readonly driver: "local" | "s3";
   put(
@@ -28,6 +34,7 @@ export interface AssetStore {
   ensureLocalFile(relPath: string): Promise<string | null>;
   exists(relPath: string): Promise<boolean>;
   listKeys?(): Promise<Set<string>>;
+  listEntries?(): Promise<StoredAssetEntry[]>;
   delete(relPath: string): Promise<void>;
   serveResponse(relPath: string, mimeType: string): Promise<Response | null>;
 }
@@ -53,7 +60,11 @@ export interface S3ClientLike {
     maxKeys?: number;
     continuationToken?: string;
   }): Promise<{
-    contents?: Array<{ key: string }>;
+    contents?: Array<{
+      key: string;
+      size?: number;
+      lastModified?: string | Date;
+    }>;
     isTruncated?: boolean;
     nextContinuationToken?: string;
   }>;
@@ -158,6 +169,27 @@ export function createLocalAssetStore(assetsDir: string): AssetStore {
         keys.add(name);
       }
       return keys;
+    },
+
+    async listEntries() {
+      const entries: StoredAssetEntry[] = [];
+      if (!existsSync(assetsDir)) return entries;
+      for (const name of readdirSync(assetsDir)) {
+        if (name.endsWith(".part")) continue;
+        const fullPath = path.join(assetsDir, name);
+        try {
+          const st = statSync(fullPath);
+          if (!st.isFile()) continue;
+          entries.push({
+            relPath: name,
+            size: st.size,
+            modifiedAt: new Date(st.mtimeMs).toISOString(),
+          });
+        } catch {
+          // Ignore concurrent removals.
+        }
+      }
+      return entries;
     },
 
     async delete(relPath) {
@@ -290,6 +322,41 @@ export function createS3AssetStore(
           : undefined;
       } while (continuationToken);
       return keys;
+    },
+
+    async listEntries() {
+      const entries: StoredAssetEntry[] = [];
+      if (!client.list) return entries;
+      let continuationToken: string | undefined;
+      do {
+        const res = await client.list({
+          ...(cfg.prefix ? { prefix: cfg.prefix } : {}),
+          maxKeys: 1000,
+          ...(continuationToken ? { continuationToken } : {}),
+        });
+        for (const item of res.contents ?? []) {
+          const rel =
+            cfg.prefix && item.key.startsWith(cfg.prefix)
+              ? item.key.slice(cfg.prefix.length)
+              : item.key;
+          if (!rel) continue;
+          const modifiedAt =
+            item.lastModified instanceof Date
+              ? item.lastModified.toISOString()
+              : typeof item.lastModified === "string"
+                ? item.lastModified
+                : null;
+          entries.push({
+            relPath: rel,
+            size: typeof item.size === "number" ? item.size : 0,
+            modifiedAt,
+          });
+        }
+        continuationToken = res.isTruncated
+          ? res.nextContinuationToken
+          : undefined;
+      } while (continuationToken);
+      return entries;
     },
 
     async delete(relPath) {

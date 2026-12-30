@@ -19,4 +19,5 @@ export * from "./characterPresets";
 export * from "./bundle";
 export * from "./usage";
 export * from "./colabUsage";
+export * from "./storage";
 export * from "./httpClient";

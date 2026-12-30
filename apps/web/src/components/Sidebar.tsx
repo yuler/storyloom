@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState } from "react";
 import type { Character } from "@storyloom/shared";
-import { BarChart3, Layers, Settings, Users } from "lucide-react";
+import { BarChart3, HardDrive, Layers, Settings, Users } from "lucide-react";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { SidebarCharacterList } from "@/components/SidebarCharacterList";
@@ -25,7 +25,8 @@ export type SidebarSection =
   | "project-settings"
   | "lobby"
   | "characters"
-  | "usage";
+  | "usage"
+  | "storage";
 
 interface SidebarProps {
   activeSection: SidebarSection;
@@ -46,6 +47,7 @@ interface SidebarProps {
   onOpenGlobalCharacters: () => void;
   onSelectGlobalCharacter: (characterId: string) => void;
   onOpenUsage: () => void;
+  onOpenStorage: () => void;
   onCreateProject: (data: CreateProjectInput) => Promise<void>;
   onUpdateEpisode: (id: string, patch: { name?: string }) => void;
   onArchiveEpisode: (episodeId: string, archived: boolean) => Promise<void>;
@@ -94,6 +96,7 @@ export const Sidebar = memo(function Sidebar({
   onOpenGlobalCharacters,
   onSelectGlobalCharacter,
   onOpenUsage,
+  onOpenStorage,
   onCreateProject,
   onUpdateEpisode,
   onArchiveEpisode,
@@ -266,6 +269,18 @@ export const Sidebar = memo(function Sidebar({
         >
           <BarChart3 className="size-3.5 shrink-0" />
           <span>用量统计</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenStorage}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
+            activeSection === "storage"
+              ? "bg-accent text-primary"
+              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+          }`}
+        >
+          <HardDrive className="size-3.5 shrink-0" />
+          <span>存储统计</span>
         </button>
       </div>
 

@@ -95,7 +95,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
       storage: getStorageStatusSnapshot(),
     });
   });
-  app.route("/api/storage", createStorageRoutes());
+  app.route("/api/storage", createStorageRoutes(db));
   app.route("/api/assets", createAssetsRoutes(db));
   app.route("/api/characters", createCharactersRoutes(db, options?.fetchImpl));
   app.route("/api/projects", createProjectsRoutes(db));

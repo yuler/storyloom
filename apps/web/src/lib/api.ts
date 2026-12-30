@@ -13,6 +13,7 @@ import {
   usageApi,
   type EnqueueResult,
 } from "./api/queue";
+import { storageApi } from "./api/storage";
 
 export { getApiErrorMessage };
 export type { EnqueueResult, EpisodeDetail, ProjectWithEpisodes };
@@ -28,4 +29,5 @@ export const api = {
   queue: queueApi,
   generations: generationsApi,
   usage: usageApi,
+  storage: storageApi,
 };

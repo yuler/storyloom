@@ -136,5 +136,8 @@ export function resolveMutationResources(
   if (path.startsWith("/api/assets")) {
     return { resources: ["assets"] };
   }
+  if (path === "/api/storage/cleanup") {
+    return { resources: ["generations", "assets", "episodes", "projects"] };
+  }
   return null;
 }

@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from "react-router";
+import { StorageDashboard } from "@/components/storage/StorageDashboard";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
 import { WorkspaceLayout } from "@/layouts/WorkspaceLayout";
 import { EpisodeWorkspaceRoute } from "@/routes/EpisodeWorkspaceRoute";
@@ -45,6 +46,7 @@ export function App() {
           element={<CharacterRoute mode="global" />}
         />
         <Route path="/usage" element={<UsageDashboard />} />
+        <Route path="/storage" element={<StorageDashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
