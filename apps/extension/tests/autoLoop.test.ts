@@ -573,8 +573,8 @@ describe("submitGeminiComposer send readiness", () => {
   });
 });
 
-describe("two-stage auto patch loop", () => {
-  test("runs all first frames before middle/last frames and pauses after Stage 1 when requested", async () => {
+describe("per-shot ordered auto patch loop", () => {
+  test("runs strictly in shot order (first -> middle -> last -> next shot) and feeds fresh firstFrameAssetUrl", async () => {
     const slots: EpisodeKeyframeSlot[] = [
       {
         key: "sb:s1",
@@ -584,6 +584,18 @@ describe("two-stage auto patch loop", () => {
         frameRole: "first",
         hasImage: false,
         prompt: "镜1首帧",
+        characterIds: [],
+        projectAssetIds: [],
+      },
+      {
+        key: "sb:s1::middle",
+        shotGroupKey: "sb:s1",
+        order: 1,
+        label: "镜头 01（中间帧 50%）",
+        frameRole: "middle",
+        framePosition: 50,
+        hasImage: false,
+        prompt: "镜1中间帧",
         characterIds: [],
         projectAssetIds: [],
       },
@@ -599,13 +611,14 @@ describe("two-stage auto patch loop", () => {
         projectAssetIds: [],
       },
       {
-        key: "sb:s2",
+        key: "sb:s2::last",
         shotGroupKey: "sb:s2",
+        anchorShotGroupKey: "sb:s1",
         order: 2,
-        label: "镜头 02（首帧）",
-        frameRole: "first",
+        label: "镜头 02（尾帧）",
+        frameRole: "last",
         hasImage: false,
-        prompt: "镜2首帧",
+        prompt: "镜2连拍尾帧",
         characterIds: [],
         projectAssetIds: [],
       },
@@ -613,14 +626,18 @@ describe("two-stage auto patch loop", () => {
 
     let turn = 0;
     const processed: string[] = [];
+    const observedAnchors: Record<string, string | undefined> = {};
+
     const result = await runAutoPatchLoop({
       slots,
       tabId: 1,
       episodeId: "ep_1",
       apiUrl: "http://localhost:3001",
       refineNote: "",
-      resolveRefsForSlot: () => [],
-      pauseAfterFirstStage: true,
+      resolveRefsForSlot: (slot) => {
+        observedAnchors[slot.key] = slot.firstFrameAssetUrl;
+        return [];
+      },
       signal: new AbortController().signal,
       postInjectDelayMs: 0,
       betweenTurnsDelayMs: 0,
@@ -658,102 +675,25 @@ describe("two-stage auto patch loop", () => {
         }),
         uploadSlotImage: async ({ slot }) => {
           processed.push(slot.key);
-          return `http://localhost:3001/api/assets/${slot.key}/file`;
+          return `http://localhost:3001/api/assets/${encodeURIComponent(slot.key)}/file`;
         },
         sleep: async () => {},
       },
     });
 
-    expect(result.pausedAfterFirstStage).toBe(true);
-    expect(processed).toEqual(["sb:s1", "sb:s2"]);
-    expect(result.completedCount).toBe(2);
-    expect(result.totalCount).toBe(3);
-  });
-
-  test("refreshes firstFrameAssetUrl in memory for Stage 2 when running continuously", async () => {
-    const slots: EpisodeKeyframeSlot[] = [
-      {
-        key: "sb:s1",
-        shotGroupKey: "sb:s1",
-        order: 1,
-        label: "镜头 01（首帧）",
-        frameRole: "first",
-        hasImage: false,
-        prompt: "镜1首帧",
-        characterIds: [],
-        projectAssetIds: [],
-      },
-      {
-        key: "sb:s1::last",
-        shotGroupKey: "sb:s1",
-        order: 1,
-        label: "镜头 01（尾帧）",
-        frameRole: "last",
-        hasImage: false,
-        prompt: "镜1尾帧",
-        characterIds: [],
-        projectAssetIds: [],
-      },
-    ];
-
-    let observedLastAnchor: string | undefined;
-    let turn = 0;
-    const result = await runAutoPatchLoop({
-      slots,
-      tabId: 1,
-      episodeId: "ep_1",
-      apiUrl: "http://localhost:3001",
-      refineNote: "",
-      resolveRefsForSlot: (slot) => {
-        if (slot.frameRole === "last") {
-          observedLastAnchor = slot.firstFrameAssetUrl;
-        }
-        return [];
-      },
-      signal: new AbortController().signal,
-      postInjectDelayMs: 0,
-      betweenTurnsDelayMs: 0,
-      deps: {
-        scanTab: async () => ({
-          chatTitle: "Test",
-          chatId: "chat_1",
-          pageUrl: "https://gemini.google.com/app/chat_1",
-          images: [],
-        }),
-        saveBaseline: async () => {},
-        clearBaseline: async () => {},
-        fetchRefFile: async () => ({ name: "ref.png", mimeType: "image/png", base64: "" }),
-        injectTab: async () => ({ ok: true, textInjected: true, filesAttached: 0 }),
-        submitTab: async () => ({ ok: true, method: "button" }),
-        waitForImage: async () => {
-          turn += 1;
-          return {
-            ok: true,
-            images: [
-              {
-                index: turn,
-                originalUrl: `https://lh3.googleusercontent.com/c${turn}=s512`,
-                fullResUrl: `https://lh3.googleusercontent.com/c${turn}=s0`,
-                alt: "",
-              },
-            ],
-          };
-        },
-        abortWait: async () => {},
-        fetchImage: async (img) => ({
-          bytes: new Uint8Array([1, 2, 3]),
-          contentType: "image/png",
-          usedUrl: img.fullResUrl,
-        }),
-        uploadSlotImage: async ({ slot }) =>
-          slot.frameRole === "first"
-            ? "http://localhost:3001/api/assets/new_first/file"
-            : undefined,
-        sleep: async () => {},
-      },
-    });
-
-    expect(result.completedCount).toBe(2);
-    expect(observedLastAnchor).toBe("http://localhost:3001/api/assets/new_first/file");
+    expect(result.completedCount).toBe(4);
+    expect(result.totalCount).toBe(4);
+    expect(processed).toEqual(["sb:s1", "sb:s1::middle", "sb:s1::last", "sb:s2::last"]);
+    // Both middle and last of Shot 1 lock to Shot 1's freshly uploaded first frame
+    expect(observedAnchors["sb:s1::middle"]).toBe(
+      "http://localhost:3001/api/assets/sb%3As1/file",
+    );
+    expect(observedAnchors["sb:s1::last"]).toBe(
+      "http://localhost:3001/api/assets/sb%3As1/file",
+    );
+    // Chained Shot 2 inherits Shot 1's freshly uploaded last frame
+    expect(observedAnchors["sb:s2::last"]).toBe(
+      "http://localhost:3001/api/assets/sb%3As1%3A%3Alast/file",
+    );
   });
 });

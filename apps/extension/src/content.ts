@@ -1,15 +1,18 @@
 import { extractGeminiModelImages } from "./lib/extractor.ts";
 import { checkGeminiSelectorsHealth } from "./lib/geminiSelectors.ts";
 import {
+  captureResponseTurnSnapshot,
   injectIntoGeminiComposer,
   submitGeminiComposer,
   waitForNewGeminiImage,
+  type ResponseTurnSnapshot,
 } from "./lib/injector.ts";
 import type { ExtensionMessage, FetchBlobResponse } from "./lib/types.ts";
 
 const GLOBAL_LISTENER_FLAG = "__STORYLOOM_GEMINI_EXT_LISTENER__";
 const GLOBAL_HANDLER_KEY = "__STORYLOOM_GEMINI_EXT_HANDLER__";
 const GLOBAL_WAIT_ABORT_KEY = "__STORYLOOM_GEMINI_EXT_WAIT_ABORT__";
+const GLOBAL_TURN_BASELINE_KEY = "__STORYLOOM_GEMINI_EXT_TURN_BASELINE__";
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -71,7 +74,11 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   }
 
   if (message?.type === "SUBMIT_GEMINI_COMPOSER") {
-    void submitGeminiComposer(document).then(sendResponse, (err: unknown) => {
+    void submitGeminiComposer(document, {
+      onBeforeSubmit: () => {
+        win[GLOBAL_TURN_BASELINE_KEY] = captureResponseTurnSnapshot(document);
+      },
+    }).then(sendResponse, (err: unknown) => {
       sendResponse({
         ok: false,
         error: err instanceof Error ? err.message : String(err),
@@ -93,6 +100,10 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
     prev?.abort();
     const controller = new AbortController();
     win[GLOBAL_WAIT_ABORT_KEY] = controller;
+    const baselineTurnSnapshot = win[GLOBAL_TURN_BASELINE_KEY] as
+      | ResponseTurnSnapshot
+      | undefined;
+    win[GLOBAL_TURN_BASELINE_KEY] = undefined;
     void waitForNewGeminiImage(
       document,
       window.location.href,
@@ -100,6 +111,7 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
       {
         timeoutMs: message.timeoutMs,
         signal: controller.signal,
+        baselineTurnSnapshot,
       },
     )
       .then(sendResponse)

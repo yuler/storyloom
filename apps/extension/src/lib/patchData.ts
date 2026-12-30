@@ -408,9 +408,9 @@ function pickPrimaryCharacterImage(
 
 /**
  * Resolves selectable reference image candidates for one or more target keyframe slots.
- * All candidates default to OFF (0 images attached) because the two-step workflow feeds
- * character portraits and scene/prop assets once up front in Step 1; users can still
- * manually opt in individual refs per shot if Gemini drifts.
+ * Character portraits and scene/prop assets default to OFF because Step 1 already fed them
+ * up front; for middle/last frames belonging to a single shot anchor, the same-shot first
+ * frame (or chained previous anchor) defaults to ON so Gemini locks camera & layout as 图1.
  */
 export function resolveReferenceCandidates(params: {
   targetSlots: readonly EpisodeKeyframeSlot[];
@@ -434,6 +434,11 @@ export function resolveReferenceCandidates(params: {
       (slot.frameRole === "middle" || slot.frameRole === "last") &&
       Boolean(slot.firstFrameAssetUrl),
   );
+  const distinctAnchorKeys = new Set(
+    targetSlots.map((slot) => slot.anchorShotGroupKey ?? slot.shotGroupKey),
+  );
+  const autoSelectFirstFrame =
+    lockFirstFrameForFollowup && distinctAnchorKeys.size === 1;
 
   const firstFrameCandidates: ReferenceImageCandidate[] = [];
   const seenFirstFrames = new Set<string>();
@@ -457,7 +462,7 @@ export function resolveReferenceCandidates(params: {
         ? "主底图·锁定机位与背景布局"
         : "锁定机位与坐姿",
       assetUrl: slot.firstFrameAssetUrl,
-      defaultSelected: false,
+      defaultSelected: autoSelectFirstFrame,
     });
   }
 
@@ -607,7 +612,11 @@ export function buildGeminiPatchPrompt(params: {
       lines.push(slot.prompt);
     } else if (isFollowupLock) {
       if (slotContinuity) {
-        lines.push(buildShotContinuityInstruction(slotContinuity));
+        lines.push(
+          buildShotContinuityInstruction(slotContinuity, {
+            hasFirstFrameRef: true,
+          }),
+        );
         lines.push("");
       }
       if (refineNote) {
@@ -647,7 +656,11 @@ export function buildGeminiPatchPrompt(params: {
     const slotContinuity = continuityBySlotKey?.get(slot.key);
     lines.push(`第 ${idx + 1} 张（${slot.label}）：`);
     if (slotContinuity) {
-      lines.push(buildShotContinuityInstruction(slotContinuity));
+      lines.push(
+        buildShotContinuityInstruction(slotContinuity, {
+          hasFirstFrameRef: isFollowupLock,
+        }),
+      );
     }
     lines.push(slot.prompt || "（无提示词）");
     lines.push("");

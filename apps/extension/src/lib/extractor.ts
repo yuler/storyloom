@@ -87,10 +87,21 @@ export function extractChatTitle(doc: DocumentLike): string {
 
 export const EXTRACTOR_VERSION = 2;
 
+export interface ExtractGeminiImagesOptions {
+  /** When true, ignore images outside model-response containers even on empty chats. */
+  requireModelContainer?: boolean;
+  /** Optional predicate to accept only images belonging to specific turn container elements. */
+  acceptTurnElement?: (turnEl: unknown) => boolean;
+}
+
 /**
  * Scans the Gemini chat DOM and returns model-generated images in top-to-bottom DOM order.
  */
-export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): ScanResult {
+export function extractGeminiModelImages(
+  doc: DocumentLike,
+  pageUrl: string,
+  options?: ExtractGeminiImagesOptions,
+): ScanResult {
   const modelContainersPresent = doc.querySelector(MODEL_RESPONSE_SELECTORS) !== null;
   const allImages = Array.from(doc.querySelectorAll("img"));
 
@@ -104,7 +115,15 @@ export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): Sc
       continue;
     }
 
-    if (modelContainersPresent && !img.closest(MODEL_RESPONSE_SELECTORS)) {
+    if (
+      (options?.requireModelContainer || modelContainersPresent) &&
+      !img.closest(MODEL_RESPONSE_SELECTORS)
+    ) {
+      continue;
+    }
+
+    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
+    if (options?.acceptTurnElement && (!turnEl || !options.acceptTurnElement(turnEl))) {
       continue;
     }
 
@@ -119,7 +138,6 @@ export function extractGeminiModelImages(doc: DocumentLike, pageUrl: string): Sc
     }
     seenKeys.add(key);
 
-    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
     let turnIndex: number | undefined;
     if (turnEl) {
       let assigned = turnMap.get(turnEl);

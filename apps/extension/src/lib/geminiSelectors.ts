@@ -9,6 +9,11 @@ export const GEMINI_EXCLUDED_ANCESTOR_SELECTORS = [
   "input-area",
   "input-area-v2",
   "rich-textarea",
+  "uploader-file-preview",
+  "file-preview",
+  "[data-test-id*='file-preview']",
+  "[data-test-id*='upload-file']",
+  ".file-preview-container",
   "bard-sidenav",
   "mat-sidenav",
   "nav",
@@ -99,6 +104,29 @@ export function isGeminiSendButtonDisabled(btn: SendButtonElementLike): boolean 
   if (btn.matches?.(STOP_BUTTON_COMBINED_SELECTOR)) return true;
   const ariaLabel = (btn.getAttribute?.("aria-label") ?? "").toLowerCase();
   if (ariaLabel.includes("stop") || ariaLabel.includes("停止")) return true;
+  return false;
+}
+
+/**
+ * Returns true while Gemini displays a visible Stop button indicating an active generation.
+ */
+export function hasVisibleGeminiStopButton(doc: SendButtonQueryDocument): boolean {
+  for (const selector of GEMINI_STOP_BUTTON_SELECTORS) {
+    for (const btn of doc.querySelectorAll(selector)) {
+      if (btn.offsetParent !== null) {
+        return true;
+      }
+    }
+  }
+  for (const selector of GEMINI_SEND_BUTTON_SELECTORS) {
+    for (const btn of doc.querySelectorAll(selector)) {
+      if (btn.offsetParent === null) continue;
+      const ariaLabel = (btn.getAttribute?.("aria-label") ?? "").toLowerCase();
+      if (ariaLabel.includes("stop") || ariaLabel.includes("停止")) {
+        return true;
+      }
+    }
+  }
   return false;
 }
 

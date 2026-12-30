@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { injectIntoGeminiComposer } from "../src/lib/injector.ts";
+import {
+  captureResponseTurnSnapshot,
+  injectIntoGeminiComposer,
+  submitGeminiComposer,
+  waitForNewGeminiImage,
+} from "../src/lib/injector.ts";
 import type { InjectComposerFile } from "../src/lib/types.ts";
 
 const SAMPLE_FILE: InjectComposerFile = {
@@ -231,5 +236,132 @@ describe("injectIntoGeminiComposer (happy-dom)", () => {
     expect(res).toEqual({ ok: true, textInjected: true, filesAttached: 0 });
     expect(textarea.value).toBe("A cinematic wide shot");
     expect(fired).toEqual(["input", "change"]);
+  });
+
+  test("waitForNewGeminiImage ignores lazy-loaded old turns, prepended virtual turns, attachments, and waits for Stop button to clear", async () => {
+    win.document.body.innerHTML = `
+      <main id="chat">
+        <model-response id="old-turn">
+          <img src="https://lh3.googleusercontent.com/old1=s512" width="512" height="512" />
+        </model-response>
+      </main>
+      <button id="stop-btn" data-test-id="stop-button" aria-label="Stop generating"></button>
+    `;
+    const stopBtn = win.document.getElementById("stop-btn") as unknown as HTMLElement;
+    Object.defineProperty(stopBtn, "offsetParent", {
+      configurable: true,
+      get: () => (stopBtn.hidden ? null : {}),
+    });
+    stopBtn.hidden = false;
+
+    const doc = win.document as unknown as Document;
+    const turnSnapshot = captureResponseTurnSnapshot(doc);
+    const waitPromise = waitForNewGeminiImage(
+      doc,
+      "https://gemini.google.com/app/test",
+      ["https://lh3.googleusercontent.com/old1"],
+      {
+        timeoutMs: 1000,
+        settleMs: 10,
+        pollMs: 15,
+        baselineTurnSnapshot: turnSnapshot,
+      },
+    );
+
+    const chat = win.document.getElementById("chat")!;
+    const oldTurn = win.document.getElementById("old-turn")!;
+
+    // 1. Lazy-loaded old image appears inside pre-existing turn -> must be ignored
+    const lazyOldImg = win.document.createElement("img");
+    lazyOldImg.setAttribute("src", "https://lh3.googleusercontent.com/lazy_old=s512");
+    lazyOldImg.setAttribute("width", "512");
+    lazyOldImg.setAttribute("height", "512");
+    oldTurn.appendChild(lazyOldImg);
+
+    // 2. Virtualized earlier turn remounted BEFORE oldTurn -> must be ignored
+    const prependedTurn = win.document.createElement("model-response");
+    prependedTurn.innerHTML = `<img src="https://lh3.googleusercontent.com/virtual_old=s512" width="512" height="512" />`;
+    chat.insertBefore(prependedTurn, oldTurn);
+
+    // 3. Uploaded attachment preview outside model-response -> must be ignored
+    const preview = win.document.createElement("uploader-file-preview");
+    preview.innerHTML = `<img src="blob:https://gemini.google.com/ref-upload" width="512" height="512" />`;
+    win.document.body.appendChild(preview);
+
+    // 4. Genuine new response turn appears AFTER oldTurn while Stop button is still visible
+    let resolvedEarly = false;
+    void waitPromise.then(() => {
+      resolvedEarly = true;
+    });
+
+    const newTurn = win.document.createElement("model-response");
+    newTurn.innerHTML = `<generated-image><img src="https://lh3.googleusercontent.com/fresh_gen=s512" width="512" height="512" /></generated-image>`;
+    chat.appendChild(newTurn);
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(resolvedEarly).toBe(false);
+
+    // 5. Stop button hides (generation finished) -> now resolves with ONLY the new turn's image
+    stopBtn.hidden = true;
+    const res = await waitPromise;
+    expect(res.ok).toBe(true);
+    expect(res.images).toHaveLength(1);
+    expect(res.images[0]?.originalUrl).toBe(
+      "https://lh3.googleusercontent.com/fresh_gen=s512",
+    );
+  });
+
+  test("submitGeminiComposer waits for visible Stop button to clear before calling onBeforeSubmit and clicking send", async () => {
+    win.document.body.innerHTML = `
+      <button id="stop-btn" data-test-id="stop-button" aria-label="Stop generating"></button>
+      <button id="send-btn" data-test-id="send-button" aria-label="Send message"></button>
+    `;
+    const stopBtn = win.document.getElementById("stop-btn") as unknown as HTMLElement;
+    const sendBtn = win.document.getElementById("send-btn") as unknown as HTMLButtonElement;
+    Object.defineProperty(stopBtn, "offsetParent", {
+      configurable: true,
+      get: () => (stopBtn.hidden ? null : {}),
+    });
+    Object.defineProperty(sendBtn, "offsetParent", {
+      configurable: true,
+      get: () => ({}),
+    });
+    stopBtn.hidden = false;
+
+    const events: string[] = [];
+    sendBtn.addEventListener("click", () => events.push("click"));
+
+    setTimeout(() => {
+      events.push("stop_cleared");
+      stopBtn.hidden = true;
+    }, 30);
+
+    const res = await submitGeminiComposer(win.document as unknown as Document, {
+      readyTimeoutMs: 500,
+      pollMs: 10,
+      onBeforeSubmit: () => events.push("snapshot"),
+    });
+
+    expect(res).toEqual({ ok: true, method: "button" });
+    expect(events).toEqual(["stop_cleared", "snapshot", "click"]);
+  });
+
+  test("submitGeminiComposer fails if Stop button remains visible past timeout", async () => {
+    win.document.body.innerHTML = `
+      <button id="stop-btn" data-test-id="stop-button" aria-label="Stop generating"></button>
+      <button id="send-btn" data-test-id="send-button" aria-label="Send message"></button>
+    `;
+    const stopBtn = win.document.getElementById("stop-btn") as unknown as HTMLElement;
+    Object.defineProperty(stopBtn, "offsetParent", {
+      configurable: true,
+      get: () => ({}),
+    });
+
+    const res = await submitGeminiComposer(win.document as unknown as Document, {
+      readyTimeoutMs: 40,
+      pollMs: 10,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain("仍在生成");
   });
 });

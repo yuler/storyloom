@@ -1,5 +1,5 @@
 import { fetchSingleImage, type FetchBinaryResult } from "./downloader.ts";
-import { buildGeminiPatchPrompt } from "./patchData.ts";
+import { buildGeminiPatchPrompt, resolveApiAssetUrl } from "./patchData.ts";
 import type { ShotContinuityContext } from "./patchSetup.ts";
 import { clearPatchBaseline, savePatchBaseline } from "./patchStorage.ts";
 import {
@@ -44,35 +44,8 @@ export interface AutoPatchLoopResult {
   totalCount: number;
   completedKeys: string[];
   aborted: boolean;
-  /** True when `pauseAfterFirstStage` stopped after finishing all `first` frames while Stage 2 frames remain. */
-  pausedAfterFirstStage?: boolean;
   error?: string;
   failedSlotLabel?: string;
-}
-
-const STAGE_ROLE_ORDER: Record<string, number> = {
-  first: 0,
-  middle: 1,
-  last: 2,
-};
-
-/**
- * Order slots into two stages:
- * Stage 1: all `first` frames (in original order)
- * Stage 2: all `middle` frames, then all `last` frames (in original order)
- */
-export function orderAutoPatchSlotsTwoStage(
-  slots: readonly EpisodeKeyframeSlot[],
-): EpisodeKeyframeSlot[] {
-  return slots
-    .map((slot, index) => ({ slot, index }))
-    .sort((a, b) => {
-      const ra = STAGE_ROLE_ORDER[a.slot.frameRole ?? "first"] ?? 0;
-      const rb = STAGE_ROLE_ORDER[b.slot.frameRole ?? "first"] ?? 0;
-      if (ra !== rb) return ra - rb;
-      return a.index - b.index;
-    })
-    .map((item) => item.slot);
 }
 
 export interface AutoPatchLoopDeps {
@@ -132,7 +105,7 @@ async function defaultUploadSlotImage(params: {
   slot: EpisodeKeyframeSlot;
   image: ExtractedImage;
   fetched: FetchBinaryResult;
-}): Promise<void> {
+}): Promise<string | void> {
   const { apiUrl, episodeId, slot, image, fetched } = params;
   const client = new StoryloomClient(apiUrl);
   const ext = fetched.contentType?.includes("webp")
@@ -140,7 +113,7 @@ async function defaultUploadSlotImage(params: {
     : fetched.contentType?.includes("jpeg")
       ? "jpg"
       : "png";
-  await client.uploadEpisodeCanvasImage({
+  const res = await client.uploadEpisodeCanvasImage({
     episodeId,
     label: `Gemini #${String(image.index).padStart(2, "0")}`,
     bytes: fetched.bytes,
@@ -151,6 +124,7 @@ async function defaultUploadSlotImage(params: {
     frameRole: slot.frameRole,
     framePosition: slot.framePosition,
   });
+  return resolveApiAssetUrl(apiUrl, res?.asset?.url, res?.asset?.id);
 }
 
 const DEFAULT_DEPS: AutoPatchLoopDeps = {
@@ -180,10 +154,8 @@ export async function runAutoPatchLoop(params: {
   resolveRefsForSlot: (slot: EpisodeKeyframeSlot) => ReferenceImageCandidate[];
   /** Optional continuity lookup so each auto-loop shot carries shot number & scene lock rules. */
   getContinuityForSlot?: (slot: EpisodeKeyframeSlot) => ShotContinuityContext | undefined;
-  /** Optional live slot lookup so Stage 2 picks up freshly backfilled firstFrameAssetUrl after Stage 1. */
+  /** Optional live slot lookup so middle/last frames pick up freshly backfilled firstFrameAssetUrl. */
   getLatestSlot?: (slotKey: string) => EpisodeKeyframeSlot | undefined;
-  /** When true, pause after finishing all Stage 1 (`first`) frames if Stage 2 (`middle`/`last`) frames remain. */
-  pauseAfterFirstStage?: boolean;
   signal: AbortSignal;
   onProgress?: (event: AutoPatchProgressEvent) => void;
   onSlotCompleted?: (slotKey: string) => Promise<void> | void;
@@ -193,7 +165,7 @@ export async function runAutoPatchLoop(params: {
   deps?: Partial<AutoPatchLoopDeps>;
 }): Promise<AutoPatchLoopResult> {
   const deps: AutoPatchLoopDeps = { ...DEFAULT_DEPS, ...params.deps };
-  const orderedSlots = orderAutoPatchSlotsTwoStage(params.slots);
+  const orderedSlots = [...params.slots];
   const total = orderedSlots.length;
   const completedKeys: string[] = [];
   const uploadedFirstUrlByGroup = new Map<string, { url: string; label: string }>();
@@ -453,22 +425,6 @@ export async function runAutoPatchLoop(params: {
         step: "done",
         message: `${stepPrefix}：${slot.label} 已完成`,
       });
-
-      const nextSlot = orderedSlots[i + 1];
-      if (
-        params.pauseAfterFirstStage &&
-        (slot.frameRole ?? "first") === "first" &&
-        nextSlot &&
-        (nextSlot.frameRole === "middle" || nextSlot.frameRole === "last")
-      ) {
-        return {
-          completedCount: completedKeys.length,
-          totalCount: total,
-          completedKeys,
-          aborted: false,
-          pausedAfterFirstStage: true,
-        };
-      }
 
       if (i + 1 < total) {
         await deps.sleep(betweenTurnsDelayMs, params.signal);

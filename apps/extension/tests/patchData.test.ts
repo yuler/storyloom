@@ -149,9 +149,11 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
       apiUrl: API_URL,
     });
 
-    // Under the two-step workflow, all per-shot reference candidates default to OFF (0 images)
-    // because Step 1 already fed all character portraits and scene/prop assets into the chat.
-    expect(refs.filter((r) => r.defaultSelected)).toEqual([]);
+    // Under the two-step workflow, character/scene/prop refs default to OFF (fed in Step 1),
+    // while same-shot first_frame defaults to ON for single-shot middle/last slots so Gemini locks 图1.
+    expect(refs.filter((r) => r.defaultSelected).map((r) => r.kind)).toEqual([
+      "first_frame",
+    ]);
     expect(refs[0]?.kind).toBe("first_frame");
     expect(refs[0]?.label).toBe("同镜首帧");
     expect(refs.some((r) => r.isSecondary)).toBe(true);
@@ -234,6 +236,69 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
     const chainedLast = slots[2]!;
     expect(chainedLast.firstFrameAssetUrl).toBe(`${API_URL}/api/assets/l1/file`);
     expect(chainedLast.anchorShotGroupKey).toBe("sb:sb_1");
+  });
+
+  test("defaults first_frame ON for same-shot multi-frame batch and OFF for cross-shot batch", () => {
+    const slots = extractEpisodeKeyframeSlots({
+      episode: {
+        id: "ep_batch_refs",
+        name: "EP Batch",
+        storyboard: {
+          shots: [
+            {
+              id: "sb_1",
+              order: 1,
+              title: "镜1",
+              mode: "i2v",
+              keyframes: [
+                { role: "first", prompt: "镜1首", assetUrl: "/api/assets/s1f/file" },
+                { role: "middle", position: 50, prompt: "镜1中" },
+                { role: "last", prompt: "镜1尾" },
+              ],
+            },
+            {
+              id: "sb_2",
+              order: 2,
+              title: "镜2",
+              mode: "i2v",
+              keyframes: [
+                { role: "first", prompt: "镜2首", assetUrl: "/api/assets/s2f/file" },
+                { role: "last", prompt: "镜2尾" },
+              ],
+            },
+          ],
+        },
+      },
+      apiUrl: API_URL,
+      characters: CHARACTERS,
+      project: PROJECT,
+    });
+
+    const s1Mid = slots[1]!;
+    const s1Last = slots[2]!;
+    const s2Last = slots[4]!;
+
+    // Same-shot middle + last share one anchor -> defaultSelected ON
+    const sameShotRefs = resolveReferenceCandidates({
+      targetSlots: [s1Mid, s1Last],
+      characters: CHARACTERS,
+      projectAssets: PROJECT_ASSETS,
+      project: PROJECT,
+      apiUrl: API_URL,
+    });
+    expect(sameShotRefs.filter((r) => r.defaultSelected).map((r) => r.kind)).toEqual([
+      "first_frame",
+    ]);
+
+    // Cross-shot last + last -> defaultSelected OFF
+    const crossShotRefs = resolveReferenceCandidates({
+      targetSlots: [s1Last, s2Last],
+      characters: CHARACTERS,
+      projectAssets: PROJECT_ASSETS,
+      project: PROJECT,
+      apiUrl: API_URL,
+    });
+    expect(crossShotRefs.filter((r) => r.defaultSelected)).toEqual([]);
   });
 
   test("builds ordered multi-frame batch prompt", () => {

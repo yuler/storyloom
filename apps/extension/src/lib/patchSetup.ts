@@ -340,6 +340,7 @@ function formatFrameRoleShort(
  */
 export function buildShotContinuityInstruction(
   ctx: ShotContinuityContext,
+  options?: { hasFirstFrameRef?: boolean },
 ): string {
   const {
     shotNumber,
@@ -354,6 +355,9 @@ export function buildShotContinuityInstruction(
 
   if (frameRole === "middle" || frameRole === "last") {
     const roleLabel = formatFrameRoleShort(frameRole, framePosition);
+    if (options?.hasFirstFrameRef) {
+      return `【第 ${shotNumber} 镜（共 ${totalShots} 镜）· ${roleLabel}】`;
+    }
     return `【第 ${shotNumber} 镜（共 ${totalShots} 镜）· ${roleLabel}】请严格承接刚才生成的第 ${shotNumber} 镜首帧，锁定同一机位轴线、透视关系以及画面中的所有场景元素（桌子、椅子、窗户、墙面、摆设位置与光线等）不得有任何改动，仅演进人物姿态、表情与道具状态。`;
   }
 

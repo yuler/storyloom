@@ -104,6 +104,13 @@ export function renderFrameList(
   els.filterQueueBtn.textContent = `待补 (${state.queueKeys.size})`;
   els.filterAllBtn.setAttribute("aria-selected", String(state.filterMode === "all"));
   els.filterQueueBtn.setAttribute("aria-selected", String(state.filterMode === "queue"));
+  if (els.selectMissingBtn) {
+    const missingSlots = state.slots.filter((s) => !s.hasImage);
+    const hasUnqueuedMissing = missingSlots.some((s) => !state.queueKeys.has(s.key));
+    els.selectMissingBtn.hidden = !state.ctx.apiOnline || !hasUnqueuedMissing;
+    els.selectMissingBtn.disabled = state.isBusy;
+    els.selectMissingBtn.textContent = `选缺图 (${missingSlots.length})`;
+  }
   els.clearQueueBtn.hidden = state.queueKeys.size === 0;
 
   const visible =
@@ -309,9 +316,6 @@ export function renderComposer(
   els.autoBtn.hidden = isAutoRunning;
   els.stopBtn.hidden = !isAutoRunning;
   els.autoBtn.disabled = state.isBusy || !state.ctx.apiOnline || queueCount === 0;
-  if (els.pauseAfterFirstCheckbox) {
-    els.pauseAfterFirstCheckbox.disabled = isAutoRunning || state.isBusy;
-  }
   els.autoBtn.textContent =
     queueCount > 0 ? `自动逐张出图（${queueCount} 帧）` : "自动逐张出图";
 }

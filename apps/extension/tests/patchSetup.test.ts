@@ -210,13 +210,36 @@ describe("episode setup & shot continuity", () => {
     expect(s1FirstText).toContain("这是第 1 镜（共 4 镜） · 首帧");
     expect(s1FirstText).toContain("办公室工位（开场图3）");
 
-    // Shot 1 last frame
+    // Shot 1 last frame (text-only vs with first-frame image ref attached)
     const s1Last = continuityMap.get("sb:sb_1::last")!;
     expect(s1Last.shotNumber).toBe(1);
     expect(s1Last.frameRole).toBe("last");
     const s1LastText = buildShotContinuityInstruction(s1Last);
     expect(s1LastText).toContain("第 1 镜（共 4 镜）· 尾帧");
     expect(s1LastText).toContain("桌子、椅子、窗户");
+
+    const s1LastWithRefText = buildShotContinuityInstruction(s1Last, {
+      hasFirstFrameRef: true,
+    });
+    expect(s1LastWithRefText).toBe("【第 1 镜（共 4 镜）· 尾帧】");
+    expect(s1LastWithRefText).not.toContain("刚才生成");
+
+    const s1LastPromptWithRef = buildGeminiPatchPrompt({
+      slots: [slots[1]!],
+      selectedRefs: [
+        {
+          id: "first:sb:sb_1",
+          kind: "first_frame",
+          label: "同镜首帧",
+          assetUrl: `${API_URL}/api/assets/f1/file`,
+          defaultSelected: true,
+        },
+      ],
+      continuity: s1Last,
+    });
+    expect(s1LastPromptWithRef).toContain("【第 1 镜（共 4 镜）· 尾帧】");
+    expect(s1LastPromptWithRef).toContain("请严格以图1（同镜首帧）为构图、机位轴线、透视与背景布局底图做局部演进");
+    expect(s1LastPromptWithRef).not.toContain("刚才生成");
 
     // Shot 2 (same scene as Shot 1)
     const s2 = continuityMap.get("sb:sb_2")!;

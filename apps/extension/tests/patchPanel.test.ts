@@ -427,4 +427,136 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
     expect(injectedCalls[1]!.prompt).toContain("这是第 2 镜（共 2 镜）");
     expect(injectedCalls[1]!.prompt).toContain("桌子、椅子、窗户");
   });
+
+  test("select-missing queues only empty slots and auto-attaches same-shot first frame for tail frames", async () => {
+    const injectedCalls: Array<{ prompt: string; filesCount: number }> = [];
+    const g = globalThis as Record<string, unknown>;
+    savedGlobals.chrome = g.chrome;
+    savedGlobals.fetch = g.fetch;
+
+    g.chrome = {
+      storage: {
+        local: {
+          async get(key: string) {
+            return { [key]: storageMap[key] };
+          },
+          async set(items: Record<string, unknown>) {
+            Object.assign(storageMap, items);
+          },
+        },
+      },
+      tabs: {
+        async query() {
+          return [{ id: 91, url: "https://gemini.google.com/app/chat_missing" }];
+        },
+        async sendMessage(
+          _tabId: number,
+          msg: { type: string; prompt?: string; files?: unknown[] },
+        ) {
+          if (msg.type === "SCAN_GEMINI_IMAGES_V2") {
+            return {
+              extractorVersion: EXTRACTOR_VERSION,
+              chatTitle: "Missing Chat",
+              chatId: "chat_missing",
+              pageUrl: "https://gemini.google.com/app/chat_missing",
+              images: [],
+            };
+          }
+          if (msg.type === "INJECT_GEMINI_COMPOSER") {
+            const filesCount = Array.isArray(msg.files) ? msg.files.length : 0;
+            injectedCalls.push({ prompt: msg.prompt ?? "", filesCount });
+            return { ok: true, textInjected: true, filesAttached: filesCount };
+          }
+          return undefined;
+        },
+      },
+      scripting: {
+        async executeScript() {
+          return [];
+        },
+      },
+    };
+
+    g.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/assets/")) {
+        return new Response(TINY_PNG, {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const panel = createPatchPanel({
+      onSelectEpisode: () => {},
+      onEpisodeMutated: async () => {},
+    });
+
+    await panel.syncContext({
+      apiUrl: "http://127.0.0.1:17321",
+      apiOnline: true,
+      project: { id: "prj_1", name: "Demo" },
+      episodes: [{ id: "ep_1", name: "EP01" }],
+      episodeId: "ep_1",
+      chatId: "chat_missing",
+      tabId: 91,
+      episodeDetail: {
+        id: "ep_1",
+        name: "EP01",
+        canvas: {
+          nodes: [
+            { id: "n_shot1", type: "shot", data: { shotId: "sht_1" } },
+            { id: "n_img1", type: "image", data: { assetId: "ast_first" } },
+          ],
+          edges: [
+            { source: "n_img1", target: "n_shot1", data: { frameRole: "first" } },
+          ],
+        },
+        shots: [
+          {
+            id: "sht_1",
+            name: "镜 1",
+            mode: "i2v",
+            sortOrder: 0,
+            keyframePrompts: [
+              { role: "first", prompt: "首帧画面" },
+              { role: "last", prompt: "尾帧动作变化" },
+            ],
+          },
+        ],
+      },
+      characters: [],
+      projectAssets: [],
+    });
+
+    const selectMissingBtn = win.document.getElementById(
+      "patch-select-missing",
+    ) as unknown as HTMLButtonElement;
+    const filterQueueBtn = win.document.getElementById(
+      "patch-filter-queue",
+    ) as unknown as HTMLButtonElement;
+    const injectBtn = win.document.getElementById(
+      "patch-inject-btn",
+    ) as unknown as HTMLButtonElement;
+
+    expect(selectMissingBtn.hidden).toBe(false);
+    expect(selectMissingBtn.textContent).toBe("选缺图 (1)");
+
+    selectMissingBtn.click();
+    await flushMicrotasks();
+
+    expect(filterQueueBtn.textContent).toBe("待补 (1)");
+    expect(selectMissingBtn.hidden).toBe(true);
+    expect(injectBtn.textContent).toBe("填入 Gemini（1 图）");
+
+    injectBtn.click();
+    await flushMicrotasks();
+
+    expect(injectedCalls).toHaveLength(1);
+    expect(injectedCalls[0]!.filesCount).toBe(1);
+    expect(injectedCalls[0]!.prompt).toContain("图1：同镜首帧");
+    expect(injectedCalls[0]!.prompt).toContain("请严格以图1（同镜首帧）");
+    expect(injectedCalls[0]!.prompt).not.toContain("刚才生成");
+  });
 });

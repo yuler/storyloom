@@ -171,7 +171,7 @@ export class StoryloomClient {
     shotId?: string;
     frameRole?: string;
     framePosition?: number;
-  }): Promise<void> {
+  }): Promise<{ asset?: { id?: string; url?: string } } | undefined> {
     const form = new FormData();
     const mime = params.contentType?.split(";")[0]?.trim() || "image/png";
     const copy = new Uint8Array(params.bytes.byteLength);
@@ -191,7 +191,7 @@ export class StoryloomClient {
       form.append("framePosition", String(params.framePosition));
     }
 
-    await this.http.postForm<unknown>(
+    return await this.http.postForm<{ asset?: { id?: string; url?: string } }>(
       `/api/episodes/${encodeURIComponent(params.episodeId)}/canvas/images`,
       form,
     );

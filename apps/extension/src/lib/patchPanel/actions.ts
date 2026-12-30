@@ -533,7 +533,6 @@ export async function handleAutoPatchLoop(
       resolveRefsForSlot: (slot) => helpers.getResolvedRefsForSlots([slot]).selected,
       getContinuityForSlot: (slot) => helpers.getContinuityMap().get(slot.key),
       getLatestSlot: (slotKey) => state.slots.find((s) => s.key === slotKey),
-      pauseAfterFirstStage: Boolean(els.pauseAfterFirstCheckbox?.checked),
       signal: controller.signal,
       onProgress: (event) => {
         state.activeKey = event.slot.key;
@@ -556,11 +555,6 @@ export async function handleAutoPatchLoop(
       helpers.setStatus(
         `已停止自动出图（已完成 ${result.completedCount}/${result.totalCount} 帧）。`,
         "normal",
-      );
-    } else if (result.pausedAfterFirstStage) {
-      helpers.setStatus(
-        `阶段 1 首帧已全部完成（${result.completedCount}/${result.totalCount} 帧），请审图确认后再次点击「自动逐张出图」续跑阶段 2 中/尾帧。`,
-        "success",
       );
     } else if (result.error) {
       const where = result.failedSlotLabel ? `（${result.failedSlotLabel}）` : "";

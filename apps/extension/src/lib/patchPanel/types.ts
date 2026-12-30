@@ -48,6 +48,7 @@ export interface PatchPanelElements {
   episodeSelect: HTMLSelectElement;
   filterAllBtn: HTMLButtonElement;
   filterQueueBtn: HTMLButtonElement;
+  selectMissingBtn: HTMLButtonElement | null;
   clearQueueBtn: HTMLButtonElement;
   setupCardEl: HTMLElement;
   setupToggleBtn: HTMLButtonElement;
@@ -74,7 +75,6 @@ export interface PatchPanelElements {
   autoRowEl: HTMLElement;
   autoBtn: HTMLButtonElement;
   stopBtn: HTMLButtonElement;
-  pauseAfterFirstCheckbox: HTMLInputElement | null;
   previewModal: HTMLElement;
   previewTitle: HTMLElement;
   previewQueueBtn: HTMLButtonElement;
@@ -98,6 +98,9 @@ export function getPatchPanelElements(): PatchPanelElements {
     episodeSelect: document.getElementById("patch-episode-select") as HTMLSelectElement,
     filterAllBtn: document.getElementById("patch-filter-all") as HTMLButtonElement,
     filterQueueBtn: document.getElementById("patch-filter-queue") as HTMLButtonElement,
+    selectMissingBtn: document.getElementById(
+      "patch-select-missing",
+    ) as HTMLButtonElement | null,
     clearQueueBtn: document.getElementById("patch-clear-queue") as HTMLButtonElement,
     setupCardEl: document.getElementById("patch-setup-card") as HTMLElement,
     setupToggleBtn: document.getElementById("patch-setup-toggle") as HTMLButtonElement,
@@ -124,9 +127,6 @@ export function getPatchPanelElements(): PatchPanelElements {
     autoRowEl: document.getElementById("patch-auto-row") as HTMLElement,
     autoBtn: document.getElementById("patch-auto-btn") as HTMLButtonElement,
     stopBtn: document.getElementById("patch-stop-btn") as HTMLButtonElement,
-    pauseAfterFirstCheckbox: document.getElementById(
-      "patch-pause-after-first",
-    ) as HTMLInputElement | null,
     previewModal: document.getElementById("patch-preview-modal") as HTMLElement,
     previewTitle: document.getElementById("patch-preview-title") as HTMLElement,
     previewQueueBtn: document.getElementById("patch-preview-queue-btn") as HTMLButtonElement,

@@ -212,6 +212,20 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     helpers.renderFrameList();
   });
 
+  els.selectMissingBtn?.addEventListener("click", () => {
+    if (state.isBusy) return;
+    const missing = state.slots.filter((s) => !s.hasImage);
+    if (missing.length === 0) return;
+    for (const slot of missing) {
+      state.queueKeys.add(slot.key);
+    }
+    if (!state.queueKeys.has(state.activeKey)) {
+      state.activeKey = missing[0]!.key;
+    }
+    void persistQueue();
+    helpers.renderAll();
+  });
+
   els.clearQueueBtn.addEventListener("click", () => {
     state.queueKeys.clear();
     state.feedMode = "single";

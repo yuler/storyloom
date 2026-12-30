@@ -1,7 +1,9 @@
 import { extractGeminiModelImages } from "./extractor.ts";
 import {
   findGeminiSendButton,
+  hasVisibleGeminiStopButton,
   GEMINI_SEND_BUTTON_SELECTORS,
+  GEMINI_TURN_CONTAINER_SELECTORS,
   GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
   GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
   GEMINI_DROP_TARGET_SELECTORS as DROP_TARGET_SELECTORS,
@@ -335,24 +337,91 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export interface ResponseTurnSnapshot {
+  elements: Element[];
+  set: Set<Element>;
+}
+
+/**
+ * Snapshots all existing Gemini model-response turn containers before submitting a prompt,
+ * so `waitForNewGeminiImage` only accepts images inside a newly created response turn.
+ */
+export function captureResponseTurnSnapshot(doc: Document): ResponseTurnSnapshot {
+  const elements = Array.from(doc.querySelectorAll(GEMINI_TURN_CONTAINER_SELECTORS));
+  return { elements, set: new Set(elements) };
+}
+
+function getLastConnectedElement(elements: readonly Element[]): Element | null {
+  for (let i = elements.length - 1; i >= 0; i -= 1) {
+    const el = elements[i];
+    if (el && el.isConnected !== false) {
+      return el;
+    }
+  }
+  return null;
+}
+
+function isNewResponseTurnElement(
+  candidate: unknown,
+  snapshot: ResponseTurnSnapshot,
+): boolean {
+  if (!candidate || typeof candidate !== "object") return false;
+  const el = candidate as Element;
+  if (snapshot.set.has(el)) return false;
+
+  // Reject elements nested inside any pre-existing response turn container.
+  let parent = el.parentElement;
+  while (parent) {
+    if (snapshot.set.has(parent)) return false;
+    parent = parent.parentElement;
+  }
+
+  const lastBaseline = getLastConnectedElement(snapshot.elements);
+  if (!lastBaseline) return true;
+
+  if (typeof lastBaseline.compareDocumentPosition === "function") {
+    const pos = lastBaseline.compareDocumentPosition(el);
+    const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
+    const CONTAINED_BY = 16; // Node.DOCUMENT_POSITION_CONTAINED_BY
+    return (pos & FOLLOWING) !== 0 && (pos & CONTAINED_BY) === 0;
+  }
+  return true;
+}
+
 /**
  * Clicks Gemini's enabled send button, falling back to dispatching Enter on the editor.
- * When a send button exists but is disabled (e.g. attachments still uploading), waits
- * for it to become enabled instead of falling back, and fails if it stays disabled.
+ * Waits for any in-progress generation (Stop button) to finish and for the send button
+ * to become enabled (e.g. attachments still uploading), failing if still busy/disabled.
  */
 export async function submitGeminiComposer(
   doc: Document,
-  options?: { readyTimeoutMs?: number; pollMs?: number },
+  options?: {
+    readyTimeoutMs?: number;
+    pollMs?: number;
+    onBeforeSubmit?: () => void;
+  },
 ): Promise<SubmitComposerResponse> {
   const readyTimeoutMs = options?.readyTimeoutMs ?? DEFAULT_SEND_READY_TIMEOUT_MS;
   const pollMs = options?.pollMs ?? SEND_READY_POLL_MS;
-  let sendBtn = findGeminiSendButton<HTMLElement>(doc);
   const deadline = Date.now() + readyTimeoutMs;
+
+  while (hasVisibleGeminiStopButton(doc) && Date.now() < deadline) {
+    await delay(pollMs);
+  }
+  if (hasVisibleGeminiStopButton(doc)) {
+    return {
+      ok: false,
+      error: "Gemini 仍在生成上一轮回复，超过等待时间未空闲，已停止自动发送。",
+    };
+  }
+
+  let sendBtn = findGeminiSendButton<HTMLElement>(doc);
   while (!sendBtn && hasGeminiSendButton(doc) && Date.now() < deadline) {
     await delay(pollMs);
     sendBtn = findGeminiSendButton<HTMLElement>(doc);
   }
   if (sendBtn && typeof sendBtn.click === "function") {
+    options?.onBeforeSubmit?.();
     sendBtn.click();
     return { ok: true, method: "button" };
   }
@@ -365,6 +434,7 @@ export async function submitGeminiComposer(
 
   const editor = findGeminiEditor(doc);
   if (editor) {
+    options?.onBeforeSubmit?.();
     editor.focus();
     const keyInit: KeyboardEventInit = {
       key: "Enter",
@@ -389,8 +459,12 @@ function findNewModelImages(
   doc: Document,
   pageUrl: string,
   baselineSet: ReadonlySet<string>,
+  turnSnapshot: ResponseTurnSnapshot,
 ): ExtractedImage[] {
-  const scan = extractGeminiModelImages(doc, pageUrl);
+  const scan = extractGeminiModelImages(doc, pageUrl, {
+    requireModelContainer: true,
+    acceptTurnElement: (turnEl) => isNewResponseTurnElement(turnEl, turnSnapshot),
+  });
   return scan.images.filter((img) => {
     const key = canonicalImageKey(img.originalUrl);
     return Boolean(key) && !baselineSet.has(key);
@@ -399,8 +473,9 @@ function findNewModelImages(
 
 /**
  * Watches the Gemini DOM via MutationObserver + periodic polling until a new
- * model-generated image (not present in `baselineKeys`) appears, then waits briefly
- * for the full-resolution URL to settle before returning.
+ * model-generated image appears inside a NEW response turn created after submit
+ * and Gemini finishes generating (Stop button gone), then waits briefly for
+ * the full-resolution URL to settle before returning.
  */
 export function waitForNewGeminiImage(
   doc: Document,
@@ -411,6 +486,7 @@ export function waitForNewGeminiImage(
     settleMs?: number;
     pollMs?: number;
     signal?: AbortSignal;
+    baselineTurnSnapshot?: ResponseTurnSnapshot;
   },
 ): Promise<WaitForGeminiImageResponse> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_WAIT_IMAGE_TIMEOUT_MS;
@@ -418,6 +494,8 @@ export function waitForNewGeminiImage(
   const pollMs = options?.pollMs ?? DEFAULT_WAIT_IMAGE_POLL_MS;
   const signal = options?.signal;
   const baselineSet = new Set(baselineKeys.filter(Boolean));
+  const turnSnapshot =
+    options?.baselineTurnSnapshot ?? captureResponseTurnSnapshot(doc);
 
   if (signal?.aborted) {
     return Promise.resolve({
@@ -471,7 +549,15 @@ export function waitForNewGeminiImage(
 
     const check = () => {
       if (finished) return;
-      const found = findNewModelImages(doc, pageUrl, baselineSet);
+      if (hasVisibleGeminiStopButton(doc)) {
+        if (settleTimer !== null) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+        return;
+      }
+
+      const found = findNewModelImages(doc, pageUrl, baselineSet, turnSnapshot);
       if (found.length === 0) return;
 
       if (settleMs <= 0) {
@@ -481,11 +567,20 @@ export function waitForNewGeminiImage(
 
       if (settleTimer === null) {
         settleTimer = setTimeout(() => {
-          const settledImages = findNewModelImages(doc, pageUrl, baselineSet);
-          finish({
-            ok: true,
-            images: settledImages.length > 0 ? settledImages : found,
-          });
+          settleTimer = null;
+          if (finished) return;
+          if (hasVisibleGeminiStopButton(doc)) return;
+          const settledImages = findNewModelImages(
+            doc,
+            pageUrl,
+            baselineSet,
+            turnSnapshot,
+          );
+          if (settledImages.length > 0) {
+            finish({ ok: true, images: settledImages });
+          } else {
+            finish({ ok: true, images: found });
+          }
         }, settleMs);
       }
     };
@@ -499,13 +594,15 @@ export function waitForNewGeminiImage(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src", "srcset"],
+        attributeFilter: ["src", "srcset", "aria-label", "disabled"],
       });
     }
 
     pollTimer = setInterval(check, pollMs);
     timeoutTimer = setTimeout(() => {
-      const lastChance = findNewModelImages(doc, pageUrl, baselineSet);
+      const lastChance = hasVisibleGeminiStopButton(doc)
+        ? []
+        : findNewModelImages(doc, pageUrl, baselineSet, turnSnapshot);
       if (lastChance.length > 0) {
         finish({ ok: true, images: lastChance });
       } else {
