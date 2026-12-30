@@ -392,6 +392,57 @@ describe("ffmpeg stitch execution", () => {
     expect(outInfo.durationSec).toBeLessThan(3.1);
   });
 
+  it("stitches continueFromPrev concat followed by xfade without timebase mismatch", async () => {
+    const info1 = await probeClip(clip1);
+    const info2 = await probeClip(clip2);
+    const outPath = path.join(tmpDir, "out-chained-then-xfade.mp4");
+
+    await runFfmpegStitch({
+      clips: [
+        {
+          shotId: "s1",
+          shotName: "1",
+          subtitle: "",
+          generationId: "g1",
+          assetId: "a1",
+          filePath: clip1,
+          ...info1,
+        },
+        {
+          shotId: "s2",
+          shotName: "2",
+          subtitle: "",
+          continueFromPrev: true,
+          generationId: "g2",
+          assetId: "a2",
+          filePath: clip2,
+          ...info2,
+        },
+        {
+          shotId: "s3",
+          shotName: "3",
+          subtitle: "",
+          continueFromPrev: false,
+          generationId: "g3",
+          assetId: "a3",
+          filePath: clip1,
+          ...info1,
+        },
+      ],
+      outVideoPath: outPath,
+      muteAudio: false,
+      burnSubtitles: false,
+      transition: "fade",
+      effectiveTransSec: 0.35,
+    });
+
+    const outInfo = await probeClip(outPath);
+    expect(outInfo.hasAudio).toBe(true);
+    // 1.5 + (1.5 - 1/24) + (1.5 - 0.35) ≈ 4.11s
+    expect(outInfo.durationSec).toBeGreaterThan(3.95);
+    expect(outInfo.durationSec).toBeLessThan(4.25);
+  });
+
   it("stitches muted video with hard cut", async () => {
     const info1 = await probeClip(clip1);
     const info2 = await probeClip(clip2);

@@ -334,7 +334,7 @@ export async function runFfmpegStitch(options: {
           : clips[i].durationSec;
         const nextV = `xv${i}`;
         if (isChained) {
-          filters.push(`[${curV}][v${i}]concat=n=2:v=1:a=0[${nextV}]`);
+          filters.push(`[${curV}][v${i}]concat=n=2:v=1:a=0,fps=24[${nextV}]`);
           curV = nextV;
           if (!muteAudio) {
             const nextA = `xa${i}`;
@@ -415,7 +415,7 @@ export async function runFfmpegStitch(options: {
     proc.exited,
   ]);
   if (exitCode !== 0) {
-    const tail = stderr.trim().split("\n").slice(-10).join("\n");
+    const tail = stderr.trim().split("\n").slice(-25).join("\n");
     throw new Error(`ffmpeg 合成失败 (exit ${exitCode}): ${tail}`);
   }
 }
