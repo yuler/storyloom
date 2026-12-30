@@ -48,6 +48,96 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* Step 1: Episode Setup Card */
+.patch-setup-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.patch-setup-card[data-fed="true"] {
+  background: var(--surface);
+}
+
+.patch-setup-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.patch-setup-badge {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.patch-setup-card[data-fed="true"] .patch-setup-badge {
+  background: rgba(34, 197, 94, 0.16);
+  color: #22c55e;
+}
+
+.patch-setup-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.patch-setup-caret {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.patch-setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.patch-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.patch-setup-btn {
+  width: 100%;
+  height: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.patch-setup-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
+}
+
 .patch-frame-list {
   flex: 1;
   min-height: 0;
@@ -200,6 +290,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.patch-refs-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.patch-refs-toggle:hover .patch-refs-title {
+  color: var(--text);
 }
 
 .patch-refs-title {

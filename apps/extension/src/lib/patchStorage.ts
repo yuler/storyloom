@@ -1,7 +1,9 @@
-import type { PersistedPatchBaseline } from "./types.ts";
+import type { PersistedEpisodeSetup, PersistedPatchBaseline } from "./types.ts";
 
 const PATCH_BASELINES_KEY = "storyloom_ext_patch_baselines_v1";
+const EPISODE_SETUP_KEY = "storyloom_ext_episode_setup_v1";
 const MAX_BASELINE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_SETUP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface BaselineScope {
   episodeId: string;
@@ -119,4 +121,90 @@ export async function clearPatchBaseline(episodeId: string): Promise<void> {
   } catch {
     // Ignore storage write failures
   }
+}
+
+function setupScopeKey(scope: BaselineScope): string {
+  const chat = scope.chatId?.trim();
+  if (chat) return `${scope.episodeId}::chat:${chat}`;
+  if (typeof scope.tabId === "number") return `${scope.episodeId}::tab:${scope.tabId}`;
+  return `${scope.episodeId}::default`;
+}
+
+export function normalizePersistedEpisodeSetup(
+  raw: unknown,
+  now = Date.now(),
+): PersistedEpisodeSetup | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Partial<PersistedEpisodeSetup>;
+  const fedAt =
+    typeof record.fedAt === "number" && Number.isFinite(record.fedAt)
+      ? record.fedAt
+      : 0;
+  if (!fedAt || now - fedAt > MAX_SETUP_AGE_MS) return null;
+  const refCount =
+    typeof record.refCount === "number" && Number.isFinite(record.refCount)
+      ? Math.max(0, Math.round(record.refCount))
+      : 0;
+  return {
+    fedAt,
+    refCount,
+    ...(typeof record.tabId === "number" ? { tabId: record.tabId } : {}),
+    ...(typeof record.chatId === "string" && record.chatId.trim()
+      ? { chatId: record.chatId.trim() }
+      : {}),
+  };
+}
+
+export async function loadEpisodeSetupState(
+  scope: BaselineScope,
+): Promise<PersistedEpisodeSetup | null> {
+  if (!scope.episodeId) return null;
+  try {
+    const result = await chrome.storage.local.get(EPISODE_SETUP_KEY);
+    const map = result?.[EPISODE_SETUP_KEY] as Record<string, unknown> | undefined;
+    if (!map) return null;
+    const direct = normalizePersistedEpisodeSetup(map[setupScopeKey(scope)]);
+    if (direct) return direct;
+    // If the user fed setup on `/app` (no chatId yet) and then sent the message so Gemini
+    // assigned a chatId on the same tab, fall back to the tab-scoped record.
+    if (scope.chatId && typeof scope.tabId === "number") {
+      const tabFallback = normalizePersistedEpisodeSetup(
+        map[`${scope.episodeId}::tab:${scope.tabId}`],
+      );
+      if (tabFallback) return tabFallback;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveEpisodeSetupState(
+  scope: BaselineScope,
+  refCount: number,
+): Promise<PersistedEpisodeSetup | null> {
+  if (!scope.episodeId) return null;
+  const entry: PersistedEpisodeSetup = {
+    fedAt: Date.now(),
+    refCount: Math.max(0, Math.round(refCount)),
+    ...(typeof scope.tabId === "number" ? { tabId: scope.tabId } : {}),
+    ...(scope.chatId?.trim() ? { chatId: scope.chatId.trim() } : {}),
+  };
+  try {
+    const result = await chrome.storage.local.get(EPISODE_SETUP_KEY);
+    const prev =
+      (result?.[EPISODE_SETUP_KEY] as Record<string, PersistedEpisodeSetup> | undefined) ??
+      {};
+    const next: Record<string, PersistedEpisodeSetup> = {
+      ...prev,
+      [setupScopeKey(scope)]: entry,
+    };
+    if (typeof scope.tabId === "number" && !scope.chatId?.trim()) {
+      next[`${scope.episodeId}::tab:${scope.tabId}`] = entry;
+    }
+    await chrome.storage.local.set({ [EPISODE_SETUP_KEY]: next });
+  } catch {
+    // Ignore storage write failures
+  }
+  return entry;
 }

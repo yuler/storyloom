@@ -1,5 +1,6 @@
 import { fetchSingleImage, type FetchBinaryResult } from "./downloader.ts";
 import { buildGeminiPatchPrompt } from "./patchData.ts";
+import type { ShotContinuityContext } from "./patchSetup.ts";
 import { clearPatchBaseline, savePatchBaseline } from "./patchStorage.ts";
 import {
   abortWaitGeminiTabImage,
@@ -177,6 +178,8 @@ export async function runAutoPatchLoop(params: {
   apiUrl: string;
   refineNote: string;
   resolveRefsForSlot: (slot: EpisodeKeyframeSlot) => ReferenceImageCandidate[];
+  /** Optional continuity lookup so each auto-loop shot carries shot number & scene lock rules. */
+  getContinuityForSlot?: (slot: EpisodeKeyframeSlot) => ShotContinuityContext | undefined;
   /** Optional live slot lookup so Stage 2 picks up freshly backfilled firstFrameAssetUrl after Stage 1. */
   getLatestSlot?: (slotKey: string) => EpisodeKeyframeSlot | undefined;
   /** When true, pause after finishing all Stage 1 (`first`) frames if Stage 2 (`middle`/`last`) frames remain. */
@@ -269,6 +272,7 @@ export async function runAutoPatchLoop(params: {
         slots: [slot],
         selectedRefs,
         refineNote: params.refineNote,
+        continuity: params.getContinuityForSlot?.(slot),
       });
 
       const files: InjectComposerFile[] = [];

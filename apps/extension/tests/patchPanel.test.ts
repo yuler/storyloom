@@ -255,4 +255,176 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
         .ep_1,
     ).toBeUndefined();
   });
+
+  test("feeds Step 1 setup with images then injects Step 2 shots as text-only with continuity", async () => {
+    const scanResult: ScanResult = {
+      extractorVersion: EXTRACTOR_VERSION,
+      chatTitle: "Setup Chat",
+      chatId: "chat_setup_1",
+      pageUrl: "https://gemini.google.com/app/chat_setup_1",
+      images: [],
+    };
+
+    const injectedCalls: Array<{ prompt: string; filesCount: number }> = [];
+    const g = globalThis as Record<string, unknown>;
+    savedGlobals.chrome = g.chrome;
+    savedGlobals.fetch = g.fetch;
+
+    g.chrome = {
+      storage: {
+        local: {
+          async get(key: string) {
+            return { [key]: storageMap[key] };
+          },
+          async set(items: Record<string, unknown>) {
+            Object.assign(storageMap, items);
+          },
+        },
+      },
+      tabs: {
+        async query() {
+          return [{ id: 88, url: "https://gemini.google.com/app/chat_setup_1" }];
+        },
+        async sendMessage(
+          _tabId: number,
+          msg: { type: string; prompt?: string; files?: unknown[] },
+        ) {
+          if (msg.type === "SCAN_GEMINI_IMAGES_V2") {
+            return scanResult;
+          }
+          if (msg.type === "INJECT_GEMINI_COMPOSER") {
+            const filesCount = Array.isArray(msg.files) ? msg.files.length : 0;
+            injectedCalls.push({ prompt: msg.prompt ?? "", filesCount });
+            return { ok: true, textInjected: true, filesAttached: filesCount };
+          }
+          return undefined;
+        },
+      },
+      scripting: {
+        async executeScript() {
+          return [];
+        },
+      },
+    };
+
+    g.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/assets/")) {
+        return new Response(TINY_PNG, {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const panel = createPatchPanel({
+      onSelectEpisode: () => {},
+      onEpisodeMutated: async () => {},
+    });
+
+    await panel.syncContext({
+      apiUrl: "http://127.0.0.1:17321",
+      apiOnline: true,
+      project: { id: "prj_1", name: "Demo" },
+      episodes: [{ id: "ep_1", name: "EP01" }],
+      episodeId: "ep_1",
+      chatId: "chat_setup_1",
+      tabId: 88,
+      episodeDetail: {
+        id: "ep_1",
+        name: "EP01",
+        storyboard: {
+          characterIds: ["chr_1"],
+          projectAssetIds: ["pas_1"],
+          shots: [
+            {
+              id: "sb_1",
+              order: 1,
+              title: "第一镜",
+              mode: "i2v",
+              characterIds: ["chr_1"],
+              projectAssetIds: ["pas_1"],
+              keyframes: [{ role: "first", prompt: "办公室里小林坐着" }],
+            },
+            {
+              id: "sb_2",
+              order: 2,
+              title: "第二镜",
+              mode: "i2v",
+              characterIds: ["chr_1"],
+              projectAssetIds: ["pas_1"],
+              keyframes: [{ role: "first", prompt: "小林抬头看屏幕" }],
+            },
+          ],
+        },
+      },
+      characters: [
+        {
+          id: "chr_1",
+          name: "小林",
+          images: [
+            {
+              id: "img_1",
+              kind: "portrait",
+              isDefault: true,
+              assetUrl: "/api/assets/char1/file",
+            },
+          ],
+        },
+      ],
+      projectAssets: [
+        {
+          id: "pas_1",
+          projectId: "prj_1",
+          kind: "scene",
+          name: "办公室工位",
+          images: [
+            { id: "pai_1", isDefault: true, assetUrl: "/api/assets/scene1/file" },
+          ],
+        },
+      ],
+    });
+
+    const setupCard = win.document.getElementById("patch-setup-card") as unknown as HTMLElement;
+    const setupBody = win.document.getElementById("patch-setup-body") as unknown as HTMLElement;
+    const setupBtn = win.document.getElementById(
+      "patch-setup-inject-btn",
+    ) as unknown as HTMLButtonElement;
+    const refsList = win.document.getElementById("patch-refs-list") as unknown as HTMLElement;
+    const injectBtn = win.document.getElementById(
+      "patch-inject-btn",
+    ) as unknown as HTMLButtonElement;
+
+    // Initial state: setup card expanded, per-shot refs collapsed & 0 images
+    expect(setupCard.dataset.fed).toBe("false");
+    expect(setupBody.hidden).toBe(false);
+    expect(refsList.hidden).toBe(true);
+    expect(injectBtn.textContent).toBe("填入 Gemini（纯文字）");
+
+    // Step 1: inject episode setup (2 images + captions + rules)
+    setupBtn.click();
+    await flushMicrotasks();
+
+    expect(injectedCalls).toHaveLength(1);
+    expect(injectedCalls[0]!.filesCount).toBe(2);
+    expect(injectedCalls[0]!.prompt).toContain("图1：角色·小林");
+    expect(injectedCalls[0]!.prompt).toContain("图2：场景·办公室工位");
+    expect(injectedCalls[0]!.prompt).toContain("先不要生成任何图片");
+    expect(setupCard.dataset.fed).toBe("true");
+    expect(setupBody.hidden).toBe(true);
+
+    // Step 2: select Shot 2 and inject -> 0 images + same-scene continuity lock
+    const rows = Array.from(
+      win.document.querySelectorAll(".patch-row"),
+    ) as unknown as HTMLElement[];
+    rows[1]!.click();
+    injectBtn.click();
+    await flushMicrotasks();
+
+    expect(injectedCalls).toHaveLength(2);
+    expect(injectedCalls[1]!.filesCount).toBe(0);
+    expect(injectedCalls[1]!.prompt).toContain("这是第 2 镜（共 2 镜）");
+    expect(injectedCalls[1]!.prompt).toContain("桌子、椅子、窗户");
+  });
 });

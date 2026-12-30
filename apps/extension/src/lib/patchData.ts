@@ -10,6 +10,10 @@ import type {
   StoryloomProject,
   StoryloomProjectAsset,
 } from "./types.ts";
+import {
+  buildShotContinuityInstruction,
+  type ShotContinuityContext,
+} from "./patchSetup.ts";
 import { canonicalImageKey } from "./url.ts";
 
 export const PATCH_BATCH_SOFT_LIMIT = 8;
@@ -403,12 +407,10 @@ function pickPrimaryCharacterImage(
 }
 
 /**
- * Resolves selectable reference image candidates for one or more target keyframe slots:
- * - Primary portrait (or avatar fallback) for each referenced character (default ON)
- *   plus collapsible secondary character images (default OFF)
- * - Default image for each referenced project asset (default ON)
- * - Same-shot first frame (default OFF, for pose/framing lock on middle/last frames)
- * - Current image (default OFF, single-frame only, for local micro-edits)
+ * Resolves selectable reference image candidates for one or more target keyframe slots.
+ * All candidates default to OFF (0 images attached) because the two-step workflow feeds
+ * character portraits and scene/prop assets once up front in Step 1; users can still
+ * manually opt in individual refs per shot if Gemini drifts.
  */
 export function resolveReferenceCandidates(params: {
   targetSlots: readonly EpisodeKeyframeSlot[];
@@ -455,11 +457,11 @@ export function resolveReferenceCandidates(params: {
         ? "主底图·锁定机位与背景布局"
         : "锁定机位与坐姿",
       assetUrl: slot.firstFrameAssetUrl,
-      defaultSelected: isFollowupSlot,
+      defaultSelected: false,
     });
   }
 
-  // Stage 2 (middle/last with first frame anchor): put first_frame FIRST as 图 1.
+  // Put first_frame first when available for middle/last slots so manual rescue pins it as 图1.
   if (lockFirstFrameForFollowup) {
     candidates.push(...firstFrameCandidates);
   }
@@ -480,7 +482,7 @@ export function resolveReferenceCandidates(params: {
           label: `角色·${ch.name}`,
           sublabel: primary.label?.trim() || kindLabel,
           assetUrl: url,
-          defaultSelected: true,
+          defaultSelected: false,
           characterId: ch.id,
           isSecondary: false,
         });
@@ -514,17 +516,13 @@ export function resolveReferenceCandidates(params: {
     const url = resolveApiAssetUrl(apiUrl, chosen.assetUrl, undefined);
     if (!url) continue;
     const kindLabel = ASSET_KIND_LABELS[pas.kind] ?? "素材";
-    // For Stage 2 follow-up frames anchored on first_frame, uncheck scene refs by default
-    // so Gemini does not redraw the locked camera perspective/background from the scene sheet.
-    const defaultSelected =
-      lockFirstFrameForFollowup && pas.kind === "scene" ? false : true;
     candidates.push({
       id: `pas:${pas.id}:${chosen.id}`,
       kind: "project_asset",
       label: `${kindLabel}·${pas.name}`,
       sublabel: kindLabel,
       assetUrl: url,
-      defaultSelected,
+      defaultSelected: false,
     });
   }
 
@@ -549,14 +547,17 @@ export function resolveReferenceCandidates(params: {
 
 /**
  * Builds the Gemini prompt text for either single-frame patching or small-batch generation,
- * automatically annotating attached reference images by 1-based index.
+ * automatically annotating attached reference images (when manually selected) and
+ * injecting shot-number + scene-element continuity rules.
  */
 export function buildGeminiPatchPrompt(params: {
   slots: readonly EpisodeKeyframeSlot[];
   selectedRefs: readonly ReferenceImageCandidate[];
   refineNote?: string;
+  continuity?: ShotContinuityContext;
+  continuityBySlotKey?: ReadonlyMap<string, ShotContinuityContext>;
 }): string {
-  const { slots, selectedRefs } = params;
+  const { slots, selectedRefs, continuity, continuityBySlotKey } = params;
   const refineNote = (params.refineNote ?? "").trim();
   if (slots.length === 0) return "";
 
@@ -589,6 +590,7 @@ export function buildGeminiPatchPrompt(params: {
 
   if (slots.length === 1) {
     const slot = slots[0]!;
+    const slotContinuity = continuity ?? continuityBySlotKey?.get(slot.key);
     if (hasCurrentImage && refineNote) {
       lines.push(
         `请基于附件中的「当前旧图」进行局部微调，不要大改构图与画风，重点修改：${refineNote}`,
@@ -604,6 +606,10 @@ export function buildGeminiPatchPrompt(params: {
       );
       lines.push(slot.prompt);
     } else if (isFollowupLock) {
+      if (slotContinuity) {
+        lines.push(buildShotContinuityInstruction(slotContinuity));
+        lines.push("");
+      }
       if (refineNote) {
         lines.push(`【特别微调要求】${refineNote}`);
         lines.push("");
@@ -613,6 +619,10 @@ export function buildGeminiPatchPrompt(params: {
       );
       lines.push(slot.prompt);
     } else {
+      if (slotContinuity) {
+        lines.push(buildShotContinuityInstruction(slotContinuity));
+        lines.push("");
+      }
       if (refineNote) {
         lines.push(`【特别微调要求】${refineNote}`);
         lines.push("");
@@ -634,7 +644,11 @@ export function buildGeminiPatchPrompt(params: {
   }
   lines.push("");
   slots.forEach((slot, idx) => {
+    const slotContinuity = continuityBySlotKey?.get(slot.key);
     lines.push(`第 ${idx + 1} 张（${slot.label}）：`);
+    if (slotContinuity) {
+      lines.push(buildShotContinuityInstruction(slotContinuity));
+    }
     lines.push(slot.prompt || "（无提示词）");
     lines.push("");
   });

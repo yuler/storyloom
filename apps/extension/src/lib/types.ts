@@ -80,6 +80,13 @@ export interface PersistedPatchBaseline {
   updatedAt: number;
 }
 
+export interface PersistedEpisodeSetup {
+  fedAt: number;
+  refCount: number;
+  tabId?: number;
+  chatId?: string;
+}
+
 export type ExtensionMessage =
   | { type: "SCAN_GEMINI_IMAGES_V2" }
   | { type: "FETCH_BLOB_IMAGE"; url: string }
@@ -121,7 +128,7 @@ export type StoryloomCharacterImage = Pick<CharacterImage, "id"> & {
 } & Partial<Pick<CharacterImage, "label" | "isDefault" | "assetId" | "assetUrl">>;
 
 export type StoryloomCharacter = Pick<Character, "id" | "name"> &
-  Partial<Pick<Character, "summary">> & {
+  Partial<Pick<Character, "summary" | "description">> & {
     images?: StoryloomCharacterImage[];
   };
 
@@ -132,6 +139,9 @@ export interface StoryloomEpisodeSummary {
 }
 
 export type StoryloomProject = Pick<Project, "id" | "name" | "archivedAt"> & {
+  stylePrefix?: string;
+  styleSuffix?: string;
+  defaults?: { width?: number | null; height?: number | null };
   episodes?: StoryloomEpisodeSummary[];
   cast?: Array<Pick<ProjectCastMember, "characterId" | "portraitImageId">>;
 };
@@ -164,6 +174,7 @@ export type StoryloomStoryboardShot = Pick<
 export interface StoryloomEpisodeDetail {
   id: string;
   name: string;
+  defaults?: { width?: number | null; height?: number | null };
   canvas?: {
     nodes?: Array<
       Pick<CanvasNode, "id"> & {
@@ -174,7 +185,10 @@ export interface StoryloomEpisodeDetail {
     edges?: Array<Pick<CanvasEdge, "source" | "target" | "data">>;
   };
   storyboard?: {
+    story?: string;
+    styleHint?: string;
     characterIds?: string[];
+    projectAssetIds?: string[];
     shots?: StoryloomStoryboardShot[];
   } | null;
   shots?: Array<{

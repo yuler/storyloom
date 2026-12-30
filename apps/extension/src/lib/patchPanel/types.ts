@@ -8,6 +8,10 @@ import type {
   StoryloomProject,
   StoryloomProjectAsset,
 } from "../types.ts";
+import type {
+  EpisodeSetupCandidate,
+  ShotContinuityContext,
+} from "../patchSetup.ts";
 
 export interface PatchPanelContext {
   apiUrl: string;
@@ -18,6 +22,8 @@ export interface PatchPanelContext {
   episodeDetail: StoryloomEpisodeDetail | null;
   characters: StoryloomCharacter[];
   projectAssets: StoryloomProjectAsset[];
+  chatId?: string;
+  tabId?: number | null;
 }
 
 export interface PatchPanelCallbacks {
@@ -43,11 +49,22 @@ export interface PatchPanelElements {
   filterAllBtn: HTMLButtonElement;
   filterQueueBtn: HTMLButtonElement;
   clearQueueBtn: HTMLButtonElement;
+  setupCardEl: HTMLElement;
+  setupToggleBtn: HTMLButtonElement;
+  setupBadgeEl: HTMLElement;
+  setupTitleEl: HTMLElement;
+  setupCaretEl: HTMLElement;
+  setupBodyEl: HTMLElement;
+  setupWarnEl: HTMLElement;
+  setupRefsEl: HTMLElement;
+  setupInjectBtn: HTMLButtonElement;
   frameListEl: HTMLElement;
   modeSingleBtn: HTMLButtonElement;
   modeBatchBtn: HTMLButtonElement;
   activeLabelEl: HTMLElement;
   batchWarnEl: HTMLElement;
+  refsToggleBtn: HTMLButtonElement;
+  refsTitleEl: HTMLElement;
   refsWrapEl: HTMLElement;
   refsMoreBtn: HTMLButtonElement;
   refineInput: HTMLTextAreaElement;
@@ -82,11 +99,22 @@ export function getPatchPanelElements(): PatchPanelElements {
     filterAllBtn: document.getElementById("patch-filter-all") as HTMLButtonElement,
     filterQueueBtn: document.getElementById("patch-filter-queue") as HTMLButtonElement,
     clearQueueBtn: document.getElementById("patch-clear-queue") as HTMLButtonElement,
+    setupCardEl: document.getElementById("patch-setup-card") as HTMLElement,
+    setupToggleBtn: document.getElementById("patch-setup-toggle") as HTMLButtonElement,
+    setupBadgeEl: document.getElementById("patch-setup-badge") as HTMLElement,
+    setupTitleEl: document.getElementById("patch-setup-title") as HTMLElement,
+    setupCaretEl: document.getElementById("patch-setup-caret") as HTMLElement,
+    setupBodyEl: document.getElementById("patch-setup-body") as HTMLElement,
+    setupWarnEl: document.getElementById("patch-setup-warn") as HTMLElement,
+    setupRefsEl: document.getElementById("patch-setup-refs") as HTMLElement,
+    setupInjectBtn: document.getElementById("patch-setup-inject-btn") as HTMLButtonElement,
     frameListEl: document.getElementById("patch-frame-list") as HTMLElement,
     modeSingleBtn: document.getElementById("patch-mode-single") as HTMLButtonElement,
     modeBatchBtn: document.getElementById("patch-mode-batch") as HTMLButtonElement,
     activeLabelEl: document.getElementById("patch-active-label") as HTMLElement,
     batchWarnEl: document.getElementById("patch-batch-warn") as HTMLElement,
+    refsToggleBtn: document.getElementById("patch-refs-toggle") as HTMLButtonElement,
+    refsTitleEl: document.getElementById("patch-refs-title") as HTMLElement,
     refsWrapEl: document.getElementById("patch-refs-list") as HTMLElement,
     refsMoreBtn: document.getElementById("patch-refs-more") as HTMLButtonElement,
     refineInput: document.getElementById("patch-refine-input") as HTMLTextAreaElement,
@@ -125,6 +153,10 @@ export interface PatchPanelState {
   lastAnchorKey: string | null;
   filterMode: "all" | "queue";
   feedMode: "single" | "batch";
+  setupFed: boolean;
+  setupExpanded: boolean;
+  setupRefOverrides: Map<string, boolean>;
+  refsExpanded: boolean;
   showSecondaryRefs: boolean;
   refOverrides: Map<string, boolean>;
   previewIndex: number;
@@ -141,10 +173,17 @@ export interface ResolvedRefs {
   hasSecondary: boolean;
 }
 
+export interface ResolvedSetupRefs {
+  all: EpisodeSetupCandidate[];
+  selected: EpisodeSetupCandidate[];
+}
+
 export interface PatchPanelHelpers {
   setStatus: (message: string, tone?: "normal" | "success" | "error") => void;
   getActiveSlot: () => EpisodeKeyframeSlot | null;
   getTargetSlots: () => EpisodeKeyframeSlot[];
+  getResolvedSetupRefs: () => ResolvedSetupRefs;
+  getContinuityMap: () => Map<string, ShotContinuityContext>;
   getResolvedRefsForSlots: (targetSlots: readonly EpisodeKeyframeSlot[]) => ResolvedRefs;
   getResolvedRefs: () => ResolvedRefs;
   persistQueue: () => Promise<void>;
@@ -153,6 +192,7 @@ export interface PatchPanelHelpers {
   closePreview: () => void;
   closeBackfillModal: () => void;
   renderAll: () => void;
+  renderSetupCard: () => void;
   renderFrameList: () => void;
   renderComposer: () => void;
 }

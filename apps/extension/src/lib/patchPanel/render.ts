@@ -1,10 +1,76 @@
 import { PATCH_BATCH_SOFT_LIMIT } from "../patchData.ts";
+import { SETUP_REFS_SOFT_LIMIT } from "../patchSetup.ts";
 import { toggleSelectionWithRange } from "../selection.ts";
 import type {
   PatchPanelElements,
   PatchPanelHelpers,
   PatchPanelState,
 } from "./types.ts";
+
+export function renderSetupCard(
+  els: PatchPanelElements,
+  state: PatchPanelState,
+  helpers: PatchPanelHelpers,
+): void {
+  const hasEpisode = state.ctx.apiOnline && Boolean(state.ctx.episodeDetail);
+  els.setupCardEl.hidden = !hasEpisode;
+  if (!hasEpisode) return;
+
+  const { all, selected } = helpers.getResolvedSetupRefs();
+  els.setupCardEl.dataset.fed = String(state.setupFed);
+  els.setupToggleBtn.setAttribute("aria-expanded", String(state.setupExpanded));
+  els.setupBadgeEl.textContent = state.setupFed ? "✓" : "①";
+  els.setupTitleEl.textContent = state.setupFed
+    ? `已喂本集设定（${selected.length} 图 · 点击展开重喂）`
+    : `第一步：开场喂设定（${selected.length}/${all.length} 图 + 图注规则）`;
+  els.setupCaretEl.textContent = state.setupExpanded ? "▴" : "▾";
+  els.setupBodyEl.hidden = !state.setupExpanded;
+
+  if (selected.length > SETUP_REFS_SOFT_LIMIT) {
+    els.setupWarnEl.hidden = false;
+    els.setupWarnEl.textContent = `已选 ${selected.length} 张设定图，Gemini 单条消息建议不超过 ${SETUP_REFS_SOFT_LIMIT} 张，可点击取消非必需素材。`;
+  } else {
+    els.setupWarnEl.hidden = true;
+  }
+
+  els.setupRefsEl.innerHTML = "";
+  if (all.length === 0) {
+    els.setupRefsEl.innerHTML = `<span class="patch-refs-empty">本集暂无角色/素材设定图，将仅填入文字规则</span>`;
+  } else {
+    const frag = document.createDocumentFragment();
+    for (const ref of all) {
+      const checked = selected.some((s) => s.id === ref.id);
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "patch-ref-chip";
+      chip.dataset.selected = String(checked);
+      chip.dataset.kind = ref.kind;
+      chip.title = ref.sublabel ? `${ref.label} · ${ref.sublabel}` : ref.label;
+
+      const img = document.createElement("img");
+      img.src = ref.assetUrl;
+      img.alt = ref.label;
+      const text = document.createElement("span");
+      text.className = "patch-ref-label";
+      text.textContent = ref.label;
+
+      chip.append(img, text);
+      chip.addEventListener("click", () => {
+        if (state.isBusy) return;
+        state.setupRefOverrides.set(ref.id, !checked);
+        helpers.renderSetupCard();
+      });
+      frag.appendChild(chip);
+    }
+    els.setupRefsEl.appendChild(frag);
+  }
+
+  els.setupInjectBtn.disabled = state.isBusy || !state.ctx.apiOnline || state.slots.length === 0;
+  els.setupInjectBtn.textContent =
+    selected.length > 0
+      ? `填入开场设定（${selected.length} 图 + 图注规则）`
+      : "填入开场设定（纯文字规则）";
+}
 
 export function renderEpisodeSelect(
   els: PatchPanelElements,
@@ -178,7 +244,16 @@ export function renderComposer(
   }
 
   const { all, selected, hasSecondary } = helpers.getResolvedRefs();
-  els.refsMoreBtn.hidden = !hasSecondary;
+  const primaryCount = all.filter((r) => !r.isSecondary).length;
+  els.refsToggleBtn.setAttribute("aria-expanded", String(state.refsExpanded));
+  els.refsTitleEl.textContent = state.refsExpanded
+    ? `参考图（已选 ${selected.length}/${primaryCount} · 点击收起）`
+    : selected.length > 0
+      ? `参考图（已选 ${selected.length}/${primaryCount} · 点此调整）`
+      : `参考图（0/${primaryCount} · 点此手动附带）`;
+
+  els.refsWrapEl.hidden = !state.refsExpanded;
+  els.refsMoreBtn.hidden = !state.refsExpanded || !hasSecondary;
   els.refsMoreBtn.textContent = state.showSecondaryRefs ? "收起更多角色图" : "+ 更多角色图";
 
   els.refsWrapEl.innerHTML = "";
@@ -217,10 +292,17 @@ export function renderComposer(
   const canAct = !state.isBusy && state.ctx.apiOnline && targets.length > 0;
   els.injectBtn.disabled = !canAct;
   els.grabBtn.disabled = !canAct;
-  els.injectBtn.textContent =
-    state.feedMode === "batch"
-      ? `填入 Gemini（${targets.length} 帧 · ${selected.length} 图）`
-      : `填入 Gemini（${selected.length} 图）`;
+  if (state.feedMode === "batch") {
+    els.injectBtn.textContent =
+      selected.length > 0
+        ? `填入 Gemini（${targets.length} 帧 · ${selected.length} 图）`
+        : `填入 Gemini（${targets.length} 帧 · 纯文字）`;
+  } else {
+    els.injectBtn.textContent =
+      selected.length > 0
+        ? `填入 Gemini（${selected.length} 图）`
+        : "填入 Gemini（纯文字）";
+  }
 
   const isAutoRunning = state.autoLoopAbort !== null;
   els.autoRowEl.hidden = !isAutoRunning && queueCount === 0;

@@ -4,9 +4,11 @@ import {
   buildGeminiPatchPrompt,
   selectLatestGeneratedImages,
 } from "../patchData.ts";
+import { buildEpisodeSetupPrompt } from "../patchSetup.ts";
 import {
   clearPatchBaseline,
   loadPatchBaseline,
+  saveEpisodeSetupState,
   savePatchBaseline,
 } from "../patchStorage.ts";
 import {
@@ -52,6 +54,101 @@ async function resolvePreviewSrc(
   return url;
 }
 
+export async function handleInjectEpisodeSetup(
+  state: PatchPanelState,
+  helpers: PatchPanelHelpers,
+): Promise<void> {
+  if (state.isBusy || !state.ctx.episodeDetail) return;
+
+  const tabId = await resolveActiveGeminiTabId();
+  if (!tabId) {
+    helpers.setStatus("请先切到 https://gemini.google.com/ 对话页面。", "error");
+    return;
+  }
+
+  const { selected } = helpers.getResolvedSetupRefs();
+  const distinctShots = new Set(state.slots.map((s) => s.shotGroupKey)).size;
+  const prompt = buildEpisodeSetupPrompt({
+    project: state.ctx.project,
+    episode: state.ctx.episodeDetail,
+    selectedRefs: selected,
+    totalShots: distinctShots,
+  });
+
+  state.isBusy = true;
+  helpers.renderSetupCard();
+  helpers.renderComposer();
+  helpers.setStatus(
+    selected.length > 0
+      ? `正在读取 ${selected.length} 张设定图并填入开场设定...`
+      : "正在填入开场设定规则...",
+  );
+
+  try {
+    let chatId = state.ctx.chatId;
+    try {
+      const preScan = await scanGeminiTab(tabId);
+      if (preScan.chatId) chatId = preScan.chatId;
+    } catch {
+      // Ignore scan errors before setup injection
+    }
+
+    const files: InjectComposerFile[] = [];
+    const failedRefs: string[] = [];
+    for (let i = 0; i < selected.length; i += 1) {
+      const ref = selected[i]!;
+      try {
+        const file = await fetchAssetAsComposerFile({
+          url: ref.assetUrl,
+          filenamePrefix: `setup_${String(i + 1).padStart(2, "0")}`,
+        });
+        files.push(file);
+      } catch {
+        failedRefs.push(ref.label);
+      }
+    }
+
+    const res = await injectGeminiTab(tabId, { prompt, files });
+    if (!res.ok) {
+      await navigator.clipboard.writeText(prompt).catch(() => {});
+      helpers.setStatus(
+        `${res.error ?? "注入失败"}，开场设定提示词已复制到剪贴板，请直接 Ctrl+V。`,
+        "error",
+      );
+    } else {
+      state.setupFed = true;
+      state.setupExpanded = false;
+      await saveEpisodeSetupState(
+        { episodeId: state.ctx.episodeId, tabId, chatId },
+        res.filesAttached,
+      );
+      if (res.error || failedRefs.length > 0) {
+        const extra =
+          failedRefs.length > 0 ? `（${failedRefs.join("、")} 读取失败）` : "";
+        helpers.setStatus(
+          `开场设定已填入，附件 ${res.filesAttached}/${selected.length}${extra}。请发送等 Gemini 回复收到后，再逐镜出图。`,
+          "normal",
+        );
+      } else {
+        helpers.setStatus(
+          `已填入开场设定（${res.filesAttached} 图 + 图注与分镜规则），请发送等 Gemini 回复收到后，开始第 1 镜。`,
+          "success",
+        );
+      }
+    }
+  } catch (err) {
+    await navigator.clipboard.writeText(prompt).catch(() => {});
+    helpers.setStatus(
+      `注入异常：${err instanceof Error ? err.message : String(err)}（提示词已复制到剪贴板）`,
+      "error",
+    );
+  } finally {
+    state.isBusy = false;
+    helpers.renderSetupCard();
+    helpers.renderComposer();
+  }
+}
+
 export async function handleInjectToGemini(
   els: PatchPanelElements,
   state: PatchPanelState,
@@ -67,15 +164,22 @@ export async function handleInjectToGemini(
   }
 
   const { selected } = helpers.getResolvedRefs();
+  const continuityMap = helpers.getContinuityMap();
   const prompt = buildGeminiPatchPrompt({
     slots: targets,
     selectedRefs: selected,
     refineNote: els.refineInput.value,
+    continuity: targets.length === 1 ? continuityMap.get(targets[0]!.key) : undefined,
+    continuityBySlotKey: continuityMap,
   });
 
   state.isBusy = true;
   helpers.renderComposer();
-  helpers.setStatus("正在读取参考图并填入 Gemini...");
+  helpers.setStatus(
+    selected.length > 0
+      ? "正在读取参考图并填入 Gemini..."
+      : "正在填入分镜提示词到 Gemini...",
+  );
 
   try {
     // Snapshot existing Gemini images before injection for accurate latest-turn diffing
@@ -123,8 +227,10 @@ export async function handleInjectToGemini(
         "normal",
       );
     } else {
+      const refSuffix =
+        res.filesAttached > 0 ? ` + ${res.filesAttached} 张参考图` : "（纯文字）";
       helpers.setStatus(
-        `已填入 ${targets.length} 帧提示词 + ${res.filesAttached} 张参考图，请在 Gemini 确认后回车发送。`,
+        `已填入 ${targets.length} 帧提示词${refSuffix}，请在 Gemini 确认后回车发送。`,
         "success",
       );
     }
@@ -425,6 +531,7 @@ export async function handleAutoPatchLoop(
       apiUrl: state.ctx.apiUrl,
       refineNote: els.refineInput.value,
       resolveRefsForSlot: (slot) => helpers.getResolvedRefsForSlots([slot]).selected,
+      getContinuityForSlot: (slot) => helpers.getContinuityMap().get(slot.key),
       getLatestSlot: (slotKey) => state.slots.find((s) => s.key === slotKey),
       pauseAfterFirstStage: Boolean(els.pauseAfterFirstCheckbox?.checked),
       signal: controller.signal,

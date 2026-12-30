@@ -104,6 +104,23 @@
           <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
         </div>
 
+        <section id="patch-setup-card" class="patch-setup-card" data-fed="false">
+          <button id="patch-setup-toggle" class="patch-setup-toggle" type="button" aria-expanded="true">
+            <span id="patch-setup-badge" class="patch-setup-badge">①</span>
+            <span id="patch-setup-title" class="patch-setup-title">第一步：开场喂设定（人物+素材+图注+规则）</span>
+            <span id="patch-setup-caret" class="patch-setup-caret">▾</span>
+          </button>
+          <div id="patch-setup-body" class="patch-setup-body">
+            <p id="patch-setup-warn" class="inline-banner" data-tone="warn" hidden></p>
+            <div id="patch-setup-refs" class="patch-refs-list"></div>
+            <div class="patch-setup-actions">
+              <button id="patch-setup-inject-btn" class="secondary-btn patch-setup-btn" type="button" disabled>
+                填入开场设定
+              </button>
+            </div>
+          </div>
+        </section>
+
         <div id="patch-frame-list" class="patch-frame-list"></div>
 
         <div class="patch-composer">
@@ -123,10 +140,12 @@
 
           <div class="patch-refs-bar">
             <div class="patch-refs-head">
-              <span class="patch-refs-title">参考图</span>
+              <button id="patch-refs-toggle" class="patch-refs-toggle" type="button" aria-expanded="false">
+                <span id="patch-refs-title" class="patch-refs-title">参考图（0/0 · 点此手动附带）</span>
+              </button>
               <button id="patch-refs-more" class="link-btn" type="button" hidden>+ 更多角色图</button>
             </div>
-            <div id="patch-refs-list" class="patch-refs-list"></div>
+            <div id="patch-refs-list" class="patch-refs-list" hidden></div>
           </div>
 
           <textarea

@@ -2,12 +2,19 @@ import {
   extractEpisodeKeyframeSlots,
   resolveReferenceCandidates,
 } from "./patchData.ts";
+import {
+  buildShotContinuityMap,
+  resolveEpisodeSetupCandidates,
+  type ShotContinuityContext,
+} from "./patchSetup.ts";
+import { loadEpisodeSetupState } from "./patchStorage.ts";
 import { loadPatchQueue, savePatchQueue } from "./storage.ts";
 import type { EpisodeKeyframeSlot } from "./types.ts";
 import {
   executeConfirmedBackfill,
   handleAutoPatchLoop,
   handleGrabLatestAndConfirm,
+  handleInjectEpisodeSetup,
   handleInjectToGemini,
 } from "./patchPanel/actions.ts";
 import {
@@ -15,6 +22,7 @@ import {
   renderEpisodeSelect as renderEpisodeSelectDom,
   renderFrameList as renderFrameListDom,
   renderPreview as renderPreviewDom,
+  renderSetupCard as renderSetupCardDom,
 } from "./patchPanel/render.ts";
 import {
   getPatchPanelElements,
@@ -23,6 +31,7 @@ import {
   type PatchPanelHelpers,
   type PatchPanelState,
   type ResolvedRefs,
+  type ResolvedSetupRefs,
 } from "./patchPanel/types.ts";
 
 export type { PatchPanelCallbacks, PatchPanelContext };
@@ -47,6 +56,10 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     lastAnchorKey: null,
     filterMode: "all",
     feedMode: "single",
+    setupFed: false,
+    setupExpanded: true,
+    setupRefOverrides: new Map<string, boolean>(),
+    refsExpanded: false,
     showSecondaryRefs: false,
     refOverrides: new Map<string, boolean>(),
     previewIndex: -1,
@@ -83,6 +96,31 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     }
     const current = getActiveSlot();
     return current ? [current] : [];
+  }
+
+  function getResolvedSetupRefs(): ResolvedSetupRefs {
+    const all = resolveEpisodeSetupCandidates({
+      episode: state.ctx.episodeDetail,
+      slots: state.slots,
+      characters: state.ctx.characters,
+      projectAssets: state.ctx.projectAssets,
+      project: state.ctx.project,
+      apiUrl: state.ctx.apiUrl,
+    });
+    const selected = all.filter((ref) => {
+      const ov = state.setupRefOverrides.get(ref.id);
+      return ov !== undefined ? ov : ref.defaultSelected;
+    });
+    return { all, selected };
+  }
+
+  function getContinuityMap(): Map<string, ShotContinuityContext> {
+    const { selected } = getResolvedSetupRefs();
+    return buildShotContinuityMap({
+      slots: state.slots,
+      projectAssets: state.ctx.projectAssets,
+      setupRefs: selected,
+    });
   }
 
   function getResolvedRefsForSlots(
@@ -136,6 +174,8 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     setStatus,
     getActiveSlot,
     getTargetSlots,
+    getResolvedSetupRefs,
+    getContinuityMap,
     getResolvedRefsForSlots,
     getResolvedRefs,
     persistQueue,
@@ -143,10 +183,12 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     openPreview,
     closePreview,
     closeBackfillModal,
+    renderSetupCard: () => renderSetupCardDom(els, state, helpers),
     renderFrameList: () => renderFrameListDom(els, state, helpers),
     renderComposer: () => renderComposerDom(els, state, helpers),
     renderAll: () => {
       renderEpisodeSelectDom(els, state);
+      renderSetupCardDom(els, state, helpers);
       renderFrameListDom(els, state, helpers);
       renderComposerDom(els, state, helpers);
       if (state.previewIndex >= 0) renderPreviewDom(els, state, helpers);
@@ -187,6 +229,21 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       state.feedMode = "batch";
       helpers.renderComposer();
     }
+  });
+
+  els.setupToggleBtn.addEventListener("click", () => {
+    state.setupExpanded = !state.setupExpanded;
+    helpers.renderSetupCard();
+  });
+
+  els.setupInjectBtn.addEventListener(
+    "click",
+    () => void handleInjectEpisodeSetup(state, helpers),
+  );
+
+  els.refsToggleBtn.addEventListener("click", () => {
+    state.refsExpanded = !state.refsExpanded;
+    helpers.renderComposer();
   });
 
   els.refsMoreBtn.addEventListener("click", () => {
@@ -256,6 +313,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     isBusy: () => state.isBusy || state.autoLoopAbort !== null,
     async syncContext(next: PatchPanelContext): Promise<void> {
       const episodeChanged = next.episodeId !== state.ctx.episodeId;
+      const chatChanged =
+        (next.chatId ?? "") !== (state.ctx.chatId ?? "") ||
+        (next.tabId ?? null) !== (state.ctx.tabId ?? null);
       state.ctx = next;
       state.slots = next.episodeDetail
         ? extractEpisodeKeyframeSlots({
@@ -271,6 +331,8 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         const validKeys = new Set(state.slots.map((s) => s.key));
         state.queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
         state.refOverrides.clear();
+        state.setupRefOverrides.clear();
+        state.refsExpanded = false;
         // Leave the baseline unset so "grab latest" restores the persisted one
         // with the current tab/chat scope instead of trusting another chat's keys.
         state.baselineImageKeys = null;
@@ -290,6 +352,18 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
             state.slots[0]?.key ??
             "";
         }
+      }
+
+      if (episodeChanged || chatChanged) {
+        const persistedSetup = next.episodeId
+          ? await loadEpisodeSetupState({
+              episodeId: next.episodeId,
+              chatId: next.chatId,
+              tabId: next.tabId ?? undefined,
+            })
+          : null;
+        state.setupFed = Boolean(persistedSetup);
+        state.setupExpanded = !state.setupFed;
       }
 
       helpers.renderAll();

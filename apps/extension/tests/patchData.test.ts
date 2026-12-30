@@ -149,25 +149,32 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
       apiUrl: API_URL,
     });
 
-    const defaults = refs.filter((r) => r.defaultSelected);
-    // Stage 2 follow-up frame pins first_frame as 图1 (defaultSelected: true),
-    // keeps character portraits ON, and turns scene project assets OFF by default.
-    expect(defaults.map((r) => r.label)).toEqual([
+    // Under the two-step workflow, all per-shot reference candidates default to OFF (0 images)
+    // because Step 1 already fed all character portraits and scene/prop assets into the chat.
+    expect(refs.filter((r) => r.defaultSelected)).toEqual([]);
+    expect(refs[0]?.kind).toBe("first_frame");
+    expect(refs[0]?.label).toBe("同镜首帧");
+    expect(refs.some((r) => r.isSecondary)).toBe(true);
+    expect(
+      refs.some((r) => r.kind === "project_asset" && r.label === "场景·开放式办公区"),
+    ).toBe(true);
+    expect(refs.some((r) => r.kind === "current_image")).toBe(true);
+
+    // Manual rescue: when the user explicitly opts in first_frame + character portraits
+    const manualRescueRefs = refs.filter(
+      (r) =>
+        r.kind === "first_frame" ||
+        (r.kind === "character" && !r.isSecondary),
+    );
+    expect(manualRescueRefs.map((r) => r.label)).toEqual([
       "同镜首帧",
       "角色·小林",
       "角色·阿智",
     ]);
-    expect(refs[0]?.kind).toBe("first_frame");
-    expect(refs[0]?.defaultSelected).toBe(true);
-    expect(refs.some((r) => r.isSecondary)).toBe(true);
-    expect(
-      refs.some((r) => r.kind === "project_asset" && r.label === "场景·开放式办公区" && !r.defaultSelected),
-    ).toBe(true);
-    expect(refs.some((r) => r.kind === "current_image" && !r.defaultSelected)).toBe(true);
 
     const followupPrompt = buildGeminiPatchPrompt({
       slots: [middleSlot],
-      selectedRefs: defaults,
+      selectedRefs: manualRescueRefs,
     });
     expect(followupPrompt).toContain("图1：同镜首帧（主底图：严格锁定同一机位轴线、透视关系与背景布局）");
     expect(followupPrompt).toContain("请严格以图1（同镜首帧）为构图、机位轴线、透视与背景布局底图做局部演进");
@@ -175,7 +182,7 @@ describe("resolveReferenceCandidates & buildGeminiPatchPrompt", () => {
     const currentRef = refs.find((r) => r.kind === "current_image")!;
     const prompt = buildGeminiPatchPrompt({
       slots: [middleSlot],
-      selectedRefs: [...defaults, currentRef],
+      selectedRefs: [...manualRescueRefs, currentRef],
       refineNote: "给阿智加上黑框眼镜，保持两人坐姿",
     });
 
