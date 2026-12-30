@@ -20,9 +20,6 @@
   "background": {
     "service_worker": "background.js"
   },
-  "side_panel": {
-    "default_path": "popup.html"
-  },
   "action": {
     "default_title": "打开 Storyloom Gemini 侧边栏",
     "default_icon": {

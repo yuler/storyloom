@@ -11,6 +11,10 @@ import {
   invertSelection,
   selectLastIndices,
 } from "./lib/selection.ts";
+import {
+  buildSidePanelPortName,
+  parseBoundTabIdFromSearch,
+} from "./lib/sidePanelState.ts";
 import { createStoryloomSseClient } from "./lib/sseClient.ts";
 import {
   loadFormCache,
@@ -39,6 +43,50 @@ const topTabPatchBtn = document.getElementById("top-tab-patch") as HTMLButtonEle
 const topTabCaptureBtn = document.getElementById("top-tab-capture") as HTMLButtonElement;
 
 const state = createPopupState();
+const boundTabId = parseBoundTabIdFromSearch(window.location.search);
+
+let sidePanelPort: chrome.runtime.Port | null = null;
+let isPageUnloading = false;
+
+function connectSidePanelPort(tabId: number): void {
+  if (isPageUnloading || typeof chrome === "undefined" || !chrome.runtime?.connect) {
+    return;
+  }
+  try {
+    const port = chrome.runtime.connect({ name: buildSidePanelPortName(tabId) });
+    sidePanelPort = port;
+    port.onDisconnect.addListener(() => {
+      if (sidePanelPort === port) {
+        sidePanelPort = null;
+      }
+      if (!isPageUnloading) {
+        window.setTimeout(() => {
+          if (!isPageUnloading && !sidePanelPort) {
+            connectSidePanelPort(tabId);
+          }
+        }, 250);
+      }
+    });
+  } catch {
+    // Ignore when extension context is unavailable
+  }
+}
+
+function disconnectSidePanelPort(): void {
+  isPageUnloading = true;
+  if (sidePanelPort) {
+    try {
+      sidePanelPort.disconnect();
+    } catch {
+      // Ignore disconnect errors on unload
+    }
+    sidePanelPort = null;
+  }
+}
+
+if (boundTabId !== null) {
+  connectSidePanelPort(boundTabId);
+}
 
 const sseClient = createStoryloomSseClient({
   debounceMs: 500,
@@ -75,6 +123,8 @@ function syncPatchPanel(): void {
     episodeDetail: state.currentEpisodeDetail,
     characters: state.characters,
     projectAssets: state.currentProjectAssets,
+    chatId: state.lastScan?.chatId,
+    tabId: state.activeTabId,
   });
 }
 
@@ -125,6 +175,7 @@ const data = createPopupDataLoader({
   state,
   view,
   sseClient,
+  boundTabId,
   closeLightbox: () => lightbox.close(),
   syncPatchPanel,
 });
@@ -318,8 +369,14 @@ function bindEvents(): void {
     void Promise.all([data.runScan(), data.refreshStoryloomConnection()]);
   });
 
-  window.addEventListener("pagehide", () => sseClient.close());
-  window.addEventListener("unload", () => sseClient.close());
+  window.addEventListener("pagehide", () => {
+    disconnectSidePanelPort();
+    sseClient.close();
+  });
+  window.addEventListener("unload", () => {
+    disconnectSidePanelPort();
+    sseClient.close();
+  });
 }
 
 async function init(): Promise<void> {

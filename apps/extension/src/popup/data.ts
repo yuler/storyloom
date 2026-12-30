@@ -21,6 +21,7 @@ export interface PopupDataDeps {
   state: PopupState;
   view: PopupView;
   sseClient: { connect: (apiUrl: string) => void; close: () => void };
+  boundTabId?: number | null;
   closeLightbox: () => void;
   syncPatchPanel: () => void;
 }
@@ -225,7 +226,21 @@ export function createPopupDataLoader(deps: PopupDataDeps) {
     els.progressBar.style.width = "0%";
     view.setStatus("正在扫描当前对话...");
 
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let tab: chrome.tabs.Tab | undefined;
+    if (typeof deps.boundTabId === "number") {
+      try {
+        tab = await chrome.tabs.get(deps.boundTabId);
+      } catch {
+        tab = undefined;
+      }
+    }
+    if (!tab) {
+      const [activeTab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      tab = activeTab;
+    }
     const tabUrl = tab?.url ?? "";
 
     if (!tab?.id || !tabUrl.startsWith("https://gemini.google.com/")) {
@@ -289,6 +304,7 @@ export function createPopupDataLoader(deps: PopupDataDeps) {
       view.setStatus(
         result.images.length === 0 ? "当前已加载区域未发现模型生成的图片。" : "",
       );
+      deps.syncPatchPanel();
     } catch (err) {
       state.lastScan = null;
       state.selectedIndices.clear();
