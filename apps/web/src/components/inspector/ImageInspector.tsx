@@ -181,6 +181,24 @@ export function ImageInspector({
     }
   };
 
+  const hasImage = Boolean(node.data.assetUrl || node.data.assetId);
+
+  const handleClearImage = () => {
+    if (uploading || !hasImage) return;
+    setError(null);
+    setMediaDims(undefined);
+    if (previewNodeId === node.id) {
+      setPreviewNodeId(null);
+    }
+    onUpdateNodeData(node.id, {
+      assetId: undefined,
+      assetUrl: undefined,
+      filename: undefined,
+      extractedFromShotId: undefined,
+      extractedFromLabel: undefined,
+    });
+  };
+
   const canDropFiles = (dt: DataTransfer) =>
     !uploading && Array.from(dt.types).includes("Files");
 
@@ -383,6 +401,19 @@ export function ImageInspector({
           <ClipboardPaste className="size-3.5" />
           粘贴图片
         </Button>
+        {hasImage && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={uploading}
+            onClick={handleClearImage}
+            className="gap-1.5 text-xs text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="size-3.5" />
+            删除图片
+          </Button>
+        )}
       </div>
       {error && (
         <p className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
