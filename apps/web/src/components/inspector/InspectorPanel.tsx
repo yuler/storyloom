@@ -1,6 +1,7 @@
 import { memo, useCallback } from "react";
 import {
   DEFAULT_VIDEO_PARAMS,
+  formatFrameAnchorLabel,
   readImageEdgeAnchor,
   resolveDefaults,
   type Character,
@@ -40,7 +41,7 @@ import {
   EpisodeInspector,
   ProjectInspector,
 } from "./ProjectEpisodeInspector";
-import { ImageInspector } from "./ImageInspector";
+import { ImageInspector, type ImagePreviewItem } from "./ImageInspector";
 import { ShotInspector } from "./ShotInspector";
 import { VideoInspector } from "./VideoInspector";
 
@@ -372,11 +373,80 @@ export const InspectorPanel = memo(function InspectorPanel({
           mirrorSourceNode?.type === "image"
             ? mirrorSourceNode.data.label
             : undefined;
+
+        const imageNodesById = new Map(
+          nodes
+            .filter((n) => n.type === "image")
+            .map((n) => [n.id, n] as const)
+        );
+        const shotNodeByShotId = new Map(
+          nodes
+            .filter((n) => n.type === "shot")
+            .map((n) => [n.data.shotId, n] as const)
+        );
+        const sortedEpisodeShots = Array.from(shotsById.values()).sort(
+          (a, b) =>
+            (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+            a.createdAt.localeCompare(b.createdAt)
+        );
+        const previewGallery: ImagePreviewItem[] = [];
+        const seenImageIds = new Set<string>();
+
+        for (const shot of sortedEpisodeShots) {
+          const shotNode = shotNodeByShotId.get(shot.id);
+          if (!shotNode) continue;
+          const linkedFrames = edges
+            .filter((e) => e.target === shotNode.id)
+            .map((e) => {
+              const imgNode = imageNodesById.get(e.source);
+              if (!imgNode?.data.assetUrl) return null;
+              return {
+                imgNode,
+                anchor: readImageEdgeAnchor(
+                  e.data as Record<string, unknown> | undefined
+                ),
+              };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .sort((a, b) => a.anchor.position - b.anchor.position);
+
+          for (const { imgNode, anchor } of linkedFrames) {
+            if (seenImageIds.has(imgNode.id) || !imgNode.data.assetUrl) continue;
+            seenImageIds.add(imgNode.id);
+            const roleLabel = formatFrameAnchorLabel(
+              anchor.role,
+              anchor.position
+            );
+            previewGallery.push({
+              nodeId: imgNode.id,
+              url: imgNode.data.assetUrl,
+              title: imgNode.data.label || imgNode.data.filename || "关键帧",
+              badge: `${shot.name} · ${roleLabel}`,
+            });
+          }
+        }
+
+        const unlinkedImages = Array.from(imageNodesById.values())
+          .filter((imgNode) => imgNode.data.assetUrl && !seenImageIds.has(imgNode.id))
+          .sort(
+            (a, b) =>
+              a.position.y - b.position.y || a.position.x - b.position.x
+          );
+        for (const imgNode of unlinkedImages) {
+          if (!imgNode.data.assetUrl) continue;
+          previewGallery.push({
+            nodeId: imgNode.id,
+            url: imgNode.data.assetUrl,
+            title: imgNode.data.label || imgNode.data.filename || "图片",
+          });
+        }
+
         return (
           <ImageInspector
             node={node}
             mirrorSourceLabel={mirrorSourceLabel}
             targetAspect={targetAspect}
+            previewGallery={previewGallery}
             onHighlightNode={onHighlightNode}
             onUpdateNodeData={onUpdateNodeData}
             onDeleteNode={() => onDeleteNode(node.id)}

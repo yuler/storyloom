@@ -1,10 +1,28 @@
 import { useRef, useState } from "react";
 import { describeAspectRatio } from "@storyloom/shared";
-import { ClipboardPaste, Crosshair, Film, Link2, Trash2, Unlink, Upload } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPaste,
+  Crosshair,
+  Film,
+  Link2,
+  Trash2,
+  Unlink,
+  Upload,
+} from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { api } from "@/lib/api";
 import {
   getCachedMediaDimensions,
@@ -17,10 +35,18 @@ import {
 } from "@/lib/mediaClipboard";
 import type { ImageFlowNode } from "@/types/canvas";
 
+export interface ImagePreviewItem {
+  nodeId: string;
+  url: string;
+  title: string;
+  badge?: string;
+}
+
 interface ImageInspectorProps {
   node: ImageFlowNode;
   mirrorSourceLabel?: string;
   targetAspect?: { width: number; height: number };
+  previewGallery?: ImagePreviewItem[];
   onHighlightNode?: (nodeId: string) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onDeleteNode: () => void;
@@ -30,6 +56,7 @@ export function ImageInspector({
   node,
   mirrorSourceLabel,
   targetAspect,
+  previewGallery,
   onHighlightNode,
   onUpdateNodeData,
   onDeleteNode,
@@ -37,6 +64,7 @@ export function ImageInspector({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mediaDims, setMediaDims] = useState<
     { url: string; dims: MediaDimensions } | undefined
@@ -56,6 +84,56 @@ export function ImageInspector({
     node.data.assetUrl && mediaDims?.url === node.data.assetUrl
       ? mediaDims.dims
       : getCachedMediaDimensions(node.data.assetUrl);
+
+  const gallery: ImagePreviewItem[] =
+    previewGallery && previewGallery.length > 0
+      ? previewGallery
+      : node.data.assetUrl
+        ? [
+            {
+              nodeId: node.id,
+              url: node.data.assetUrl,
+              title: node.data.label || node.data.filename || "图片预览",
+            },
+          ]
+        : [];
+  const previewIndex = previewNodeId
+    ? gallery.findIndex((item) => item.nodeId === previewNodeId)
+    : -1;
+  const activePreview: ImagePreviewItem | null =
+    previewIndex >= 0
+      ? gallery[previewIndex] ?? null
+      : previewNodeId === node.id && node.data.assetUrl
+        ? {
+            nodeId: node.id,
+            url: node.data.assetUrl,
+            title: node.data.label || node.data.filename || "图片预览",
+          }
+        : null;
+  const canNavigatePreview = gallery.length > 1 && previewIndex >= 0;
+
+  const showAdjacentPreview = (delta: number) => {
+    if (!canNavigatePreview) return;
+    const next = (previewIndex + delta + gallery.length) % gallery.length;
+    const nextItem = gallery[next];
+    if (nextItem) setPreviewNodeId(nextItem.nodeId);
+  };
+
+  useHotkeys(
+    [
+      {
+        key: "ArrowLeft",
+        preventDefault: true,
+        handler: () => showAdjacentPreview(-1),
+      },
+      {
+        key: "ArrowRight",
+        preventDefault: true,
+        handler: () => showAdjacentPreview(1),
+      },
+    ],
+    { scope: "dialog", enabled: Boolean(activePreview && canNavigatePreview) }
+  );
 
   const applyAsset = (asset: {
     id: string;
@@ -229,12 +307,11 @@ export function ImageInspector({
               style={{
                 aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
               }}
-              className={`block overflow-hidden rounded-lg border bg-muted ${
+              className={`block cursor-zoom-in overflow-hidden rounded-lg border bg-muted ${
                 isPortrait ? "h-72 max-w-full" : "w-full"
               }`}
-              title="点击更换图片，或直接拖入 / Ctrl+V 粘贴"
-              disabled={uploading}
-              onClick={() => inputRef.current?.click()}
+              title="点击放大查看图片，或直接拖入 / Ctrl+V 粘贴"
+              onClick={() => setPreviewNodeId(node.id)}
             >
               <img
                 src={node.data.assetUrl}
@@ -275,7 +352,7 @@ export function ImageInspector({
             </Button>
           </div>
         )}
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-start">
           <AspectRatioBadge
             actual={actualDims}
             target={{ width: targetInfo.width, height: targetInfo.height }}
@@ -283,7 +360,7 @@ export function ImageInspector({
           />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="outline"
@@ -312,6 +389,65 @@ export function ImageInspector({
           {error}
         </p>
       )}
+      <Dialog
+        open={activePreview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewNodeId(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 pr-8 text-sm">
+              <span className="truncate">{activePreview?.title}</span>
+              {activePreview?.badge && (
+                <Badge variant="secondary" className="shrink-0 text-[11px] font-normal">
+                  {activePreview.badge}
+                </Badge>
+              )}
+              {canNavigatePreview && (
+                <span className="shrink-0 text-[11px] font-normal text-muted-foreground tabular-nums">
+                  {previewIndex + 1} / {gallery.length}
+                </span>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+          {activePreview && (
+            <div className="relative flex max-h-[75vh] items-center justify-center overflow-hidden rounded-lg bg-muted/40">
+              {canNavigatePreview && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon-sm"
+                  aria-label="上一张关键帧"
+                  title="上一张（←）"
+                  onClick={() => showAdjacentPreview(-1)}
+                  className="absolute left-2 top-1/2 z-10 -translate-y-1/2 bg-background/90 shadow-sm"
+                >
+                  <ChevronLeft className="size-4" />
+                </Button>
+              )}
+              <img
+                src={activePreview.url}
+                alt={activePreview.title}
+                className="max-h-[75vh] max-w-full object-contain"
+              />
+              {canNavigatePreview && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon-sm"
+                  aria-label="下一张关键帧"
+                  title="下一张（→）"
+                  onClick={() => showAdjacentPreview(1)}
+                  className="absolute right-2 top-1/2 z-10 -translate-y-1/2 bg-background/90 shadow-sm"
+                >
+                  <ChevronRight className="size-4" />
+                </Button>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
