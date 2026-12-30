@@ -396,10 +396,10 @@ export const VideoNode = memo(function VideoNode({
 
         {shot && (
           <div
-            className="nodrag flex flex-nowrap items-center justify-between gap-1 border-t pt-1.5"
+            className="nodrag flex flex-wrap items-center justify-between gap-1 border-t pt-1.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
+            <div className="flex items-center gap-1">
               {(
                 [
                   {
@@ -444,11 +444,11 @@ export const VideoNode = memo(function VideoNode({
                         touchReview: true,
                       })
                     }
-                    className={`inline-flex flex-1 items-center justify-center gap-px whitespace-nowrap rounded-md border px-0.5 py-0.5 text-[8px] font-medium leading-none transition-colors ${
+                    className={`inline-flex h-6 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-medium leading-none transition-colors ${
                       isActive ? activeCls : idleCls
                     }`}
                   >
-                    <Icon className="size-2 shrink-0" />
+                    <Icon className="size-2.5 shrink-0" />
                     <span>{label}</span>
                   </button>
                 );
@@ -457,7 +457,7 @@ export const VideoNode = memo(function VideoNode({
             {hasNewVersion && (
               <span
                 title="已有新渲染完成的版本待复审"
-                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-sky-500/40 bg-sky-500/15 px-1 py-0.5 text-[9px] font-medium leading-none text-sky-700 dark:text-sky-300"
+                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-sky-700 dark:text-sky-300"
               >
                 <Sparkles className="size-2.5" />
                 新版
