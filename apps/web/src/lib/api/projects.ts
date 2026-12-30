@@ -35,6 +35,8 @@ export const projectsApi = {
   ) => request<Project>(`/api/projects/${id}`, jsonInit("PATCH", data)),
   delete: (id: string) =>
     request<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  reorder: (ids: string[]) =>
+    request<{ ok: boolean }>("/api/projects/order", jsonInit("PUT", { ids })),
   addCast: (
     projectId: string,
     data: ProjectCastMember | { members: ProjectCastMember[] }

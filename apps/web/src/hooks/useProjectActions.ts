@@ -127,6 +127,30 @@ export function useProjectActions({
     [confirm, navigate, projects, queryClient, routeProjectId]
   );
 
+  const reorderProjects = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      queryClient.setQueryData<ProjectWithEpisodes[]>(["projects"], (prev) => {
+        if (!prev) return prev;
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        const reordered: ProjectWithEpisodes[] = [];
+        for (const id of ids) {
+          const item = byId.get(id);
+          if (item) {
+            reordered.push(item);
+            byId.delete(id);
+          }
+        }
+        for (const rest of byId.values()) reordered.push(rest);
+        return reordered;
+      });
+      void api.projects.reorder(ids).catch(() => {
+        void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      });
+    },
+    [queryClient]
+  );
+
   const createCharacter = useCallback(
     async (data: {
       name: string;
@@ -339,6 +363,7 @@ export function useProjectActions({
     updateProject,
     archiveProject,
     deleteProject,
+    reorderProjects,
     createCharacter,
     addProjectCharacters,
     removeProjectCharacter,

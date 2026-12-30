@@ -7,6 +7,7 @@ import {
 } from "@storyloom/shared";
 import { ChevronDown, Play, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,7 @@ interface BatchEnqueueButtonProps {
   shots: Shot[];
   generationsByShotId: Map<string, GenerationView[]>;
   disabled?: boolean;
+  hotkey?: string;
   onEnqueue: (filter: EnqueueFilter) => void;
 }
 
@@ -21,6 +23,7 @@ export function BatchEnqueueButton({
   shots,
   generationsByShotId,
   disabled = false,
+  hotkey,
   onEnqueue,
 }: BatchEnqueueButtonProps) {
   const [open, setOpen] = useState(false);
@@ -40,6 +43,20 @@ export function BatchEnqueueButton({
   useHotkeys(
     [{ key: "Escape", allowInInput: true, handler: () => setOpen(false) }],
     { scope: "dialog", enabled: open }
+  );
+
+  useHotkeys(
+    [
+      {
+        key: hotkey ?? "",
+        noModifiers: true,
+        shift: false,
+        enabled: Boolean(hotkey) && !disabled && shots.length > 0,
+        preventDefault: true,
+        handler: () => setOpen((v) => !v),
+      },
+    ],
+    { scope: "canvas", enabled: Boolean(hotkey) }
   );
 
   const counts = useMemo(() => {
@@ -151,6 +168,12 @@ export function BatchEnqueueButton({
             <Play className="size-3.5 fill-current" />
           )}
           <span>{primary.label}</span>
+          {hotkey && (
+            <ShortcutKbd
+              keys={hotkey}
+              kbdClassName="border-white/25 bg-white/15 text-white"
+            />
+          )}
         </Button>
         <Button
           size="sm"

@@ -239,6 +239,7 @@ export const ProjectSchema = z.object({
   styleSuffix: z.string(),
   defaults: VideoDefaultsSchema,
   cast: z.array(ProjectCastMemberSchema).optional(),
+  sortOrder: z.number().int().optional(),
   archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

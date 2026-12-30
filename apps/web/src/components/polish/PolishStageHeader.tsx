@@ -12,6 +12,7 @@ import {
   RectangleHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { generationStatusLabel } from "@/lib/generations";
 import { cn } from "@/lib/utils";
 
@@ -143,6 +144,7 @@ export function PolishStageHeader({
               >
                 <Columns2 className="size-3" />
                 双屏对比
+                <ShortcutKbd keys="C" />
               </button>
             </div>
           )}

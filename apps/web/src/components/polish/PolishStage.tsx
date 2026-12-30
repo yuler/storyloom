@@ -208,6 +208,14 @@ export function PolishStage({
           }
         },
       },
+      {
+        key: "c",
+        noModifiers: true,
+        shift: false,
+        enabled: playableVersions.length >= 2,
+        preventDefault: true,
+        handler: () => setCompareMode((v) => !v),
+      },
     ],
     { scope: "review" }
   );

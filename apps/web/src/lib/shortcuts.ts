@@ -1,0 +1,263 @@
+export type ShortcutGroupId =
+  | "global"
+  | "navigation"
+  | "canvas"
+  | "storyboard"
+  | "review";
+
+export interface ShortcutEntry {
+  id: string;
+  /**
+   * Key display tokens. Use canonical tokens:
+   * - "mod" -> ⌘ (Mac) / Ctrl (Win)
+   * - "ctrl" -> ⌃ (Mac) / Ctrl (Win)
+   * - "alt" -> ⌥ (Mac) / Alt (Win)
+   * - "shift" -> ⇧ (Mac) / Shift (Win)
+   * - "backspace" -> ⌫ (Mac) / Backspace (Win)
+   * Combinations are joined by "+" (e.g. "mod+B", "ctrl+shift+1~9").
+   * Sequences/alternatives are multiple entries in `keys` with `separator`.
+   */
+  keys: string[];
+  /** "then" for sequences like G -> C; "or" for alternatives like [ / ]; "plus" for Space + drag. */
+  separator?: "then" | "or" | "plus";
+  desc: string;
+}
+
+export interface ShortcutGroup {
+  id: ShortcutGroupId;
+  title: string;
+  items: ShortcutEntry[];
+}
+
+export interface GChordItem {
+  key: string;
+  label: string;
+  needsProject?: boolean;
+}
+
+export function detectMacOS(): boolean {
+  if (typeof navigator === "undefined") return true;
+  const platform =
+    (navigator as Navigator & { userAgentData?: { platform?: string } })
+      .userAgentData?.platform ??
+    navigator.platform ??
+    navigator.userAgent ??
+    "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+const MAC_TOKENS: Record<string, string> = {
+  mod: "⌘",
+  ctrl: "⌃",
+  alt: "⌥",
+  shift: "⇧",
+  backspace: "⌫",
+  delete: "Del",
+  esc: "Esc",
+  space: "Space",
+};
+
+const WIN_TOKENS: Record<string, string> = {
+  mod: "Ctrl",
+  ctrl: "Ctrl",
+  alt: "Alt",
+  shift: "Shift",
+  backspace: "Backspace",
+  delete: "Del",
+  esc: "Esc",
+  space: "Space",
+};
+
+/** Formats a single canonical combo string like "mod+shift+Z" into platform display text. */
+export function formatShortcutToken(
+  token: string,
+  isMac: boolean = detectMacOS()
+): string {
+  const map = isMac ? MAC_TOKENS : WIN_TOKENS;
+  const parts = token.split("+");
+  const mapped = parts.map((part) => {
+    const lower = part.toLowerCase();
+    return map[lower] ?? part;
+  });
+  if (isMac) {
+    // Join compactly when leading parts are single-char Mac symbols (⌘, ⌃, ⌥, ⇧).
+    let out = "";
+    for (let i = 0; i < mapped.length; i += 1) {
+      const cur = mapped[i]!;
+      const prev = i > 0 ? mapped[i - 1]! : "";
+      const prevIsSymbol = prev.length === 1 && "⌘⌃⌥⇧".includes(prev);
+      out += i === 0 ? cur : prevIsSymbol ? cur : `+${cur}`;
+    }
+    return out;
+  }
+  return mapped.join("+");
+}
+
+/** Formats a tooltip string with shortcut suffix, e.g. "自动整理 (⇧A)". */
+export function withShortcutTitle(
+  label: string,
+  shortcut: string,
+  isMac: boolean = detectMacOS()
+): string {
+  return `${label} (${formatShortcutToken(shortcut, isMac)})`;
+}
+
+export const G_CHORD_ITEMS: readonly GChordItem[] = [
+  { key: "P", label: "切换项目" },
+  { key: "H", label: "全部项目" },
+  { key: "C", label: "全局角色库" },
+  { key: "A", label: "项目素材", needsProject: true },
+  { key: "S", label: "项目设置", needsProject: true },
+  { key: "U", label: "用量统计" },
+  { key: "D", label: "存储统计" },
+];
+
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  {
+    id: "global",
+    title: "全局与面板",
+    items: [
+      { id: "help", keys: ["?"], desc: "打开 / 关闭快捷键面板" },
+      { id: "esc", keys: ["Esc"], desc: "关闭浮层、取消选中或输入框失焦" },
+      { id: "sidebar", keys: ["mod+B"], desc: "折叠 / 展开左侧边栏" },
+      { id: "queue", keys: ["mod+J"], desc: "展开 / 收起底部渲染队列" },
+    ],
+  },
+  {
+    id: "navigation",
+    title: "项目与页面导航",
+    items: [
+      {
+        id: "project-cycle",
+        keys: ["[", "]"],
+        separator: "or",
+        desc: "切换上一 / 下一项目",
+      },
+      {
+        id: "project-jump",
+        keys: ["ctrl+shift+1~9"],
+        desc: "直达第 1~9 个项目（按排序）",
+      },
+      {
+        id: "episode-cycle",
+        keys: ["alt+[", "alt+]"],
+        separator: "or",
+        desc: "切换上一 / 下一集",
+      },
+      {
+        id: "view-tabs",
+        keys: ["alt+1", "alt+2", "alt+3"],
+        separator: "or",
+        desc: "切换画布 / 分镜 / 审片",
+      },
+      {
+        id: "go-switcher",
+        keys: ["G", "P"],
+        separator: "then",
+        desc: "打开项目切换下拉框",
+      },
+      {
+        id: "go-lobby",
+        keys: ["G", "H"],
+        separator: "then",
+        desc: "跳转：全部项目大厅",
+      },
+      {
+        id: "go-characters",
+        keys: ["G", "C"],
+        separator: "then",
+        desc: "跳转：全局角色库",
+      },
+      {
+        id: "go-assets",
+        keys: ["G", "A"],
+        separator: "then",
+        desc: "跳转：项目素材",
+      },
+      {
+        id: "go-settings",
+        keys: ["G", "S"],
+        separator: "then",
+        desc: "跳转：项目设置",
+      },
+      {
+        id: "go-usage",
+        keys: ["G", "U"],
+        separator: "then",
+        desc: "跳转：用量统计",
+      },
+      {
+        id: "go-storage",
+        keys: ["G", "D"],
+        separator: "then",
+        desc: "跳转：存储统计",
+      },
+    ],
+  },
+  {
+    id: "canvas",
+    title: "画布视图",
+    items: [
+      { id: "undo", keys: ["mod+Z"], desc: "撤销画布操作" },
+      { id: "redo", keys: ["mod+shift+Z"], desc: "重做画布操作" },
+      {
+        id: "delete",
+        keys: ["backspace", "delete"],
+        separator: "or",
+        desc: "删除选中节点或连线",
+      },
+      {
+        id: "pan",
+        keys: ["Space", "拖动"],
+        separator: "plus",
+        desc: "平移画布",
+      },
+      {
+        id: "zoom",
+        keys: ["=", "-", "0"],
+        separator: "or",
+        desc: "放大 / 缩小 / 100%",
+      },
+      { id: "fit", keys: ["shift+1"], desc: "适配整张画布到视口" },
+      { id: "arrange", keys: ["shift+A"], desc: "自动整理画布布局" },
+      { id: "minimap", keys: ["M"], desc: "显示 / 隐藏小地图" },
+      { id: "lock", keys: ["shift+L"], desc: "锁定 / 解锁画布" },
+      { id: "inspector", keys: ["I"], desc: "打开本集属性检查器" },
+      { id: "batch-enqueue", keys: ["B"], desc: "批量加入渲染队列" },
+      { id: "canvas-export", keys: ["E"], desc: "打开拼接成片弹窗" },
+    ],
+  },
+  {
+    id: "storyboard",
+    title: "分镜规划",
+    items: [
+      { id: "sb-new", keys: ["N"], desc: "新增分镜" },
+      { id: "sb-view", keys: ["V"], desc: "切换网格 / 列表布局" },
+      { id: "sb-copy-refs", keys: ["C"], desc: "一键复制参考图" },
+      { id: "sb-copy-prompts", keys: ["P"], desc: "一键复制分镜 Prompt" },
+      { id: "sb-backfill", keys: ["B"], desc: "打开批量回填弹窗" },
+    ],
+  },
+  {
+    id: "review",
+    title: "审片视图",
+    items: [
+      { id: "review-play", keys: ["Space"], desc: "播放 / 暂停当前镜头" },
+      {
+        id: "review-nav",
+        keys: ["←", "→", "J", "K"],
+        separator: "or",
+        desc: "切换上一镜 / 下一镜",
+      },
+      {
+        id: "review-status",
+        keys: ["1", "2", "3", "0"],
+        separator: "or",
+        desc: "标记 OK / 待重跑 / 待定 / 未审",
+      },
+      { id: "review-enqueue", keys: ["R"], desc: "当前镜头加入渲染队列" },
+      { id: "review-compare", keys: ["C"], desc: "切换版本对比模式" },
+      { id: "review-export", keys: ["E"], desc: "打开拼接成片弹窗" },
+    ],
+  },
+];

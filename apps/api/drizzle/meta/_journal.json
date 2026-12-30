@@ -162,6 +162,13 @@
       "when": 1798085900000,
       "tag": "0022_app_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798086000000,
+      "tag": "0023_project_sort_order",
+      "breakpoints": true
     }
   ]
 }

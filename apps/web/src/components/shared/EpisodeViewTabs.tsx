@@ -1,4 +1,5 @@
 import { Clapperboard, LayoutGrid, ListOrdered } from "lucide-react";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import type { EpisodeView } from "@/routes/routes";
 
 interface EpisodeViewTabsProps {
@@ -37,6 +38,7 @@ export function EpisodeViewTabs({
           className={`size-3.5 ${active === "canvas" ? "text-primary" : ""}`}
         />
         画布
+        <ShortcutKbd keys="alt+1" className="ml-0.5" />
       </button>
       <button
         type="button"
@@ -53,6 +55,7 @@ export function EpisodeViewTabs({
           className={`size-3.5 ${active === "storyboard" ? "text-primary" : ""}`}
         />
         分镜
+        <ShortcutKbd keys="alt+2" className="ml-0.5" />
       </button>
       <button
         type="button"
@@ -74,6 +77,7 @@ export function EpisodeViewTabs({
             {attentionCount}
           </span>
         )}
+        <ShortcutKbd keys="alt+3" className="ml-0.5" />
       </button>
     </div>
   );

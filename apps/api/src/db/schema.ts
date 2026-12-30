@@ -64,6 +64,7 @@ export const projects = sqliteTable("projects", {
   styleSuffix: text("style_suffix").notNull().default(""),
   defaultsJson: text("defaults_json").notNull().default("{}"),
   castJson: text("cast_json").notNull().default("[]"),
+  sortOrder: integer("sort_order").notNull().default(0),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),

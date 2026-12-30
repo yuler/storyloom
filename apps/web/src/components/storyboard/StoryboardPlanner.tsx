@@ -19,6 +19,7 @@ import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
 import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import type { EpisodeDetail } from "@/lib/api";
 import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
@@ -176,6 +177,54 @@ export function StoryboardPlanner({
     episodeGemini: state.episodeGemini,
     onClearError: () => state.setError(null),
   });
+
+  useHotkeys(
+    [
+      {
+        key: "n",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => void onAddShot(),
+      },
+      {
+        key: "v",
+        noModifiers: true,
+        shift: false,
+        enabled: state.shots.length > 0,
+        preventDefault: true,
+        handler: () => setListLayout((v) => !v),
+      },
+      {
+        key: "c",
+        noModifiers: true,
+        shift: false,
+        enabled:
+          state.shots.length > 0 &&
+          state.episodeGemini.allImageSlots.length > 0 &&
+          busyCopyKey === null,
+        preventDefault: true,
+        handler: () => void handleCopyCharacterFiles(),
+      },
+      {
+        key: "p",
+        noModifiers: true,
+        shift: false,
+        enabled: state.shots.length > 0 && state.i2vShots.length > 0,
+        preventDefault: true,
+        handler: () => void handleCopyAllPrompt("all"),
+      },
+      {
+        key: "b",
+        noModifiers: true,
+        shift: false,
+        enabled: state.shots.length > 0 && state.i2vShots.length > 0,
+        preventDefault: true,
+        handler: () => setBackfillDialogOpen(true),
+      },
+    ],
+    { scope: "global" }
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-muted/15">

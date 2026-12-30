@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ShortcutKbd } from "@/components/ui/kbd";
 
 interface StoryboardPlannerToolbarProps {
   shotsCount: number;
@@ -129,6 +130,7 @@ export function StoryboardPlannerToolbar({
                 <ImageIcon className="size-3.5" />
               )}
               {copyRefLabel}
+              <ShortcutKbd keys="C" />
             </Button>
             <Button
               type="button"
@@ -209,6 +211,7 @@ export function StoryboardPlannerToolbar({
                             : "一键复制完整 Prompt（发给 Gemini 逐镜生图）"}
                     </>
                   )}
+                  {i2vShotsCount > 0 && <ShortcutKbd keys="P" />}
                 </Button>
                 {i2vShotsCount > 0 && (
                   <Button
@@ -288,6 +291,7 @@ export function StoryboardPlannerToolbar({
               {batchUploading
                 ? "批量上传中..."
                 : `批量回传关键帧（${uploadedCount}/${totalKeyframeCount}）`}
+              <ShortcutKbd keys="B" />
             </Button>
           </>
         )}
@@ -356,6 +360,7 @@ export function StoryboardPlannerToolbar({
                 <List className="size-3.5" />
                 <span className="hidden sm:inline">列表</span>
               </button>
+              <ShortcutKbd keys="V" className="px-1" />
             </div>
 
             <Button
@@ -367,6 +372,7 @@ export function StoryboardPlannerToolbar({
             >
               <Plus className="size-3.5" />
               新建镜头
+              <ShortcutKbd keys="N" />
             </Button>
           </>
         )}

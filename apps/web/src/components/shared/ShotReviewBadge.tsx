@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { useShowKbdHints } from "@/hooks/useShortcutStore";
 import { cn } from "@/lib/utils";
 
 export const REVIEW_STATUS_ORDER: ShotReviewStatus[] = [
@@ -121,12 +122,13 @@ export function ShotReviewStatusSwitcher({
   compact?: boolean;
   showShortcuts?: boolean;
 }) {
+  const [showKbdHints] = useShowKbdHints();
   const current: ShotReviewStatus = value ?? "unreviewed";
   const items: Array<{ status: ShotReviewStatus; shortcut?: string }> = [
     { status: "ok", shortcut: "1" },
     { status: "needs_rerun", shortcut: "2" },
     { status: "pending", shortcut: "3" },
-    { status: "unreviewed" },
+    { status: "unreviewed", shortcut: "0" },
   ];
 
   return (
@@ -152,7 +154,7 @@ export function ShotReviewStatusSwitcher({
               className={compact ? "size-3" : "size-3.5"}
             />
             <span>{SHOT_REVIEW_STATUS_LABELS[status]}</span>
-            {showShortcuts && shortcut && (
+            {showShortcuts && showKbdHints && shortcut && (
               <kbd
                 className={cn(
                   "ml-0.5 rounded px-1 font-mono text-[10px]",

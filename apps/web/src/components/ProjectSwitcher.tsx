@@ -3,11 +3,15 @@ import {
   Check,
   ChevronsUpDown,
   FolderKanban,
+  GripVertical,
   Plus,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { subscribeProjectSwitcherOpen } from "@/hooks/useShortcutStore";
 import type { ProjectWithEpisodes } from "@/lib/api";
+import { moveId } from "@/lib/reorder";
 
 interface ProjectSwitcherProps {
   projects: ProjectWithEpisodes[];
@@ -16,6 +20,7 @@ interface ProjectSwitcherProps {
   onSelectProject: (projectId: string) => void;
   onOpenLobby: () => void;
   onOpenCreateProject: () => void;
+  onReorderProjects?: (ids: string[]) => void;
 }
 
 export function ProjectSwitcher({
@@ -25,12 +30,26 @@ export function ProjectSwitcher({
   onSelectProject,
   onOpenLobby,
   onOpenCreateProject,
+  onReorderProjects,
 }: ProjectSwitcherProps) {
   const [open, setOpen] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const activeProjects = projects.filter((p) => !p.archivedAt);
   const archivedCount = projects.length - activeProjects.length;
+
+  const endDrag = () => {
+    setDragId(null);
+    setDrop(null);
+  };
+
+  useEffect(() => {
+    return subscribeProjectSwitcherOpen(() => {
+      setOpen(true);
+    });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -49,7 +68,14 @@ export function ProjectSwitcher({
   }, [open]);
 
   useHotkeys(
-    [{ key: "Escape", allowInInput: true, handler: () => setOpen(false) }],
+    [
+      {
+        key: "Escape",
+        allowInInput: true,
+        preventDefault: true,
+        handler: () => setOpen(false),
+      },
+    ],
     { scope: "dialog", enabled: open }
   );
 
@@ -60,7 +86,11 @@ export function ProjectSwitcher({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        title={activeProject ? `切换项目（当前：${activeProject.name}）` : "选择项目"}
+        title={
+          activeProject
+            ? `切换项目（当前：${activeProject.name}）`
+            : "选择项目"
+        }
         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/80"
       >
         <BrandMark className="size-7 shrink-0" />
@@ -74,13 +104,19 @@ export function ProjectSwitcher({
               : "选择或新建项目"}
           </div>
         </div>
+        <ShortcutKbd keys={["G", "P"]} className="hidden xl:inline-flex" />
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
 
       {open && (
         <div className="absolute left-2 right-2 top-full z-50 mt-1 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg">
-          <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            切换项目 · {activeProjects.length}
+          <div className="flex items-center justify-between px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span>切换项目 · {activeProjects.length}</span>
+            {activeProjects.length > 1 && onReorderProjects && (
+              <span className="font-normal normal-case text-muted-foreground/70">
+                可拖拽排序
+              </span>
+            )}
           </div>
           <div className="max-h-64 overflow-y-auto px-1.5 pb-1.5">
             {activeProjects.length === 0 ? (
@@ -88,36 +124,88 @@ export function ProjectSwitcher({
                 暂无活跃项目
               </div>
             ) : (
-              activeProjects.map((project) => {
+              activeProjects.map((project, index) => {
                 const isCurrent =
                   !isLobbyActive && activeProject?.id === project.id;
                 const epCount = project.episodes.filter(
                   (e) => !e.archivedAt
                 ).length;
+                const canDrag =
+                  Boolean(onReorderProjects) && activeProjects.length > 1;
                 return (
-                  <button
+                  <div
                     key={project.id}
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onSelectProject(project.id);
+                    draggable={canDrag}
+                    onDragStart={(e) => {
+                      if (!canDrag) return;
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", project.id);
+                      setDragId(project.id);
                     }}
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                      isCurrent
-                        ? "bg-accent font-medium text-primary"
-                        : "hover:bg-muted/70"
+                    onDragOver={(e) => {
+                      if (!dragId || dragId === project.id) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const after = e.clientY > rect.top + rect.height / 2;
+                      if (drop?.id !== project.id || drop.after !== after) {
+                        setDrop({ id: project.id, after });
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!dragId || !drop || !onReorderProjects) return;
+                      e.preventDefault();
+                      const ids = activeProjects.map((p) => p.id);
+                      const next = moveId(ids, dragId, drop.id, drop.after);
+                      if (next.some((id, i) => id !== ids[i])) {
+                        onReorderProjects(next);
+                      }
+                      endDrag();
+                    }}
+                    onDragEnd={endDrag}
+                    className={`flex items-center rounded-md transition-colors ${
+                      dragId === project.id ? "opacity-40" : ""
+                    } ${
+                      drop?.id === project.id
+                        ? drop.after
+                          ? "border-b-2 border-b-primary"
+                          : "border-t-2 border-t-primary"
+                        : ""
                     }`}
                   >
-                    <span className="min-w-0 flex-1 truncate">
-                      {project.name}
-                    </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
-                      {epCount} 集
-                    </span>
-                    {isCurrent && (
-                      <Check className="size-3.5 shrink-0 text-primary" />
+                    {canDrag && (
+                      <span
+                        className="cursor-grab pl-1 text-muted-foreground/50 hover:text-muted-foreground active:cursor-grabbing"
+                        title="拖拽调整项目顺序"
+                      >
+                        <GripVertical className="size-3" />
+                      </span>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onSelectProject(project.id);
+                      }}
+                      className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs transition-colors ${
+                        isCurrent
+                          ? "bg-accent font-medium text-primary"
+                          : "hover:bg-muted/70"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {project.name}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground">
+                        {epCount} 集
+                      </span>
+                      {index < 9 && (
+                        <ShortcutKbd keys={`ctrl+shift+${index + 1}`} />
+                      )}
+                      {isCurrent && (
+                        <Check className="size-3.5 shrink-0 text-primary" />
+                      )}
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -154,6 +242,7 @@ export function ProjectSwitcher({
                   含 {archivedCount} 归档
                 </span>
               )}
+              <ShortcutKbd keys={["G", "H"]} />
             </button>
           </div>
         </div>

@@ -35,6 +35,10 @@ const updateProjectSchema = z.object({
   archived: z.boolean().optional(),
 });
 
+const reorderProjectsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1),
+});
+
 function toProjectDto(
   row: typeof projects.$inferSelect,
   epRows?: Array<typeof episodes.$inferSelect>
@@ -46,6 +50,7 @@ function toProjectDto(
     styleSuffix: row.styleSuffix,
     defaults: parseJson(row.defaultsJson, {}),
     cast: parseJson(row.castJson, []),
+    sortOrder: row.sortOrder,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -73,7 +78,7 @@ export function createProjectsRoutes(db: AppDb) {
     const projRows = await db
       .select()
       .from(projects)
-      .orderBy(asc(projects.createdAt));
+      .orderBy(asc(projects.sortOrder), asc(projects.createdAt));
     const epRows = await db
       .select()
       .from(episodes)
@@ -97,6 +102,9 @@ export function createProjectsRoutes(db: AppDb) {
 
     const now = nowIso();
     const id = newId("prj");
+    const [{ top }] = await db
+      .select({ top: max(projects.sortOrder) })
+      .from(projects);
     const row = {
       id,
       name: parsed.data.name,
@@ -104,6 +112,7 @@ export function createProjectsRoutes(db: AppDb) {
       styleSuffix: parsed.data.styleSuffix,
       defaultsJson: JSON.stringify(parsed.data.defaults),
       castJson: JSON.stringify(parsed.data.cast),
+      sortOrder: (top ?? -1) + 1,
       archivedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -126,6 +135,19 @@ export function createProjectsRoutes(db: AppDb) {
     await db.insert(episodes).values(firstEpisode);
 
     return c.json(toProjectDto(row, [firstEpisode]), 201);
+  });
+
+  app.put("/order", async (c) => {
+    const parsed = reorderProjectsSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    for (const [index, id] of parsed.data.ids.entries()) {
+      await db
+        .update(projects)
+        .set({ sortOrder: index })
+        .where(eq(projects.id, id));
+    }
+    return c.json({ ok: true });
   });
 
   app.get("/:id", async (c) => {

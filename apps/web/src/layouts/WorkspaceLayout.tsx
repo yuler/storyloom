@@ -16,6 +16,7 @@ import { Sidebar, type SidebarSection } from "@/components/Sidebar";
 import { SidebarToggleProvider } from "@/components/SidebarToggle";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/confirm-dialog";
 import { useEpisodeActions } from "@/hooks/useEpisodeActions";
+import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useProjectActions } from "@/hooks/useProjectActions";
 import { QueueEventSync } from "@/hooks/useQueue";
@@ -24,6 +25,7 @@ import {
   ACTIVE_EPISODE_KEY,
   ACTIVE_PROJECT_KEY,
   episodePath,
+  type EpisodeView,
 } from "@/routes/routes";
 import type { SelectionTarget } from "@/types/canvas";
 
@@ -292,6 +294,37 @@ export function WorkspaceLayout() {
     () => setSidebarCollapsed(false),
     [setSidebarCollapsed]
   );
+  const toggleSidebar = useCallback(
+    () => setSidebarCollapsed((prev) => !prev),
+    [setSidebarCollapsed]
+  );
+  const switchEpisodeView = useCallback(
+    (projectId: string, episodeId: string, view: EpisodeView) => {
+      setLastProjectId(projectId);
+      localStorage.setItem(ACTIVE_PROJECT_KEY, projectId);
+      setLastEpisodeId(episodeId);
+      localStorage.setItem(ACTIVE_EPISODE_KEY, episodeId);
+      navigate(episodePath(projectId, episodeId, view));
+    },
+    [navigate]
+  );
+
+  useGlobalShortcuts({
+    projects,
+    activeProject,
+    activeEpisodeId,
+    onToggleSidebar: toggleSidebar,
+    onExpandSidebar: expandSidebar,
+    onSelectProject: selectProject,
+    onSelectEpisode: selectEpisode,
+    onSwitchEpisodeView: switchEpisodeView,
+    onOpenLobby: openLobby,
+    onOpenGlobalCharacters: openGlobalCharacters,
+    onOpenProjectAssets: openProjectAssets,
+    onOpenProjectSettings: openProjectSettings,
+    onOpenUsage: openUsage,
+    onOpenStorage: openStorage,
+  });
 
   const sidebarToggleValue = useMemo(
     () => ({
@@ -388,6 +421,7 @@ export function WorkspaceLayout() {
             onRemoveProjectCharacter={projectActions.removeProjectCharacter}
             onDeleteCharacter={projectActions.deleteCharacter}
             onReorderCharacters={projectActions.reorderCharacters}
+            onReorderProjects={projectActions.reorderProjects}
           />
         </CollapsiblePane>
 

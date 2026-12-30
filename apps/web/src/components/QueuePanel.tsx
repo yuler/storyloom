@@ -31,6 +31,7 @@ import {
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useQueueSnapshot } from "@/hooks/useQueue";
+import { subscribeQueueToggle } from "@/hooks/useShortcutStore";
 import {
   bringFloatingPanelToFront,
   useEnqueueAllHandler,
@@ -105,6 +106,12 @@ export const QueuePanel = memo(function QueuePanel({
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, [session?.idleDeadlineAt]);
+
+  useEffect(() => {
+    return subscribeQueueToggle(() => {
+      setExpanded((prev) => !prev);
+    });
+  }, [setExpanded]);
 
   useHotkeys(
     [

@@ -59,7 +59,10 @@ import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
 import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import type { CanvasSaveStatus } from "@/hooks/useEpisodeCanvas";
+import { useHotkeys } from "@/hooks/useHotkeys";
+import { withShortcutTitle } from "@/lib/shortcuts";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
 import type { CanvasReviewFilter } from "./CanvasContext";
 import { isValidStoryloomConnection } from "./canvasRules";
@@ -181,6 +184,49 @@ export const StoryCanvas = memo(function StoryCanvas({
   edgesRef.current = edges;
   const { screenToFlowPosition, fitView } = useReactFlow();
   const { confirm, confirmDialog } = useConfirm();
+
+  useHotkeys(
+    [
+      {
+        key: "a",
+        shift: true,
+        noModifiers: true,
+        enabled: Boolean(onArrangeCanvas),
+        preventDefault: true,
+        handler: () => onArrangeCanvas?.(),
+      },
+      {
+        key: "m",
+        shift: false,
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => setShowMap((v) => !v),
+      },
+      {
+        key: "l",
+        shift: true,
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => setLocked((v) => !v),
+      },
+      {
+        key: "i",
+        shift: false,
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => onInspectEpisode(),
+      },
+      {
+        key: "e",
+        shift: false,
+        noModifiers: true,
+        enabled: !isLoading,
+        preventDefault: true,
+        handler: () => onOpenStitch(),
+      },
+    ],
+    { scope: "canvas" }
+  );
 
   // Defer mounting React Flow by two frames so the header + loading overlay paint first.
   useEffect(() => {
@@ -449,17 +495,19 @@ export const StoryCanvas = memo(function StoryCanvas({
           <Button
             variant="outline"
             size="sm"
-            title="合成成片"
+            title={withShortcutTitle("合成成片", "E")}
             disabled={isLoading}
             onClick={onOpenStitch}
           >
             <Film className="text-emerald-600" />
             <span className="hidden @[480px]:inline">合成成片</span>
+            <ShortcutKbd keys="E" className="hidden @[640px]:inline-flex" />
           </Button>
           <BatchEnqueueButton
             shots={shots}
             generationsByShotId={generationsByShotId}
             disabled={isLoading}
+            hotkey="B"
             onEnqueue={onEnqueueEpisode}
           />
         </div>
@@ -543,7 +591,7 @@ export const StoryCanvas = memo(function StoryCanvas({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  title="撤销 (⌘Z)"
+                  title={withShortcutTitle("撤销", "mod+Z")}
                   aria-label="撤销"
                   disabled={!canUndo}
                   onClick={onUndo}
@@ -555,7 +603,7 @@ export const StoryCanvas = memo(function StoryCanvas({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  title="重做 (⌘⇧Z)"
+                  title={withShortcutTitle("重做", "mod+shift+Z")}
                   aria-label="重做"
                   disabled={!canRedo}
                   onClick={onRedo}
@@ -567,11 +615,12 @@ export const StoryCanvas = memo(function StoryCanvas({
                 <Button
                   variant="ghost"
                   size="sm"
-                  title="按分镜顺序重排画布节点位置"
+                  title={withShortcutTitle("按分镜顺序重排画布节点位置", "shift+A")}
                   onClick={onArrangeCanvas}
                 >
                   <LayoutList />
                   <span>整理</span>
+                  <ShortcutKbd keys="shift+A" />
                 </Button>
               )}
               {onClearCanvas && (
@@ -590,7 +639,7 @@ export const StoryCanvas = memo(function StoryCanvas({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                title="小地图"
+                title={withShortcutTitle("小地图", "M")}
                 aria-pressed={showMap}
                 onClick={() => setShowMap(!showMap)}
               >
@@ -599,7 +648,7 @@ export const StoryCanvas = memo(function StoryCanvas({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                title={locked ? "解锁节点" : "锁定节点"}
+                title={withShortcutTitle(locked ? "解锁节点" : "锁定节点", "shift+L")}
                 aria-pressed={locked}
                 onClick={() => setLocked(!locked)}
               >
@@ -685,12 +734,49 @@ export const StoryCanvas = memo(function StoryCanvas({
 function ZoomTools() {
   const zoom = useStore((state) => Math.round(state.transform[2] * 100));
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
+
+  useHotkeys(
+    [
+      {
+        key: (e) => e.key === "=" || e.key === "+",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => void zoomIn(),
+      },
+      {
+        key: "-",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => void zoomOut(),
+      },
+      {
+        key: "0",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => void zoomTo(1),
+      },
+      {
+        code: "Digit1",
+        noModifiers: true,
+        shift: true,
+        preventDefault: true,
+        handler: () =>
+          void fitView({
+            padding: { top: "5%", bottom: "15%", left: "5%", right: "5%" },
+          }),
+      },
+    ],
+    { scope: "canvas" }
+  );
+
   return (
     <>
       <Button
         variant="ghost"
         size="icon-sm"
-        title="缩小"
+        title={withShortcutTitle("缩小", "-")}
         onClick={() => void zoomOut()}
       >
         <Minus />
@@ -699,7 +785,7 @@ function ZoomTools() {
         variant="ghost"
         size="sm"
         className="w-12 tabular-nums"
-        title="恢复 100%"
+        title={withShortcutTitle("恢复 100%", "0")}
         onClick={() => void zoomTo(1)}
       >
         {zoom}%
@@ -707,7 +793,7 @@ function ZoomTools() {
       <Button
         variant="ghost"
         size="icon-sm"
-        title="放大"
+        title={withShortcutTitle("放大", "=")}
         onClick={() => void zoomIn()}
       >
         <Plus />
@@ -715,7 +801,7 @@ function ZoomTools() {
       <Button
         variant="ghost"
         size="icon-sm"
-        title="适应画布"
+        title={withShortcutTitle("适应画布", "shift+1")}
         onClick={() =>
           void fitView({
             padding: { top: "5%", bottom: "15%", left: "5%", right: "5%" },

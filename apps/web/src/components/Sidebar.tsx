@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState } from "react";
 import type { Character } from "@storyloom/shared";
-import { BarChart3, HardDrive, Layers, Settings, Users } from "lucide-react";
+import { BarChart3, HardDrive, Keyboard, Layers, Settings, Users } from "lucide-react";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { SidebarCharacterList } from "@/components/SidebarCharacterList";
@@ -13,7 +13,12 @@ import {
 } from "@/components/SidebarCreateDialogs";
 import { SidebarEpisodesSection } from "@/components/sidebar/SidebarEpisodesSection";
 import { SidebarProjectCharactersSection } from "@/components/sidebar/SidebarProjectCharactersSection";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  toggleShortcutHelpOpen,
+  useShowKbdHints,
+} from "@/hooks/useShortcutStore";
 import { useCreateProjectDialogOpen } from "@/hooks/useWorkspacePanels";
 import type { ProjectWithEpisodes } from "@/lib/api";
 import type { SelectionTarget } from "@/types/canvas";
@@ -67,6 +72,7 @@ interface SidebarProps {
   ) => Promise<void>;
   onDeleteCharacter: (characterId: string) => Promise<void>;
   onReorderCharacters: (ids: string[]) => void;
+  onReorderProjects?: (ids: string[]) => void;
 }
 
 function nextDefaultName(base: string, existingNames: string[]) {
@@ -110,7 +116,9 @@ export const Sidebar = memo(function Sidebar({
   onRemoveProjectCharacter,
   onDeleteCharacter,
   onReorderCharacters,
+  onReorderProjects,
 }: SidebarProps) {
+  const [showKbd, setShowKbd] = useShowKbdHints();
   const [storeDialogOpen, setStoreDialogOpen] = useCreateProjectDialogOpen();
   const createProjectDialogOpen =
     createProjectDialogOpenProp ?? storeDialogOpen;
@@ -160,6 +168,7 @@ export const Sidebar = memo(function Sidebar({
         onSelectProject={onSelectProject}
         onOpenLobby={onOpenLobby}
         onOpenCreateProject={() => onCreateProjectDialogOpenChange(true)}
+        onReorderProjects={onReorderProjects}
       />
 
       {activeSection === "characters" ? (
@@ -217,7 +226,8 @@ export const Sidebar = memo(function Sidebar({
                 }`}
               >
                 <Layers className="size-3.5 shrink-0" />
-                <span>项目素材</span>
+                <span className="flex-1 text-left">项目素材</span>
+                <ShortcutKbd keys={["G", "A"]} />
               </button>
               <button
                 type="button"
@@ -229,7 +239,8 @@ export const Sidebar = memo(function Sidebar({
                 }`}
               >
                 <Settings className="size-3.5 shrink-0" />
-                <span>项目设置</span>
+                <span className="flex-1 text-left">项目设置</span>
+                <ShortcutKbd keys={["G", "S"]} />
               </button>
             </div>
           </div>
@@ -257,6 +268,7 @@ export const Sidebar = memo(function Sidebar({
           <span className="text-[10px] text-muted-foreground">
             {characters.length}
           </span>
+          <ShortcutKbd keys={["G", "C"]} />
         </button>
         <button
           type="button"
@@ -268,7 +280,8 @@ export const Sidebar = memo(function Sidebar({
           }`}
         >
           <BarChart3 className="size-3.5 shrink-0" />
-          <span>用量统计</span>
+          <span className="flex-1 text-left">用量统计</span>
+          <ShortcutKbd keys={["G", "U"]} />
         </button>
         <button
           type="button"
@@ -280,8 +293,39 @@ export const Sidebar = memo(function Sidebar({
           }`}
         >
           <HardDrive className="size-3.5 shrink-0" />
-          <span>存储统计</span>
+          <span className="flex-1 text-left">存储统计</span>
+          <ShortcutKbd keys={["G", "D"]} />
         </button>
+        <div className="flex items-center gap-1 pt-1">
+          <button
+            type="button"
+            onClick={toggleShortcutHelpOpen}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+            title="打开快捷键指南 (?)"
+          >
+            <Keyboard className="size-3.5 shrink-0" />
+            <span className="flex-1 truncate text-left">快捷键</span>
+            <ShortcutKbd keys="?" alwaysShow />
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showKbd}
+            onClick={() => setShowKbd(!showKbd)}
+            title={
+              showKbd
+                ? "当前已开启按钮 KBD 提示，点击关闭"
+                : "当前已隐藏按钮 KBD 提示，点击开启"
+            }
+            className={`shrink-0 rounded-md border px-2 py-1 font-mono text-[10px] font-medium transition-colors ${
+              showKbd
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border bg-muted/40 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            KBD
+          </button>
+        </div>
       </div>
 
       <CreateProjectDialog

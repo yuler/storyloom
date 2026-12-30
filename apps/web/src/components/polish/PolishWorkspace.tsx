@@ -29,6 +29,7 @@ import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import { useQueueSnapshot } from "@/hooks/useQueue";
@@ -242,6 +243,29 @@ export function PolishWorkspace({
         preventDefault: true,
         handler: () => handleSetReviewStatus("pending"),
       },
+      {
+        key: "0",
+        noModifiers: true,
+        preventDefault: true,
+        handler: () => handleSetReviewStatus("unreviewed"),
+      },
+      {
+        key: "r",
+        noModifiers: true,
+        shift: false,
+        enabled: Boolean(selectedShot),
+        preventDefault: true,
+        handler: () => {
+          if (selectedShot) onEnqueueShot(selectedShot.id);
+        },
+      },
+      {
+        key: "e",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => onOpenStitch(),
+      },
     ],
     { scope: "review", enabled: navList.length > 0 }
   );
@@ -324,11 +348,12 @@ export function PolishWorkspace({
           <Button
             variant="outline"
             size="sm"
-            title="合成成片"
+            title="合成成片 (E)"
             onClick={onOpenStitch}
           >
             <Film className="text-emerald-600" />
             <span className="hidden @[640px]:inline">合成成片</span>
+            <ShortcutKbd keys="E" className="hidden @[760px]:inline-flex" />
           </Button>
 
           {needsRerunCount > 0 ? (
