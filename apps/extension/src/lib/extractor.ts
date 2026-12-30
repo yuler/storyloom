@@ -3,6 +3,7 @@ import {
   GEMINI_EXCLUDED_ANCESTOR_SELECTORS as EXCLUDED_ANCESTOR_SELECTORS,
   GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR as EXPLICIT_GENERATED_IMAGE_SELECTOR,
   GEMINI_MODEL_RESPONSE_SELECTORS as MODEL_RESPONSE_SELECTORS,
+  GEMINI_PER_TURN_RESPONSE_SELECTOR as PER_TURN_RESPONSE_SELECTOR,
   GEMINI_TURN_CONTAINER_SELECTORS as TURN_CONTAINER_SELECTORS,
 } from "./geminiSelectors.ts";
 import type { ExtractedImage, ScanResult } from "./types.ts";
@@ -85,7 +86,7 @@ export function extractChatTitle(doc: DocumentLike): string {
   return (doc.title ?? "").trim();
 }
 
-export const EXTRACTOR_VERSION = 2;
+export const EXTRACTOR_VERSION = 3;
 
 export interface ExtractGeminiImagesOptions {
   /** When true, ignore images outside model-response containers even on empty chats. */
@@ -126,7 +127,9 @@ export function extractGeminiModelImages(
       continue;
     }
 
-    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
+    const turnEl =
+      img.closest(PER_TURN_RESPONSE_SELECTOR) ??
+      img.closest(TURN_CONTAINER_SELECTORS);
 
     const src = getEffectiveSrc(img);
     if (isLikelyUiIconOrAvatar(img, src)) {

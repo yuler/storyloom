@@ -5,6 +5,10 @@ export const GEMINI_EXCLUDED_ANCESTOR_SELECTORS = [
   "user-query-content",
   "query-content",
   "[data-user-query]",
+  "[data-test-id='user-query']",
+  "[data-testid='user-query']",
+  "[data-test-id='user-message']",
+  "[data-testid='user-message']",
   "[class*='user-query']",
   "input-area",
   "input-area-v2",
@@ -23,17 +27,17 @@ export const GEMINI_EXCLUDED_ANCESTOR_SELECTORS = [
   "[role='banner']",
 ].join(", ");
 
-export const GEMINI_TURN_CONTAINER_SELECTORS = [
+export const GEMINI_PER_TURN_RESPONSE_SELECTOR = [
   "model-response",
-  "response-container",
-  "[data-response-id]",
+  "[data-test-id='model-response']",
+  "[data-testid='model-response']",
 ].join(", ");
 
-export const GEMINI_MODEL_RESPONSE_SELECTORS = [
-  GEMINI_TURN_CONTAINER_SELECTORS,
-  "generated-image",
-  "ucs-generated-image",
-  "single-image",
+export const GEMINI_TURN_CONTAINER_SELECTORS = [
+  GEMINI_PER_TURN_RESPONSE_SELECTOR,
+  "response-container",
+  "[data-response-id]",
+  "[data-model-response-turn-id]",
 ].join(", ");
 
 export const GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR = [
@@ -41,6 +45,13 @@ export const GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR = [
   "ucs-generated-image",
   "single-image",
   ".generated-image",
+  "[data-testid='image-media-container']",
+  "[data-test-id='image-media-container']",
+].join(", ");
+
+export const GEMINI_MODEL_RESPONSE_SELECTORS = [
+  GEMINI_TURN_CONTAINER_SELECTORS,
+  GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR,
 ].join(", ");
 
 export const GEMINI_CHAT_TITLE_SELECTORS = [

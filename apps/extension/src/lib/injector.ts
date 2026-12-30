@@ -3,6 +3,7 @@ import {
   findGeminiSendButton,
   hasVisibleGeminiStopButton,
   GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR,
+  GEMINI_PER_TURN_RESPONSE_SELECTOR,
   GEMINI_SEND_BUTTON_SELECTORS,
   GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
   GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
@@ -345,12 +346,15 @@ export interface ResponseTurnSnapshot {
 }
 
 /**
- * Snapshots existing per-turn `<model-response>` elements and generated-image nodes
+ * Snapshots existing per-turn model-response elements (both legacy `<model-response>`
+ * and React/StyleX `[data-test-id='model-response']`) and generated-image nodes
  * before submitting a prompt. Deliberately avoids outer wrappers like `response-container`
  * that may enclose multiple turns.
  */
 export function captureResponseTurnSnapshot(doc: Document): ResponseTurnSnapshot {
-  const modelResponses = Array.from(doc.querySelectorAll("model-response"));
+  const modelResponses = Array.from(
+    doc.querySelectorAll(GEMINI_PER_TURN_RESPONSE_SELECTOR),
+  );
   const generatedImageNodes = Array.from(
     doc.querySelectorAll(GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR),
   );
@@ -380,6 +384,11 @@ function isStrictlyAfterElement(anchor: Element, target: Element): boolean {
   return (pos & FOLLOWING) !== 0 && (pos & CONTAINED_BY) === 0;
 }
 
+function isTurnPendingSettlement(el: Element): boolean {
+  const status = el.getAttribute?.("data-turn-status");
+  return Boolean(status && status.toLowerCase() !== "settled");
+}
+
 function isNewResponseImageElement(
   imgLike: unknown,
   snapshot: ResponseTurnSnapshot,
@@ -387,7 +396,9 @@ function isNewResponseImageElement(
   if (!imgLike || typeof imgLike !== "object") return false;
   const img = imgLike as Element;
   const modelResponse =
-    typeof img.closest === "function" ? img.closest("model-response") : null;
+    typeof img.closest === "function"
+      ? img.closest(GEMINI_PER_TURN_RESPONSE_SELECTOR)
+      : null;
 
   if (modelResponse) {
     if (snapshot.modelResponseSet.has(modelResponse)) return false;
@@ -400,10 +411,13 @@ function isNewResponseImageElement(
     if (lastBaselineTurn && !isStrictlyAfterElement(lastBaselineTurn, modelResponse)) {
       return false;
     }
+    if (isTurnPendingSettlement(modelResponse)) {
+      return false;
+    }
     return true;
   }
 
-  // Fallback when Gemini renders a generated-image component outside <model-response>
+  // Fallback when Gemini renders a generated-image component outside a per-turn model-response container
   const genNode =
     typeof img.closest === "function"
       ? img.closest(GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR)
@@ -425,9 +439,26 @@ function hasAnyNewModelResponseTurn(
   snapshot: ResponseTurnSnapshot,
 ): boolean {
   const lastBaseline = getLastConnectedElement(snapshot.modelResponses);
-  for (const el of doc.querySelectorAll("model-response")) {
+  for (const el of doc.querySelectorAll(GEMINI_PER_TURN_RESPONSE_SELECTOR)) {
     if (snapshot.modelResponseSet.has(el)) continue;
     if (!lastBaseline || isStrictlyAfterElement(lastBaseline, el)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasPendingNewModelResponseTurn(
+  doc: Document,
+  snapshot: ResponseTurnSnapshot,
+): boolean {
+  const lastBaseline = getLastConnectedElement(snapshot.modelResponses);
+  for (const el of doc.querySelectorAll(GEMINI_PER_TURN_RESPONSE_SELECTOR)) {
+    if (snapshot.modelResponseSet.has(el)) continue;
+    if (
+      (!lastBaseline || isStrictlyAfterElement(lastBaseline, el)) &&
+      isTurnPendingSettlement(el)
+    ) {
       return true;
     }
   }
@@ -527,6 +558,9 @@ function diagnoseWaitTimeout(
   const sec = Math.round(timeoutMs / 1000);
   if (hasVisibleGeminiStopButton(doc)) {
     return `等待 Gemini 出图超时（${sec}s）：仍检测到停止按钮（似乎仍在生成）。`;
+  }
+  if (hasPendingNewModelResponseTurn(doc, turnSnapshot)) {
+    return `等待 Gemini 出图超时（${sec}s）：新回复仍在生成中（data-turn-status 尚未 settled）。`;
   }
   const anyNewKeys = extractGeminiModelImages(doc, pageUrl, {
     requireModelContainer: true,
@@ -666,7 +700,7 @@ export function waitForNewGeminiImage(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src", "srcset", "aria-label", "disabled"],
+        attributeFilter: ["src", "srcset", "aria-label", "disabled", "data-turn-status"],
       });
     }
 

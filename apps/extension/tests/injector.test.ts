@@ -427,4 +427,67 @@ describe("injectIntoGeminiComposer (happy-dom)", () => {
       else g.getComputedStyle = prevGetComputedStyle;
     }
   });
+
+  test("waitForNewGeminiImage supports React/StyleX data-test-id='model-response' and waits for data-turn-status='settled'", async () => {
+    win.document.body.innerHTML = `
+      <main id="chat">
+        <section aria-label="Gemini (turn 9)" data-test-id="model-response" data-turn-status="settled">
+          <div data-model-response-turn-id="r_prev">
+            <div data-testid="image-media-container">
+              <button>
+                <img src="https://lh3.google.com/gg/OLD_TURN9=s1344-rw" width="1344" height="768" />
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    `;
+
+    const doc = win.document as unknown as Document;
+    const snapshot = captureResponseTurnSnapshot(doc);
+    const waitPromise = waitForNewGeminiImage(
+      doc,
+      "https://gemini.google.com/app/test",
+      ["https://lh3.google.com/gg/OLD_TURN9"],
+      {
+        timeoutMs: 1000,
+        settleMs: 10,
+        pollMs: 15,
+        baselineTurnSnapshot: snapshot,
+      },
+    );
+
+    const chat = win.document.getElementById("chat")!;
+    let resolvedEarly = false;
+    void waitPromise.then(() => {
+      resolvedEarly = true;
+    });
+
+    // New turn arrives still streaming (not yet settled)
+    const newTurn = win.document.createElement("section");
+    newTurn.setAttribute("aria-label", "Gemini (turn 10)");
+    newTurn.setAttribute("data-test-id", "model-response");
+    newTurn.setAttribute("data-turn-status", "streaming");
+    newTurn.innerHTML = `
+      <div data-model-response-turn-id="r_new">
+        <div data-testid="image-media-container">
+          <button>
+            <img alt="Shot 16 high-five keyframe, AI generated" src="https://lh3.google.com/gg/NEW_TURN10=s1344-rw" width="1344" height="768" />
+          </button>
+        </div>
+      </div>
+    `;
+    chat.appendChild(newTurn);
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(resolvedEarly).toBe(false);
+
+    // Turn settles -> resolves with the new image upgraded to =s0
+    newTurn.setAttribute("data-turn-status", "settled");
+    const res = await waitPromise;
+    expect(res.ok).toBe(true);
+    expect(res.images).toHaveLength(1);
+    expect(res.images[0]?.originalUrl).toBe("https://lh3.google.com/gg/NEW_TURN10=s1344-rw");
+    expect(res.images[0]?.fullResUrl).toBe("https://lh3.google.com/gg/NEW_TURN10=s0");
+  });
 });

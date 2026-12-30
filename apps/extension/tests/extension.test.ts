@@ -246,6 +246,61 @@ describe("DOM image extractor", () => {
     expect(result.images).toHaveLength(3);
     expect(result.images.map((i) => i.index)).toEqual([1, 2, 3]);
   });
+
+  test("extracts images from React/StyleX model-response sections with image-media-container", () => {
+    const turn1 = {};
+    const turn2 = {};
+    const imgs: ImageElementLike[] = [
+      // User uploaded reference image outside model-response -> excluded
+      mockImg("https://lh3.google.com/gg/USER_REF=s512-rw", ["[data-test-id='user-query']"]),
+      // First model turn with avatar word in prompt alt -> kept because inside image-media-container
+      {
+        src: "https://lh3.google.com/gg/TURN1_IMG=s1344-rw",
+        alt: "A 2D chibi anime avatar keyframe, AI generated",
+        naturalWidth: 1344,
+        naturalHeight: 768,
+        closest(selector: string) {
+          const parts = selector.split(",").map((s) => s.trim());
+          if (parts.includes("[data-test-id='model-response']")) return turn1;
+          if (parts.includes("[data-testid='image-media-container']")) return {};
+          return null;
+        },
+      },
+      // Second model turn -> turnIndex 2
+      {
+        src: "https://lh3.google.com/gg/TURN2_IMG=s1344-rw",
+        alt: "Shot 16 high-five keyframe, AI generated",
+        naturalWidth: 1344,
+        naturalHeight: 768,
+        closest(selector: string) {
+          const parts = selector.split(",").map((s) => s.trim());
+          if (parts.includes("[data-test-id='model-response']")) return turn2;
+          if (parts.includes("[data-testid='image-media-container']")) return {};
+          return null;
+        },
+      },
+    ];
+
+    const doc: DocumentLike = {
+      title: "Google Gemini",
+      querySelector(selector: string) {
+        if (selector.includes("[data-test-id='model-response']")) return { textContent: null };
+        return null;
+      },
+      querySelectorAll() {
+        return imgs;
+      },
+    };
+
+    const result = extractGeminiModelImages(doc, "https://gemini.google.com/app/abc", {
+      requireModelContainer: true,
+    });
+    expect(result.images).toHaveLength(2);
+    expect(result.images[0]?.turnIndex).toBe(1);
+    expect(result.images[0]?.fullResUrl).toBe("https://lh3.google.com/gg/TURN1_IMG=s0");
+    expect(result.images[1]?.turnIndex).toBe(2);
+    expect(result.images[1]?.fullResUrl).toBe("https://lh3.google.com/gg/TURN2_IMG=s0");
+  });
 });
 
 describe("downloader and zip bundler", () => {
