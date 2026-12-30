@@ -2,8 +2,8 @@ import { extractGeminiModelImages } from "./extractor.ts";
 import {
   findGeminiSendButton,
   hasVisibleGeminiStopButton,
+  GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR,
   GEMINI_SEND_BUTTON_SELECTORS,
-  GEMINI_TURN_CONTAINER_SELECTORS,
   GEMINI_ATTACHMENT_CONTAINER_SELECTOR as ATTACHMENT_CONTAINER_SELECTOR,
   GEMINI_ATTACHMENT_IMAGE_SELECTOR as ATTACHMENT_IMAGE_SELECTOR,
   GEMINI_DROP_TARGET_SELECTORS as DROP_TARGET_SELECTORS,
@@ -338,17 +338,28 @@ function delay(ms: number): Promise<void> {
 }
 
 export interface ResponseTurnSnapshot {
-  elements: Element[];
-  set: Set<Element>;
+  modelResponses: Element[];
+  modelResponseSet: Set<Element>;
+  generatedImageNodes: Element[];
+  generatedImageNodeSet: Set<Element>;
 }
 
 /**
- * Snapshots all existing Gemini model-response turn containers before submitting a prompt,
- * so `waitForNewGeminiImage` only accepts images inside a newly created response turn.
+ * Snapshots existing per-turn `<model-response>` elements and generated-image nodes
+ * before submitting a prompt. Deliberately avoids outer wrappers like `response-container`
+ * that may enclose multiple turns.
  */
 export function captureResponseTurnSnapshot(doc: Document): ResponseTurnSnapshot {
-  const elements = Array.from(doc.querySelectorAll(GEMINI_TURN_CONTAINER_SELECTORS));
-  return { elements, set: new Set(elements) };
+  const modelResponses = Array.from(doc.querySelectorAll("model-response"));
+  const generatedImageNodes = Array.from(
+    doc.querySelectorAll(GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR),
+  );
+  return {
+    modelResponses,
+    modelResponseSet: new Set(modelResponses),
+    generatedImageNodes,
+    generatedImageNodeSet: new Set(generatedImageNodes),
+  };
 }
 
 function getLastConnectedElement(elements: readonly Element[]): Element | null {
@@ -361,31 +372,66 @@ function getLastConnectedElement(elements: readonly Element[]): Element | null {
   return null;
 }
 
-function isNewResponseTurnElement(
-  candidate: unknown,
+function isStrictlyAfterElement(anchor: Element, target: Element): boolean {
+  if (typeof anchor.compareDocumentPosition !== "function") return true;
+  const pos = anchor.compareDocumentPosition(target);
+  const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
+  const CONTAINED_BY = 16; // Node.DOCUMENT_POSITION_CONTAINED_BY
+  return (pos & FOLLOWING) !== 0 && (pos & CONTAINED_BY) === 0;
+}
+
+function isNewResponseImageElement(
+  imgLike: unknown,
   snapshot: ResponseTurnSnapshot,
 ): boolean {
-  if (!candidate || typeof candidate !== "object") return false;
-  const el = candidate as Element;
-  if (snapshot.set.has(el)) return false;
+  if (!imgLike || typeof imgLike !== "object") return false;
+  const img = imgLike as Element;
+  const modelResponse =
+    typeof img.closest === "function" ? img.closest("model-response") : null;
 
-  // Reject elements nested inside any pre-existing response turn container.
-  let parent = el.parentElement;
-  while (parent) {
-    if (snapshot.set.has(parent)) return false;
-    parent = parent.parentElement;
+  if (modelResponse) {
+    if (snapshot.modelResponseSet.has(modelResponse)) return false;
+    let parent = modelResponse.parentElement;
+    while (parent) {
+      if (snapshot.modelResponseSet.has(parent)) return false;
+      parent = parent.parentElement;
+    }
+    const lastBaselineTurn = getLastConnectedElement(snapshot.modelResponses);
+    if (lastBaselineTurn && !isStrictlyAfterElement(lastBaselineTurn, modelResponse)) {
+      return false;
+    }
+    return true;
   }
 
-  const lastBaseline = getLastConnectedElement(snapshot.elements);
-  if (!lastBaseline) return true;
-
-  if (typeof lastBaseline.compareDocumentPosition === "function") {
-    const pos = lastBaseline.compareDocumentPosition(el);
-    const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
-    const CONTAINED_BY = 16; // Node.DOCUMENT_POSITION_CONTAINED_BY
-    return (pos & FOLLOWING) !== 0 && (pos & CONTAINED_BY) === 0;
+  // Fallback when Gemini renders a generated-image component outside <model-response>
+  const genNode =
+    typeof img.closest === "function"
+      ? img.closest(GEMINI_EXPLICIT_GENERATED_IMAGE_SELECTOR)
+      : null;
+  if (genNode && snapshot.generatedImageNodeSet.has(genNode)) {
+    return false;
+  }
+  const anchor =
+    getLastConnectedElement(snapshot.modelResponses) ??
+    getLastConnectedElement(snapshot.generatedImageNodes);
+  if (anchor && !isStrictlyAfterElement(anchor, genNode ?? img)) {
+    return false;
   }
   return true;
+}
+
+function hasAnyNewModelResponseTurn(
+  doc: Document,
+  snapshot: ResponseTurnSnapshot,
+): boolean {
+  const lastBaseline = getLastConnectedElement(snapshot.modelResponses);
+  for (const el of doc.querySelectorAll("model-response")) {
+    if (snapshot.modelResponseSet.has(el)) continue;
+    if (!lastBaseline || isStrictlyAfterElement(lastBaseline, el)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -463,12 +509,38 @@ function findNewModelImages(
 ): ExtractedImage[] {
   const scan = extractGeminiModelImages(doc, pageUrl, {
     requireModelContainer: true,
-    acceptTurnElement: (turnEl) => isNewResponseTurnElement(turnEl, turnSnapshot),
+    acceptImageElement: (img) => isNewResponseImageElement(img, turnSnapshot),
   });
   return scan.images.filter((img) => {
     const key = canonicalImageKey(img.originalUrl);
     return Boolean(key) && !baselineSet.has(key);
   });
+}
+
+function diagnoseWaitTimeout(
+  doc: Document,
+  pageUrl: string,
+  baselineSet: ReadonlySet<string>,
+  turnSnapshot: ResponseTurnSnapshot,
+  timeoutMs: number,
+): string {
+  const sec = Math.round(timeoutMs / 1000);
+  if (hasVisibleGeminiStopButton(doc)) {
+    return `等待 Gemini 出图超时（${sec}s）：仍检测到停止按钮（似乎仍在生成）。`;
+  }
+  const anyNewKeys = extractGeminiModelImages(doc, pageUrl, {
+    requireModelContainer: true,
+  }).images.filter((img) => {
+    const key = canonicalImageKey(img.originalUrl);
+    return Boolean(key) && !baselineSet.has(key);
+  });
+  if (anyNewKeys.length > 0) {
+    return `等待 Gemini 出图超时（${sec}s）：检测到非新轮次图片（已忽略旧轮次/前序位置图片）。`;
+  }
+  if (hasAnyNewModelResponseTurn(doc, turnSnapshot)) {
+    return `等待 Gemini 出图超时（${sec}s）：已检测到新回复，但其中尚未出现图片。`;
+  }
+  return `等待 Gemini 出图超时（${sec}s）：未检测到新的 Gemini 回复。`;
 }
 
 /**
@@ -610,7 +682,13 @@ export function waitForNewGeminiImage(
           ok: false,
           images: [],
           timedOut: true,
-          error: `等待 Gemini 出图超时（${Math.round(timeoutMs / 1000)}s）。`,
+          error: diagnoseWaitTimeout(
+            doc,
+            pageUrl,
+            baselineSet,
+            turnSnapshot,
+            timeoutMs,
+          ),
         });
       }
     }, timeoutMs);

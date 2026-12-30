@@ -364,4 +364,67 @@ describe("injectIntoGeminiComposer (happy-dom)", () => {
     expect(res.ok).toBe(false);
     expect(res.error).toContain("仍在生成");
   });
+
+  test("waitForNewGeminiImage succeeds inside a shared outer response-container and ignores non-composer or CSS-hidden Stop buttons", async () => {
+    win.document.body.innerHTML = `
+      <response-container id="outer-wrap">
+        <model-response id="turn-1">
+          <img src="https://lh3.googleusercontent.com/turn1=s512" width="512" height="512" />
+        </model-response>
+        <button id="unrelated-stop" aria-label="Stop reading aloud"></button>
+      </response-container>
+      <div class="input-area-container">
+        <button id="hidden-stop" data-test-id="stop-button" aria-label="Stop generating" style="visibility: hidden"></button>
+      </div>
+    `;
+    const unrelatedStop = win.document.getElementById("unrelated-stop") as unknown as HTMLElement;
+    const hiddenStop = win.document.getElementById("hidden-stop") as unknown as HTMLElement;
+    Object.defineProperty(unrelatedStop, "offsetParent", {
+      configurable: true,
+      get: () => ({}),
+    });
+    Object.defineProperty(hiddenStop, "offsetParent", {
+      configurable: true,
+      get: () => ({}),
+    });
+
+    const g = globalThis as Record<string, unknown>;
+    const prevElement = g.Element;
+    const prevGetComputedStyle = g.getComputedStyle;
+    g.Element = win.Element;
+    g.getComputedStyle = win.getComputedStyle.bind(win);
+
+    try {
+      const doc = win.document as unknown as Document;
+      const snapshot = captureResponseTurnSnapshot(doc);
+      const waitPromise = waitForNewGeminiImage(
+        doc,
+        "https://gemini.google.com/app/test",
+        ["https://lh3.googleusercontent.com/turn1"],
+        {
+          timeoutMs: 500,
+          settleMs: 10,
+          pollMs: 15,
+          baselineTurnSnapshot: snapshot,
+        },
+      );
+
+      const outerWrap = win.document.getElementById("outer-wrap")!;
+      const newTurn = win.document.createElement("model-response");
+      newTurn.innerHTML = `<generated-image><img src="https://lh3.googleusercontent.com/turn2=s512" width="512" height="512" /></generated-image>`;
+      outerWrap.appendChild(newTurn);
+
+      const res = await waitPromise;
+      expect(res.ok).toBe(true);
+      expect(res.images).toHaveLength(1);
+      expect(res.images[0]?.originalUrl).toBe(
+        "https://lh3.googleusercontent.com/turn2=s512",
+      );
+    } finally {
+      if (prevElement === undefined) delete g.Element;
+      else g.Element = prevElement;
+      if (prevGetComputedStyle === undefined) delete g.getComputedStyle;
+      else g.getComputedStyle = prevGetComputedStyle;
+    }
+  });
 });

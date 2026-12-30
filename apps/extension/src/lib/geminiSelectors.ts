@@ -88,6 +88,7 @@ export interface SendButtonElementLike {
   offsetParent?: unknown;
   getAttribute?(name: string): string | null;
   matches?(selector: string): boolean;
+  closest?(selector: string): unknown;
   click?(): void;
 }
 
@@ -96,6 +97,7 @@ export interface SendButtonQueryDocument {
 }
 
 const STOP_BUTTON_COMBINED_SELECTOR = GEMINI_STOP_BUTTON_SELECTORS.join(", ");
+const COMPOSER_SCOPE_SELECTOR = GEMINI_DROP_TARGET_SELECTORS.join(", ");
 
 export function isGeminiSendButtonDisabled(btn: SendButtonElementLike): boolean {
   if (btn.disabled) return true;
@@ -107,20 +109,50 @@ export function isGeminiSendButtonDisabled(btn: SendButtonElementLike): boolean 
   return false;
 }
 
+function isButtonVisiblyActive(btn: SendButtonElementLike): boolean {
+  if (btn.offsetParent === null) return false;
+  if (btn.disabled) return false;
+  if (btn.getAttribute?.("aria-disabled") === "true") return false;
+  if (
+    typeof globalThis.getComputedStyle === "function" &&
+    typeof Element !== "undefined" &&
+    btn instanceof Element
+  ) {
+    const style = globalThis.getComputedStyle(btn);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.opacity === "0"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
- * Returns true while Gemini displays a visible Stop button indicating an active generation.
+ * Returns true while Gemini displays a visible, active Stop button in the composer
+ * indicating an in-progress generation.
  */
 export function hasVisibleGeminiStopButton(doc: SendButtonQueryDocument): boolean {
+  for (const btn of doc.querySelectorAll("button[data-test-id='stop-button']")) {
+    if (isButtonVisiblyActive(btn)) {
+      return true;
+    }
+  }
+
   for (const selector of GEMINI_STOP_BUTTON_SELECTORS) {
+    if (selector === "button[data-test-id='stop-button']") continue;
     for (const btn of doc.querySelectorAll(selector)) {
-      if (btn.offsetParent !== null) {
+      if (btn.closest?.(COMPOSER_SCOPE_SELECTOR) && isButtonVisiblyActive(btn)) {
         return true;
       }
     }
   }
+
   for (const selector of GEMINI_SEND_BUTTON_SELECTORS) {
     for (const btn of doc.querySelectorAll(selector)) {
-      if (btn.offsetParent === null) continue;
+      if (!isButtonVisiblyActive(btn)) continue;
       const ariaLabel = (btn.getAttribute?.("aria-label") ?? "").toLowerCase();
       if (ariaLabel.includes("stop") || ariaLabel.includes("停止")) {
         return true;

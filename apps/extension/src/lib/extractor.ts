@@ -90,8 +90,8 @@ export const EXTRACTOR_VERSION = 2;
 export interface ExtractGeminiImagesOptions {
   /** When true, ignore images outside model-response containers even on empty chats. */
   requireModelContainer?: boolean;
-  /** Optional predicate to accept only images belonging to specific turn container elements. */
-  acceptTurnElement?: (turnEl: unknown) => boolean;
+  /** Optional predicate to filter candidate image elements (e.g. only images from newly created turns). */
+  acceptImageElement?: (img: ImageElementLike) => boolean;
 }
 
 /**
@@ -122,10 +122,11 @@ export function extractGeminiModelImages(
       continue;
     }
 
-    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
-    if (options?.acceptTurnElement && (!turnEl || !options.acceptTurnElement(turnEl))) {
+    if (options?.acceptImageElement && !options.acceptImageElement(img)) {
       continue;
     }
+
+    const turnEl = img.closest(TURN_CONTAINER_SELECTORS);
 
     const src = getEffectiveSrc(img);
     if (isLikelyUiIconOrAvatar(img, src)) {
