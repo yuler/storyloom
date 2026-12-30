@@ -223,7 +223,7 @@ export function ImageInspector({
       />
       <div className="space-y-1.5">
         {node.data.assetUrl ? (
-          <div className="flex w-full justify-center">
+          <div className="flex w-full justify-start">
             <button
               type="button"
               style={{
@@ -254,7 +254,7 @@ export function ImageInspector({
             </button>
           </div>
         ) : (
-          <div className="flex w-full justify-center">
+          <div className="flex w-full justify-start">
             <Button
               type="button"
               variant="outline"

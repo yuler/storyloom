@@ -39,6 +39,7 @@ interface StoryboardShotGridProps {
   copiedKey: string | null;
   busyCopyKey: string | null;
   textModelConfigured: boolean;
+  layout?: "grid" | "list";
   onAddShot: () => Promise<void>;
   onUpdateShotPlan: (
     shotId: string,
@@ -80,6 +81,7 @@ export function StoryboardShotGrid({
   copiedKey,
   busyCopyKey,
   textModelConfigured,
+  layout = "grid",
   onAddShot,
   onUpdateShotPlan,
   onMoveShot,
@@ -105,7 +107,7 @@ export function StoryboardShotGrid({
               1. 在下方填写故事概要与出场角色（总时长与分镜数可留空由 AI
               决定），点击「AI 生成分镜方案」（或点击下方直接新建镜头）。
               <br />
-              2. 点「一键复制人物参考合图」贴进 Gemini，再点「一键复制完整
+              2. 点「一键复制参考图」贴进 Gemini，再点「一键复制完整
               Prompt」发送，让 Gemini 逐镜出图。
               <br />
               3.
@@ -123,7 +125,13 @@ export function StoryboardShotGrid({
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 @[920px]:grid-cols-2 @[1480px]:grid-cols-3">
+          <div
+            className={
+              layout === "list"
+                ? "flex flex-col gap-2.5"
+                : "grid grid-cols-1 gap-2.5 @[920px]:grid-cols-2 @[1480px]:grid-cols-3"
+            }
+          >
             {shots.map((shot, idx) => {
               const shotRefs = resolveStoryboardCharacterRefs(
                 shot.characterIds,
@@ -169,6 +177,7 @@ export function StoryboardShotGrid({
                   canMoveUp={idx > 0}
                   canMoveDown={idx < shots.length - 1}
                   textModelConfigured={textModelConfigured}
+                  layout={layout}
                   onRefine={async (target, instruction) => {
                     const currentKeyframes = resolveShotKeyframes(shot);
                     const res = await api.episodes.refineStoryboardShot(

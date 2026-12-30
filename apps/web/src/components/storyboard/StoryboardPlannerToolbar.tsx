@@ -10,6 +10,8 @@ import {
   FileText,
   Image as ImageIcon,
   Images,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   Settings2,
@@ -30,11 +32,12 @@ interface StoryboardPlannerToolbarProps {
   batchUploading: boolean;
   extractingAssets: boolean;
   textModelConfigured: boolean;
+  shotLayout: "grid" | "list";
+  onShotLayoutChange: (layout: "grid" | "list") => void;
   onCopyCharacterFiles: () => void;
   onCopyRefImageCaptions: () => void;
   onCopyMissingAssetsPrompt: () => void;
   onCopyAllPrompt: (stage?: GeminiStoryboardCopyStage) => void;
-  onSuperCopy: () => void;
   onOpenBackfill: () => void;
   onExtractProjectAssets: () => void;
   onOpenAssetsDialog: () => void;
@@ -54,11 +57,12 @@ export function StoryboardPlannerToolbar({
   batchUploading,
   extractingAssets,
   textModelConfigured,
+  shotLayout,
+  onShotLayoutChange,
   onCopyCharacterFiles,
   onCopyRefImageCaptions,
   onCopyMissingAssetsPrompt,
   onCopyAllPrompt,
-  onSuperCopy,
   onOpenBackfill,
   onExtractProjectAssets,
   onOpenAssetsDialog,
@@ -270,27 +274,6 @@ export function StoryboardPlannerToolbar({
 
             <Button
               type="button"
-              variant="default"
-              size="sm"
-              disabled={i2vShotsCount === 0 || busyCopyKey !== null}
-              className="h-8 gap-1.5 text-xs"
-              onClick={onSuperCopy}
-              title="同时写入参考合图 (image/png) 与完整镜头 Prompt (text/plain) 到剪贴板"
-            >
-              {busyCopyKey === "__super__" ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : copiedKey === "__super__" ? (
-                <Check className="size-3.5" />
-              ) : (
-                <Sparkles className="size-3.5" />
-              )}
-              {copiedKey === "__super__"
-                ? "已复制参考图 + Prompt"
-                : "超级一键复制（参考图 + Prompt）"}
-            </Button>
-
-            <Button
-              type="button"
               variant="outline"
               size="sm"
               disabled={i2vShotsCount === 0}
@@ -339,16 +322,53 @@ export function StoryboardPlannerToolbar({
         </Button>
 
         {shotsCount > 0 && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            onClick={onAddShot}
-          >
-            <Plus className="size-3.5" />
-            新建镜头
-          </Button>
+          <>
+            <div
+              role="group"
+              aria-label="分镜布局切换"
+              className="inline-flex h-8 items-center rounded-lg border bg-background p-0.5"
+            >
+              <button
+                type="button"
+                title="网格视图"
+                aria-pressed={shotLayout === "grid"}
+                onClick={() => onShotLayoutChange("grid")}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-xs transition ${
+                  shotLayout === "grid"
+                    ? "bg-secondary font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <LayoutGrid className="size-3.5" />
+                <span className="hidden sm:inline">网格</span>
+              </button>
+              <button
+                type="button"
+                title="列表视图"
+                aria-pressed={shotLayout === "list"}
+                onClick={() => onShotLayoutChange("list")}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-xs transition ${
+                  shotLayout === "list"
+                    ? "bg-secondary font-medium text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <List className="size-3.5" />
+                <span className="hidden sm:inline">列表</span>
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              onClick={onAddShot}
+            >
+              <Plus className="size-3.5" />
+              新建镜头
+            </Button>
+          </>
         )}
       </div>
     </div>

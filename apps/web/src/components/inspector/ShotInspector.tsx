@@ -19,14 +19,13 @@ import {
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import {
+  Captions,
+  Clapperboard,
   ClockAlert,
-  Play,
   RotateCcw,
-  Settings2,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +46,6 @@ import type { ImageFlowNode, StoryFlowNode } from "@/types/canvas";
 import { ShotContinuitySection } from "./ShotContinuitySection";
 import { ShotDurationControl } from "./ShotDurationControl";
 import { ShotLinkedImages } from "./ShotLinkedImages";
-import { ShotReviewSection } from "./ShotReviewSection";
 import { ShotSeedControl } from "./ShotSeedControl";
 
 const SHOT_MODE_LABELS: Record<ShotMode, string> = {
@@ -94,7 +92,6 @@ interface ShotInspectorProps {
     }
   ) => void;
   onDeleteNode: () => void;
-  onEnqueue?: () => void;
 }
 
 function formatSecShort(sec: number): string {
@@ -121,7 +118,6 @@ export function ShotInspector({
   onUpdateNodeData,
   onUpdateShot,
   onDeleteNode,
-  onEnqueue,
 }: ShotInspectorProps) {
   const [name, setName] = useState(shot.name);
   const [prompt, setPrompt] = useState(shot.prompt);
@@ -245,63 +241,6 @@ export function ShotInspector({
         </Button>
       </div>
 
-      {/* Read-only video spec bar (aspect ratio, dimensions, fps, aligned duration) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/35 px-2.5 py-2">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <AspectRatioBadge
-            target={{ width: resolved.width, height: resolved.height }}
-            showDimensions
-            className="text-foreground"
-          />
-          <span className="text-border">·</span>
-          <span className="font-mono tabular-nums">{resolved.fps}fps</span>
-          <span className="text-border">·</span>
-          <span
-            className="font-mono tabular-nums text-foreground/85"
-            title={`设定 ${resolved.length}f → H3 实际渲染 ${alignedFrames}f`}
-          >
-            约 {formatSecShort(alignedSec)}s ({alignedFrames}f)
-          </span>
-        </div>
-        {onInspectEpisode && (
-          <button
-            type="button"
-            onClick={onInspectEpisode}
-            className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
-          >
-            <Settings2 className="size-3" />
-            改分集画幅
-          </button>
-        )}
-      </div>
-
-      {onEnqueue && (
-        <div className="space-y-1.5">
-          <Button size="sm" className="w-full gap-1.5" onClick={onEnqueue}>
-            <Play className="size-3 fill-current" />
-            生成此镜
-          </Button>
-          {durationChangedSinceRender && latestDoneSec !== null && (
-            <p className="flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-300">
-              <ClockAlert className="size-3.5 shrink-0" />
-              <span>
-                上次成片约 {formatSecShort(latestDoneSec)}s，当前已调为{" "}
-                {formatSecShort(alignedSec)}s，重新生成后生效。
-              </span>
-            </p>
-          )}
-        </div>
-      )}
-
-      <ShotReviewSection
-        shot={shot}
-        generations={generations}
-        onChangeStatus={(reviewStatus) =>
-          onUpdateShot(shot.id, { reviewStatus, touchReview: true })
-        }
-        onChangeNote={(reviewNote) => onUpdateShot(shot.id, { reviewNote })}
-      />
-
       <div className="space-y-1.5">
         <Label className="text-xs">名称</Label>
         <Input
@@ -358,9 +297,24 @@ export function ShotInspector({
 
       <ShotDurationControl
         shotId={shot.id}
+        title="视频参数"
         shotLength={shot.length}
         inheritedLength={inheritedDefaults.length}
         fps={resolved.fps}
+        width={resolved.width}
+        height={resolved.height}
+        onInspectEpisode={onInspectEpisode}
+        footerNotice={
+          durationChangedSinceRender && latestDoneSec !== null ? (
+            <p className="flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-300">
+              <ClockAlert className="size-3.5 shrink-0" />
+              <span>
+                上次成片约 {formatSecShort(latestDoneSec)}s，当前已调为{" "}
+                {formatSecShort(alignedSec)}s，重新生成后生效。
+              </span>
+            </p>
+          ) : undefined
+        }
         onChangeLength={(nextLength) =>
           onUpdateShot(shot.id, { length: nextLength })
         }
@@ -393,7 +347,10 @@ export function ShotInspector({
       />
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Prompt 正文（MiniMax H3）</Label>
+        <Label className="text-xs">
+          <Clapperboard className="size-3.5 text-violet-600 dark:text-violet-400" />
+          Prompt 正文（MiniMax H3）
+        </Label>
         <Textarea
           rows={5}
           value={prompt}
@@ -405,7 +362,10 @@ export function ShotInspector({
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-xs">台词字幕（支持多行 [0.2-3.8] 时间戳）</Label>
+        <Label className="text-xs">
+          <Captions className="size-3.5 text-sky-600 dark:text-sky-400" />
+          台词字幕（支持多行 [0.2-3.8] 时间戳）
+        </Label>
         <Textarea
           rows={2}
           value={subtitle}

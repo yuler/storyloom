@@ -17,7 +17,7 @@ import {
   type VideoDefaults,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
-import { GripHorizontal, SlidersHorizontal, X } from "lucide-react";
+import { GripHorizontal, Play, SlidersHorizontal, X } from "lucide-react";
 import { inferShotMode } from "@/components/canvas/canvasRules";
 import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { Button } from "@/components/ui/button";
@@ -316,7 +316,6 @@ export const InspectorPanel = memo(function InspectorPanel({
             onUpdateNodeData={onUpdateNodeData}
             onUpdateShot={onUpdateShot}
             onDeleteNode={() => onDeleteNode(node.id)}
-            onEnqueue={onEnqueueShot ? () => onEnqueueShot(shot.id) : undefined}
           />
         );
       }
@@ -390,15 +389,18 @@ export const InspectorPanel = memo(function InspectorPanel({
         const source = edge ? nodes.find((n) => n.id === edge.source) : undefined;
         const linkedShotId =
           source?.type === "shot" ? source.data.shotId : undefined;
+        const linkedShot = linkedShotId ? shotsById.get(linkedShotId) : undefined;
         return (
           <VideoInspector
             node={node}
             shotId={linkedShotId}
+            shot={linkedShot}
             targetAspect={targetAspect}
             generations={
               linkedShotId ? generationsByShotId.get(linkedShotId) : undefined
             }
             queue={queue}
+            onUpdateShot={onUpdateShot}
             onUpdateNodeData={onUpdateNodeData}
             onUpdateGeneration={onUpdateGeneration}
             onAcceptShotVersion={onAcceptShotVersion}
@@ -411,6 +413,20 @@ export const InspectorPanel = memo(function InspectorPanel({
 
     return null;
   };
+
+  const selectedShotId = (() => {
+    if (
+      selection?.kind !== "node" ||
+      selection.nodeId.startsWith(VIRTUAL_ASSET_PREFIX) ||
+      !activeProject ||
+      !activeEpisode
+    ) {
+      return null;
+    }
+    const node = nodes.find((n) => n.id === selection.nodeId);
+    if (node?.type !== "shot") return null;
+    return shotsById.has(node.data.shotId) ? node.data.shotId : null;
+  })();
 
   return (
     <aside
@@ -472,6 +488,18 @@ export const InspectorPanel = memo(function InspectorPanel({
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">{renderContent()}</div>
       </ScrollArea>
+      {selectedShotId && onEnqueueShot && (
+        <div className="shrink-0 border-t bg-card px-4 py-2.5">
+          <Button
+            size="sm"
+            className="w-full gap-1.5"
+            onClick={() => onEnqueueShot(selectedShotId)}
+          >
+            <Play className="size-3 fill-current" />
+            生成此镜
+          </Button>
+        </div>
+      )}
     </aside>
   );
 });

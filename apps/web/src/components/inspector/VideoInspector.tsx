@@ -5,6 +5,8 @@ import {
   isGenerationDiscarded,
   type GenerationView,
   type QueueSnapshot,
+  type Shot,
+  type ShotReviewStatus,
 } from "@storyloom/shared";
 import { ClipboardPaste, Film, PlusCircle, Trash2, Upload } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
@@ -24,14 +26,24 @@ import {
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
 import type { VideoFlowNode } from "@/types/canvas";
+import { ShotReviewSection } from "./ShotReviewSection";
 import { VideoVersionList } from "./VideoVersionList";
 
 interface VideoInspectorProps {
   node: VideoFlowNode;
   shotId?: string;
+  shot?: Shot;
   targetAspect?: { width: number; height: number };
   generations?: GenerationView[];
   queue?: QueueSnapshot;
+  onUpdateShot?: (
+    shotId: string,
+    patch: {
+      reviewStatus?: ShotReviewStatus;
+      reviewNote?: string;
+      touchReview?: boolean;
+    }
+  ) => void;
   onUpdateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
   onUpdateGeneration?: (
     generationId: string,
@@ -48,9 +60,11 @@ interface VideoInspectorProps {
 export function VideoInspector({
   node,
   shotId,
+  shot,
   targetAspect,
   generations,
   queue,
+  onUpdateShot,
   onUpdateNodeData,
   onUpdateGeneration,
   onAcceptShotVersion,
@@ -277,7 +291,7 @@ export function VideoInspector({
 
       <div className="space-y-1.5">
         {previewUrl ? (
-          <div className="flex w-full justify-center">
+          <div className="flex w-full justify-start">
             <div
               style={{
                 aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
@@ -305,7 +319,7 @@ export function VideoInspector({
             </div>
           </div>
         ) : (
-          <div className="flex w-full justify-center">
+          <div className="flex w-full justify-start">
             <Button
               type="button"
               variant="outline"
@@ -369,6 +383,17 @@ export function VideoInspector({
           </div>
         )}
       </div>
+
+      {shot && onUpdateShot && (
+        <ShotReviewSection
+          shot={shot}
+          generations={generations}
+          onChangeStatus={(reviewStatus) =>
+            onUpdateShot(shot.id, { reviewStatus, touchReview: true })
+          }
+          onChangeNote={(reviewNote) => onUpdateShot(shot.id, { reviewNote })}
+        />
+      )}
 
       <VideoVersionList
         versions={versions}

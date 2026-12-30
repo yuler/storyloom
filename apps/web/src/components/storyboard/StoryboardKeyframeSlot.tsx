@@ -7,8 +7,6 @@ import {
 } from "@storyloom/shared";
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   ImagePlus,
   Loader2,
@@ -19,9 +17,15 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
-import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
 import { deferPasteWithUndo } from "@/lib/deferredPaste";
@@ -32,42 +36,42 @@ import {
 } from "@/lib/mediaDimensions";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
-interface StoryboardKeyframeSlotProps {
+interface StoryboardKeyframeThumbProps {
   shotOrder: number;
   shotTitle: string;
   keyframe: StoryboardShotKeyframe;
   targetAspect?: { width: number; height: number };
-  showCopySingle: boolean;
-  copiedSingle: boolean;
+  showCopySingle?: boolean;
+  copiedSingle?: boolean;
   uploading: boolean;
   onChangePrompt: (prompt: string) => void;
+  onCopySinglePrompt?: () => void;
   onChangePosition?: (position: number) => void;
   onRemoveFrame?: () => void;
-  onCopySinglePrompt?: () => void;
   onUploadImage: (file: File) => Promise<void>;
   onClearImage?: () => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
 }
 
-export function StoryboardKeyframeSlot({
+export function StoryboardKeyframeThumb({
   shotOrder,
   shotTitle,
   keyframe,
   targetAspect,
-  showCopySingle,
-  copiedSingle,
+  showCopySingle = false,
+  copiedSingle = false,
   uploading,
   onChangePrompt,
+  onCopySinglePrompt,
   onChangePosition,
   onRemoveFrame,
-  onCopySinglePrompt,
   onUploadImage,
   onClearImage,
   onPreviewImage,
-}: StoryboardKeyframeSlotProps) {
+}: StoryboardKeyframeThumbProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState(keyframe.prompt);
-  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false);
   const [posStr, setPosStr] = useState(String(keyframe.position ?? 50));
   const [isDragging, setIsDragging] = useState(false);
   const [mediaDims, setMediaDims] = useState<
@@ -105,6 +109,13 @@ export function StoryboardKeyframeSlot({
     if (prompt !== keyframe.prompt) {
       onChangePrompt(prompt);
     }
+  };
+
+  const handlePromptDialogChange = (open: boolean) => {
+    if (!open) {
+      commitPrompt();
+    }
+    setPromptDialogOpen(open);
   };
 
   const commitPosition = () => {
@@ -162,241 +173,226 @@ export function StoryboardKeyframeSlot({
   };
 
   return (
-    <div className="grid gap-2 sm:grid-cols-[164px_1fr]">
-      <div className="space-y-1">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={handleFileChange}
-        />
-        <div className="flex w-full justify-center">
-          <div
-            role="button"
-            tabIndex={uploading ? -1 : 0}
-            onClick={openPreviewOrPicker}
-            onKeyDown={(e) => {
-              if ((e.key === "Enter" || e.key === " ") && !uploading) {
-                e.preventDefault();
-                openPreviewOrPicker();
-              }
-            }}
-            onPaste={handleSlotPaste}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!uploading && !isDragging) setIsDragging(true);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setIsDragging(false);
-              }
-            }}
-            onDrop={handleSlotDrop}
-            style={{
-              aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
-            }}
-            className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
-              isPortrait ? "h-56 max-w-full" : "w-full"
-            } ${
-              isDragging
-                ? "border-primary bg-primary/10 text-primary"
-                : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
-            }`}
-          >
-            {uploading ? (
-              <div className="flex flex-col items-center gap-1">
-                <Loader2 className="size-4 animate-spin text-primary" />
-                <span className="text-[10px]">上传中...</span>
-              </div>
-            ) : keyframe.assetUrl ? (
-              <>
-                <img
-                  src={keyframe.assetUrl}
-                  alt={`${shotTitle} ${roleLabel}`}
-                  onLoad={(e) => {
-                    const dims = setCachedMediaDimensions(
-                      keyframe.assetUrl,
-                      e.currentTarget.naturalWidth,
-                      e.currentTarget.naturalHeight
-                    );
-                    if (dims && keyframe.assetUrl) {
-                      setMediaDims({ url: keyframe.assetUrl, dims });
-                    }
-                  }}
-                  className="h-full w-full object-contain"
-                />
-                <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
-                  <span className="flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-                    <ZoomIn className="size-3" />
-                    放大
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="flex flex-col items-center gap-1 px-2 text-center">
-                <ImagePlus className="size-4 opacity-60" />
-                <span className="text-[10px]">点击/拖拽/粘贴{roleLabel}</span>
-              </div>
-            )}
-          </div>
-        </div>
+    <div
+      className={`flex shrink-0 flex-col space-y-1 ${
+        isPortrait ? "w-[116px]" : "w-[168px]"
+      }`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleFileChange}
+      />
 
-        <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
-          <AspectRatioBadge
-            actual={actualDims}
-            target={{ width: targetInfo.width, height: targetInfo.height }}
-          />
-          {keyframe.assetUrl ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:text-primary"
-              >
-                <Upload className="size-2.5" />
-                替换
-              </button>
-              {onClearImage && (
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={onClearImage}
-                  title={`清除${roleLabel}图`}
-                  className="inline-flex shrink-0 items-center text-muted-foreground hover:text-destructive"
-                >
-                  <Trash2 className="size-2.5" />
-                </button>
-              )}
+      <div className="flex items-center justify-between gap-1 text-[10px]">
+        <div className="flex items-center gap-1">
+          <span className="font-medium text-foreground/85">
+            {isFirst ? "首帧" : isMiddle ? "中间帧" : "尾帧"}
+          </span>
+          {isMiddle && onChangePosition && (
+            <div className="flex items-center gap-0.5">
+              <Input
+                type="number"
+                min={1}
+                max={99}
+                value={posStr}
+                onChange={(e) => setPosStr(e.target.value)}
+                onBlur={commitPosition}
+                title="中间帧时间位置（1%~99%）"
+                className="h-4.5 w-10 px-1 font-mono text-[10px]"
+              />
+              <span className="text-[10px] text-muted-foreground">%</span>
             </div>
-          ) : null}
+          )}
+        </div>
+        {!isFirst && onRemoveFrame && (
+          <button
+            type="button"
+            onClick={onRemoveFrame}
+            title={`删除${roleLabel}槽位`}
+            className="inline-flex items-center rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          >
+            <X className="size-3" />
+          </button>
+        )}
+      </div>
+
+      <div className="flex w-full justify-start">
+        <div
+          role="button"
+          tabIndex={uploading ? -1 : 0}
+          onClick={openPreviewOrPicker}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && !uploading) {
+              e.preventDefault();
+              openPreviewOrPicker();
+            }
+          }}
+          onPaste={handleSlotPaste}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!uploading && !isDragging) setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDragging(false);
+            }
+          }}
+          onDrop={handleSlotDrop}
+          style={{
+            aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+          }}
+          className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+            isPortrait ? "h-40 max-w-full" : "w-full"
+          } ${
+            isDragging
+              ? "border-primary bg-primary/10 text-primary"
+              : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
+          }`}
+        >
+          {uploading ? (
+            <div className="flex flex-col items-center gap-1">
+              <Loader2 className="size-4 animate-spin text-primary" />
+              <span className="text-[10px]">上传中...</span>
+            </div>
+          ) : keyframe.assetUrl ? (
+            <>
+              <img
+                src={keyframe.assetUrl}
+                alt={`${shotTitle} ${roleLabel}`}
+                onLoad={(e) => {
+                  const dims = setCachedMediaDimensions(
+                    keyframe.assetUrl,
+                    e.currentTarget.naturalWidth,
+                    e.currentTarget.naturalHeight
+                  );
+                  if (dims && keyframe.assetUrl) {
+                    setMediaDims({ url: keyframe.assetUrl, dims });
+                  }
+                }}
+                className="h-full w-full object-contain"
+              />
+              <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
+                <span className="flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                  <ZoomIn className="size-3" />
+                  放大
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-1 px-1.5 text-center">
+              <ImagePlus className="size-4 opacity-60" />
+              <span className="text-[10px] leading-tight">
+                点击/拖拽/粘贴{roleLabel}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col space-y-1">
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <div className="flex items-center gap-1.5">
-            <Label className="flex items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300">
-              <Sparkles className="size-3" />
-              {isFirst ? "Gemini 首帧图 Prompt" : `Gemini ${roleLabel} Prompt`}
-            </Label>
-            {isMiddle && onChangePosition && (
-              <div className="flex items-center gap-0.5">
-                <Input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={posStr}
-                  onChange={(e) => setPosStr(e.target.value)}
-                  onBlur={commitPosition}
-                  title="中间帧时间位置（1%~99%）"
-                  className="h-5 w-11 px-1 font-mono text-[10px]"
-                />
-                <span className="text-[10px] text-muted-foreground">%</span>
-              </div>
-            )}
-            {!isFirst && (
-              <Badge
-                variant="outline"
-                className="h-4 px-1 text-[9px] font-normal text-muted-foreground"
-              >
-                {keyframe.role === "last" ? "尾帧锚点" : "中间锚点"}
-              </Badge>
-            )}
-          </div>
-
+      <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+        <AspectRatioBadge
+          actual={actualDims}
+          target={{ width: targetInfo.width, height: targetInfo.height }}
+        />
+        {keyframe.assetUrl ? (
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setPromptExpanded((v) => !v)}
-              title={promptExpanded ? "收起提示词" : "展开完整提示词"}
-              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:text-primary"
             >
-              {promptExpanded ? (
-                <>
-                  <ChevronUp className="size-2.5" />
-                  收起
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="size-2.5" />
-                  展开
-                </>
-              )}
+              <Upload className="size-2.5" />
+              替换
             </button>
-            {showCopySingle && onCopySinglePrompt && (
+            {onClearImage && (
               <button
                 type="button"
-                onClick={onCopySinglePrompt}
-                title={`仅复制${roleLabel}提示词`}
-                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                disabled={uploading}
+                onClick={onClearImage}
+                title={`清除${roleLabel}图`}
+                className="inline-flex shrink-0 items-center text-muted-foreground hover:text-destructive"
               >
-                {copiedSingle ? (
-                  <>
-                    <Check className="size-2.5 text-emerald-600" />
-                    已复制
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-2.5" />
-                    仅此帧
-                  </>
-                )}
-              </button>
-            )}
-            {!isFirst && onRemoveFrame && (
-              <button
-                type="button"
-                onClick={onRemoveFrame}
-                title={`删除${roleLabel}槽位`}
-                className="inline-flex items-center rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              >
-                <X className="size-3" />
+                <Trash2 className="size-2.5" />
               </button>
             )}
           </div>
-        </div>
+        ) : null}
+      </div>
 
-        {promptExpanded ? (
+      <button
+        type="button"
+        onClick={() => setPromptDialogOpen(true)}
+        title={prompt.trim() || `查看/编辑${roleLabel} Prompt`}
+        className="flex w-full items-center gap-1 rounded-md border bg-muted/25 px-1.5 py-1 text-left text-[10px] text-sky-700 transition hover:border-primary/40 hover:bg-muted/60 dark:text-sky-300"
+      >
+        <Sparkles className="size-2.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {prompt.trim() ? "Prompt" : "写 Prompt"}
+        </span>
+      </button>
+
+      <Dialog open={promptDialogOpen} onOpenChange={handlePromptDialogChange}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-1.5 text-sm">
+              <Sparkles className="size-4 text-sky-600 dark:text-sky-400" />
+              <span>
+                镜 {shotOrder} ·{" "}
+                {isFirst ? "Gemini 首帧图 Prompt" : `Gemini ${roleLabel} Prompt`}
+              </span>
+            </DialogTitle>
+          </DialogHeader>
           <Textarea
-            autoFocus
-            rows={isFirst ? 4 : 3}
+            rows={8}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onBlur={commitPrompt}
-            className={
-              isFirst
-                ? "min-h-[82px] flex-1 text-xs leading-snug"
-                : "min-h-[64px] flex-1 text-xs leading-snug"
-            }
+            className="text-xs leading-relaxed"
             placeholder={
               isFirst
                 ? "静态构图、角色外观、场景光线..."
                 : "承接首帧场景与穿搭，描写此时间节点的姿态、表情与机位变化..."
             }
           />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setPromptExpanded(true)}
-            title="点击展开查看或编辑完整 Prompt"
-            className="w-full flex-1 rounded-lg border border-input bg-muted/20 px-2.5 py-1.5 text-left text-xs leading-snug text-foreground/90 transition hover:border-primary/50 hover:bg-muted/40"
-          >
-            <p className="line-clamp-3 whitespace-pre-wrap break-words">
-              {prompt.trim() ? (
-                prompt
-              ) : (
-                <span className="italic text-muted-foreground">
-                  {isFirst
-                    ? "静态构图、角色外观、场景光线..."
-                    : "承接首帧场景与穿搭，描写此时间节点的姿态、表情与机位变化..."}
-                </span>
-              )}
-            </p>
-          </button>
-        )}
-      </div>
+          <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+            {showCopySingle && onCopySinglePrompt ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                onClick={onCopySinglePrompt}
+              >
+                {copiedSingle ? (
+                  <>
+                    <Check className="size-3.5 text-emerald-600" />
+                    已复制此帧 Prompt
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3.5" />
+                    仅复制此帧 Prompt
+                  </>
+                )}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button
+              type="button"
+              size="sm"
+              className="text-xs"
+              onClick={() => handlePromptDialogChange(false)}
+            >
+              完成
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

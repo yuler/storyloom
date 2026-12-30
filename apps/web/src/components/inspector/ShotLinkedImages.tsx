@@ -128,13 +128,15 @@ export function ShotLinkedImages({
             </span>
           </div>
           <div
-            className={`grid gap-2 ${
+            className={
               layout === "rail"
-                ? "grid-cols-1"
-                : frames.length >= 3
-                  ? "grid-cols-3"
-                  : "grid-cols-2"
-            }`}
+                ? "grid grid-cols-1 gap-2"
+                : isPortrait
+                  ? "flex flex-wrap items-start gap-2"
+                  : frames.length >= 3
+                    ? "grid grid-cols-3 gap-2"
+                    : "grid grid-cols-2 gap-2"
+            }
           >
             {frames.map((img, idx) => {
               const active = highlightedNodeId === img.nodeId;
@@ -145,7 +147,11 @@ export function ShotLinkedImages({
                 <div
                   key={`${img.nodeId}-${img.edgeId ?? "frame"}-${idx}`}
                   className={`group relative overflow-hidden rounded-lg border bg-card transition-shadow ${
-                    isPortrait ? "mx-auto w-fit max-w-full" : "w-full"
+                    isPortrait
+                      ? layout === "rail"
+                        ? "mx-auto w-fit max-w-full"
+                        : "w-fit max-w-full"
+                      : "w-full"
                   } ${
                     active
                       ? "border-primary ring-2 ring-primary/30"

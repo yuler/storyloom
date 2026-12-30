@@ -14,8 +14,10 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Captions,
   ChevronDown,
   ChevronRight,
+  Clapperboard,
   Link2,
   Plus,
   Trash2,
@@ -35,7 +37,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ShotRefineBar } from "@/components/shared/ShotRefineBar";
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
-import { StoryboardKeyframeSlot } from "./StoryboardKeyframeSlot";
+import { StoryboardKeyframeThumb } from "./StoryboardKeyframeSlot";
 import { StoryboardShotRefsRow } from "./StoryboardShotRefsRow";
 
 interface StoryboardShotCardProps {
@@ -54,6 +56,7 @@ interface StoryboardShotCardProps {
   canMoveUp: boolean;
   canMoveDown: boolean;
   textModelConfigured?: boolean;
+  layout?: "grid" | "list";
   onRefine?: (target: ShotRefineTarget, instruction: string) => Promise<void>;
   onUpdate: (patch: Partial<StoryboardShotPlan>) => void;
   onMoveUp: () => void;
@@ -86,6 +89,7 @@ export function StoryboardShotCard({
   canMoveUp,
   canMoveDown,
   textModelConfigured = true,
+  layout = "grid",
   onRefine,
   onUpdate,
   onMoveUp,
@@ -101,7 +105,7 @@ export function StoryboardShotCard({
   const [durationStr, setDurationStr] = useState(String(shot.durationSec));
   const [videoPrompt, setVideoPrompt] = useState(shot.videoPrompt);
   const [subtitle, setSubtitle] = useState(shot.subtitle ?? "");
-  const [colabPromptOpen, setColabPromptOpen] = useState(false);
+  const [colabPromptOpen, setColabPromptOpen] = useState(true);
 
   const toggleProjectAsset = (assetId: string) => {
     const cur = shot.projectAssetIds ?? [];
@@ -349,6 +353,7 @@ export function StoryboardShotCard({
           </div>
           <div className="space-y-1">
             <Label className="text-[11px] text-violet-700 dark:text-violet-300">
+              <Clapperboard className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
               Colab 视频 Prompt（ref2va）
             </Label>
             <Textarea
@@ -362,6 +367,7 @@ export function StoryboardShotCard({
           </div>
           <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">
+              <Captions className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               台词字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）
             </Label>
             <Textarea
@@ -383,12 +389,19 @@ export function StoryboardShotCard({
           )}
         </div>
       ) : (
-        <div className="space-y-2">
-          <div className="space-y-2">
+        <div
+          className={
+            layout === "list"
+              ? "grid grid-cols-1 gap-3 md:grid-cols-[auto_1fr]"
+              : "space-y-2"
+          }
+        >
+          {/* Keyframe image thumbnails row */}
+          <div className="flex flex-wrap items-start gap-2">
             {keyframes.map((kf) => {
               const slotKey = `${shot.id}::${kf.role}`;
               return (
-                <StoryboardKeyframeSlot
+                <StoryboardKeyframeThumb
                   key={kf.role}
                   shotOrder={shot.order}
                   shotTitle={shot.title}
@@ -398,6 +411,7 @@ export function StoryboardShotCard({
                   copiedSingle={copiedKey === slotKey}
                   uploading={uploadingFrameKey === slotKey}
                   onChangePrompt={(p) => handleUpdateKeyframePrompt(kf.role, p)}
+                  onCopySinglePrompt={() => onCopyPrompt(kf.role)}
                   onChangePosition={
                     kf.role === "middle"
                       ? handleUpdateMiddlePosition
@@ -408,7 +422,6 @@ export function StoryboardShotCard({
                       ? () => handleRemoveKeyframe(kf.role as "middle" | "last")
                       : undefined
                   }
-                  onCopySinglePrompt={() => onCopyPrompt(kf.role)}
                   onUploadImage={(file) =>
                     onUploadImage(file, kf.role, kf.position)
                   }
@@ -419,13 +432,13 @@ export function StoryboardShotCard({
             })}
 
             {(!hasMiddleFrame || !hasLastFrame) && (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-col gap-1 pt-5">
                 {!hasMiddleFrame && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-6 gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+                    className="h-6 justify-start gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
                     onClick={() => handleAddKeyframe("middle")}
                   >
                     <Plus className="size-2.5" />
@@ -437,7 +450,7 @@ export function StoryboardShotCard({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-6 gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+                    className="h-6 justify-start gap-1 px-2 text-[10px] text-muted-foreground hover:text-foreground"
                     onClick={() => handleAddKeyframe("last")}
                   >
                     <Plus className="size-2.5" />
@@ -448,58 +461,62 @@ export function StoryboardShotCard({
             )}
           </div>
 
-          {/* Subtitle (supports multi-line [0.2-3.8] timestamps) */}
-          <div className="space-y-1">
-            <Label className="text-[11px] text-muted-foreground">
-              台词字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）
-            </Label>
-            <Textarea
-              rows={2}
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              onBlur={commitSubtitle}
-              className="min-h-10 text-xs leading-snug"
-              placeholder="与原话台词一致；无对白留空；长镜可写 [0.2-3.8] 第一句"
-            />
-          </div>
-
-          {onRefine && (
-            <ShotRefineBar
-              compact
-              disabled={!textModelConfigured}
-              onRefine={onRefine}
-            />
-          )}
-
-          {/* Collapsible Colab Video Prompt */}
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => setColabPromptOpen((v) => !v)}
-              className="flex w-full items-center gap-1.5 rounded-md border bg-muted/25 px-2 py-1 text-left text-[11px] transition hover:bg-muted/50"
-            >
-              {colabPromptOpen ? (
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
-              )}
-              <span className="shrink-0 font-medium text-violet-700 dark:text-violet-300">
-                Colab 视频动作 Prompt
-              </span>
-              {!colabPromptOpen && videoPrompt.trim() && (
-                <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">
-                  {videoPrompt.trim()}
+          <div className="min-w-0 space-y-2">
+            {/* Shot Video Prompt (open by default, collapsible) */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setColabPromptOpen((v) => !v)}
+                className="flex w-full items-center gap-1.5 rounded-md border bg-muted/25 px-2 py-1 text-left text-[11px] transition hover:bg-muted/50"
+              >
+                {colabPromptOpen ? (
+                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                ) : (
+                  <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+                )}
+                <Clapperboard className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
+                <span className="shrink-0 font-medium text-violet-700 dark:text-violet-300">
+                  Colab 视频动作 Prompt
                 </span>
+                {!colabPromptOpen && videoPrompt.trim() && (
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">
+                    {videoPrompt.trim()}
+                  </span>
+                )}
+              </button>
+              {colabPromptOpen && (
+                <Textarea
+                  rows={3}
+                  value={videoPrompt}
+                  onChange={(e) => setVideoPrompt(e.target.value)}
+                  onBlur={commitVideoPrompt}
+                  className="text-xs leading-snug"
+                  placeholder="运镜、人物动作、表情变化、现场音效；对白写成 <d>[Chinese] 原话</d>..."
+                />
               )}
-            </button>
-            {colabPromptOpen && (
+            </div>
+
+            {/* Subtitle (supports multi-line [0.2-3.8] timestamps) */}
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">
+                <Captions className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                台词字幕（长镜可多行带时间戳：[0.2-3.8] 第一句）
+              </Label>
               <Textarea
-                rows={3}
-                value={videoPrompt}
-                onChange={(e) => setVideoPrompt(e.target.value)}
-                onBlur={commitVideoPrompt}
-                className="text-xs leading-snug"
-                placeholder="运镜、人物动作、表情变化、现场音效；对白写成 <d>[Chinese] 原话</d>..."
+                rows={2}
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                onBlur={commitSubtitle}
+                className="min-h-10 text-xs leading-snug"
+                placeholder="与原话台词一致；无对白留空；长镜可写 [0.2-3.8] 第一句"
+              />
+            </div>
+
+            {onRefine && (
+              <ShotRefineBar
+                compact
+                disabled={!textModelConfigured}
+                onRefine={onRefine}
               />
             )}
           </div>

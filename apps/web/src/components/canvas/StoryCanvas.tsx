@@ -76,6 +76,7 @@ import { VideoNode } from "./nodes/VideoNode";
 
 const ASSET_CARD_WIDTH = 208;
 const ASSET_CARD_STEP = 232;
+const ASSET_ROW_OFFSET_Y = 400;
 
 const NODE_TYPES: NodeTypes = {
   character: CharacterNode,
@@ -314,7 +315,7 @@ export const StoryCanvas = memo(function StoryCanvas({
         )
       );
       startX = Math.round((minX + maxX) / 2 - rowWidth / 2);
-      anchorY = Math.min(...nodes.map((n) => n.position.y)) - 230;
+      anchorY = Math.min(...nodes.map((n) => n.position.y)) - ASSET_ROW_OFFSET_Y;
     }
     return projectAssets.map((asset, idx) => ({
       id: `${VIRTUAL_ASSET_PREFIX}${asset.projectAssetId}`,

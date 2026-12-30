@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   alignH3Frames,
   durationSecToFrames,
   framesToDurationSec,
 } from "@storyloom/shared";
-import { AlertTriangle, Clock, RotateCcw } from "lucide-react";
+import { AlertTriangle, Clock, RotateCcw, Settings2 } from "lucide-react";
+import { AspectRatioBadge } from "@/components/shared/AspectRatioBadge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -14,11 +15,19 @@ const SOFT_MAX_DURATION_SEC = 10;
 
 interface ShotDurationControlProps {
   shotId: string;
+  /** Optional section title (defaults to "视频时长与帧数"). */
+  title?: string;
   /** Explicit per-shot frame override, or null/undefined when inheriting episode default. */
   shotLength: number | null | undefined;
   /** Inherited episode/project default length (frames). */
   inheritedLength: number;
   fps: number;
+  /** Optional resolved video dimensions to display in a combined spec row. */
+  width?: number;
+  height?: number;
+  onInspectEpisode?: () => void;
+  /** Optional extra notice rendered inside the card footer (e.g. duration drift warning). */
+  footerNotice?: ReactNode;
   onChangeLength: (length: number | null) => void;
 }
 
@@ -29,9 +38,14 @@ function formatSec(sec: number): string {
 
 export function ShotDurationControl({
   shotId,
+  title = "视频时长与帧数",
   shotLength,
   inheritedLength,
   fps,
+  width,
+  height,
+  onInspectEpisode,
+  footerNotice,
   onChangeLength,
 }: ShotDurationControlProps) {
   const safeFps = fps > 0 ? fps : 24;
@@ -151,7 +165,7 @@ export function ShotDurationControl({
       <div className="flex items-center justify-between gap-2">
         <Label className="flex items-center gap-1.5 text-xs font-medium">
           <Clock className="size-3.5 text-primary" />
-          视频时长与帧数
+          {title}
         </Label>
         {isOverridden ? (
           <button
@@ -169,6 +183,37 @@ export function ShotDurationControl({
           </span>
         )}
       </div>
+
+      {width && height ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/70 px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+            <AspectRatioBadge
+              target={{ width, height }}
+              showDimensions
+              className="text-foreground"
+            />
+            <span className="text-border">·</span>
+            <span className="font-mono tabular-nums">{safeFps}fps</span>
+            <span className="text-border">·</span>
+            <span
+              className="font-mono tabular-nums text-foreground/85"
+              title={`设定 ${previewLength}f → H3 实际渲染 ${alignedFrames}f`}
+            >
+              约 {formatSec(alignedSec)}s ({alignedFrames}f)
+            </span>
+          </div>
+          {onInspectEpisode && (
+            <button
+              type="button"
+              onClick={onInspectEpisode}
+              className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+            >
+              <Settings2 className="size-3" />
+              改分集画幅
+            </button>
+          )}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap gap-1">
         {DURATION_PRESETS_SEC.map((presetSec) => {
@@ -259,6 +304,8 @@ export function ShotDurationControl({
           </span>
         </p>
       )}
+
+      {footerNotice}
     </div>
   );
 }

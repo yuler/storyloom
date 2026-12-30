@@ -553,7 +553,7 @@ export async function copyFileUrisToSystemClipboard(
           ok: false,
           unsupported: true,
           error:
-            "未检测到 osascript，无法写入剪贴板（请改用「一键复制人物参考合图」）",
+            "未检测到 osascript，无法写入剪贴板（请改用单张复制）",
         };
       }
       const pathsB64 = Buffer.from(JSON.stringify(absPaths), "utf8").toString(
@@ -575,7 +575,7 @@ export async function copyFileUrisToSystemClipboard(
       if (res.exitCode !== 0 || out !== "ok") {
         return {
           ok: false,
-          error: `macOS 剪贴板写入失败（退出码 ${res.exitCode}），请改用「一键复制人物参考合图」`,
+          error: `macOS 剪贴板写入失败（退出码 ${res.exitCode}），请改用单张复制`,
         };
       }
       return { ok: true };
@@ -588,7 +588,7 @@ export async function copyFileUrisToSystemClipboard(
           ok: false,
           unsupported: true,
           error:
-            "未检测到 PowerShell，无法写入多文件剪贴板（请改用「一键复制人物参考合图」）",
+            "未检测到 PowerShell，无法写入多文件剪贴板（请改用单张复制）",
         };
       }
       const pathsB64 = Buffer.from(JSON.stringify(absPaths), "utf8").toString(
@@ -616,7 +616,7 @@ export async function copyFileUrisToSystemClipboard(
       if (res.exitCode !== 0) {
         return {
           ok: false,
-          error: `Windows 剪贴板写入失败（退出码 ${res.exitCode}），请改用「一键复制人物参考合图」`,
+          error: `Windows 剪贴板写入失败（退出码 ${res.exitCode}），请改用单张复制`,
         };
       }
       return { ok: true };
@@ -648,7 +648,7 @@ export async function copyFileUrisToSystemClipboard(
           ok: false,
           unsupported: true,
           error:
-            "未检测到 wl-copy，无法写入多文件剪贴板（请改用「一键复制人物参考合图」）",
+            "未检测到 wl-copy，无法写入多文件剪贴板（请改用单张复制）",
         };
       }
       const res = await deps.run([wlCopyPath, "--type", "text/uri-list"], {
@@ -657,7 +657,7 @@ export async function copyFileUrisToSystemClipboard(
       if (res.exitCode !== 0) {
         return {
           ok: false,
-          error: `wl-copy 执行失败（退出码 ${res.exitCode}），请改用「一键复制人物参考合图」`,
+          error: `wl-copy 执行失败（退出码 ${res.exitCode}），请改用单张复制`,
         };
       }
       return { ok: true };
@@ -666,7 +666,7 @@ export async function copyFileUrisToSystemClipboard(
     return {
       ok: false,
       unsupported: true,
-      error: `当前系统（${deps.platform}）暂不支持多文件剪贴板，请改用「一键复制人物参考合图」`,
+      error: `当前系统（${deps.platform}）暂不支持多文件剪贴板，请改用单张复制`,
     };
   } catch (err) {
     return {

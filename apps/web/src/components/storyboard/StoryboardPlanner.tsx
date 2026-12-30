@@ -131,6 +131,11 @@ export function StoryboardPlanner({
     "storyloom:storyboardRefsCollapsed",
     false
   );
+  const [listLayout, setListLayout] = usePersistedBool(
+    "storyloom:storyboardListLayout",
+    false
+  );
+  const shotLayout = listLayout ? "list" : "grid";
   const toggleRefsCollapsed = () => setRefsCollapsed((v) => !v);
   const { confirm, confirmDialog } = useConfirm();
 
@@ -155,7 +160,6 @@ export function StoryboardPlanner({
     busyCopyKey,
     copyText,
     handleCopyAllPrompt,
-    handleSuperCopy,
     handleCopyMissingAssetsPrompt,
     handleCopyCharacterFiles,
     handleCopyRefImageCaptions,
@@ -254,6 +258,8 @@ export function StoryboardPlanner({
             batchUploading={state.batchUploading}
             extractingAssets={state.extractingAssets}
             textModelConfigured={textModelConfigured}
+            shotLayout={shotLayout}
+            onShotLayoutChange={(next) => setListLayout(next === "list")}
             onCopyCharacterFiles={() =>
               void handleCopyCharacterFiles(
                 state.episodeGemini.allImageSlots,
@@ -263,7 +269,6 @@ export function StoryboardPlanner({
             onCopyRefImageCaptions={() => void handleCopyRefImageCaptions()}
             onCopyMissingAssetsPrompt={handleCopyMissingAssetsPrompt}
             onCopyAllPrompt={handleCopyAllPrompt}
-            onSuperCopy={() => void handleSuperCopy()}
             onOpenBackfill={() => setBackfillDialogOpen(true)}
             onExtractProjectAssets={() =>
               void state.handleExtractProjectAssets()
@@ -324,6 +329,7 @@ export function StoryboardPlanner({
             copiedKey={copiedKey}
             busyCopyKey={busyCopyKey}
             textModelConfigured={textModelConfigured}
+            layout={shotLayout}
             onAddShot={onAddShot}
             onUpdateShotPlan={state.handleUpdateShotPlan}
             onMoveShot={onMoveShot}
