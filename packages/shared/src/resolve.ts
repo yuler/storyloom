@@ -63,6 +63,8 @@ const BGM_MENTION_RE =
 const OFFICIAL_PROMPT_RE = /integrated_multimodal_description\s*:/i;
 const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/;
 const SPEAKER_WINDOW_CHARS = 240;
+const VOICEOVER_CUE_RE = /\b(?:voice[\s-]?over|narrator|narration)\b|旁白|画外音/i;
+const SENTENCE_BOUNDARY_RE = /[.!?。！？\n]/g;
 const SUBTITLE_BAN_RE =
   /(?:画面中)?严禁出现任何字幕[^。]*。?|\(?\s*no subtitles[^)\n]*\)?\.?/gi;
 const NO_DIALOGUE_PREFIX_RE =
@@ -153,6 +155,14 @@ interface SpeakerBinding {
   voiceProfile: string;
 }
 
+function sliceCurrentSentence(text: string): string {
+  let lastEnd = 0;
+  for (const m of text.matchAll(SENTENCE_BOUNDARY_RE)) {
+    lastEnd = (m.index ?? 0) + m[0].length;
+  }
+  return text.slice(lastEnd);
+}
+
 function findMatchingSpeaker(
   windowText: string,
   candidates: readonly ShotSpeakerVoice[],
@@ -222,14 +232,20 @@ function bindSpeakersAndVoices(
 
     if (tagMatches.length > 0) {
       if (validVoices.length > 0) {
+        const isVoiceover = VOICEOVER_CUE_RE.test(windowText);
         for (const tm of tagMatches) {
           const tag = `S${tm[1]}`;
           if (bindingByTag.has(tag)) continue;
           const beforeTag = windowText.slice(0, tm.index ?? 0);
+          const sameSentence = sliceCurrentSentence(beforeTag);
+          const fallback =
+            !isVoiceover && tagMatches.length === 1
+              ? singleLinkedFallback
+              : null;
           const matched = findMatchingSpeaker(
-            beforeTag,
+            sameSentence,
             validVoices,
-            tagMatches.length === 1 ? singleLinkedFallback : null
+            fallback
           );
           if (matched) {
             tagByName.set(matched.name, tag);
@@ -243,9 +259,17 @@ function bindSpeakersAndVoices(
       }
       out += beforeAll + match[0];
     } else if (!hasExistingIds) {
+      const isVoiceover = VOICEOVER_CUE_RE.test(windowText);
+      const searchText = isVoiceover
+        ? sliceCurrentSentence(windowText)
+        : windowText;
       const matched =
         validVoices.length > 0
-          ? findMatchingSpeaker(windowText, validVoices, singleLinkedFallback)
+          ? findMatchingSpeaker(
+              searchText,
+              validVoices,
+              isVoiceover ? null : singleLinkedFallback
+            )
           : null;
       let tag: string;
       if (matched) {

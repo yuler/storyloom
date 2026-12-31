@@ -591,6 +591,69 @@ describe("formatH3SpokenDialogue", () => {
     expect(resolved.prompt).toContain("Speaker voice profiles: (S3) 王总: 低沉浑厚中年男声.");
     expect(resolved.prompt).toContain("Ambient & foley: 拍桌闷响.");
   });
+
+  it("does not mis-bind anonymous Voiceover (Sx) to an on-screen character from a prior sentence", () => {
+    const anonymousVo = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_vo_anon",
+        name: "Anonymous Voiceover",
+        prompt:
+          "Medium close-up freeze-frame portrait, night. 程默 stands completely frozen under the spotlight. Voiceover (S2): <d>[Chinese] 程默，嘴硬晚期。</d> SFX: vinyl crackle.",
+        mode: "i2v",
+        seed: 41,
+        length: 124,
+        speakerVoices: [
+          { name: "程默", voiceProfile: "Late-20s Chinese male voice", linked: true },
+          { name: "旁白", voiceProfile: "Late-20s Chinese female radio voice", linked: false },
+        ],
+      }
+    );
+    expect(anonymousVo.prompt).not.toContain("Speaker voice profiles:");
+
+    const explicitNarrator = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_vo_narrator",
+        name: "Explicit Narrator Voiceover",
+        prompt:
+          "Frozen still photograph, slow zoom-in, night. A motionless portrait frame of 程默 under the spotlight. Off-screen narrator 旁白 (S4) comments with dry amusement: <d>[Chinese] 程默，嘴硬晚期。</d> SFX: vinyl crackle.",
+        mode: "i2v",
+        seed: 42,
+        length: 124,
+        speakerVoices: [
+          { name: "程默", voiceProfile: "Late-20s Chinese male voice", linked: true },
+          { name: "旁白", voiceProfile: "Late-20s Chinese female radio voice", linked: false },
+        ],
+      }
+    );
+    expect(explicitNarrator.prompt).toContain(
+      "Speaker voice profiles: (S4) 旁白: Late-20s Chinese female radio voice."
+    );
+    expect(explicitNarrator.prompt).not.toContain("(S4) 程默");
+
+    const explicitInnerMonologue = resolveShot(
+      { stylePrefix: "", styleSuffix: "", defaults: {} },
+      { defaults: {} },
+      {
+        id: "shot_vo_monologue",
+        name: "Explicit Inner Monologue",
+        prompt:
+          "Close-up, slow push-in. 林晓 sits at her desk staring blankly. 林晓 (S1) inner monologue voiceover: <d>[Chinese] 又加班到十一点。</d> SFX: faint computer fan hum.",
+        mode: "i2v",
+        seed: 43,
+        length: 124,
+        speakerVoices: [
+          { name: "林晓", voiceProfile: "Late-20s Chinese female voice, flat tired tone", linked: true },
+        ],
+      }
+    );
+    expect(explicitInnerMonologue.prompt).toContain(
+      "Speaker voice profiles: (S1) 林晓: Late-20s Chinese female voice, flat tired tone."
+    );
+  });
 });
 
 describe("JobSchema", () => {
