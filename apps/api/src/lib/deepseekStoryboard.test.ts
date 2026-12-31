@@ -437,4 +437,64 @@ describe("generateEpisodeStoryboard", () => {
     expect(firstOnlySystem).toContain("仅首帧");
     expect(firstOnlyShots[0].keyframes?.map((k) => k.role)).toEqual(["first"]);
   });
+
+  it("defaults live_action_vertical to rich keyframes and enforces chained long takes per >=60s scene", async () => {
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+    let capturedSystem = "";
+
+    await generateEpisodeStoryboard(
+      {
+        story: "雨夜电梯厅对峙与规则反杀",
+        durationSec: 90,
+        productionPreset: "live_action_vertical",
+        characters: [],
+      },
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ content: string }>;
+        };
+        capturedSystem = body.messages[0]?.content ?? "";
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    shots: [
+                      {
+                        title: "长镜入场 1",
+                        durationSec: 7,
+                        imagePrompt: "Medium shot of hallway entrance",
+                        keyframes: [
+                          { role: "first", prompt: "Medium shot of hallway entrance" },
+                          { role: "last", prompt: "He stops at the elevator" },
+                        ],
+                        videoPrompt: "Slow tracking shot forward. SFX: rain and footsteps.",
+                      },
+                      {
+                        title: "长镜入场 2",
+                        durationSec: 7,
+                        continueFromPrev: true,
+                        imagePrompt: "He stops at the elevator",
+                        keyframes: [
+                          { role: "first", prompt: "He stops at the elevator" },
+                          { role: "last", prompt: "He holds up the black token" },
+                        ],
+                        videoPrompt: "Camera continues pushing in as he raises the token. SFX: elevator chime.",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch
+    );
+
+    expect(capturedSystem).toContain("丰富多帧");
+    expect(capturedSystem).toContain("严禁整场 0 组接力长镜");
+    expect(capturedSystem).toContain("鼓励配备 last（或 middle+last）锁死长镜落点");
+  });
 });

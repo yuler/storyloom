@@ -168,7 +168,10 @@ export function registerSceneCommands(
     .option("--duration <sec>", "Target duration in seconds")
     .option("--shots <n>", "Target shot count")
     .option("--mode <auto|i2v|ref2va>", "Mode strategy", "i2v")
-    .option("--keyframes <rich|balanced|first_only>", "Keyframe strategy", "balanced")
+    .option(
+      "--keyframes <rich|balanced|first_only>",
+      "Keyframe strategy (defaults to rich for live_action_vertical, balanced otherwise)"
+    )
     .option("--long-take <auto|none|more>", "Long take strategy", "auto")
     .option("--style-hint <text>", "Extra style hint")
     .action(async (sceneId: string, opts) => {
@@ -192,9 +195,9 @@ export function registerSceneCommands(
           : opts.story;
       const body: Record<string, unknown> = {
         modeStrategy: opts.mode,
-        keyframeStrategy: opts.keyframes,
         longTakeStrategy: opts.longTake,
       };
+      if (opts.keyframes !== undefined) body.keyframeStrategy = opts.keyframes;
       if (story !== undefined) body.story = story;
       if (opts.duration !== undefined) {
         body.durationSec = parseOptionalInt(opts.duration, "--duration");

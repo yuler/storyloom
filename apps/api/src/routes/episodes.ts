@@ -71,7 +71,7 @@ const generateStoryboardSchema = z.object({
   durationSec: z.coerce.number().positive().max(600).nullable().optional(),
   shotCount: z.coerce.number().int().positive().max(50).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
-  keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("balanced"),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
   longTakeStrategy: StoryboardLongTakeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).optional().default([]),
   characterStylingMap: z.record(CharacterStylingSchema).optional(),
@@ -525,6 +525,12 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
     );
 
+    const isLiveActionVertical =
+      project?.productionPreset === "live_action_vertical";
+    const effectiveKeyframeStrategy =
+      parsed.data.keyframeStrategy ??
+      (isLiveActionVertical ? "rich" : "balanced");
+
     try {
       const {
         shots: rawGeneratedShots,
@@ -537,7 +543,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           durationSec: parsed.data.durationSec ?? null,
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: parsed.data.modeStrategy,
-          keyframeStrategy: parsed.data.keyframeStrategy,
+          keyframeStrategy: effectiveKeyframeStrategy,
           longTakeStrategy: parsed.data.longTakeStrategy,
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
@@ -596,7 +602,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         durationSec: parsed.data.durationSec ?? null,
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: parsed.data.modeStrategy,
-        keyframeStrategy: parsed.data.keyframeStrategy,
+        keyframeStrategy: effectiveKeyframeStrategy,
         longTakeStrategy: parsed.data.longTakeStrategy,
         characterIds: charRows.map((ch) => ch.id),
         characterImageMap: prevImageMap,

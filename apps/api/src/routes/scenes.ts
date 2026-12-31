@@ -81,7 +81,7 @@ const generateSceneStoryboardSchema = z.object({
   durationSec: z.coerce.number().positive().max(300).nullable().optional(),
   shotCount: z.coerce.number().int().positive().max(40).nullable().optional(),
   modeStrategy: StoryboardModeStrategySchema.optional().default("i2v"),
-  keyframeStrategy: StoryboardKeyframeStrategySchema.optional().default("balanced"),
+  keyframeStrategy: StoryboardKeyframeStrategySchema.optional(),
   longTakeStrategy: StoryboardLongTakeStrategySchema.optional().default("auto"),
   characterIds: z.array(z.string()).optional(),
   styleHint: z.string().optional().default(""),
@@ -390,10 +390,14 @@ export function createScenesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
       { defaults: parseJson(ep.defaultsJson ?? "{}", {}) }
     );
-    const effectiveModeStrategy =
-      project?.productionPreset === "live_action_vertical"
-        ? "i2v"
-        : parsed.data.modeStrategy;
+    const isLiveActionVertical =
+      project?.productionPreset === "live_action_vertical";
+    const effectiveModeStrategy = isLiveActionVertical
+      ? "i2v"
+      : parsed.data.modeStrategy;
+    const effectiveKeyframeStrategy =
+      parsed.data.keyframeStrategy ??
+      (isLiveActionVertical ? "rich" : "balanced");
 
     try {
       const {
@@ -408,7 +412,7 @@ export function createScenesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
             parsed.data.durationSec ?? sceneRow.targetDurationSec ?? null,
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: effectiveModeStrategy,
-          keyframeStrategy: parsed.data.keyframeStrategy,
+          keyframeStrategy: effectiveKeyframeStrategy,
           longTakeStrategy: parsed.data.longTakeStrategy,
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
@@ -542,7 +546,7 @@ export function createScenesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           parsed.data.durationSec ?? sceneRow.targetDurationSec ?? null,
         shotCount: parsed.data.shotCount ?? null,
         modeStrategy: effectiveModeStrategy,
-        keyframeStrategy: parsed.data.keyframeStrategy,
+        keyframeStrategy: effectiveKeyframeStrategy,
         longTakeStrategy: parsed.data.longTakeStrategy,
         characterIds: charRows.map((ch) => ch.id),
         characterImageMap: {},
