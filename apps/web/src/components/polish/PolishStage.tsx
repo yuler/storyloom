@@ -320,46 +320,65 @@ export function PolishStage({
               </p>
             )}
 
-            {/* Right group: Video Monitor + Vertically-centered Subtitles */}
-            <div className="flex min-w-0 flex-col items-center gap-2">
-              <div className="flex min-w-0 flex-col items-center gap-6 md:flex-row md:items-center xl:gap-8">
+            {/* Right group: Video Monitor (with metadata below) + Vertically-centered Subtitles */}
+            <div className="flex min-w-0 flex-col items-center gap-6 md:flex-row md:items-center xl:gap-8">
+              <div className="flex min-w-0 flex-col items-center gap-2">
                 {current?.assetUrl ? (
-                  <div
-                    style={{
-                      aspectRatio: `${aspectInfo.width} / ${aspectInfo.height}`,
-                    }}
-                    className={cn(
-                      "relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm",
-                      aspectInfo.orientation === "portrait"
-                        ? "h-[48vh] max-w-full"
-                        : "max-h-[50vh] w-full max-w-lg"
-                    )}
-                  >
-                    <video
-                      ref={singleVideoRef}
-                      key={current.assetUrl}
-                      src={current.assetUrl}
-                      poster={posterUrl}
-                      controls
-                      preload="metadata"
-                      onPlay={() => setPlaybackEnded(false)}
-                      onEnded={() => setPlaybackEnded(true)}
-                      className="size-full object-contain"
-                    />
-                    {isGenerationDiscarded(current) && (
-                      <Badge
-                        variant="destructive"
-                        className="absolute top-2 left-2 text-[10px]"
-                      >
-                        已作废版本
-                      </Badge>
-                    )}
-                    {playbackEnded && (
-                      <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] text-white">
-                        已播完 · 按 1/2/3 审片或点下一镜
+                  <>
+                    <div
+                      style={{
+                        aspectRatio: `${aspectInfo.width} / ${aspectInfo.height}`,
+                      }}
+                      className={cn(
+                        "relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm",
+                        aspectInfo.orientation === "portrait"
+                          ? "h-[48vh] max-w-full"
+                          : "max-h-[50vh] w-full max-w-lg"
+                      )}
+                    >
+                      <video
+                        ref={singleVideoRef}
+                        key={current.assetUrl}
+                        src={current.assetUrl}
+                        poster={posterUrl}
+                        controls
+                        preload="metadata"
+                        onPlay={() => setPlaybackEnded(false)}
+                        onEnded={() => setPlaybackEnded(true)}
+                        className="size-full object-contain"
+                      />
+                      {isGenerationDiscarded(current) && (
+                        <Badge
+                          variant="destructive"
+                          className="absolute top-2 left-2 text-[10px]"
+                        >
+                          已作废版本
+                        </Badge>
+                      )}
+                      {playbackEnded && (
+                        <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] text-white">
+                          已播完 · 按 1/2/3 审片或点下一镜
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                      <span className="font-mono font-medium text-foreground">
+                        {current.label}
                       </span>
-                    )}
-                  </div>
+                      {current.mode && <span>{current.mode}</span>}
+                      {current.seed ? <span>seed {current.seed}</span> : null}
+                      <span>
+                        {new Date(
+                          current.completedAt ?? current.createdAt
+                        ).toLocaleString("zh-CN", { hour12: false })}
+                      </span>
+                      {current.note?.trim() && (
+                        <span className="text-foreground/85">
+                          · 备注：{current.note}
+                        </span>
+                      )}
+                    </div>
+                  </>
                 ) : (
                   <div className="flex w-full max-w-md flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/60 px-8 py-12 text-center text-muted-foreground">
                     {current &&
@@ -379,29 +398,9 @@ export function PolishStage({
                     </p>
                   </div>
                 )}
-
-                <PolishSubtitleRail subtitle={shot.subtitle} />
               </div>
 
-              {current?.assetUrl && (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                  <span className="font-mono font-medium text-foreground">
-                    {current.label}
-                  </span>
-                  {current.mode && <span>{current.mode}</span>}
-                  {current.seed ? <span>seed {current.seed}</span> : null}
-                  <span>
-                    {new Date(
-                      current.completedAt ?? current.createdAt
-                    ).toLocaleString("zh-CN", { hour12: false })}
-                  </span>
-                  {current.note?.trim() && (
-                    <span className="text-foreground/85">
-                      · 备注：{current.note}
-                    </span>
-                  )}
-                </div>
-              )}
+              <PolishSubtitleRail subtitle={shot.subtitle} />
             </div>
           </div>
         )}
