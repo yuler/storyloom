@@ -36,6 +36,7 @@ import {
 import type { StoryboardPreviewImage } from "./StoryboardCharacterBar";
 
 interface StoryboardKeyframeThumbProps {
+  shotId: string;
   shotOrder: number;
   shotTitle: string;
   keyframe: StoryboardShotKeyframe;
@@ -56,6 +57,7 @@ interface StoryboardKeyframeThumbProps {
 }
 
 export function StoryboardKeyframeThumb({
+  shotId,
   shotOrder,
   shotTitle,
   keyframe,
@@ -159,6 +161,7 @@ export function StoryboardKeyframeThumb({
     if (uploading) return;
     if (keyframe.assetUrl) {
       onPreviewImage({
+        key: `shot:${shotId}:${keyframe.role}`,
         url: keyframe.assetUrl,
         title: `镜 ${shotOrder}：${shotTitle}`,
         subtitle: roleLabel,

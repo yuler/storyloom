@@ -36,7 +36,11 @@ import {
   type StoryboardPreviewImage,
 } from "./StoryboardCharacterBar";
 import { StoryboardFormSidebar } from "./StoryboardFormSidebar";
-import { StoryboardImagePreviewDialog } from "./StoryboardImagePreviewDialog";
+import {
+  buildStoryboardPreviewGallery,
+  StoryboardImagePreviewDialog,
+  type StoryboardPreviewSource,
+} from "./StoryboardImagePreviewDialog";
 import { StoryboardPlannerToolbar } from "./StoryboardPlannerToolbar";
 import { StoryboardProjectAssetBar } from "./StoryboardProjectAssetBar";
 import { StoryboardShotGrid } from "./StoryboardShotGrid";
@@ -135,8 +139,14 @@ export function StoryboardPlanner({
   const [assetsDialogOpen, setAssetsDialogOpen] = useState(false);
   const [charPickerOpen, setCharPickerOpen] = useState(false);
   const [backfillDialogOpen, setBackfillDialogOpen] = useState(false);
-  const [previewImage, setPreviewImage] =
-    useState<StoryboardPreviewImage | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    image: StoryboardPreviewImage;
+    source: StoryboardPreviewSource;
+  } | null>(null);
+  const openPreview = (
+    source: StoryboardPreviewSource,
+    image: StoryboardPreviewImage
+  ) => setPreviewState({ image, source });
   const [refsCollapsed, setRefsCollapsed] = usePersistedBool(
     "storyloom:storyboardRefsCollapsed",
     false
@@ -246,6 +256,31 @@ export function StoryboardPlanner({
   const polishAttentionCount = useMemo(
     () => countPolishAttention(episode.shots, generationsByShotId),
     [episode.shots, generationsByShotId]
+  );
+
+  const previewGallery = useMemo(
+    () =>
+      previewState
+        ? buildStoryboardPreviewGallery(previewState.source, {
+            shots: state.shots,
+            characterRefs: state.episodeGemini.refs,
+            projectAssetRefs: state.episodeGemini.projectAssetRefs,
+            selectedCharIds: state.selectedCharIds,
+            characterStylingMap: state.characterStylingMap,
+            charactersById,
+            projectCast: project.cast,
+          })
+        : [],
+    [
+      previewState,
+      state.shots,
+      state.episodeGemini.refs,
+      state.episodeGemini.projectAssetRefs,
+      state.selectedCharIds,
+      state.characterStylingMap,
+      charactersById,
+      project.cast,
+    ]
   );
 
   return (
@@ -365,7 +400,7 @@ export function StoryboardPlanner({
                 characterStylingMap={state.characterStylingMap}
                 collapsed={refsCollapsed}
                 onToggleCollapsed={toggleRefsCollapsed}
-                onPreviewImage={setPreviewImage}
+                onPreviewImage={(img) => openPreview("characters", img)}
                 onSelectStyling={state.handleChangeCharacterStyling}
               />
             )}
@@ -378,7 +413,7 @@ export function StoryboardPlanner({
               onUploadAssetImage={(assetId, file) =>
                 void state.handleUploadProjectAssetImage(assetId, file)
               }
-              onPreviewImage={setPreviewImage}
+              onPreviewImage={(img) => openPreview("assets", img)}
             />
           </div>
 
@@ -416,7 +451,7 @@ export function StoryboardPlanner({
             onCopyCharacterFiles={handleCopyCharacterFiles}
             onUploadShotImage={state.handleSingleUpload}
             onClearShotImage={state.handleClearShotImage}
-            onPreviewImage={setPreviewImage}
+            onPreviewImage={(img) => openPreview("shots", img)}
           />
         </section>
 
@@ -450,7 +485,7 @@ export function StoryboardPlanner({
           onChangeCharacterStyling={state.handleChangeCharacterStyling}
           onClearCharacters={() => state.setSelectedCharIds([])}
           onOpenAddCharacter={() => setCharPickerOpen(true)}
-          onPreviewImage={setPreviewImage}
+          onPreviewImage={(img) => openPreview("formCharacters", img)}
           onGenerate={() => void state.handleGenerate()}
         />
       </div>
@@ -467,10 +502,22 @@ export function StoryboardPlanner({
       />
 
       <StoryboardImagePreviewDialog
-        image={previewImage}
-        copying={busyCopyKey === "__preview__"}
-        copied={copiedKey === "__preview__"}
-        onClose={() => setPreviewImage(null)}
+        image={previewState?.image ?? null}
+        gallery={previewGallery}
+        copying={
+          previewState !== null &&
+          busyCopyKey === `__preview__:${previewState.image.url}`
+        }
+        copied={
+          previewState !== null &&
+          copiedKey === `__preview__:${previewState.image.url}`
+        }
+        onClose={() => setPreviewState(null)}
+        onSelectImage={(nextImage) =>
+          setPreviewState((prev) =>
+            prev ? { ...prev, image: nextImage } : null
+          )
+        }
         onCopy={(url) => void handleCopyPreviewImage(url)}
       />
 

@@ -209,10 +209,11 @@ export function useStoryboardClipboard({
 
   const handleCopyPreviewImage = async (imageUrl: string) => {
     onClearError();
-    setBusyCopyKey("__preview__");
+    const key = `__preview__:${imageUrl}`;
+    setBusyCopyKey(key);
     try {
       await copySingleImageToClipboard(imageUrl);
-      markCopied("__preview__");
+      markCopied(key);
     } catch (err) {
       toast.add({
         type: "error",

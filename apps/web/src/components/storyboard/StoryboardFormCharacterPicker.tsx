@@ -183,6 +183,7 @@ export function StoryboardFormCharacterPicker({
                       type="button"
                       onClick={() =>
                         onPreviewImage({
+                          key: `form-char:${charId}`,
                           url: current.portraitImage!.assetUrl!,
                           title: `${ch.name} · ${current.portraitImage!.label || "定妆照"}`,
                           subtitle: "人物定妆照",

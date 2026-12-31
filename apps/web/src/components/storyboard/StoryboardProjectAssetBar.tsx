@@ -140,6 +140,7 @@ export function StoryboardProjectAssetBar({
                     type="button"
                     onClick={() =>
                       onPreviewImage({
+                        key: `asset:${projectAsset.id}`,
                         url: image.assetUrl!,
                         title: `${kindLabel} · ${projectAsset.name}`,
                         subtitle:

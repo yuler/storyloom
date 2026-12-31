@@ -25,6 +25,8 @@ import { useHorizontalWheel } from "@/hooks/useHorizontalWheel";
 const INHERIT_PORTRAIT_VALUE = "__inherit__";
 
 export interface StoryboardPreviewImage {
+  /** Stable identifier to disambiguate gallery items that share the same URL. */
+  key?: string;
   url: string;
   title: string;
   subtitle?: string;
@@ -115,6 +117,7 @@ export function StoryboardCharacterBar({
                   type="button"
                   onClick={() =>
                     onPreviewImage({
+                      key: `char:${ref.character.id}`,
                       url: ref.portraitImage!.assetUrl!,
                       title: `${ref.character.name} · ${ref.portraitImage!.label || "定妆照"}`,
                       subtitle:

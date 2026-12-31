@@ -404,6 +404,7 @@ export function StoryboardShotCard({
               return (
                 <StoryboardKeyframeThumb
                   key={kf.role}
+                  shotId={shot.id}
                   shotOrder={shot.order}
                   shotTitle={shot.title}
                   keyframe={kf}
