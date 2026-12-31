@@ -1,7 +1,6 @@
 import { describeAspectRatio } from "@storyloom/shared";
 import type {
   EpisodeKeyframeSlot,
-  FrameAnchorRole,
   ProjectAssetKind,
   ReferenceImageCandidate,
   StoryloomCharacter,
@@ -11,6 +10,13 @@ import type {
   StoryloomProjectAsset,
 } from "./types.ts";
 import { resolveApiAssetUrl } from "./patchData.ts";
+
+export {
+  buildShotContinuityInstruction,
+  buildShotContinuityMap,
+  type SceneContinuityRelation,
+  type ShotContinuityContext,
+} from "./patchContinuity.ts";
 
 export const SETUP_REFS_SOFT_LIMIT = 10;
 
@@ -33,21 +39,29 @@ export interface EpisodeSetupCandidate extends ReferenceImageCandidate {
   description?: string;
 }
 
-export type SceneContinuityRelation = "same_scene" | "scene_change" | "unknown";
+export type EpisodeSetupStepKind = "character" | "project_asset" | "rules_only";
 
-export interface ShotContinuityContext {
-  /** 1-based shot index among distinct shots in the episode */
-  shotNumber: number;
-  /** Total number of distinct shots in the episode */
-  totalShots: number;
-  /** True when this shot has multiple frames (e.g. first + middle/last) */
-  isMultiFrameShot: boolean;
-  frameRole: FrameAnchorRole;
-  framePosition?: number;
-  prevShotNumber?: number;
-  sceneRelation: SceneContinuityRelation;
-  /** Current shot's scene asset labels (with optional开场图N index when available) */
-  sceneLabels: string[];
+export interface EpisodeSetupStep {
+  /** 1-based step index across all steps */
+  stepNumber: number;
+  /** Total number of steps */
+  totalSteps: number;
+  /** Category of references included in this step */
+  kind: EpisodeSetupStepKind;
+  /** 1-based chunk index within the same category */
+  partIndex: number;
+  /** Total chunks for this category */
+  partTotal: number;
+  /** Compact label for step pills (e.g. "角色" / "素材 1/2") */
+  shortLabel: string;
+  /** Descriptive title for prompt & button (e.g. "角色设定" / "场景/道具素材（第 1/2 批）") */
+  title: string;
+  /** Stable signature for step completion persistence & edit invalidation */
+  signature: string;
+  /** 1-based starting figure index within this category */
+  figureStartIndex: number;
+  /** Reference images sent in this step */
+  refs: EpisodeSetupCandidate[];
 }
 
 function dedupeStrings(items: Iterable<string>): string[] {
@@ -163,10 +177,211 @@ export function resolveEpisodeSetupCandidates(params: {
   return candidates;
 }
 
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  if (items.length === 0) return [];
+  const step = Math.max(1, Math.floor(size));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += step) {
+    chunks.push(items.slice(i, i + step));
+  }
+  return chunks;
+}
+
 /**
- * Builds the Step 1 setup prompt that feeds all character portraits, scene/prop
- * assets, image captions (图注), style/story context, and storyboard generation
- * rules into Gemini BEFORE generating shots one by one.
+ * Splits selected episode setup references into ordered steps:
+ * characters first, then project assets (scene/prop/element).
+ * Any category exceeding `maxPerStep` (default 10) is split into sequential chunks.
+ */
+export function buildEpisodeSetupSteps(
+  selectedRefs: readonly EpisodeSetupCandidate[],
+  maxPerStep = SETUP_REFS_SOFT_LIMIT,
+): EpisodeSetupStep[] {
+  const charRefs = selectedRefs.filter((r) => r.kind === "character");
+  const assetRefs = selectedRefs.filter((r) => r.kind === "project_asset");
+  const charChunks = chunkArray(charRefs, maxPerStep);
+  const assetChunks = chunkArray(assetRefs, maxPerStep);
+
+  if (charChunks.length === 0 && assetChunks.length === 0) {
+    return [
+      {
+        stepNumber: 1,
+        totalSteps: 1,
+        kind: "rules_only",
+        partIndex: 1,
+        partTotal: 1,
+        shortLabel: "规则",
+        title: "纯文字分镜规则",
+        signature: "rules_only",
+        figureStartIndex: 1,
+        refs: [],
+      },
+    ];
+  }
+
+  const raw: Omit<EpisodeSetupStep, "stepNumber" | "totalSteps">[] = [];
+
+  charChunks.forEach((refs, idx) => {
+    const partIndex = idx + 1;
+    const partTotal = charChunks.length;
+    raw.push({
+      kind: "character",
+      partIndex,
+      partTotal,
+      shortLabel: partTotal > 1 ? `角色 ${partIndex}/${partTotal}` : "角色",
+      title:
+        partTotal > 1
+          ? `角色设定（第 ${partIndex}/${partTotal} 批）`
+          : "角色设定",
+      signature: `character:${refs.map((r) => r.id).join(",")}`,
+      figureStartIndex: idx * maxPerStep + 1,
+      refs,
+    });
+  });
+
+  assetChunks.forEach((refs, idx) => {
+    const partIndex = idx + 1;
+    const partTotal = assetChunks.length;
+    raw.push({
+      kind: "project_asset",
+      partIndex,
+      partTotal,
+      shortLabel: partTotal > 1 ? `素材 ${partIndex}/${partTotal}` : "素材",
+      title:
+        partTotal > 1
+          ? `场景/道具素材（第 ${partIndex}/${partTotal} 批）`
+          : "场景/道具素材",
+      signature: `project_asset:${refs.map((r) => r.id).join(",")}`,
+      figureStartIndex: idx * maxPerStep + 1,
+      refs,
+    });
+  });
+
+  const totalSteps = raw.length;
+  return raw.map((item, idx) => ({
+    ...item,
+    stepNumber: idx + 1,
+    totalSteps,
+  }));
+}
+
+function appendSetupCaptions(
+  lines: string[],
+  refs: readonly EpisodeSetupCandidate[],
+  prefix: string,
+  figureStartIndex: number,
+  isMultiStep: boolean,
+): void {
+  if (refs.length === 0) return;
+  lines.push(
+    isMultiStep
+      ? "【附件图注（按本轮上传顺序一一对应）】"
+      : "【附件图注（按上传顺序一一对应）】",
+  );
+  refs.forEach((ref, idx) => {
+    const figNum = figureStartIndex + idx;
+    const roundHint = figureStartIndex > 1 ? `（本轮第 ${idx + 1} 张）` : "";
+    const tag = ref.sublabel ? `（${ref.sublabel}）` : "";
+    const detail = ref.description ? ` — ${ref.description}` : "";
+    lines.push(`- ${prefix}${figNum}${roundHint}：${ref.label}${tag}${detail}`);
+  });
+  lines.push("");
+}
+
+/**
+ * Builds the setup prompt for a specific step in a (possibly multi-step) episode setup.
+ * - Step 1 includes project/episode title, aspect ratio, style & story context, and its captions.
+ * - Middle steps include continuation header + captions.
+ * - Final step includes its captions + full storyboard generation rules + "ready for Shot 1" instruction.
+ */
+export function buildEpisodeSetupStepPrompt(params: {
+  project?: StoryloomProject | null;
+  episode: StoryloomEpisodeDetail | null;
+  step: EpisodeSetupStep;
+  totalShots: number;
+}): string {
+  const { project, episode, step, totalShots } = params;
+  const lines: string[] = [];
+
+  const title = episode?.name?.trim() || "本集分镜";
+  const width = episode?.defaults?.width ?? project?.defaults?.width;
+  const height = episode?.defaults?.height ?? project?.defaults?.height;
+  const ar = describeAspectRatio(width, height);
+  const isFirst = step.stepNumber === 1;
+  const isLast = step.stepNumber === step.totalSteps;
+  const isMultiStep = step.totalSteps > 1;
+
+  if (isFirst && !isMultiStep) {
+    lines.push(
+      `接下来我们要开始制作《${title}》的逐镜关键帧画面（共 ${Math.max(1, totalShots)} 镜，目标画幅 ${ar.ratio} ${ar.orientation}）。请先仔细记住以下全部角色设定、场景/道具素材与出图规则：`,
+    );
+  } else if (isFirst) {
+    lines.push(
+      `接下来我们要开始制作《${title}》的逐镜关键帧画面（共 ${Math.max(1, totalShots)} 镜，目标画幅 ${ar.ratio} ${ar.orientation}）。由于设定参考图较多，我将分 ${step.totalSteps} 步发送给你。这是【第 ${step.stepNumber}/${step.totalSteps} 步：${step.title}】，请先仔细记住以下画风背景与本批参考图：`,
+    );
+  } else if (isLast) {
+    lines.push(
+      `继续《${title}》的开场设定，这是【第 ${step.stepNumber}/${step.totalSteps} 步（最后一步）：${step.title}】。请继续记住以下参考图，并严格遵守下方的全片分镜生成规则：`,
+    );
+  } else {
+    lines.push(
+      `继续《${title}》的开场设定，这是【第 ${step.stepNumber}/${step.totalSteps} 步：${step.title}】。请继续记住以下参考图：`,
+    );
+  }
+  lines.push("");
+
+  if (isFirst) {
+    const styleParts = [
+      project?.stylePrefix?.trim(),
+      project?.styleSuffix?.trim(),
+      episode?.storyboard?.styleHint?.trim(),
+    ].filter((v): v is string => Boolean(v));
+    const story = episode?.storyboard?.story?.trim();
+
+    if (styleParts.length > 0 || story) {
+      lines.push("【画风与故事背景】");
+      if (styleParts.length > 0) {
+        lines.push(`- 统一画风：${styleParts.join("，")}`);
+      }
+      if (story) {
+        lines.push(`- 故事概要：${story}`);
+      }
+      lines.push("");
+    }
+  }
+
+  if (step.refs.length > 0) {
+    const prefix = step.kind === "character" ? "角色图" : "素材图";
+    appendSetupCaptions(lines, step.refs, prefix, step.figureStartIndex, isMultiStep);
+  }
+
+  if (isLast) {
+    lines.push("【分镜生成规则（全片严格遵守）】");
+    lines.push(
+      "1. 角色一致性：严格保持每个角色的五官、发型、体型与服装与对应参考图一致；仅复用角色外观，切勿复现设定图中的多视图拼图、纯白背景、文字标注或色卡。",
+    );
+    lines.push(
+      "2. 场景与元素锁定：同一场景内连续镜头切换时，必须严格保持环境中的所有固定元素（如桌子、椅子、窗户、墙面、陈设位置、空间布局与光线色调等）完全一致、不得改动。",
+    );
+    lines.push(
+      `3. 画面规范：每镜生成 1 张独立完整的 ${ar.ratio} ${ar.orientation}满画幅无边框单帧画面，不要拼图、不要加字幕或水印。`,
+    );
+    lines.push(
+      isMultiStep
+        ? `4. 逐镜节奏：以上全部 ${step.totalSteps} 步角色与素材设定已发送完毕，本轮只需记住以上设定与规则，**先不要生成任何图片**，回复「收到，已记住全部角色与场景设定，请发送第 1 镜」即可。随后我会按镜号逐镜发送画面描述。`
+        : "4. 逐镜节奏：本轮只需记住以上设定与图注，**先不要生成任何图片**，回复「收到，已记住全部角色与场景设定，请发送第 1 镜」即可。随后我会按镜号逐镜发送画面描述。",
+    );
+  } else {
+    lines.push("【本轮指令】");
+    lines.push(
+      `本轮仅发送第 ${step.stepNumber}/${step.totalSteps} 步设定，后续还有第 ${step.stepNumber + 1}/${step.totalSteps} 步设定图待发送。**本轮先不要生成任何图片**，回复「收到，已记住第 ${step.stepNumber}/${step.totalSteps} 步设定，请继续发送下一批」即可。`,
+    );
+  }
+
+  return lines.join("\n").trim();
+}
+
+/**
+ * Builds a single-turn setup prompt for backward compatibility when all refs are sent together.
  */
 export function buildEpisodeSetupPrompt(params: {
   project?: StoryloomProject | null;
@@ -175,6 +390,8 @@ export function buildEpisodeSetupPrompt(params: {
   totalShots: number;
 }): string {
   const { project, episode, selectedRefs, totalShots } = params;
+  const charRefs = selectedRefs.filter((r) => r.kind === "character");
+  const assetRefs = selectedRefs.filter((r) => r.kind === "project_asset");
   const lines: string[] = [];
 
   const title = episode?.name?.trim() || "本集分镜";
@@ -189,11 +406,17 @@ export function buildEpisodeSetupPrompt(params: {
 
   if (selectedRefs.length > 0) {
     lines.push("【附件图注（按上传顺序一一对应）】");
-    selectedRefs.forEach((ref, idx) => {
+    let charIdx = 0;
+    let assetIdx = 0;
+    for (const ref of selectedRefs) {
+      const prefix =
+        ref.kind === "character"
+          ? `角色图${++charIdx}`
+          : `素材图${++assetIdx}`;
       const tag = ref.sublabel ? `（${ref.sublabel}）` : "";
       const detail = ref.description ? ` — ${ref.description}` : "";
-      lines.push(`- 图${idx + 1}：${ref.label}${tag}${detail}`);
-    });
+      lines.push(`- ${prefix}：${ref.label}${tag}${detail}`);
+    }
     lines.push("");
   }
 
@@ -230,158 +453,4 @@ export function buildEpisodeSetupPrompt(params: {
   );
 
   return lines.join("\n").trim();
-}
-
-/**
- * Computes shot-number and scene-continuity context for every slot in the episode.
- */
-export function buildShotContinuityMap(params: {
-  slots: readonly EpisodeKeyframeSlot[];
-  projectAssets: readonly StoryloomProjectAsset[];
-  setupRefs?: readonly EpisodeSetupCandidate[];
-}): Map<string, ShotContinuityContext> {
-  const { slots, projectAssets, setupRefs = [] } = params;
-  const result = new Map<string, ShotContinuityContext>();
-  if (slots.length === 0) return result;
-
-  const pasById = new Map(projectAssets.map((a) => [a.id, a]));
-  const setupIndexByEntityId = new Map<string, number>();
-  setupRefs.forEach((ref, idx) => {
-    if (ref.kind === "project_asset" && !setupIndexByEntityId.has(ref.entityId)) {
-      setupIndexByEntityId.set(ref.entityId, idx + 1);
-    }
-  });
-
-  // Group slots by distinct shotGroupKey in appearance order
-  const groupOrder: string[] = [];
-  const groupSlots = new Map<string, EpisodeKeyframeSlot[]>();
-  for (const slot of slots) {
-    let arr = groupSlots.get(slot.shotGroupKey);
-    if (!arr) {
-      arr = [];
-      groupSlots.set(slot.shotGroupKey, arr);
-      groupOrder.push(slot.shotGroupKey);
-    }
-    arr.push(slot);
-  }
-
-  const totalShots = groupOrder.length;
-
-  const getSceneIds = (groupKey: string): string[] => {
-    const arr = groupSlots.get(groupKey) ?? [];
-    const allIds = dedupeStrings(arr.flatMap((s) => s.projectAssetIds));
-    return allIds.filter((id) => {
-      const pas = pasById.get(id);
-      return !pas || pas.kind === "scene";
-    });
-  };
-
-  const formatSceneLabels = (sceneIds: readonly string[]): string[] => {
-    return sceneIds.map((id) => {
-      const pas = pasById.get(id);
-      const name = pas?.name?.trim() || id;
-      const figIdx = setupIndexByEntityId.get(id);
-      return figIdx ? `${name}（开场图${figIdx}）` : name;
-    });
-  };
-
-  let prevSceneIds: string[] = [];
-
-  groupOrder.forEach((groupKey, idx) => {
-    const shotNumber = idx + 1;
-    const prevShotNumber = idx > 0 ? idx : undefined;
-    const arr = groupSlots.get(groupKey) ?? [];
-    const isMultiFrameShot = arr.length > 1;
-    const currentSceneIds = getSceneIds(groupKey);
-    const sceneLabels = formatSceneLabels(currentSceneIds);
-
-    let sceneRelation: SceneContinuityRelation = "unknown";
-    if (idx > 0 && currentSceneIds.length > 0 && prevSceneIds.length > 0) {
-      const prevSet = new Set(prevSceneIds);
-      const sharesScene = currentSceneIds.some((id) => prevSet.has(id));
-      sceneRelation = sharesScene ? "same_scene" : "scene_change";
-    }
-
-    for (const slot of arr) {
-      const role: FrameAnchorRole = slot.frameRole ?? "first";
-      result.set(slot.key, {
-        shotNumber,
-        totalShots,
-        isMultiFrameShot,
-        frameRole: role,
-        ...(role === "middle" ? { framePosition: slot.framePosition ?? 50 } : {}),
-        prevShotNumber,
-        sceneRelation,
-        sceneLabels,
-      });
-    }
-
-    prevSceneIds = currentSceneIds;
-  });
-
-  return result;
-}
-
-function formatFrameRoleShort(
-  role: FrameAnchorRole,
-  position?: number,
-): string {
-  if (role === "first") return "首帧";
-  if (role === "last") return "尾帧";
-  const pos =
-    typeof position === "number" && Number.isFinite(position)
-      ? Math.max(1, Math.min(99, Math.round(position)))
-      : 50;
-  return `中间帧 ${pos}%`;
-}
-
-/**
- * Formats the shot number & scene-element continuity header for a Step 2 prompt.
- */
-export function buildShotContinuityInstruction(
-  ctx: ShotContinuityContext,
-  options?: { hasFirstFrameRef?: boolean },
-): string {
-  const {
-    shotNumber,
-    totalShots,
-    isMultiFrameShot,
-    frameRole,
-    framePosition,
-    prevShotNumber,
-    sceneRelation,
-    sceneLabels,
-  } = ctx;
-
-  if (frameRole === "middle" || frameRole === "last") {
-    const roleLabel = formatFrameRoleShort(frameRole, framePosition);
-    if (options?.hasFirstFrameRef) {
-      return `【第 ${shotNumber} 镜（共 ${totalShots} 镜）· ${roleLabel}】`;
-    }
-    return `【第 ${shotNumber} 镜（共 ${totalShots} 镜）· ${roleLabel}】请严格承接刚才生成的第 ${shotNumber} 镜首帧，锁定同一机位轴线、透视关系以及画面中的所有场景元素（桌子、椅子、窗户、墙面、摆设位置与光线等）不得有任何改动，仅演进人物姿态、表情与道具状态。`;
-  }
-
-  const frameSuffix = isMultiFrameShot ? " · 首帧" : "";
-  const header = `【这是第 ${shotNumber} 镜（共 ${totalShots} 镜）${frameSuffix}】`;
-
-  if (shotNumber === 1) {
-    const sceneHint =
-      sceneLabels.length > 0
-        ? `当前场景为「${sceneLabels.join("、")}」，请按开场设定图确立本场景的空间布局、家具陈设与光线作为后续镜头的视觉基准。`
-        : "请确立本场景的空间布局、家具陈设（桌子、椅子、窗户等）与光线作为后续镜头的视觉基准。";
-    return `${header}${sceneHint}`;
-  }
-
-  if (sceneRelation === "same_scene") {
-    const sceneDesc =
-      sceneLabels.length > 0 ? `（${sceneLabels.join("、")}）` : "";
-    return `${header}本镜与第 ${prevShotNumber} 镜处于同一场景${sceneDesc}，请严格承接上一镜，确保画面中的所有场景固定元素（桌子、椅子、窗户、墙面、摆设位置、空间布局与光线色调等）完全一致、不得改动。`;
-  }
-
-  if (sceneRelation === "scene_change") {
-    const sceneDesc = sceneLabels.join("、");
-    return `${header}本镜切换至新场景「${sceneDesc}」，请按开场设定中对应场景参考图的布局与风格绘制，并保持该场景内所有元素稳定一致。`;
-  }
-
-  return `${header}若本镜与上一镜处于同一空间，请严格保持上一镜中的桌子、椅子、窗户、摆设位置与光线布局等所有场景元素完全一致、不得改动；若剧情切换了新地点，则按本镜描述绘制。`;
 }

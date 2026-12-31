@@ -12,11 +12,13 @@ import {
   resolveProjectAssetRefCandidates,
 } from "./patchEntityData.ts";
 import {
+  buildEpisodeSetupSteps,
   buildShotContinuityMap,
   resolveEpisodeSetupCandidates,
+  type EpisodeSetupStep,
   type ShotContinuityContext,
 } from "./patchSetup.ts";
-import { loadEpisodeSetupState } from "./patchStorage.ts";
+import { loadEpisodeSetupState, saveEpisodeSetupState } from "./patchStorage.ts";
 import { loadPatchQueue, savePatchQueue } from "./storage.ts";
 import type {
   EpisodeKeyframeSlot,
@@ -35,9 +37,13 @@ import {
   renderComposer as renderComposerDom,
   renderFrameList as renderFrameListDom,
   renderPreview as renderPreviewDom,
-  renderSetupCard as renderSetupCardDom,
   renderTargetToolbar as renderTargetToolbarDom,
 } from "./patchPanel/render.ts";
+import {
+  bindSetupPickerEvents,
+  renderSetupCard as renderSetupCardDom,
+  renderSetupPicker as renderSetupPickerDom,
+} from "./patchPanel/renderSetup.ts";
 import {
   getPatchPanelElements,
   type PatchPanelCallbacks,
@@ -75,6 +81,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     setupFed: false,
     setupExpanded: true,
     setupRefOverrides: new Map<string, boolean>(),
+    setupCompletedSignatures: new Set<string>(),
+    setupActiveStepIndex: 0,
+    setupPickerOpen: false,
     refsExpanded: false,
     showSecondaryRefs: false,
     refOverrides: new Map<string, boolean>(),
@@ -156,6 +165,64 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       return ov !== undefined ? ov : ref.defaultSelected;
     });
     return { all, selected };
+  }
+
+  function getSetupSteps(): EpisodeSetupStep[] {
+    const { selected } = getResolvedSetupRefs();
+    return buildEpisodeSetupSteps(selected);
+  }
+
+  function syncSetupSelectionChanged(): void {
+    const { selected } = getResolvedSetupRefs();
+    const steps = buildEpisodeSetupSteps(selected);
+    const validSigs = steps
+      .filter((s) => state.setupCompletedSignatures.has(s.signature))
+      .map((s) => s.signature);
+    const allDone = steps.length > 0 && validSigs.length === steps.length;
+    state.setupFed = allDone;
+
+    if (!allDone) {
+      const current = steps[state.setupActiveStepIndex];
+      if (!current || state.setupCompletedSignatures.has(current.signature)) {
+        const firstIncomplete = steps.findIndex(
+          (s) => !state.setupCompletedSignatures.has(s.signature),
+        );
+        state.setupActiveStepIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
+      }
+    } else if (state.setupActiveStepIndex >= steps.length) {
+      state.setupActiveStepIndex = Math.max(0, steps.length - 1);
+    }
+
+    if (state.ctx.episodeId && state.setupCompletedSignatures.size > 0) {
+      void saveEpisodeSetupState(
+        {
+          episodeId: state.ctx.episodeId,
+          chatId: state.ctx.chatId,
+          tabId: state.ctx.tabId ?? undefined,
+        },
+        {
+          refCount: selected.length,
+          completedStepSignatures: validSigs,
+          allDone,
+        },
+      );
+    }
+
+    helpers.renderSetupCard();
+    if (state.setupPickerOpen) {
+      helpers.renderSetupPicker();
+    }
+  }
+
+  function openSetupPicker(): void {
+    if (state.isBusy) return;
+    state.setupPickerOpen = true;
+    helpers.renderSetupPicker();
+  }
+
+  function closeSetupPicker(): void {
+    state.setupPickerOpen = false;
+    els.setupPickerModal.hidden = true;
   }
 
   function getContinuityMap(): Map<string, ShotContinuityContext> {
@@ -290,6 +357,10 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     getActiveSlot,
     getTargetSlots,
     getResolvedSetupRefs,
+    getSetupSteps,
+    syncSetupSelectionChanged,
+    openSetupPicker,
+    closeSetupPicker,
     getContinuityMap,
     getResolvedRefsForSlots,
     getResolvedRefs,
@@ -301,11 +372,13 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     closePreview,
     closeBackfillModal,
     renderSetupCard: () => renderSetupCardDom(els, state, helpers),
+    renderSetupPicker: () => renderSetupPickerDom(els, state, helpers),
     renderFrameList: () => renderFrameListDom(els, state, helpers),
     renderComposer: () => renderComposerDom(els, state, helpers),
     renderAll: () => {
       renderTargetToolbarDom(els, state, helpers);
       renderSetupCardDom(els, state, helpers);
+      if (state.setupPickerOpen) renderSetupPickerDom(els, state, helpers);
       renderFrameListDom(els, state, helpers);
       renderComposerDom(els, state, helpers);
       if (state.previewIndex >= 0) renderPreviewDom(els, state, helpers);
@@ -392,10 +465,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     }
   });
 
-  els.setupToggleBtn.addEventListener("click", () => {
-    state.setupExpanded = !state.setupExpanded;
-    helpers.renderSetupCard();
-  });
+  bindSetupPickerEvents(els, state, helpers);
 
   els.setupInjectBtn.addEventListener(
     "click",
@@ -464,6 +534,8 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         e.preventDefault();
         els.previewQueueBtn.click();
       }
+    } else if (!els.setupPickerModal.hidden && e.key === "Escape") {
+      closeSetupPicker();
     } else if (!els.backfillModal.hidden && e.key === "Escape") {
       closeBackfillModal();
     }
@@ -507,6 +579,8 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       state.queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
       state.refOverrides.clear();
       state.setupRefOverrides.clear();
+      state.setupPickerOpen = false;
+      els.setupPickerModal.hidden = true;
       state.refsExpanded = false;
       state.feedMode = "single";
       // Leave the baseline unset so "grab latest" restores the persisted one
@@ -538,8 +612,28 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
             tabId: next.tabId ?? undefined,
           })
         : null;
-      state.setupFed = Boolean(persistedSetup);
-      state.setupExpanded = !state.setupFed;
+      const steps = getSetupSteps();
+      state.setupCompletedSignatures.clear();
+      if (persistedSetup) {
+        if (persistedSetup.completedStepSignatures) {
+          for (const sig of persistedSetup.completedStepSignatures) {
+            state.setupCompletedSignatures.add(sig);
+          }
+        } else if (persistedSetup.allDone) {
+          for (const step of steps) {
+            state.setupCompletedSignatures.add(step.signature);
+          }
+        }
+      }
+      const allDone =
+        steps.length > 0 &&
+        steps.every((s) => state.setupCompletedSignatures.has(s.signature));
+      state.setupFed = allDone;
+      state.setupExpanded = !allDone;
+      const firstIncomplete = steps.findIndex(
+        (s) => !state.setupCompletedSignatures.has(s.signature),
+      );
+      state.setupActiveStepIndex = firstIncomplete >= 0 ? firstIncomplete : 0;
     }
 
     helpers.renderAll();

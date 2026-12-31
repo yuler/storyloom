@@ -11,6 +11,7 @@ import type {
 } from "../types.ts";
 import type {
   EpisodeSetupCandidate,
+  EpisodeSetupStep,
   ShotContinuityContext,
 } from "../patchSetup.ts";
 
@@ -71,9 +72,20 @@ export interface PatchPanelElements {
   setupTitleEl: HTMLElement;
   setupCaretEl: HTMLElement;
   setupBodyEl: HTMLElement;
-  setupWarnEl: HTMLElement;
-  setupRefsEl: HTMLElement;
+  setupSummaryEl: HTMLElement;
+  setupPickBtn: HTMLButtonElement;
+  setupStepsEl: HTMLElement;
   setupInjectBtn: HTMLButtonElement;
+  setupPickerModal: HTMLElement;
+  setupPickerMeta: HTMLElement;
+  setupPickerCloseBtn: HTMLButtonElement;
+  setupPickAllBtn: HTMLButtonElement;
+  setupPickNoneBtn: HTMLButtonElement;
+  setupPickCharsBtn: HTMLButtonElement;
+  setupPickAssetsBtn: HTMLButtonElement;
+  setupPickerBody: HTMLElement;
+  setupPickerPlan: HTMLElement;
+  setupPickerDoneBtn: HTMLButtonElement;
   frameListEl: HTMLElement;
   modeSingleBtn: HTMLButtonElement;
   modeBatchBtn: HTMLButtonElement;
@@ -140,9 +152,20 @@ export function getPatchPanelElements(): PatchPanelElements {
     setupTitleEl: document.getElementById("patch-setup-title") as HTMLElement,
     setupCaretEl: document.getElementById("patch-setup-caret") as HTMLElement,
     setupBodyEl: document.getElementById("patch-setup-body") as HTMLElement,
-    setupWarnEl: document.getElementById("patch-setup-warn") as HTMLElement,
-    setupRefsEl: document.getElementById("patch-setup-refs") as HTMLElement,
+    setupSummaryEl: document.getElementById("patch-setup-summary") as HTMLElement,
+    setupPickBtn: document.getElementById("patch-setup-pick-btn") as HTMLButtonElement,
+    setupStepsEl: document.getElementById("patch-setup-steps") as HTMLElement,
     setupInjectBtn: document.getElementById("patch-setup-inject-btn") as HTMLButtonElement,
+    setupPickerModal: document.getElementById("patch-setup-picker-modal") as HTMLElement,
+    setupPickerMeta: document.getElementById("patch-setup-picker-meta") as HTMLElement,
+    setupPickerCloseBtn: document.getElementById("patch-setup-picker-close") as HTMLButtonElement,
+    setupPickAllBtn: document.getElementById("patch-setup-pick-all") as HTMLButtonElement,
+    setupPickNoneBtn: document.getElementById("patch-setup-pick-none") as HTMLButtonElement,
+    setupPickCharsBtn: document.getElementById("patch-setup-pick-chars") as HTMLButtonElement,
+    setupPickAssetsBtn: document.getElementById("patch-setup-pick-assets") as HTMLButtonElement,
+    setupPickerBody: document.getElementById("patch-setup-picker-body") as HTMLElement,
+    setupPickerPlan: document.getElementById("patch-setup-picker-plan") as HTMLElement,
+    setupPickerDoneBtn: document.getElementById("patch-setup-picker-done") as HTMLButtonElement,
     frameListEl: document.getElementById("patch-frame-list") as HTMLElement,
     modeSingleBtn: document.getElementById("patch-mode-single") as HTMLButtonElement,
     modeBatchBtn: document.getElementById("patch-mode-batch") as HTMLButtonElement,
@@ -188,6 +211,9 @@ export interface PatchPanelState {
   setupFed: boolean;
   setupExpanded: boolean;
   setupRefOverrides: Map<string, boolean>;
+  setupCompletedSignatures: Set<string>;
+  setupActiveStepIndex: number;
+  setupPickerOpen: boolean;
   refsExpanded: boolean;
   showSecondaryRefs: boolean;
   refOverrides: Map<string, boolean>;
@@ -218,6 +244,10 @@ export interface PatchPanelHelpers {
   getActiveSlot: () => EpisodeKeyframeSlot | null;
   getTargetSlots: () => EpisodeKeyframeSlot[];
   getResolvedSetupRefs: () => ResolvedSetupRefs;
+  getSetupSteps: () => EpisodeSetupStep[];
+  syncSetupSelectionChanged: () => void;
+  openSetupPicker: () => void;
+  closeSetupPicker: () => void;
   getContinuityMap: () => Map<string, ShotContinuityContext>;
   getResolvedRefsForSlots: (
     targetSlots: readonly EpisodeKeyframeSlot[],
@@ -237,6 +267,7 @@ export interface PatchPanelHelpers {
   closeBackfillModal: () => void;
   renderAll: () => void;
   renderSetupCard: () => void;
+  renderSetupPicker: () => void;
   renderFrameList: () => void;
   renderComposer: () => void;
 }

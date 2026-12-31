@@ -83,6 +83,8 @@ export interface PersistedPatchBaseline {
 export interface PersistedEpisodeSetup {
   fedAt: number;
   refCount: number;
+  completedStepSignatures?: string[];
+  allDone?: boolean;
   tabId?: number;
   chatId?: string;
 }

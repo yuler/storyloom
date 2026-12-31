@@ -396,23 +396,82 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
       "patch-inject-btn",
     ) as unknown as HTMLButtonElement;
 
-    // Initial state: setup card expanded, per-shot refs collapsed & 0 images
+    // Initial state: setup card expanded with 2 steps (character -> asset), per-shot refs collapsed & 0 images
     expect(setupCard.dataset.fed).toBe("false");
     expect(setupBody.hidden).toBe(false);
     expect(refsList.hidden).toBe(true);
     expect(injectBtn.textContent?.trim()).toBe("填入 Gemini（纯文字）");
 
-    // Step 1: inject episode setup (2 images + captions + rules)
+    const stepPills = Array.from(
+      win.document.querySelectorAll(".patch-setup-step-pill"),
+    ) as unknown as HTMLButtonElement[];
+    expect(stepPills).toHaveLength(2);
+    expect(stepPills[0]!.dataset.active).toBe("true");
+    expect(stepPills[0]!.dataset.done).toBe("false");
+
+    // Step 1/2: inject character setup (1 image + captions, ask to continue)
     setupBtn.click();
     await flushMicrotasks();
 
     expect(injectedCalls).toHaveLength(1);
-    expect(injectedCalls[0]!.filesCount).toBe(2);
-    expect(injectedCalls[0]!.prompt).toContain("图1：角色·小林");
-    expect(injectedCalls[0]!.prompt).toContain("图2：场景·办公室工位");
-    expect(injectedCalls[0]!.prompt).toContain("先不要生成任何图片");
+    expect(injectedCalls[0]!.filesCount).toBe(1);
+    expect(injectedCalls[0]!.prompt).toContain("角色图1：角色·小林");
+    expect(injectedCalls[0]!.prompt).toContain("请继续发送下一批");
+    expect(setupCard.dataset.fed).toBe("false");
+    expect(setupBody.hidden).toBe(false);
+
+    // Step 2/2: inject asset setup (1 image + captions + full rules) -> collapses card
+    setupBtn.click();
+    await flushMicrotasks();
+
+    expect(injectedCalls).toHaveLength(2);
+    expect(injectedCalls[1]!.filesCount).toBe(1);
+    expect(injectedCalls[1]!.prompt).toContain("素材图1：场景·办公室工位");
+    expect(injectedCalls[1]!.prompt).toContain("先不要生成任何图片");
+    expect(injectedCalls[1]!.prompt).toContain("请发送第 1 镜");
     expect(setupCard.dataset.fed).toBe("true");
     expect(setupBody.hidden).toBe(true);
+
+    // Open setup picker modal, uncheck asset -> only asset step invalidated, character step stays done
+    const setupToggle = win.document.getElementById(
+      "patch-setup-toggle",
+    ) as unknown as HTMLButtonElement;
+    setupToggle.click();
+    const pickBtn = win.document.getElementById(
+      "patch-setup-pick-btn",
+    ) as unknown as HTMLButtonElement;
+    pickBtn.click();
+
+    const pickerModal = win.document.getElementById(
+      "patch-setup-picker-modal",
+    ) as unknown as HTMLElement;
+    expect(pickerModal.hidden).toBe(false);
+    const pickerCards = Array.from(
+      win.document.querySelectorAll(".setup-picker-card"),
+    ) as unknown as HTMLButtonElement[];
+    expect(pickerCards).toHaveLength(2);
+
+    // Click "仅选角色" -> only 1 step left (character), which is already done!
+    const pickCharsBtn = win.document.getElementById(
+      "patch-setup-pick-chars",
+    ) as unknown as HTMLButtonElement;
+    pickCharsBtn.click();
+    const pickerPlan = win.document.getElementById(
+      "patch-setup-picker-plan",
+    ) as unknown as HTMLElement;
+    expect(pickerPlan.textContent).toContain("已选 1/2 张 · 分 1 步");
+    expect(setupCard.dataset.fed).toBe("true");
+
+    // Re-select all and close picker
+    const pickAllBtn = win.document.getElementById(
+      "patch-setup-pick-all",
+    ) as unknown as HTMLButtonElement;
+    pickAllBtn.click();
+    const pickerDoneBtn = win.document.getElementById(
+      "patch-setup-picker-done",
+    ) as unknown as HTMLButtonElement;
+    pickerDoneBtn.click();
+    expect(pickerModal.hidden).toBe(true);
 
     // Step 2: select Shot 2 and inject -> 0 images + same-scene continuity lock
     const rows = Array.from(
@@ -422,10 +481,11 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
     injectBtn.click();
     await flushMicrotasks();
 
-    expect(injectedCalls).toHaveLength(2);
-    expect(injectedCalls[1]!.filesCount).toBe(0);
-    expect(injectedCalls[1]!.prompt).toContain("这是第 2 镜（共 2 镜）");
-    expect(injectedCalls[1]!.prompt).toContain("桌子、椅子、窗户");
+    expect(injectedCalls).toHaveLength(3);
+    expect(injectedCalls[2]!.filesCount).toBe(0);
+    expect(injectedCalls[2]!.prompt).toContain("这是第 2 镜（共 2 镜）");
+    expect(injectedCalls[2]!.prompt).toContain("办公室工位（开场素材图1）");
+    expect(injectedCalls[2]!.prompt).toContain("桌子、椅子、窗户");
   });
 
   test("select-missing queues only empty slots and auto-attaches same-shot first frame for tail frames", async () => {

@@ -1,5 +1,4 @@
 import { PATCH_BATCH_SOFT_LIMIT } from "../patchData.ts";
-import { SETUP_REFS_SOFT_LIMIT } from "../patchSetup.ts";
 import { toggleSelectionWithRange } from "../selection.ts";
 import type {
   PatchPanelElements,
@@ -14,75 +13,6 @@ function setBtnLabel(btn: HTMLButtonElement, text: string): void {
   } else {
     btn.textContent = text;
   }
-}
-
-export function renderSetupCard(
-  els: PatchPanelElements,
-  state: PatchPanelState,
-  helpers: PatchPanelHelpers,
-): void {
-  const mode = helpers.getTargetMode();
-  const hasEpisode =
-    mode === "project" && state.ctx.apiOnline && Boolean(state.ctx.episodeDetail);
-  els.setupCardEl.hidden = !hasEpisode;
-  if (!hasEpisode) return;
-
-  const { all, selected } = helpers.getResolvedSetupRefs();
-  els.setupCardEl.dataset.fed = String(state.setupFed);
-  els.setupToggleBtn.setAttribute("aria-expanded", String(state.setupExpanded));
-  els.setupBadgeEl.textContent = state.setupFed ? "✓" : "①";
-  els.setupTitleEl.textContent = state.setupFed
-    ? `已喂本集设定（${selected.length} 图 · 点击展开重喂）`
-    : `第一步：开场喂设定（${selected.length}/${all.length} 图 + 图注规则）`;
-  els.setupCaretEl.textContent = state.setupExpanded ? "▴" : "▾";
-  els.setupBodyEl.hidden = !state.setupExpanded;
-
-  if (selected.length > SETUP_REFS_SOFT_LIMIT) {
-    els.setupWarnEl.hidden = false;
-    els.setupWarnEl.textContent = `已选 ${selected.length} 张设定图，Gemini 单条消息建议不超过 ${SETUP_REFS_SOFT_LIMIT} 张，可点击取消非必需素材。`;
-  } else {
-    els.setupWarnEl.hidden = true;
-  }
-
-  els.setupRefsEl.innerHTML = "";
-  if (all.length === 0) {
-    els.setupRefsEl.innerHTML = `<span class="patch-refs-empty">本集暂无角色/素材设定图，将仅填入文字规则</span>`;
-  } else {
-    const frag = document.createDocumentFragment();
-    for (const ref of all) {
-      const checked = selected.some((s) => s.id === ref.id);
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "patch-ref-chip";
-      chip.dataset.selected = String(checked);
-      chip.dataset.kind = ref.kind;
-      chip.title = ref.sublabel ? `${ref.label} · ${ref.sublabel}` : ref.label;
-
-      const img = document.createElement("img");
-      img.src = ref.assetUrl;
-      img.alt = ref.label;
-      const text = document.createElement("span");
-      text.className = "patch-ref-label";
-      text.textContent = ref.label;
-
-      chip.append(img, text);
-      chip.addEventListener("click", () => {
-        if (state.isBusy) return;
-        state.setupRefOverrides.set(ref.id, !checked);
-        helpers.renderSetupCard();
-      });
-      frag.appendChild(chip);
-    }
-    els.setupRefsEl.appendChild(frag);
-  }
-
-  els.setupInjectBtn.disabled = state.isBusy || !state.ctx.apiOnline || state.slots.length === 0;
-  setBtnLabel(
-    els.setupInjectBtn,
-    selected.length > 0
-      ? `填入开场设定（${selected.length} 图 + 图注规则）`
-      : "填入开场设定（纯文字规则）",
-  );
 }
 
 export function renderTargetToolbar(

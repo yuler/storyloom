@@ -1,11 +1,9 @@
 import { defaultUploadSlotImage, runAutoPatchLoop } from "../autoPatchLoop.ts";
 import { fetchSingleImage } from "../downloader.ts";
 import { selectLatestGeneratedImages } from "../patchData.ts";
-import { buildEpisodeSetupPrompt } from "../patchSetup.ts";
 import {
   clearPatchBaseline,
   loadPatchBaseline,
-  saveEpisodeSetupState,
   savePatchBaseline,
 } from "../patchStorage.ts";
 import {
@@ -19,6 +17,10 @@ import type {
   InjectComposerFile,
 } from "../types.ts";
 import { canonicalImageKey } from "../url.ts";
+import {
+  handleInjectEpisodeSetup,
+  resolveActiveGeminiTabId,
+} from "./setupActions.ts";
 import type {
   BackfillPair,
   PatchPanelCallbacks,
@@ -27,6 +29,8 @@ import type {
   PatchPanelState,
 } from "./types.ts";
 
+export { handleInjectEpisodeSetup, resolveActiveGeminiTabId };
+
 function setBtnLabel(btn: HTMLButtonElement, text: string): void {
   const label = btn.querySelector<HTMLElement>(".btn-label");
   if (label) {
@@ -34,14 +38,6 @@ function setBtnLabel(btn: HTMLButtonElement, text: string): void {
   } else {
     btn.textContent = text;
   }
-}
-
-export async function resolveActiveGeminiTabId(): Promise<number | null> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id || !tab.url?.startsWith("https://gemini.google.com/")) {
-    return null;
-  }
-  return tab.id;
 }
 
 async function resolvePreviewSrc(
@@ -57,101 +53,6 @@ async function resolvePreviewSrc(
   const url = URL.createObjectURL(new Blob([copy], { type: mime }));
   state.previewBlobUrls.push(url);
   return url;
-}
-
-export async function handleInjectEpisodeSetup(
-  state: PatchPanelState,
-  helpers: PatchPanelHelpers,
-): Promise<void> {
-  if (state.isBusy || !state.ctx.episodeDetail) return;
-
-  const tabId = await resolveActiveGeminiTabId();
-  if (!tabId) {
-    helpers.setStatus("请先切到 https://gemini.google.com/ 对话页面。", "error");
-    return;
-  }
-
-  const { selected } = helpers.getResolvedSetupRefs();
-  const distinctShots = new Set(state.slots.map((s) => s.shotGroupKey)).size;
-  const prompt = buildEpisodeSetupPrompt({
-    project: state.ctx.project,
-    episode: state.ctx.episodeDetail,
-    selectedRefs: selected,
-    totalShots: distinctShots,
-  });
-
-  state.isBusy = true;
-  helpers.renderSetupCard();
-  helpers.renderComposer();
-  helpers.setStatus(
-    selected.length > 0
-      ? `正在读取 ${selected.length} 张设定图并填入开场设定...`
-      : "正在填入开场设定规则...",
-  );
-
-  try {
-    let chatId = state.ctx.chatId;
-    try {
-      const preScan = await scanGeminiTab(tabId);
-      if (preScan.chatId) chatId = preScan.chatId;
-    } catch {
-      // Ignore scan errors before setup injection
-    }
-
-    const files: InjectComposerFile[] = [];
-    const failedRefs: string[] = [];
-    for (let i = 0; i < selected.length; i += 1) {
-      const ref = selected[i]!;
-      try {
-        const file = await fetchAssetAsComposerFile({
-          url: ref.assetUrl,
-          filenamePrefix: `setup_${String(i + 1).padStart(2, "0")}`,
-        });
-        files.push(file);
-      } catch {
-        failedRefs.push(ref.label);
-      }
-    }
-
-    const res = await injectGeminiTab(tabId, { prompt, files });
-    if (!res.ok) {
-      await navigator.clipboard.writeText(prompt).catch(() => {});
-      helpers.setStatus(
-        `${res.error ?? "注入失败"}，开场设定提示词已复制到剪贴板，请直接 Ctrl+V。`,
-        "error",
-      );
-    } else {
-      state.setupFed = true;
-      state.setupExpanded = false;
-      await saveEpisodeSetupState(
-        { episodeId: state.ctx.episodeId, tabId, chatId },
-        res.filesAttached,
-      );
-      if (res.error || failedRefs.length > 0) {
-        const extra =
-          failedRefs.length > 0 ? `（${failedRefs.join("、")} 读取失败）` : "";
-        helpers.setStatus(
-          `开场设定已填入，附件 ${res.filesAttached}/${selected.length}${extra}。请发送等 Gemini 回复收到后，再逐镜出图。`,
-          "normal",
-        );
-      } else {
-        helpers.setStatus(
-          `已填入开场设定（${res.filesAttached} 图 + 图注与分镜规则），请发送等 Gemini 回复收到后，开始第 1 镜。`,
-          "success",
-        );
-      }
-    }
-  } catch (err) {
-    await navigator.clipboard.writeText(prompt).catch(() => {});
-    helpers.setStatus(
-      `注入异常：${err instanceof Error ? err.message : String(err)}（提示词已复制到剪贴板）`,
-      "error",
-    );
-  } finally {
-    state.isBusy = false;
-    helpers.renderSetupCard();
-    helpers.renderComposer();
-  }
 }
 
 export async function handleInjectToGemini(

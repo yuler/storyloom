@@ -175,8 +175,13 @@
             <span id="patch-setup-caret" class="patch-setup-caret">▾</span>
           </button>
           <div id="patch-setup-body" class="patch-setup-body">
-            <p id="patch-setup-warn" class="inline-banner" data-tone="warn" hidden></p>
-            <div id="patch-setup-refs" class="patch-refs-list"></div>
+            <div class="patch-setup-summary-row">
+              <span id="patch-setup-summary" class="patch-setup-summary">角色 0/0 · 素材 0/0</span>
+              <button id="patch-setup-pick-btn" class="link-btn patch-setup-pick-btn" type="button">
+                选择设定图
+              </button>
+            </div>
+            <div id="patch-setup-steps" class="patch-setup-steps" role="tablist" aria-label="开场设定步骤"></div>
             <div class="patch-setup-actions">
               <button id="patch-setup-inject-btn" class="secondary-btn patch-setup-btn" type="button" disabled>
                 <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -523,6 +528,29 @@
           <button id="patch-preview-next" class="lightbox-nav-btn" type="button" title="下一帧 (→)">›</button>
         </div>
         <div id="patch-preview-prompt" class="patch-preview-prompt"></div>
+      </div>
+    </div>
+
+    <div id="patch-setup-picker-modal" class="setup-picker-modal" role="dialog" aria-modal="true" aria-label="选择开场设定图" hidden>
+      <div class="setup-picker-dialog">
+        <div class="setup-picker-header">
+          <div>
+            <div class="setup-picker-title">选择开场设定图</div>
+            <div id="patch-setup-picker-meta" class="setup-picker-meta"></div>
+          </div>
+          <button id="patch-setup-picker-close" class="icon-btn tiny-icon-btn" type="button" title="关闭 (Esc)">×</button>
+        </div>
+        <div class="setup-picker-toolbar">
+          <button id="patch-setup-pick-all" class="secondary-btn compact-btn" type="button">全选</button>
+          <button id="patch-setup-pick-none" class="secondary-btn compact-btn" type="button">清空</button>
+          <button id="patch-setup-pick-chars" class="secondary-btn compact-btn" type="button">仅选角色</button>
+          <button id="patch-setup-pick-assets" class="secondary-btn compact-btn" type="button">仅选素材</button>
+        </div>
+        <div id="patch-setup-picker-body" class="setup-picker-body"></div>
+        <div class="setup-picker-footer">
+          <div id="patch-setup-picker-plan" class="setup-picker-plan"></div>
+          <button id="patch-setup-picker-done" class="primary-btn compact-btn" type="button">完成</button>
+        </div>
       </div>
     </div>
 

@@ -5,6 +5,8 @@ import {
 } from "../src/lib/patchData.ts";
 import {
   buildEpisodeSetupPrompt,
+  buildEpisodeSetupStepPrompt,
+  buildEpisodeSetupSteps,
   buildShotContinuityInstruction,
   buildShotContinuityMap,
   resolveEpisodeSetupCandidates,
@@ -173,12 +175,103 @@ describe("episode setup & shot continuity", () => {
 
     expect(setupPrompt).toContain("《EP04 AI客服》");
     expect(setupPrompt).toContain("共 4 镜");
-    expect(setupPrompt).toContain("图1：角色·小林（正面定妆） — 27岁年轻打工人");
-    expect(setupPrompt).toContain("图3：场景·办公室工位（场景） — 靠窗木桌与黑色人体工学椅");
+    expect(setupPrompt).toContain("角色图1：角色·小林（正面定妆） — 27岁年轻打工人");
+    expect(setupPrompt).toContain("素材图1：场景·办公室工位（场景） — 靠窗木桌与黑色人体工学椅");
     expect(setupPrompt).toContain("3D动画电影质感");
     expect(setupPrompt).toContain("小林和王总讨论AI客服退货。");
     expect(setupPrompt).toContain("桌子、椅子、窗户");
     expect(setupPrompt).toContain("先不要生成任何图片");
+  });
+
+  test("splits characters and assets into steps and chunks >10 categories cleanly", () => {
+    const slots = extractEpisodeKeyframeSlots({
+      episode: EPISODE,
+      apiUrl: API_URL,
+      characters: CHARACTERS,
+      project: PROJECT,
+    });
+    const baseRefs = resolveEpisodeSetupCandidates({
+      episode: EPISODE,
+      slots,
+      characters: CHARACTERS,
+      projectAssets: PROJECT_ASSETS,
+      project: PROJECT,
+      apiUrl: API_URL,
+    });
+
+    // Even when total <= 10, characters and assets split into 2 steps
+    const twoSteps = buildEpisodeSetupSteps(baseRefs);
+    expect(twoSteps).toHaveLength(2);
+    expect(twoSteps[0]!.kind).toBe("character");
+    expect(twoSteps[0]!.refs).toHaveLength(2);
+    expect(twoSteps[1]!.kind).toBe("project_asset");
+    expect(twoSteps[1]!.refs).toHaveLength(2);
+
+    // 2 characters + 12 assets => 3 steps: 2 chars, 10 assets, 2 assets
+    const extraAssets = Array.from({ length: 10 }, (_, idx) => ({
+      ...baseRefs[2]!,
+      id: `setup:pas:extra_${idx + 1}`,
+      entityId: `pas_extra_${idx + 1}`,
+      entityName: `道具${idx + 1}`,
+      label: `道具·道具${idx + 1}`,
+      sublabel: "道具",
+    }));
+    const threeSteps = buildEpisodeSetupSteps([...baseRefs, ...extraAssets]);
+    expect(threeSteps).toHaveLength(3);
+    expect(threeSteps.map((s) => `${s.shortLabel}:${s.refs.length}:${s.figureStartIndex}`)).toEqual([
+      "角色:2:1",
+      "素材 1/2:10:1",
+      "素材 2/2:2:11",
+    ]);
+
+    const p1 = buildEpisodeSetupStepPrompt({
+      project: PROJECT,
+      episode: EPISODE,
+      step: threeSteps[0]!,
+      totalShots: 4,
+    });
+    expect(p1).toContain("分 3 步发送给你");
+    expect(p1).toContain("第 1/3 步：角色设定");
+    expect(p1).toContain("【画风与故事背景】");
+    expect(p1).toContain("角色图1：角色·小林");
+    expect(p1).toContain("请继续发送下一批");
+    expect(p1).not.toContain("【分镜生成规则（全片严格遵守）】");
+
+    const p2 = buildEpisodeSetupStepPrompt({
+      project: PROJECT,
+      episode: EPISODE,
+      step: threeSteps[1]!,
+      totalShots: 4,
+    });
+    expect(p2).toContain("第 2/3 步：场景/道具素材（第 1/2 批）");
+    expect(p2).toContain("素材图1：场景·办公室工位");
+    expect(p2).toContain("请继续发送下一批");
+    expect(p2).not.toContain("【画风与故事背景】");
+    expect(p2).not.toContain("【分镜生成规则（全片严格遵守）】");
+
+    const p3 = buildEpisodeSetupStepPrompt({
+      project: PROJECT,
+      episode: EPISODE,
+      step: threeSteps[2]!,
+      totalShots: 4,
+    });
+    expect(p3).toContain("第 3/3 步（最后一步）：场景/道具素材（第 2/2 批）");
+    expect(p3).toContain("素材图11（本轮第 1 张）：道具·道具9");
+    expect(p3).toContain("【分镜生成规则（全片严格遵守）】");
+    expect(p3).toContain("请发送第 1 镜");
+
+    // 0 refs => 1 rules_only step
+    const emptySteps = buildEpisodeSetupSteps([]);
+    expect(emptySteps).toHaveLength(1);
+    expect(emptySteps[0]!.kind).toBe("rules_only");
+    const emptyPrompt = buildEpisodeSetupStepPrompt({
+      project: PROJECT,
+      episode: EPISODE,
+      step: emptySteps[0]!,
+      totalShots: 4,
+    });
+    expect(emptyPrompt).toContain("【分镜生成规则（全片严格遵守）】");
+    expect(emptyPrompt).toContain("请发送第 1 镜");
   });
 
   test("computes shot number and same-scene / scene-change / unknown continuity instructions", () => {
@@ -208,7 +301,7 @@ describe("episode setup & shot continuity", () => {
     expect(s1First.totalShots).toBe(4);
     const s1FirstText = buildShotContinuityInstruction(s1First);
     expect(s1FirstText).toContain("这是第 1 镜（共 4 镜） · 首帧");
-    expect(s1FirstText).toContain("办公室工位（开场图3）");
+    expect(s1FirstText).toContain("办公室工位（开场素材图1）");
 
     // Shot 1 last frame (text-only vs with first-frame image ref attached)
     const s1Last = continuityMap.get("sb:sb_1::last")!;
@@ -260,7 +353,7 @@ describe("episode setup & shot continuity", () => {
     expect(s3.shotNumber).toBe(3);
     expect(s3.sceneRelation).toBe("scene_change");
     const s3Text = buildShotContinuityInstruction(s3);
-    expect(s3Text).toContain("切换至新场景「老板办公室（开场图4）」");
+    expect(s3Text).toContain("切换至新场景「老板办公室（开场素材图2）」");
 
     // Shot 4 (unbound scene -> conservative continuity reminder)
     const s4 = continuityMap.get("sb:sb_4")!;

@@ -145,9 +145,22 @@ export function normalizePersistedEpisodeSetup(
     typeof record.refCount === "number" && Number.isFinite(record.refCount)
       ? Math.max(0, Math.round(record.refCount))
       : 0;
+  const completedStepSignatures = Array.isArray(record.completedStepSignatures)
+    ? Array.from(
+        new Set(
+          record.completedStepSignatures.filter(
+            (s): s is string => typeof s === "string" && s.trim().length > 0,
+          ),
+        ),
+      )
+    : undefined;
+  const allDone =
+    typeof record.allDone === "boolean" ? record.allDone : true;
   return {
     fedAt,
     refCount,
+    ...(completedStepSignatures ? { completedStepSignatures } : {}),
+    allDone,
     ...(typeof record.tabId === "number" ? { tabId: record.tabId } : {}),
     ...(typeof record.chatId === "string" && record.chatId.trim()
       ? { chatId: record.chatId.trim() }
@@ -181,12 +194,32 @@ export async function loadEpisodeSetupState(
 
 export async function saveEpisodeSetupState(
   scope: BaselineScope,
-  refCount: number,
+  payload:
+    | number
+    | {
+        refCount: number;
+        completedStepSignatures: readonly string[];
+        allDone: boolean;
+      },
 ): Promise<PersistedEpisodeSetup | null> {
   if (!scope.episodeId) return null;
+  const normalized =
+    typeof payload === "number"
+      ? { refCount: payload, completedStepSignatures: undefined, allDone: true }
+      : {
+          refCount: payload.refCount,
+          completedStepSignatures: Array.from(
+            new Set(payload.completedStepSignatures.filter((s) => Boolean(s.trim()))),
+          ),
+          allDone: payload.allDone,
+        };
   const entry: PersistedEpisodeSetup = {
     fedAt: Date.now(),
-    refCount: Math.max(0, Math.round(refCount)),
+    refCount: Math.max(0, Math.round(normalized.refCount)),
+    ...(normalized.completedStepSignatures
+      ? { completedStepSignatures: normalized.completedStepSignatures }
+      : {}),
+    allDone: normalized.allDone,
     ...(typeof scope.tabId === "number" ? { tabId: scope.tabId } : {}),
     ...(scope.chatId?.trim() ? { chatId: scope.chatId.trim() } : {}),
   };
