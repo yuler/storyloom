@@ -454,6 +454,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       } = await generateEpisodeStoryboardWithAssets(
         {
           story: parsed.data.story,
+          projectDescription: project?.description ?? "",
           durationSec: parsed.data.durationSec ?? null,
           shotCount: parsed.data.shotCount ?? null,
           modeStrategy: parsed.data.modeStrategy,
@@ -767,6 +768,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       const extracted = await extractEpisodeProjectAssets(
         {
           story,
+          projectDescription: project?.description ?? "",
           shots: epShots.map((s) => ({
             name: s.name,
             imagePrompt: s.imagePrompt,

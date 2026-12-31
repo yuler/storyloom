@@ -20,6 +20,7 @@ import { parseShotProjectAssetIds } from "../lib/storyboardSync";
 
 const createProjectSchema = z.object({
   name: z.string().trim().min(1),
+  description: z.string().optional().default(""),
   stylePrefix: z.string().optional().default(""),
   styleSuffix: z.string().optional().default(""),
   defaults: VideoDefaultsSchema.optional().default({}),
@@ -28,6 +29,7 @@ const createProjectSchema = z.object({
 
 const updateProjectSchema = z.object({
   name: z.string().trim().min(1).optional(),
+  description: z.string().optional(),
   stylePrefix: z.string().optional(),
   styleSuffix: z.string().optional(),
   defaults: VideoDefaultsSchema.optional(),
@@ -46,6 +48,7 @@ function toProjectDto(
   return {
     id: row.id,
     name: row.name,
+    description: row.description,
     stylePrefix: row.stylePrefix,
     styleSuffix: row.styleSuffix,
     defaults: parseJson(row.defaultsJson, {}),
@@ -108,6 +111,7 @@ export function createProjectsRoutes(db: AppDb) {
     const row = {
       id,
       name: parsed.data.name,
+      description: parsed.data.description,
       stylePrefix: parsed.data.stylePrefix,
       styleSuffix: parsed.data.styleSuffix,
       defaultsJson: JSON.stringify(parsed.data.defaults),
@@ -190,6 +194,7 @@ export function createProjectsRoutes(db: AppDb) {
         : undefined;
     const updated = {
       name: parsed.data.name ?? existing.name,
+      description: parsed.data.description ?? existing.description,
       stylePrefix: parsed.data.stylePrefix ?? existing.stylePrefix,
       styleSuffix: parsed.data.styleSuffix ?? existing.styleSuffix,
       defaultsJson:

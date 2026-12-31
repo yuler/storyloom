@@ -496,14 +496,34 @@ export function upsertShotImageOnCanvas<
       : { frameRole };
 
   if (existingImageEdge) {
-    const nextNodes = nodes.map((n) =>
-      n.id === existingImageEdge.source && n.type === "image"
-        ? ({
-            ...n,
-            data: { ...n.data, assetId, assetUrl, label },
-          } as TNode)
-        : n
+    const targetNode = nodes.find(
+      (n) => n.id === existingImageEdge.source && n.type === "image"
     );
+    const mirrorRootId =
+      targetNode && targetNode.type === "image"
+        ? (typeof targetNode.data.mirrorOfNodeId === "string"
+            ? targetNode.data.mirrorOfNodeId
+            : targetNode.id)
+        : null;
+    const nextNodes = nodes.map((n) => {
+      if (n.id === existingImageEdge.source && n.type === "image") {
+        return {
+          ...n,
+          data: { ...n.data, assetId, assetUrl, label },
+        } as TNode;
+      }
+      if (
+        mirrorRootId &&
+        n.type === "image" &&
+        (n.id === mirrorRootId || n.data.mirrorOfNodeId === mirrorRootId)
+      ) {
+        return {
+          ...n,
+          data: { ...n.data, assetId, assetUrl },
+        } as TNode;
+      }
+      return n;
+    });
     const nextEdges = edges.map((e) =>
       e.id === existingImageEdge.id
         ? ({ ...e, data: { ...(e.data ?? {}), ...nextEdgeData } } as TEdge)
@@ -729,9 +749,26 @@ export function clearShotImageOnCanvas<
   );
   if (targetImageIds.size === 0) return { nodes, edges, updated: false };
 
+  const affectedMirrorRoots = new Set<string>();
+  for (const n of nodes) {
+    if (n.type === "image" && targetImageIds.has(n.id)) {
+      affectedMirrorRoots.add(
+        typeof n.data.mirrorOfNodeId === "string"
+          ? n.data.mirrorOfNodeId
+          : n.id
+      );
+    }
+  }
+
   let updated = false;
   const nextNodes = nodes.map((n) => {
-    if (n.type !== "image" || !targetImageIds.has(n.id)) return n;
+    if (n.type !== "image") return n;
+    const isTarget =
+      targetImageIds.has(n.id) ||
+      affectedMirrorRoots.has(n.id) ||
+      (typeof n.data.mirrorOfNodeId === "string" &&
+        affectedMirrorRoots.has(n.data.mirrorOfNodeId));
+    if (!isTarget) return n;
     if (
       n.data.assetId === undefined &&
       n.data.assetUrl === undefined &&
@@ -1108,14 +1145,26 @@ export function deriveShotPlansFromEpisode(args: {
         const src = nodeById.get(e.source);
         if (!src) continue;
         if (src.type === "image") {
+          const mirrorSrc =
+            typeof src.data.mirrorOfNodeId === "string"
+              ? nodeById.get(src.data.mirrorOfNodeId)
+              : undefined;
           const aid =
-            typeof src.data.assetId === "string" ? src.data.assetId : null;
+            typeof src.data.assetId === "string"
+              ? src.data.assetId
+              : mirrorSrc?.type === "image" &&
+                  typeof mirrorSrc.data.assetId === "string"
+                ? mirrorSrc.data.assetId
+                : null;
           const aurl =
             typeof src.data.assetUrl === "string"
               ? src.data.assetUrl
-              : aid
-                ? `/api/assets/${aid}/file`
-                : null;
+              : mirrorSrc?.type === "image" &&
+                  typeof mirrorSrc.data.assetUrl === "string"
+                ? mirrorSrc.data.assetUrl
+                : aid
+                  ? `/api/assets/${aid}/file`
+                  : null;
           if (aid || aurl) {
             const anchor = readImageEdgeAnchor(e.data);
             if (!canvasImageByRole.has(anchor.role)) {

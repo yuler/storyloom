@@ -17,6 +17,7 @@ import type { ProjectWithEpisodes } from "@/lib/api";
 
 export interface CreateProjectInput {
   name: string;
+  description?: string;
   stylePrefix?: string;
   styleSuffix?: string;
   cast?: ProjectCastMember[];
@@ -47,6 +48,7 @@ export function CreateProjectDialog({
   onQuickCreateCharacter,
 }: CreateProjectDialogProps) {
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [stylePrefix, setStylePrefix] = useState("");
   const [styleSuffix, setStyleSuffix] = useState("");
   const [cast, setCast] = useState<ProjectCastMember[]>([]);
@@ -59,6 +61,7 @@ export function CreateProjectDialog({
   useEffect(() => {
     if (open) {
       setName("");
+      setDescription("");
       setStylePrefix("");
       setStyleSuffix("");
       setCast([]);
@@ -100,6 +103,7 @@ export function CreateProjectDialog({
     try {
       await onSubmit({
         name: name.trim() || defaultName,
+        description: description.trim() || undefined,
         stylePrefix: stylePrefix.trim() || undefined,
         styleSuffix: styleSuffix.trim() || undefined,
         cast: cast.length > 0 ? cast : undefined,
@@ -141,6 +145,20 @@ export function CreateProjectDialog({
                 onChange={(e) => setName(e.target.value)}
                 placeholder={defaultName}
                 className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-project-description" className="text-xs">
+                故事简介 / 世界观背景（可选）
+              </Label>
+              <Textarea
+                id="create-project-description"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="描述故事主线、世界观设定或基调，AI 分镜策划将自动参考..."
+                className="text-xs"
               />
             </div>
 

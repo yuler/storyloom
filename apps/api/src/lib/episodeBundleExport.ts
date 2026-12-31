@@ -286,6 +286,7 @@ export async function exportEpisodeBundle(
           sourceProject: {
             id: project.id,
             name: project.name,
+            description: project.description,
             stylePrefix: project.stylePrefix,
             styleSuffix: project.styleSuffix,
             defaults: parseJson(project.defaultsJson, {}),

@@ -39,6 +39,7 @@ export interface StoryboardProjectAssetBrief {
 
 export interface GenerateStoryboardInput {
   story: string;
+  projectDescription?: string;
   durationSec?: number | null;
   shotCount?: number | null;
   modeStrategy?: StoryboardModeStrategy;
@@ -231,6 +232,9 @@ export async function generateEpisodeStoryboardWithAssets(
       : ["（该项目素材库目前为空，请按克制原则在 newProjectAssets 中提取本集核心场景/道具/元素）"];
 
   const userLines = [
+    input.projectDescription?.trim()
+      ? `项目背景 / 世界观设定：\n${input.projectDescription.trim()}`
+      : null,
     `故事概要：\n${input.story.trim()}`,
     hasDuration ? `目标总时长：${input.durationSec} 秒` : null,
     hasShotCount ? `指定分镜数：${input.shotCount} 镜` : null,

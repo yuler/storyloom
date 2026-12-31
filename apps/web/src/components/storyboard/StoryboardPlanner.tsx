@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   resolveDefaults,
   type Character,
@@ -16,12 +16,17 @@ import {
 import { ChevronRight, Film, Settings2 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
-import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
+import {
+  countPolishAttention,
+  EpisodeViewTabs,
+} from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ShortcutKbd } from "@/components/ui/kbd";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import type { EpisodeDetail } from "@/lib/api";
+import { withShortcutTitle } from "@/lib/shortcuts";
 import { ProjectAssetsDialog } from "@/components/ProjectAssetsDialog";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { StoryboardBackfillDialog } from "./StoryboardBackfillDialog";
@@ -215,15 +220,27 @@ export function StoryboardPlanner({
         handler: () => void handleCopyAllPrompt("all"),
       },
       {
-        key: "b",
+        key: "u",
         noModifiers: true,
         shift: false,
         enabled: state.shots.length > 0 && state.i2vShots.length > 0,
         preventDefault: true,
         handler: () => setBackfillDialogOpen(true),
       },
+      {
+        key: "e",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => onOpenStitch(),
+      },
     ],
     { scope: "global" }
+  );
+
+  const polishAttentionCount = useMemo(
+    () => countPolishAttention(episode.shots, generationsByShotId),
+    [episode.shots, generationsByShotId]
   );
 
   return (
@@ -271,22 +288,25 @@ export function StoryboardPlanner({
         <div className="flex shrink-0 items-center gap-2">
           <EpisodeViewTabs
             active="storyboard"
+            attentionCount={polishAttentionCount}
             onSelectCanvas={onBackToCanvas}
             onSelectReview={onOpenPolish}
           />
           <Button
             variant="outline"
             size="sm"
-            title="合成成片"
+            title={withShortcutTitle("合成成片", "E")}
             onClick={onOpenStitch}
           >
             <Film className="text-emerald-600" />
             <span className="hidden @[480px]:inline">合成成片</span>
+            <ShortcutKbd keys="E" className="hidden @[640px]:inline-flex" />
           </Button>
           <BatchEnqueueButton
             shots={episode.shots}
             generationsByShotId={generationsByShotId}
             disabled={state.shots.length === 0}
+            hotkey="B"
             onEnqueue={onEnqueueEpisode}
           />
         </div>

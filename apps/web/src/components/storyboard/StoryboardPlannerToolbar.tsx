@@ -291,7 +291,7 @@ export function StoryboardPlannerToolbar({
               {batchUploading
                 ? "批量上传中..."
                 : `批量回传关键帧（${uploadedCount}/${totalKeyframeCount}）`}
-              <ShortcutKbd keys="B" />
+              <ShortcutKbd keys="U" />
             </Button>
           </>
         )}

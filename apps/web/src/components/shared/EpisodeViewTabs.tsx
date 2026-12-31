@@ -1,6 +1,27 @@
+import {
+  hasNewVersionToReview,
+  type GenerationView,
+  type Shot,
+} from "@storyloom/shared";
 import { Clapperboard, LayoutGrid, ListOrdered } from "lucide-react";
 import { ShortcutKbd } from "@/components/ui/kbd";
 import type { EpisodeView } from "@/routes/routes";
+
+export function countPolishAttention(
+  shots: readonly Shot[],
+  generationsByShotId: ReadonlyMap<string, GenerationView[]>
+): number {
+  let count = 0;
+  for (const s of shots) {
+    if (
+      s.reviewStatus === "needs_rerun" ||
+      hasNewVersionToReview(s, generationsByShotId.get(s.id))
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 interface EpisodeViewTabsProps {
   active: EpisodeView;

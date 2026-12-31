@@ -169,6 +169,13 @@
       "when": 1798086000000,
       "tag": "0023_project_sort_order",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798086100000,
+      "tag": "0024_project_description",
+      "breakpoints": true
     }
   ]
 }

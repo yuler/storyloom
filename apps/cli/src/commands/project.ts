@@ -53,6 +53,7 @@ export function registerProjectCommands(
     .command("create")
     .description("Create a new project (auto-creates Episode 1)")
     .requiredOption("--name <name>", "Project name")
+    .option("--description <text>", "Project story synopsis / world-building description")
     .option("--style-prefix <text>", "Style prefix prepended to shot prompts")
     .option("--style-suffix <text>", "Style suffix appended to shot prompts")
     .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
@@ -60,6 +61,7 @@ export function registerProjectCommands(
     .action(async (opts) => {
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
+      if (opts.description !== undefined) body.description = opts.description;
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
       const defaultsFile = opts.file ?? opts.defaults;
@@ -74,6 +76,7 @@ export function registerProjectCommands(
     .command("update <id>")
     .description("Update project metadata, style, defaults, or archive state")
     .option("--name <name>", "New project name")
+    .option("--description <text>", "Project story synopsis / world-building description")
     .option("--style-prefix <text>", "Style prefix")
     .option("--style-suffix <text>", "Style suffix")
     .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
@@ -84,6 +87,7 @@ export function registerProjectCommands(
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.name !== undefined) body.name = opts.name;
+      if (opts.description !== undefined) body.description = opts.description;
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
       const defaultsFile = opts.file ?? opts.defaults;

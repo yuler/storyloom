@@ -60,6 +60,7 @@ export const characterImages = sqliteTable("character_images", {
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  description: text("description").notNull().default(""),
   stylePrefix: text("style_prefix").notNull().default(""),
   styleSuffix: text("style_suffix").notNull().default(""),
   defaultsJson: text("defaults_json").notNull().default("{}"),

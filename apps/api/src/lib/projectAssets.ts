@@ -186,6 +186,7 @@ const ExtractAssetsResponseSchema = z.object({
 
 export interface ExtractEpisodeProjectAssetsInput {
   story: string;
+  projectDescription?: string;
   shots?: ReadonlyArray<{ name: string; imagePrompt: string; prompt: string }>;
   stylePrefix?: string;
   styleSuffix?: string;
@@ -243,6 +244,9 @@ export async function extractEpisodeProjectAssets(
   ].join("\n");
 
   const userLines = [
+    input.projectDescription?.trim()
+      ? `项目背景 / 世界观设定：\n${input.projectDescription.trim()}`
+      : null,
     input.story.trim() ? `故事概要：\n${input.story.trim()}` : null,
     shotLines.length > 0 ? `已有分镜画面参考：\n${shotLines.join("\n")}` : null,
     styleParts.length > 0 ? `项目画风要求：${styleParts.join("；")}` : null,

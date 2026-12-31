@@ -111,9 +111,11 @@ export function ProjectsLobby({
                           <div className="truncate text-sm font-semibold group-hover:text-primary">
                             {project.name}
                           </div>
-                          {project.stylePrefix && (
+                          {(project.description?.trim() ||
+                            project.stylePrefix.trim()) && (
                             <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                              {project.stylePrefix}
+                              {project.description?.trim() ||
+                                project.stylePrefix.trim()}
                             </p>
                           )}
                         </button>

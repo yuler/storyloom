@@ -235,7 +235,9 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { id: "sb-view", keys: ["V"], desc: "切换网格 / 列表布局" },
       { id: "sb-copy-refs", keys: ["C"], desc: "一键复制参考图" },
       { id: "sb-copy-prompts", keys: ["P"], desc: "一键复制分镜 Prompt" },
-      { id: "sb-backfill", keys: ["B"], desc: "打开批量回填弹窗" },
+      { id: "sb-backfill", keys: ["U"], desc: "打开批量回填弹窗" },
+      { id: "sb-batch-enqueue", keys: ["B"], desc: "批量加入渲染队列" },
+      { id: "sb-export", keys: ["E"], desc: "打开拼接成片弹窗" },
     ],
   },
   {
@@ -257,6 +259,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       },
       { id: "review-enqueue", keys: ["R"], desc: "当前镜头加入渲染队列" },
       { id: "review-compare", keys: ["C"], desc: "切换版本对比模式" },
+      { id: "review-batch-enqueue", keys: ["B"], desc: "批量加入渲染队列" },
       { id: "review-export", keys: ["E"], desc: "打开拼接成片弹窗" },
     ],
   },

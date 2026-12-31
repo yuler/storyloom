@@ -19,13 +19,15 @@ import {
   Film,
   LayoutGrid,
   ListOrdered,
-  RotateCcw,
   Settings2,
   Trash2,
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
-import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
+import {
+  countPolishAttention,
+  EpisodeViewTabs,
+} from "@/components/shared/EpisodeViewTabs";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -186,9 +188,9 @@ export function PolishWorkspace({
     return { count, bytes };
   }, [generationsByShotId]);
 
-  const needsRerunCount = useMemo(
-    () => orderedShots.filter((s) => s.reviewStatus === "needs_rerun").length,
-    [orderedShots]
+  const polishAttentionCount = useMemo(
+    () => countPolishAttention(orderedShots, generationsByShotId),
+    [orderedShots, generationsByShotId]
   );
 
   const handleSetReviewStatus = useCallback(
@@ -322,28 +324,29 @@ export function PolishWorkspace({
           <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
 
+        {discardedStats.count > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={purging}
+            onClick={() => void handlePurgeDiscarded()}
+            title={`清理 ${discardedStats.count} 个已作废版本`}
+            className="shrink-0 gap-1 text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="size-3.5" />
+            <span className="hidden @[720px]:inline">
+              清理作废 ({discardedStats.count})
+            </span>
+          </Button>
+        )}
+
         <div className="flex shrink-0 items-center gap-2">
           <EpisodeViewTabs
             active="review"
+            attentionCount={polishAttentionCount}
             onSelectCanvas={onOpenCanvas}
             onSelectStoryboard={onOpenStoryboard}
           />
-
-          {discardedStats.count > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={purging}
-              onClick={() => void handlePurgeDiscarded()}
-              title={`清理 ${discardedStats.count} 个已作废版本`}
-              className="gap-1 text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="size-3.5" />
-              <span className="hidden @[720px]:inline">
-                清理作废 ({discardedStats.count})
-              </span>
-            </Button>
-          )}
 
           <Button
             variant="outline"
@@ -352,27 +355,16 @@ export function PolishWorkspace({
             onClick={onOpenStitch}
           >
             <Film className="text-emerald-600" />
-            <span className="hidden @[640px]:inline">合成成片</span>
-            <ShortcutKbd keys="E" className="hidden @[760px]:inline-flex" />
+            <span className="hidden @[480px]:inline">合成成片</span>
+            <ShortcutKbd keys="E" className="hidden @[640px]:inline-flex" />
           </Button>
 
-          {needsRerunCount > 0 ? (
-            <Button
-              size="sm"
-              onClick={() => onEnqueueEpisode("needs_rerun")}
-              className="gap-1.5 bg-rose-600 text-white hover:bg-rose-600/90"
-              title="将所有标记「待重跑」的镜头一键加入队列"
-            >
-              <RotateCcw className="size-3.5" />
-              <span>一键重跑待改 ({needsRerunCount})</span>
-            </Button>
-          ) : (
-            <BatchEnqueueButton
-              shots={orderedShots}
-              generationsByShotId={generationsByShotId}
-              onEnqueue={onEnqueueEpisode}
-            />
-          )}
+          <BatchEnqueueButton
+            shots={orderedShots}
+            generationsByShotId={generationsByShotId}
+            hotkey="B"
+            onEnqueue={onEnqueueEpisode}
+          />
         </div>
       </header>
 

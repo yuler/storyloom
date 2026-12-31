@@ -17,6 +17,7 @@ export const projectsApi = {
   list: () => request<ProjectWithEpisodes[]>("/api/projects"),
   create: (data: {
     name: string;
+    description?: string;
     stylePrefix?: string;
     styleSuffix?: string;
     defaults?: VideoDefaults;
@@ -26,6 +27,7 @@ export const projectsApi = {
     id: string,
     data: {
       name?: string;
+      description?: string;
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;

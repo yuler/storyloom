@@ -24,6 +24,7 @@ interface ProjectInspectorProps {
     id: string,
     patch: {
       name?: string;
+      description?: string;
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
@@ -38,14 +39,22 @@ export function ProjectInspector({
   onUpdateProject,
 }: ProjectInspectorProps) {
   const [name, setName] = useState(project.name);
+  const [description, setDescription] = useState(project.description ?? "");
   const [stylePrefix, setStylePrefix] = useState(project.stylePrefix);
   const [styleSuffix, setStyleSuffix] = useState(project.styleSuffix);
 
   useEffect(() => {
     setName(project.name);
+    setDescription(project.description ?? "");
     setStylePrefix(project.stylePrefix);
     setStyleSuffix(project.styleSuffix);
-  }, [project.id, project.name, project.stylePrefix, project.styleSuffix]);
+  }, [
+    project.id,
+    project.name,
+    project.description,
+    project.stylePrefix,
+    project.styleSuffix,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -67,6 +76,22 @@ export function ProjectInspector({
             }
           }}
           className="h-8 text-xs"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label className="text-xs">故事简介 / 世界观背景</Label>
+        <Textarea
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          onBlur={() => {
+            if (description !== (project.description ?? "")) {
+              onUpdateProject(project.id, { description });
+            }
+          }}
+          placeholder="描述故事主线、时代背景、核心设定或整体基调..."
+          className="text-xs"
         />
       </div>
 
@@ -164,30 +189,34 @@ export function EpisodeInspector({
         <h3 title={episode.id} className="text-base font-semibold">分集设置</h3>
       </div>
 
-      {onOpenStoryboard && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className="h-8 w-full gap-1.5 text-xs"
-          onClick={onOpenStoryboard}
-        >
-          <Sparkles className="size-3.5 text-primary" />
-          打开 AI 分镜策划
-        </Button>
-      )}
+      {(onOpenStoryboard || onExportEpisode) && (
+        <div className="space-x-2">
+          {onOpenStoryboard && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-8 gap-1.5 px-3 text-xs"
+              onClick={onOpenStoryboard}
+            >
+              <Sparkles className="size-3.5 text-primary" />
+              打开 AI 分镜策划
+            </Button>
+          )}
 
-      {onExportEpisode && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 w-full gap-1.5 text-xs"
-          onClick={() => onExportEpisode(episode.id, episode.name)}
-        >
-          <Download className="size-3.5" />
-          导出分集包 (.zip)
-        </Button>
+          {onExportEpisode && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 px-3 text-xs"
+              onClick={() => onExportEpisode(episode.id, episode.name)}
+            >
+              <Download className="size-3.5" />
+              导出分集包 (.zip)
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="space-y-1.5">

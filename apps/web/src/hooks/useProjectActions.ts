@@ -57,6 +57,7 @@ export function useProjectActions({
   const createProject = useCallback(
     async (data: {
       name: string;
+      description?: string;
       stylePrefix?: string;
       styleSuffix?: string;
       cast?: Project["cast"];
@@ -82,6 +83,7 @@ export function useProjectActions({
       id: string,
       patch: {
         name?: string;
+        description?: string;
         stylePrefix?: string;
         styleSuffix?: string;
         defaults?: VideoDefaults;

@@ -32,7 +32,11 @@ import {
 import { countShotRefImages } from "@/lib/characterRefs";
 import { FLOATING_RESIZE_HANDLES } from "@/lib/floatingRect";
 import { cn } from "@/lib/utils";
-import type { SelectionTarget, StoryFlowNode } from "@/types/canvas";
+import type {
+  ImageFlowNode,
+  SelectionTarget,
+  StoryFlowNode,
+} from "@/types/canvas";
 
 const INSPECTOR_RECT_KEY = "storyloom:inspectorPanelRect";
 import { CharacterInspector } from "./CharacterInspector";
@@ -66,6 +70,7 @@ interface InspectorPanelProps {
     id: string,
     patch: {
       name?: string;
+      description?: string;
       stylePrefix?: string;
       styleSuffix?: string;
       defaults?: VideoDefaults;
@@ -373,12 +378,31 @@ export const InspectorPanel = memo(function InspectorPanel({
           mirrorSourceNode?.type === "image"
             ? mirrorSourceNode.data.label
             : undefined;
+        const effectiveImageNode =
+          mirrorSourceNode?.type === "image" &&
+          !node.data.assetUrl &&
+          mirrorSourceNode.data.assetUrl
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  assetId: mirrorSourceNode.data.assetId,
+                  assetUrl: mirrorSourceNode.data.assetUrl,
+                  filename: mirrorSourceNode.data.filename,
+                },
+              }
+            : node;
 
         const imageNodesById = new Map(
           nodes
             .filter((n) => n.type === "image")
             .map((n) => [n.id, n] as const)
         );
+        const resolveImageAssetUrl = (imgNode: ImageFlowNode): string | undefined => {
+          if (imgNode.data.assetUrl) return imgNode.data.assetUrl;
+          if (!imgNode.data.mirrorOfNodeId) return undefined;
+          return imageNodesById.get(imgNode.data.mirrorOfNodeId)?.data.assetUrl;
+        };
         const shotNodeByShotId = new Map(
           nodes
             .filter((n) => n.type === "shot")
@@ -399,7 +423,7 @@ export const InspectorPanel = memo(function InspectorPanel({
             .filter((e) => e.target === shotNode.id)
             .map((e) => {
               const imgNode = imageNodesById.get(e.source);
-              if (!imgNode?.data.assetUrl) return null;
+              if (!imgNode || !resolveImageAssetUrl(imgNode)) return null;
               return {
                 imgNode,
                 anchor: readImageEdgeAnchor(
@@ -411,7 +435,8 @@ export const InspectorPanel = memo(function InspectorPanel({
             .sort((a, b) => a.anchor.position - b.anchor.position);
 
           for (const { imgNode, anchor } of linkedFrames) {
-            if (seenImageIds.has(imgNode.id) || !imgNode.data.assetUrl) continue;
+            const url = resolveImageAssetUrl(imgNode);
+            if (seenImageIds.has(imgNode.id) || !url) continue;
             seenImageIds.add(imgNode.id);
             const roleLabel = formatFrameAnchorLabel(
               anchor.role,
@@ -419,7 +444,7 @@ export const InspectorPanel = memo(function InspectorPanel({
             );
             previewGallery.push({
               nodeId: imgNode.id,
-              url: imgNode.data.assetUrl,
+              url,
               title: imgNode.data.label || imgNode.data.filename || "关键帧",
               badge: `${shot.name} · ${roleLabel}`,
             });
@@ -427,23 +452,28 @@ export const InspectorPanel = memo(function InspectorPanel({
         }
 
         const unlinkedImages = Array.from(imageNodesById.values())
-          .filter((imgNode) => imgNode.data.assetUrl && !seenImageIds.has(imgNode.id))
+          .filter(
+            (imgNode) =>
+              Boolean(resolveImageAssetUrl(imgNode)) &&
+              !seenImageIds.has(imgNode.id)
+          )
           .sort(
             (a, b) =>
               a.position.y - b.position.y || a.position.x - b.position.x
           );
         for (const imgNode of unlinkedImages) {
-          if (!imgNode.data.assetUrl) continue;
+          const url = resolveImageAssetUrl(imgNode);
+          if (!url) continue;
           previewGallery.push({
             nodeId: imgNode.id,
-            url: imgNode.data.assetUrl,
+            url,
             title: imgNode.data.label || imgNode.data.filename || "图片",
           });
         }
 
         return (
           <ImageInspector
-            node={node}
+            node={effectiveImageNode}
             mirrorSourceLabel={mirrorSourceLabel}
             targetAspect={targetAspect}
             previewGallery={previewGallery}

@@ -141,6 +141,91 @@ export function useIsNodeHighlighted(nodeId: string): boolean {
   return useCanvasSelector((s) => s.highlightedNodeId === nodeId);
 }
 
+export interface MirrorLinkState {
+  sourceAssetUrl?: string;
+  sourceLabel?: string;
+  /** True when this image node participates in a mirror link (either source or mirror). */
+  isLinked: boolean;
+  /** True when a mirror peer (source or sibling/child mirror) is currently selected or highlighted. */
+  isPeerActive: boolean;
+}
+
+function resolveMirrorLinkState(
+  state: CanvasContextValue,
+  nodeId: string,
+  mirrorOfNodeId?: string
+): MirrorLinkState {
+  let sourceAssetUrl: string | undefined;
+  let sourceLabel: string | undefined;
+  let hasMirrors = false;
+
+  if (mirrorOfNodeId) {
+    const src = state.nodes.find(
+      (n) => n.type === "image" && n.id === mirrorOfNodeId
+    );
+    if (src && src.type === "image") {
+      sourceAssetUrl = src.data.assetUrl;
+      sourceLabel = src.data.label;
+    }
+  } else {
+    hasMirrors = state.nodes.some(
+      (n) => n.type === "image" && n.data.mirrorOfNodeId === nodeId
+    );
+  }
+
+  const isLinked = Boolean(mirrorOfNodeId) || hasMirrors;
+  let isPeerActive = false;
+
+  if (isLinked) {
+    const myRoot = mirrorOfNodeId || nodeId;
+    const activeIds = [state.selectedNodeId, state.highlightedNodeId];
+    for (const activeId of activeIds) {
+      if (!activeId || activeId === nodeId) continue;
+      const activeNode = state.nodes.find((n) => n.id === activeId);
+      if (!activeNode || activeNode.type !== "image") continue;
+      const activeRoot = activeNode.data.mirrorOfNodeId || activeNode.id;
+      if (activeRoot === myRoot) {
+        isPeerActive = true;
+        break;
+      }
+    }
+  }
+
+  return { sourceAssetUrl, sourceLabel, isLinked, isPeerActive };
+}
+
+export function useMirrorLinkState(
+  nodeId: string,
+  mirrorOfNodeId?: string
+): MirrorLinkState {
+  const store = useCanvasStore();
+  const prevRef = useRef<MirrorLinkState>({
+    isLinked: Boolean(mirrorOfNodeId),
+    isPeerActive: false,
+  });
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const next = resolveMirrorLinkState(
+        store.getState(),
+        nodeId,
+        mirrorOfNodeId
+      );
+      if (
+        prevRef.current.sourceAssetUrl === next.sourceAssetUrl &&
+        prevRef.current.sourceLabel === next.sourceLabel &&
+        prevRef.current.isLinked === next.isLinked &&
+        prevRef.current.isPeerActive === next.isPeerActive
+      ) {
+        return prevRef.current;
+      }
+      prevRef.current = next;
+      return next;
+    },
+    () => prevRef.current
+  );
+}
+
 export function useCanvasCharacter(characterId: string): Character | undefined {
   return useCanvasSelector((s) => s.charactersById.get(characterId));
 }
@@ -228,16 +313,25 @@ function resolveVideoMeta(
   for (const edge of state.edges) {
     if (edge.target !== shotNode.id) continue;
     const src = state.nodes.find((n) => n.id === edge.source);
-    if (!src || src.type !== "image" || !src.data.assetUrl) continue;
+    if (!src || src.type !== "image") continue;
+    const mirrorSrc = src.data.mirrorOfNodeId
+      ? state.nodes.find(
+          (n) => n.type === "image" && n.id === src.data.mirrorOfNodeId
+        )
+      : undefined;
+    const assetUrl =
+      src.data.assetUrl ??
+      (mirrorSrc?.type === "image" ? mirrorSrc.data.assetUrl : undefined);
+    if (!assetUrl) continue;
     const anchor = readImageEdgeAnchor(
       edge.data as Record<string, unknown> | undefined
     );
     if (anchor.role === "first") {
-      firstFrameUrl = src.data.assetUrl;
+      firstFrameUrl = assetUrl;
       break;
     }
     if (!fallbackUrl) {
-      fallbackUrl = src.data.assetUrl;
+      fallbackUrl = assetUrl;
     }
   }
 

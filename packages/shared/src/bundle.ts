@@ -108,6 +108,7 @@ export const EpisodeBundleManifestSchema = z.object({
     .object({
       id: z.string(),
       name: z.string(),
+      description: z.string().default(""),
       stylePrefix: z.string().default(""),
       styleSuffix: z.string().default(""),
       defaults: VideoDefaultsSchema.default({}),
@@ -163,6 +164,9 @@ export function formatBundleStoryboardMarkdown(
 
   if (manifest.sourceProject) {
     lines.push(`- 所属项目：${manifest.sourceProject.name}`);
+    if (manifest.sourceProject.description.trim()) {
+      lines.push(`- 故事简介：${manifest.sourceProject.description.trim()}`);
+    }
     if (manifest.sourceProject.stylePrefix.trim()) {
       lines.push(`- 风格前缀：${manifest.sourceProject.stylePrefix.trim()}`);
     }

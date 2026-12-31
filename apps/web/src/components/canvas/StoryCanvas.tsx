@@ -26,7 +26,6 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
-  hasNewVersionToReview,
   type EnqueueFilter,
   type GenerationView,
   type Shot,
@@ -56,7 +55,10 @@ import {
 } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { BatchEnqueueButton } from "@/components/shared/BatchEnqueueButton";
-import { EpisodeViewTabs } from "@/components/shared/EpisodeViewTabs";
+import {
+  countPolishAttention,
+  EpisodeViewTabs,
+} from "@/components/shared/EpisodeViewTabs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ShortcutKbd } from "@/components/ui/kbd";
@@ -395,18 +397,10 @@ export const StoryCanvas = memo(function StoryCanvas({
     setFlowReady(true);
   }, []);
 
-  const polishAttentionCount = useMemo(() => {
-    let count = 0;
-    for (const s of shots) {
-      if (
-        s.reviewStatus === "needs_rerun" ||
-        hasNewVersionToReview(s, generationsByShotId.get(s.id))
-      ) {
-        count += 1;
-      }
-    }
-    return count;
-  }, [shots, generationsByShotId]);
+  const polishAttentionCount = useMemo(
+    () => countPolishAttention(shots, generationsByShotId),
+    [shots, generationsByShotId]
+  );
 
   const showCanvasLoading = isLoading || !flowMounted || !flowReady;
 

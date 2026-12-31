@@ -152,11 +152,11 @@ export function ProjectCharacterPickerDialog({
             if (v === "pick" || v === "create") setTab(v);
           }}
         >
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="pick" className="text-xs">
+          <TabsList>
+            <TabsTrigger value="pick" className="px-3 text-xs">
               从角色库引入
             </TabsTrigger>
-            <TabsTrigger value="create" className="text-xs">
+            <TabsTrigger value="create" className="px-3 text-xs">
               新建并关联
             </TabsTrigger>
           </TabsList>

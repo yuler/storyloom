@@ -50,4 +50,47 @@ describe("PUT /api/projects/order", () => {
     expect(list.map((p) => p.id)).toEqual([p3.id, p1.id, p2.id]);
     expect(list.map((p) => p.sortOrder)).toEqual([0, 1, 2]);
   });
+
+  it("persists and updates project description", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "storyloom-proj-desc-"));
+    dirs.push(tmp);
+    const ctx = await createDb(path.join(tmp, "db.sqlite"));
+    dbs.push(ctx);
+    const app = createApp(ctx.db);
+
+    const createRes = await app.request("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "星际小酒馆",
+        description: "发生在废弃空间站酒馆里的日常群像喜剧。",
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      id: string;
+      description: string;
+    };
+    expect(created.description).toBe("发生在废弃空间站酒馆里的日常群像喜剧。");
+
+    const patchRes = await app.request(`/api/projects/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        description: "发生在近地轨道空间站酒馆里的轻松科幻群像剧。",
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as { description: string };
+    expect(patched.description).toBe(
+      "发生在近地轨道空间站酒馆里的轻松科幻群像剧。"
+    );
+
+    const getRes = await app.request(`/api/projects/${created.id}`);
+    expect(getRes.status).toBe(200);
+    const fetched = (await getRes.json()) as { description: string };
+    expect(fetched.description).toBe(
+      "发生在近地轨道空间站酒馆里的轻松科幻群像剧。"
+    );
+  });
 });

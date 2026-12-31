@@ -22,6 +22,7 @@ import {
   useCanvasVideoDefaults,
   useIsNodeHighlighted,
   useIsNodeSelected,
+  useMirrorLinkState,
 } from "../CanvasContext";
 
 export const ImageNode = memo(function ImageNode({
@@ -33,15 +34,23 @@ export const ImageNode = memo(function ImageNode({
   const videoDefaults = useCanvasVideoDefaults();
   const isNodeSelected = useIsNodeSelected(id);
   const highlighted = useIsNodeHighlighted(id);
+  const mirrorLink = useMirrorLinkState(id, data.mirrorOfNodeId);
   const selected = flowSelected || isNodeSelected;
+  const effectiveAssetUrl = data.mirrorOfNodeId
+    ? (mirrorLink.sourceAssetUrl || data.assetUrl)
+    : data.assetUrl;
+  const mirrorDisplayLabel =
+    mirrorLink.sourceLabel || data.mirrorOfLabel || "上镜尾帧";
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [mediaDims, setMediaDims] = useState<
     { url: string; dims: MediaDimensions } | undefined
   >(() => {
-    const cached = getCachedMediaDimensions(data.assetUrl);
-    return data.assetUrl && cached ? { url: data.assetUrl, dims: cached } : undefined;
+    const cached = getCachedMediaDimensions(effectiveAssetUrl);
+    return effectiveAssetUrl && cached
+      ? { url: effectiveAssetUrl, dims: cached }
+      : undefined;
   });
   const labelRef = useRef(data.label);
   labelRef.current = data.label;
@@ -57,9 +66,9 @@ export const ImageNode = memo(function ImageNode({
         ? "w-40"
         : "w-48";
   const actualDims =
-    data.assetUrl && mediaDims?.url === data.assetUrl
+    effectiveAssetUrl && mediaDims?.url === effectiveAssetUrl
       ? mediaDims.dims
-      : getCachedMediaDimensions(data.assetUrl);
+      : getCachedMediaDimensions(effectiveAssetUrl);
 
   const applyAsset = useCallback(
     (asset: { id: string; url: string; filename: string }) => {
@@ -145,13 +154,15 @@ export const ImageNode = memo(function ImageNode({
           ? "border-primary ring-2 ring-primary/40"
           : highlighted
             ? "border-amber-500 ring-4 ring-amber-400/50"
-            : selected
-              ? "border-primary ring-2 ring-primary/40"
-              : data.mirrorOfNodeId
-                ? "border-cyan-500/60"
-                : data.extractedFromShotId
-                  ? "border-emerald-500/60"
-                  : "border-border"
+            : mirrorLink.isPeerActive || (selected && mirrorLink.isLinked)
+              ? "border-cyan-500 ring-4 ring-cyan-400/50"
+              : selected
+                ? "border-primary ring-2 ring-primary/40"
+                : data.mirrorOfNodeId
+                  ? "border-cyan-500/60"
+                  : data.extractedFromShotId
+                    ? "border-emerald-500/60"
+                    : "border-border"
       }`}
     >
       <div className="flex items-center justify-between border-b bg-sky-500/10 px-2.5 py-1.5">
@@ -167,18 +178,18 @@ export const ImageNode = memo(function ImageNode({
           }}
           className="text-[10px] text-muted-foreground hover:text-foreground"
         >
-          {uploading ? "上传中..." : data.assetUrl ? "更换" : "上传"}
+          {uploading ? "上传中..." : effectiveAssetUrl ? "更换" : "上传"}
         </button>
       </div>
 
       {data.mirrorOfNodeId ? (
         <div
           className="flex items-center gap-1 border-b border-cyan-500/20 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-700 dark:text-cyan-300"
-          title={`与源图片节点（${data.mirrorOfLabel || data.mirrorOfNodeId}）双向同步`}
+          title={`与源图片节点（${mirrorDisplayLabel}）双向同步`}
         >
           <Link2 className="size-2.5 shrink-0" />
           <span className="truncate">
-            镜像自 {data.mirrorOfLabel || "上镜尾帧"}
+            镜像自 {mirrorDisplayLabel}
           </span>
         </div>
       ) : data.extractedFromShotId ? (
@@ -202,32 +213,40 @@ export const ImageNode = memo(function ImageNode({
       />
 
       <div className="p-2.5">
-        {data.assetUrl ? (
+        {effectiveAssetUrl ? (
           <div
             title="选中后可 Ctrl+V 粘贴或拖入更换图片"
             style={{
               aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
             }}
-            className="w-full overflow-hidden rounded-lg bg-muted"
+            className="relative w-full overflow-hidden rounded-lg bg-muted"
           >
             <img
-              src={data.assetUrl}
+              src={effectiveAssetUrl}
               alt={data.label || data.filename || "图片"}
               loading="lazy"
               decoding="async"
               onLoad={(e) => {
                 const dims = setCachedMediaDimensions(
-                  data.assetUrl,
+                  effectiveAssetUrl,
                   e.currentTarget.naturalWidth,
                   e.currentTarget.naturalHeight
                 );
-                if (dims && data.assetUrl) {
-                  setMediaDims({ url: data.assetUrl, dims });
+                if (dims && effectiveAssetUrl) {
+                  setMediaDims({ url: effectiveAssetUrl, dims });
                 }
               }}
               className="size-full object-contain"
               draggable={false}
             />
+            {data.mirrorOfNodeId && (
+              <span
+                title={`镜像自 ${mirrorDisplayLabel}`}
+                className="pointer-events-none absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md bg-cyan-600/85 text-white shadow-sm backdrop-blur-xs"
+              >
+                <Link2 className="size-3.5" aria-hidden="true" />
+              </span>
+            )}
           </div>
         ) : (
           <Button

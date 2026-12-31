@@ -235,6 +235,7 @@ export type ProjectAsset = z.infer<typeof ProjectAssetSchema>;
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
+  description: z.string().default(""),
   stylePrefix: z.string(),
   styleSuffix: z.string(),
   defaults: VideoDefaultsSchema,
