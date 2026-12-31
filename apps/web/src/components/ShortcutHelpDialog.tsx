@@ -19,6 +19,7 @@ import {
   G_CHORD_ITEMS,
   SHORTCUT_GROUPS,
   type ShortcutEntry,
+  type ShortcutGroup,
   type ShortcutGroupId,
 } from "@/lib/shortcuts";
 
@@ -62,6 +63,56 @@ function ShortcutKeys({ item }: { item: ShortcutEntry }) {
   );
 }
 
+function ShortcutGroupCard({
+  group,
+  isCurrent,
+  twoColumnItems = false,
+}: {
+  group: ShortcutGroup;
+  isCurrent: boolean;
+  twoColumnItems?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-col overflow-hidden rounded-lg border ${
+        isCurrent
+          ? "border-primary/40 bg-primary/[0.02] ring-1 ring-primary/15"
+          : "bg-muted/15"
+      }`}
+    >
+      <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-1.5">
+        <h4 className="text-xs font-semibold text-foreground">{group.title}</h4>
+        {isCurrent && (
+          <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+            当前页面
+          </span>
+        )}
+      </div>
+      <div
+        className={
+          twoColumnItems
+            ? "grid grid-cols-1 divide-y sm:grid-cols-2 sm:divide-y-0"
+            : "divide-y"
+        }
+      >
+        {group.items.map((item, idx) => (
+          <div
+            key={item.id}
+            className={`flex items-center justify-between gap-3 px-3 py-1.5 text-xs ${
+              twoColumnItems
+                ? `${idx % 2 === 1 ? "sm:border-l" : ""} ${idx >= 2 ? "sm:border-t" : ""}`
+                : ""
+            }`}
+          >
+            <span className="text-foreground/90">{item.desc}</span>
+            <ShortcutKeys item={item} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ShortcutHelpDialog({
   open,
   onOpenChange,
@@ -71,9 +122,16 @@ export function ShortcutHelpDialog({
     open && typeof window !== "undefined" ? window.location.pathname : "";
   const activeGroup = resolveActiveGroup(pathname);
 
+  const byId = new Map(SHORTCUT_GROUPS.map((g) => [g.id, g]));
+  const globalGroup = byId.get("global");
+  const navGroup = byId.get("navigation");
+  const canvasGroup = byId.get("canvas");
+  const storyboardGroup = byId.get("storyboard");
+  const reviewGroup = byId.get("review");
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl lg:max-w-5xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
             <div>
@@ -99,42 +157,43 @@ export function ShortcutHelpDialog({
           </div>
         </DialogHeader>
 
-        <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-2">
-          {SHORTCUT_GROUPS.map((group) => {
-            const isCurrent = group.id === activeGroup;
-            return (
-              <div
-                key={group.id}
-                className={`flex flex-col overflow-hidden rounded-lg border ${
-                  isCurrent
-                    ? "border-primary/40 bg-primary/[0.02] ring-1 ring-primary/15"
-                    : "bg-muted/15"
-                }`}
-              >
-                <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2">
-                  <h4 className="text-xs font-semibold text-foreground">
-                    {group.title}
-                  </h4>
-                  {isCurrent && (
-                    <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                      当前页面
-                    </span>
-                  )}
-                </div>
-                <div className="divide-y">
-                  {group.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
-                    >
-                      <span className="text-foreground/90">{item.desc}</span>
-                      <ShortcutKeys item={item} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+        <div className="space-y-3 pt-1">
+          {globalGroup && (
+            <ShortcutGroupCard
+              group={globalGroup}
+              isCurrent={globalGroup.id === activeGroup}
+              twoColumnItems
+            />
+          )}
+
+          <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {navGroup && (
+              <ShortcutGroupCard
+                group={navGroup}
+                isCurrent={navGroup.id === activeGroup}
+              />
+            )}
+            {canvasGroup && (
+              <ShortcutGroupCard
+                group={canvasGroup}
+                isCurrent={canvasGroup.id === activeGroup}
+              />
+            )}
+            <div className="flex flex-col gap-3 md:col-span-2 lg:col-span-1">
+              {storyboardGroup && (
+                <ShortcutGroupCard
+                  group={storyboardGroup}
+                  isCurrent={storyboardGroup.id === activeGroup}
+                />
+              )}
+              {reviewGroup && (
+                <ShortcutGroupCard
+                  group={reviewGroup}
+                  isCurrent={reviewGroup.id === activeGroup}
+                />
+              )}
+            </div>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
