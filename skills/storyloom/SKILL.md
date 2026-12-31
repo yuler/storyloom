@@ -57,9 +57,14 @@ storyloom project cast remove <projectId> <characterId>
 storyloom episode get <episodeId>
 ```
 
-### 2. Edit a Script / Storyboard
+### 2. Edit a Script / Storyboard & Sync to Canvas
 
-Read the current storyboard, modify it, and pipe JSON via stdin (`-`) or `--file`. Storyboard and canvas share a single source of truth, so updates take effect on the canvas immediately without a separate sync step:
+> **Important (Manual Shot Creation vs Canvas Sync):**
+> - `storyloom episode storyboard set <episodeId>` (`PUT /api/episodes/:id/storyboard`) only saves storyboard metadata (`story`, `characterIds`, `projectAssetIds`, `styleHint`, etc.); it does **not** create `shots` rows or populate `canvasJson`.
+> - `storyloom shot create <episodeId>` (`POST /api/shots`) inserts rows into the `shots` table, which appear in the Storyboard panel, but does **not** automatically lay out React Flow nodes/edges on the Canvas.
+> - When creating shots manually via CLI/API (instead of `episode storyboard generate`), always also sync the canvas using `buildStoryboardCanvasSync` from `@storyloom/shared` and write it via `storyloom episode canvas set <episodeId>` (confirming with the user first if the canvas is non-empty), otherwise the Storyboard panel will list the shots while the Canvas appears empty.
+
+Read the current storyboard, modify it, and pipe JSON via stdin (`-`) or `--file`:
 
 ```bash
 storyloom episode storyboard get <episodeId>
