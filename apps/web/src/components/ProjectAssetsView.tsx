@@ -403,8 +403,8 @@ export function ProjectAssetsView({
                 onCopyPrompt={() =>
                   void ctrl.copySinglePrompt(ctrl.activeAsset!)
                 }
-                onUploadFiles={(files) =>
-                  void ctrl.uploadImages(ctrl.activeAsset!.id, files)
+                onUploadFiles={(files, options) =>
+                  void ctrl.uploadImages(ctrl.activeAsset!.id, files, options)
                 }
                 onSetDefaultImage={(imgId) =>
                   void ctrl.setDefaultImage(ctrl.activeAsset!.id, imgId)

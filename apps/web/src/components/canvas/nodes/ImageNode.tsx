@@ -15,7 +15,7 @@ import {
   isMediaFile,
   captureClipboardMedia,
 } from "@/lib/mediaClipboard";
-import { deferPasteWithUndo } from "@/lib/deferredPaste";
+import { showPasteErrorToast, showPasteUndoToast } from "@/lib/pasteWithUndo";
 import type { ImageFlowNode } from "@/types/canvas";
 import {
   useCanvasActions,
@@ -52,8 +52,8 @@ export const ImageNode = memo(function ImageNode({
       ? { url: effectiveAssetUrl, dims: cached }
       : undefined;
   });
-  const labelRef = useRef(data.label);
-  labelRef.current = data.label;
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   const targetAspect = describeAspectRatio(
     videoDefaults.width,
@@ -76,7 +76,7 @@ export const ImageNode = memo(function ImageNode({
         assetId: asset.id,
         assetUrl: asset.url,
         filename: asset.filename,
-        label: labelRef.current || asset.filename,
+        label: dataRef.current.label || asset.filename,
       });
     },
     [id, updateNodeData]
@@ -102,24 +102,34 @@ export const ImageNode = memo(function ImageNode({
       if (document.querySelector('[role="dialog"]')) return;
       const captured = captureClipboardMedia(e.clipboardData, "image");
       if (!captured) return;
-      deferPasteWithUndo({
-        key: `node:${id}`,
-        title: "即将粘贴图片到节点",
-        files: captured.file ? [captured.file] : [],
-        commit: async () => {
-          setUploading(true);
-          try {
-            const asset = await captured.upload();
-            if (asset) applyAsset(asset);
-          } finally {
-            setUploading(false);
-          }
-        },
-      });
+      e.preventDefault();
+      void (async () => {
+        setUploading(true);
+        try {
+          const asset = await captured.upload();
+          if (!asset) return;
+          const prev = {
+            assetId: dataRef.current.assetId,
+            assetUrl: dataRef.current.assetUrl,
+            filename: dataRef.current.filename,
+            label: dataRef.current.label,
+          };
+          applyAsset(asset);
+          showPasteUndoToast({
+            key: `node:${id}`,
+            kind: "image",
+            undo: () => updateNodeData(id, prev),
+          });
+        } catch (err) {
+          showPasteErrorToast(err, "粘贴图片失败");
+        } finally {
+          setUploading(false);
+        }
+      })();
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [id, selected, uploading, applyAsset]);
+  }, [id, selected, uploading, applyAsset, updateNodeData]);
 
   const canDropFiles = (dt: DataTransfer) =>
     !uploading && Array.from(dt.types).includes("Files");

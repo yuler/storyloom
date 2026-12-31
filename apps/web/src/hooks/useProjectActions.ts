@@ -320,6 +320,33 @@ export function useProjectActions({
         options
       );
       upsertCharacterCache(updated);
+      return updated;
+    },
+    [upsertCharacterCache]
+  );
+
+  const attachCharacterImage = useCallback(
+    async (
+      characterId: string,
+      options: {
+        assetId: string;
+        kind: CharacterImageKind;
+        label?: string;
+        isDefault?: boolean;
+      }
+    ) => {
+      const updated = await api.characters.attachImage(characterId, options);
+      upsertCharacterCache(updated);
+      return updated;
+    },
+    [upsertCharacterCache]
+  );
+
+  const removeCharacterImageSilent = useCallback(
+    async (characterId: string, imageId: string) => {
+      const updated = await api.characters.deleteImage(characterId, imageId);
+      upsertCharacterCache(updated);
+      return updated;
     },
     [upsertCharacterCache]
   );
@@ -376,6 +403,8 @@ export function useProjectActions({
     saveCharacterPrompt,
     saveCharacterPromptGroup,
     uploadCharacterImage,
+    attachCharacterImage,
+    removeCharacterImageSilent,
     renameCharacterImage,
     setDefaultCharacterImage,
     deleteCharacterImage,

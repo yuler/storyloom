@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   clampMiddleFramePosition,
   describeAspectRatio,
@@ -28,7 +28,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { extractFirstImageFileFromClipboard } from "@/lib/characterSheet";
-import { deferPasteWithUndo } from "@/lib/deferredPaste";
 import {
   getCachedMediaDimensions,
   setCachedMediaDimensions,
@@ -48,7 +47,10 @@ interface StoryboardKeyframeThumbProps {
   onCopySinglePrompt?: () => void;
   onChangePosition?: (position: number) => void;
   onRemoveFrame?: () => void;
-  onUploadImage: (file: File) => Promise<void>;
+  onUploadImage: (
+    file: File,
+    options?: { isPaste?: boolean }
+  ) => Promise<void>;
   onClearImage?: () => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
 }
@@ -91,7 +93,6 @@ export function StoryboardKeyframeThumb({
     keyframe.assetUrl && mediaDims?.url === keyframe.assetUrl
       ? mediaDims.dims
       : getCachedMediaDimensions(keyframe.assetUrl);
-  const pasteKey = useId();
 
   useEffect(() => {
     setPrompt(keyframe.prompt);
@@ -139,12 +140,7 @@ export function StoryboardKeyframeThumb({
     const file = extractFirstImageFileFromClipboard(e.clipboardData);
     if (!file) return;
     e.preventDefault();
-    deferPasteWithUndo({
-      key: `keyframe:${pasteKey}`,
-      title: `即将粘贴到 镜 ${shotOrder} · ${roleLabel}`,
-      files: [file],
-      commit: () => onUploadImage(file),
-    });
+    void onUploadImage(file, { isPaste: true });
   };
 
   const handleSlotDrop = (e: React.DragEvent) => {

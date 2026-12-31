@@ -12,7 +12,8 @@ interface CharacterPortraitTabProps {
   onSaveItems: (
     items: Array<{ key: string; label: string; prompt: string }>
   ) => Promise<void>;
-  onUploadFiles: (files: File[]) => Promise<void>;
+  onUploadFiles: (files: File[]) => Promise<string[]>;
+  onRemoveImagesSilent: (imageIds: string[]) => Promise<void>;
   onRenameImage: (imageId: string, label: string) => void;
   onSetDefaultImage: (imageId: string) => void;
   onDeleteImage: (imageId: string) => void;
@@ -24,6 +25,7 @@ export function CharacterPortraitTab({
   images,
   onSaveItems,
   onUploadFiles,
+  onRemoveImagesSilent,
   onRenameImage,
   onSetDefaultImage,
   onDeleteImage,
@@ -39,6 +41,7 @@ export function CharacterPortraitTab({
         images={images}
         allowDefault
         onUploadFiles={onUploadFiles}
+        onRemoveImagesSilent={onRemoveImagesSilent}
         onRenameImage={onRenameImage}
         onSetDefaultImage={onSetDefaultImage}
         onDeleteImage={onDeleteImage}

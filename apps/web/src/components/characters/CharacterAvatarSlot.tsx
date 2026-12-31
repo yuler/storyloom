@@ -5,7 +5,11 @@ import {
   type CharacterImage,
 } from "@storyloom/shared";
 import { ClipboardPaste, Trash2, Upload, ZoomIn } from "lucide-react";
-import { deferPasteWithUndo } from "@/lib/deferredPaste";
+import {
+  showPasteEmptyToast,
+  showPasteErrorToast,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 import { CharacterAvatar } from "@/components/CharacterAvatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +19,12 @@ import {
 
 interface CharacterAvatarSlotProps {
   character: Character;
-  onUploadAvatar: (characterId: string, file: File) => Promise<void>;
+  onUploadAvatar: (characterId: string, file: File) => Promise<Character>;
+  onRestoreAvatar: (
+    characterId: string,
+    prev: { assetId: string; label?: string }
+  ) => Promise<void>;
+  onRemoveAvatarSilent: (characterId: string, imageId: string) => Promise<void>;
   onDeleteAvatar: (characterId: string, imageId: string) => void;
   onPreviewImage: (image: CharacterImage) => void;
 }
@@ -23,6 +32,8 @@ interface CharacterAvatarSlotProps {
 export function CharacterAvatarSlot({
   character,
   onUploadAvatar,
+  onRestoreAvatar,
+  onRemoveAvatarSilent,
   onDeleteAvatar,
   onPreviewImage,
 }: CharacterAvatarSlotProps) {
@@ -44,19 +55,48 @@ export function CharacterAvatarSlot({
     character.voiceProfile,
   ]);
 
-  const uploadAvatarFile = async (files: FileList | File[] | null | undefined) => {
+  const uploadAvatarFile = async (
+    files: FileList | File[] | null | undefined,
+    options?: { isPaste?: boolean }
+  ) => {
     if (!files || files.length === 0 || avatarBusy) return;
     const imgFile = Array.from(files).find((f) => f.type.startsWith("image/"));
     if (!imgFile) {
-      setAvatarError("请选择或粘贴图片文件");
+      if (options?.isPaste) {
+        showPasteEmptyToast("image");
+      } else {
+        setAvatarError("请选择或粘贴图片文件");
+      }
       return;
     }
+    const prevAvatar = getCharacterAvatarImage(character);
     setAvatarError(null);
     setAvatarBusy(true);
     try {
-      await onUploadAvatar(character.id, imgFile);
+      const updated = await onUploadAvatar(character.id, imgFile);
+      if (options?.isPaste) {
+        const newAvatar = getCharacterAvatarImage(updated);
+        showPasteUndoToast({
+          key: `avatar:${character.id}`,
+          kind: "image",
+          undo: async () => {
+            if (prevAvatar) {
+              await onRestoreAvatar(character.id, {
+                assetId: prevAvatar.assetId,
+                label: prevAvatar.label,
+              });
+            } else if (newAvatar) {
+              await onRemoveAvatarSilent(character.id, newAvatar.id);
+            }
+          },
+        });
+      }
     } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "头像上传失败");
+      if (options?.isPaste) {
+        showPasteErrorToast(err, "粘贴图片失败");
+      } else {
+        setAvatarError(err instanceof Error ? err.message : "头像上传失败");
+      }
     } finally {
       setAvatarBusy(false);
       if (avatarFileRef.current) avatarFileRef.current.value = "";
@@ -68,33 +108,21 @@ export function CharacterAvatarSlot({
     try {
       const files = await readClipboardImageFiles();
       if (files.length === 0) {
-        setAvatarError("剪贴板里没有图片");
+        showPasteEmptyToast("image");
         return;
       }
-      await uploadAvatarFile(files);
+      await uploadAvatarFile(files, { isPaste: true });
     } catch (err) {
-      setAvatarError(
-        err instanceof Error
-          ? err.message
-          : "读取剪贴板失败，请点头像框后按 Ctrl+V"
-      );
+      showPasteErrorToast(err, "粘贴图片失败");
     }
   };
-
-  const deferAvatarPaste = (files: File[]) =>
-    deferPasteWithUndo({
-      key: `avatar:${character.id}`,
-      title: `即将替换「${character.name}」的头像`,
-      files: files.slice(0, 1),
-      commit: () => uploadAvatarFile(files),
-    });
 
   const handleAvatarPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (avatarBusy) return;
     const directFiles = extractClipboardImages(e.clipboardData);
     if (directFiles.length > 0) {
       e.preventDefault();
-      deferAvatarPaste(directFiles);
+      void uploadAvatarFile(directFiles, { isPaste: true });
       return;
     }
 
@@ -108,17 +136,10 @@ export function CharacterAvatarSlot({
     void (async () => {
       try {
         const files = await readClipboardImageFiles();
-        if (files.length === 0) {
-          setAvatarError("剪贴板里没有图片");
-          return;
-        }
-        deferAvatarPaste(files);
-      } catch (err) {
-        setAvatarError(
-          err instanceof Error
-            ? err.message
-            : "读取剪贴板失败，请点头像框后按 Ctrl+V"
-        );
+        if (files.length === 0) return;
+        await uploadAvatarFile(files, { isPaste: true });
+      } catch {
+        // Silent on Ctrl+V when clipboard has no image
       }
     })();
   };

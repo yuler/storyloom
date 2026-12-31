@@ -17,6 +17,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage, type EpisodeDetail } from "@/lib/api";
+import { showPasteErrorToast } from "@/lib/pasteWithUndo";
 
 interface UseStoryboardPlannerStateParams {
   project: Project;
@@ -53,7 +54,8 @@ interface UseStoryboardPlannerStateParams {
     shotId: string,
     file: File,
     frameRole?: FrameAnchorRole,
-    framePosition?: number
+    framePosition?: number,
+    options?: { isPaste?: boolean }
   ) => Promise<void>;
   onClearShotImage: (
     shotId: string,
@@ -429,15 +431,20 @@ export function useStoryboardPlannerState({
     shotId: string,
     file: File,
     frameRole: FrameAnchorRole = "first",
-    framePosition?: number
+    framePosition?: number,
+    options?: { isPaste?: boolean }
   ) => {
     const slotKey = `${shotId}::${frameRole}`;
     setError(null);
     setUploadingShotId(slotKey);
     try {
-      await onUploadShotImage(shotId, file, frameRole, framePosition);
+      await onUploadShotImage(shotId, file, frameRole, framePosition, options);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上传关键帧图失败");
+      if (options?.isPaste) {
+        showPasteErrorToast(err, "粘贴图片失败");
+      } else {
+        setError(err instanceof Error ? err.message : "上传关键帧图失败");
+      }
     } finally {
       setUploadingShotId(null);
     }

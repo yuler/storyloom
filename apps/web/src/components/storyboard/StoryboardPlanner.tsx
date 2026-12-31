@@ -81,7 +81,8 @@ interface StoryboardPlannerProps {
     shotId: string,
     file: File,
     frameRole?: FrameAnchorRole,
-    framePosition?: number
+    framePosition?: number,
+    options?: { isPaste?: boolean }
   ) => Promise<void>;
   onClearShotImage: (
     shotId: string,

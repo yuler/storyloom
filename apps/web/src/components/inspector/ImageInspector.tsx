@@ -33,6 +33,10 @@ import {
   isMediaFile,
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
+import {
+  showPasteButtonError,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 import type { ImageFlowNode } from "@/types/canvas";
 
 export interface ImagePreviewItem {
@@ -173,9 +177,20 @@ export function ImageInspector({
     setUploading(true);
     try {
       const asset = await uploadMediaFromClipboardButton("image");
+      const prev = {
+        assetId: node.data.assetId,
+        assetUrl: node.data.assetUrl,
+        filename: node.data.filename,
+        label: node.data.label,
+      };
       applyAsset(asset);
+      showPasteUndoToast({
+        key: `node:${node.id}`,
+        kind: "image",
+        undo: () => onUpdateNodeData(node.id, prev),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "粘贴图片失败");
+      showPasteButtonError(err, "image");
     } finally {
       setUploading(false);
     }

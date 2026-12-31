@@ -31,6 +31,11 @@ import {
   isMediaFile,
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
+import {
+  showPasteButtonError,
+  showPasteErrorToast,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 import { listShotLinkedImages, type ShotLinkedImage } from "@/lib/shotImages";
 import { cn } from "@/lib/utils";
 import type { StoryFlowNode } from "@/types/canvas";
@@ -127,14 +132,20 @@ function KeyframeCard({
     setUploading(true);
     try {
       const asset = await uploadMediaFromClipboardButton("image");
+      const prev = {
+        assetId: img.assetId,
+        assetUrl: img.assetUrl,
+        filename: img.filename,
+        label: img.label,
+      };
       applyAsset(asset);
-      toast.add({ type: "success", title: `已粘贴更新${roleLabel}` });
-    } catch (err) {
-      toast.add({
-        type: "error",
-        title: "粘贴图片失败",
-        description: err instanceof Error ? err.message : String(err),
+      showPasteUndoToast({
+        key: `node:${img.nodeId}`,
+        kind: "image",
+        undo: () => onUpdateImageNodeData(img.nodeId, prev),
       });
+    } catch (err) {
+      showPasteButtonError(err, "image");
     } finally {
       setUploading(false);
     }
@@ -145,7 +156,28 @@ function KeyframeCard({
     const file = extractFirstImageFileFromClipboard(e.clipboardData);
     if (!file) return;
     e.preventDefault();
-    void handleUploadFile(file);
+    void (async () => {
+      setUploading(true);
+      try {
+        const asset = await api.assets.upload(file);
+        const prev = {
+          assetId: img.assetId,
+          assetUrl: img.assetUrl,
+          filename: img.filename,
+          label: img.label,
+        };
+        applyAsset(asset);
+        showPasteUndoToast({
+          key: `node:${img.nodeId}`,
+          kind: "image",
+          undo: () => onUpdateImageNodeData(img.nodeId, prev),
+        });
+      } catch (err) {
+        showPasteErrorToast(err, "粘贴图片失败");
+      } finally {
+        setUploading(false);
+      }
+    })();
   };
 
   const handleClearImage = () => {

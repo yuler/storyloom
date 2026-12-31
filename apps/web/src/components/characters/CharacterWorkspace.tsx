@@ -60,7 +60,20 @@ interface CharacterWorkspaceProps {
     characterId: string,
     file: File,
     options: { kind: CharacterImageKind; label?: string }
-  ) => Promise<void>;
+  ) => Promise<Character>;
+  onAttachImage: (
+    characterId: string,
+    options: {
+      assetId: string;
+      kind: CharacterImageKind;
+      label?: string;
+      isDefault?: boolean;
+    }
+  ) => Promise<Character>;
+  onRemoveImageSilent: (
+    characterId: string,
+    imageId: string
+  ) => Promise<Character>;
   onRenameImage: (characterId: string, imageId: string, label: string) => void;
   onSetDefaultImage: (characterId: string, imageId: string) => void;
   onDeleteImage: (characterId: string, imageId: string) => void;
@@ -78,6 +91,8 @@ export function CharacterWorkspace({
   onSavePrompt,
   onSavePromptGroup,
   onUploadImage,
+  onAttachImage,
+  onRemoveImageSilent,
   onRenameImage,
   onSetDefaultImage,
   onDeleteImage,
@@ -93,6 +108,32 @@ export function CharacterWorkspace({
       (i) => i.kind === "portrait"
     );
 
+    const uploadKindFiles = async (
+      kind: CharacterImageKind,
+      files: File[]
+    ): Promise<string[]> => {
+      const seenIds = new Set(selectedCharacter.images.map((i) => i.id));
+      const createdIds: string[] = [];
+      for (const file of files) {
+        const updated = await onUploadImage(selectedCharacter.id, file, {
+          kind,
+        });
+        for (const img of updated.images) {
+          if (!seenIds.has(img.id)) {
+            seenIds.add(img.id);
+            createdIds.push(img.id);
+          }
+        }
+      }
+      return createdIds;
+    };
+
+    const removeImagesSilent = async (imageIds: string[]) => {
+      for (const imageId of imageIds) {
+        await onRemoveImageSilent(selectedCharacter.id, imageId);
+      }
+    };
+
     const portraitSection = (
       <CharacterPortraitTab
         character={selectedCharacter}
@@ -100,13 +141,8 @@ export function CharacterWorkspace({
         onSaveItems={(items) =>
           onSavePromptGroup(selectedCharacter.id, "portrait", items)
         }
-        onUploadFiles={async (files) => {
-          for (const file of files) {
-            await onUploadImage(selectedCharacter.id, file, {
-              kind: "portrait",
-            });
-          }
-        }}
+        onUploadFiles={(files) => uploadKindFiles("portrait", files)}
+        onRemoveImagesSilent={removeImagesSilent}
         onRenameImage={(imageId, label) =>
           onRenameImage(selectedCharacter.id, imageId, label)
         }
@@ -159,6 +195,16 @@ export function CharacterWorkspace({
               onUploadAvatar={(charId, file) =>
                 onUploadImage(charId, file, { kind: "avatar" })
               }
+              onRestoreAvatar={async (charId, prev) => {
+                await onAttachImage(charId, {
+                  assetId: prev.assetId,
+                  kind: "avatar",
+                  label: prev.label,
+                });
+              }}
+              onRemoveAvatarSilent={async (charId, imageId) => {
+                await onRemoveImageSilent(charId, imageId);
+              }}
               onDeleteAvatar={onDeleteImage}
               onGeneratePrompt={async (charId, target, hint) => {
                 await onGeneratePrompts(charId, { target, hint });
@@ -175,13 +221,8 @@ export function CharacterWorkspace({
               onSavePromptItems={(items) =>
                 onSavePromptGroup(selectedCharacter.id, "real", items)
               }
-              onUploadFiles={async (files) => {
-                for (const file of files) {
-                  await onUploadImage(selectedCharacter.id, file, {
-                    kind: "real",
-                  });
-                }
-              }}
+              onUploadFiles={(files) => uploadKindFiles("real", files)}
+              onRemoveImagesSilent={removeImagesSilent}
               onRenameImage={(imageId, label) =>
                 onRenameImage(selectedCharacter.id, imageId, label)
               }

@@ -12,7 +12,7 @@ import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characterImages, characters, projects } from "../db/schema";
+import { assets, characterImages, characters, projects } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
 import {
   generateCharacterGeminiPrompt,
@@ -521,8 +521,20 @@ export function createCharactersRoutes(
 
     const body = await c.req.parseBody();
     const file = body.file;
-    if (!(file instanceof File)) {
-      return c.json({ error: "Missing multipart field 'file'" }, 400);
+    const existingAssetId =
+      typeof body.assetId === "string" ? body.assetId.trim() : "";
+    if (!(file instanceof File) && !existingAssetId) {
+      return c.json({ error: "Missing multipart field 'file' or 'assetId'" }, 400);
+    }
+
+    let existingAsset: (typeof assets.$inferSelect) | undefined;
+    if (!(file instanceof File) && existingAssetId) {
+      existingAsset = await db.query.assets.findFirst({
+        where: eq(assets.id, existingAssetId),
+      });
+      if (!existingAsset) {
+        return c.json({ error: "Asset not found" }, 404);
+      }
     }
 
     const kindParsed = CharacterImageKindSchema.safeParse(body.kind ?? "real");
@@ -614,7 +626,8 @@ export function createCharactersRoutes(
         .where(eq(characterImages.characterId, characterId));
     }
 
-    const asset = await saveUploadedFile(db, file);
+    const asset =
+      file instanceof File ? await saveUploadedFile(db, file) : existingAsset!;
     const id = newId("cimg");
     const now = nowIso();
     await db.insert(characterImages).values({

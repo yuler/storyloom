@@ -10,7 +10,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { deferPasteWithUndo } from "@/lib/deferredPaste";
+import {
+  showPasteEmptyToast,
+  showPasteErrorToast,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 import { imageAspectClass, imageFitClass } from "@/lib/characterImageAspect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,7 +89,8 @@ interface CharacterImageDropzoneProps {
   emptyText?: string;
   headerActions?: ReactNode;
   onCopyImage?: (image: CharacterImage) => void | Promise<void>;
-  onUploadFiles: (files: File[]) => Promise<void>;
+  onUploadFiles: (files: File[]) => Promise<string[] | void>;
+  onRemoveImagesSilent?: (imageIds: string[]) => Promise<void>;
   onRenameImage: (imageId: string, label: string) => void;
   onSetDefaultImage?: (imageId: string) => void;
   onDeleteImage: (imageId: string) => void;
@@ -102,6 +107,7 @@ export function CharacterImageDropzone({
   headerActions,
   onCopyImage,
   onUploadFiles,
+  onRemoveImagesSilent,
   onRenameImage,
   onSetDefaultImage,
   onDeleteImage,
@@ -118,11 +124,18 @@ export function CharacterImageDropzone({
   const remaining = maxCount != null ? maxCount - images.length : Infinity;
   const isFull = remaining <= 0;
 
-  const handleFiles = async (fileList: FileList | File[] | null | undefined) => {
+  const handleFiles = async (
+    fileList: FileList | File[] | null | undefined,
+    options?: { isPaste?: boolean }
+  ) => {
     if (!fileList || fileList.length === 0 || isFull || uploading) return;
     const files = Array.from(fileList).filter(isImageFile);
     if (files.length === 0) {
-      setError("请选择、拖入或粘贴图片文件");
+      if (options?.isPaste) {
+        showPasteEmptyToast("image");
+      } else {
+        setError("请选择、拖入或粘贴图片文件");
+      }
       return;
     }
     const toUpload = Number.isFinite(remaining)
@@ -131,12 +144,29 @@ export function CharacterImageDropzone({
     setError(null);
     setUploading(true);
     try {
-      await onUploadFiles(toUpload);
+      const createdIds = await onUploadFiles(toUpload);
       if (maxCount != null && files.length > toUpload.length) {
         setError(`最多 ${maxCount} 张，已上传前 ${toUpload.length} 张。`);
       }
+      if (
+        options?.isPaste &&
+        Array.isArray(createdIds) &&
+        createdIds.length > 0 &&
+        onRemoveImagesSilent
+      ) {
+        showPasteUndoToast({
+          key: `character-images:${pasteKey}`,
+          count: createdIds.length,
+          kind: "image",
+          undo: () => onRemoveImagesSilent(createdIds),
+        });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "上传失败，请重试");
+      if (options?.isPaste) {
+        showPasteErrorToast(err, "粘贴图片失败");
+      } else {
+        setError(err instanceof Error ? err.message : "上传失败，请重试");
+      }
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -149,26 +179,14 @@ export function CharacterImageDropzone({
     try {
       const files = await readClipboardImageFiles();
       if (files.length === 0) {
-        setError("剪贴板里没有图片");
+        showPasteEmptyToast("image");
         return;
       }
-      await handleFiles(files);
+      await handleFiles(files, { isPaste: true });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "读取剪贴板失败，请点击区域后按 Ctrl+V"
-      );
+      showPasteErrorToast(err, "粘贴图片失败");
     }
   };
-
-  const deferPastedFiles = (files: File[]) =>
-    deferPasteWithUndo({
-      key: `character-images:${pasteKey}`,
-      title: `即将粘贴 ${files.length} 张图片${title ? `到「${title}」` : ""}`,
-      files,
-      commit: () => handleFiles(files),
-    });
 
   const handleContainerPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (isFull || uploading) return;
@@ -179,14 +197,14 @@ export function CharacterImageDropzone({
     const directFiles = extractClipboardImages(e.clipboardData);
     if (directFiles.length > 1) {
       e.preventDefault();
-      deferPastedFiles(directFiles);
+      void handleFiles(directFiles, { isPaste: true });
       return;
     }
 
     if (isTextInput) {
       if (directFiles.length > 0) {
         e.preventDefault();
-        deferPastedFiles(directFiles);
+        void handleFiles(directFiles, { isPaste: true });
       }
       return;
     }
@@ -204,7 +222,7 @@ export function CharacterImageDropzone({
       const chosen =
         systemFiles.length > directFiles.length ? systemFiles : directFiles;
       if (chosen.length > 0) {
-        deferPastedFiles(chosen);
+        await handleFiles(chosen, { isPaste: true });
       }
     })();
   };

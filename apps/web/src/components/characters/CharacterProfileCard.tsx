@@ -38,7 +38,12 @@ interface CharacterProfileCardProps {
       voiceProfile: string;
     }
   ) => Promise<void>;
-  onUploadAvatar: (characterId: string, file: File) => Promise<void>;
+  onUploadAvatar: (characterId: string, file: File) => Promise<Character>;
+  onRestoreAvatar: (
+    characterId: string,
+    prev: { assetId: string; label?: string }
+  ) => Promise<void>;
+  onRemoveAvatarSilent: (characterId: string, imageId: string) => Promise<void>;
   onDeleteAvatar: (characterId: string, imageId: string) => void;
   onGeneratePrompt: (
     characterId: string,
@@ -58,6 +63,8 @@ export function CharacterProfileCard({
   textModelConfigured,
   onSaveProfile,
   onUploadAvatar,
+  onRestoreAvatar,
+  onRemoveAvatarSilent,
   onDeleteAvatar,
   onGeneratePrompt,
   onSavePrompt,
@@ -182,6 +189,8 @@ export function CharacterProfileCard({
         <CharacterAvatarSlot
           character={character}
           onUploadAvatar={onUploadAvatar}
+          onRestoreAvatar={onRestoreAvatar}
+          onRemoveAvatarSilent={onRemoveAvatarSilent}
           onDeleteAvatar={onDeleteAvatar}
           onPreviewImage={onPreviewImage}
         />

@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
+import { showPasteUndoToast } from "@/lib/pasteWithUndo";
 import {
   addShotToCanvas,
   clampMiddleFramePosition,
@@ -500,15 +501,22 @@ export function useEpisodeStoryboard({
     [episode, shotPlans, queryClient]
   );
 
+  const canvasRef = useRef({ nodes, edges });
+  canvasRef.current = { nodes, edges };
+
   const uploadShotImage = useCallback(
     async (
       shotId: string,
       file: File,
       frameRole: FrameAnchorRole = "first",
-      framePosition?: number
+      framePosition?: number,
+      options?: { isPaste?: boolean }
     ) => {
       if (!episode) return;
       const targetPlan = shotPlans.find((s) => s.id === shotId);
+      const prevKf = targetPlan?.keyframes?.find((k) => k.role === frameRole);
+      const prevAssetId = prevKf?.assetId;
+      const prevAssetUrl = prevKf?.assetUrl;
       const asset = await api.assets.upload(file);
       const roleLabel = formatFrameAnchorLabel(frameRole, framePosition);
       const label = targetPlan
@@ -522,8 +530,8 @@ export function useEpisodeStoryboard({
         assetUrl: asset.url,
         frameRole,
         framePosition,
-        nodes: nodes as unknown as CanvasNode[],
-        edges: edges as unknown as CanvasEdge[],
+        nodes: canvasRef.current.nodes as unknown as CanvasNode[],
+        edges: canvasRef.current.edges as unknown as CanvasEdge[],
       });
       if (res.updated) {
         await replaceCanvas(
@@ -534,9 +542,48 @@ export function useEpisodeStoryboard({
         if (shot && !shot.modeManual && shot.mode !== "i2v") {
           onUpdateShot(shot.id, { mode: "i2v" });
         }
+        if (options?.isPaste) {
+          showPasteUndoToast({
+            key: `keyframe:${shotId}:${frameRole}`,
+            kind: "image",
+            undo: async () => {
+              if (prevAssetId && prevAssetUrl) {
+                const restored = upsertShotImageOnCanvas({
+                  shotId,
+                  label,
+                  assetId: prevAssetId,
+                  assetUrl: prevAssetUrl,
+                  frameRole,
+                  framePosition,
+                  nodes: canvasRef.current.nodes as unknown as CanvasNode[],
+                  edges: canvasRef.current.edges as unknown as CanvasEdge[],
+                });
+                if (restored.updated) {
+                  await replaceCanvas(
+                    restored.nodes as unknown as StoryFlowNode[],
+                    restored.edges as unknown as Edge[]
+                  );
+                }
+              } else {
+                const cleared = clearShotImageOnCanvas({
+                  shotId,
+                  frameRole,
+                  nodes: canvasRef.current.nodes as unknown as CanvasNode[],
+                  edges: canvasRef.current.edges as unknown as CanvasEdge[],
+                });
+                if (cleared.updated) {
+                  await replaceCanvas(
+                    cleared.nodes as unknown as StoryFlowNode[],
+                    cleared.edges as unknown as Edge[]
+                  );
+                }
+              }
+            },
+          });
+        }
       }
     },
-    [episode, shotPlans, nodes, edges, shotsById, replaceCanvas, onUpdateShot]
+    [episode, shotPlans, shotsById, replaceCanvas, onUpdateShot]
   );
 
   const clearShotImage = useCallback(

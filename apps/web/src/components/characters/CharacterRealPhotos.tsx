@@ -18,7 +18,8 @@ interface CharacterRealPhotosProps {
   character: Character;
   images: CharacterImage[];
   onSavePromptItems: (items: CharacterPromptItem[]) => Promise<void>;
-  onUploadFiles: (files: File[]) => Promise<void>;
+  onUploadFiles: (files: File[]) => Promise<string[]>;
+  onRemoveImagesSilent: (imageIds: string[]) => Promise<void>;
   onRenameImage: (imageId: string, label: string) => void;
   onDeleteImage: (imageId: string) => void;
   onPreviewImage: (image: CharacterImage) => void;
@@ -154,6 +155,7 @@ export function CharacterRealPhotos({
   images,
   onSavePromptItems,
   onUploadFiles,
+  onRemoveImagesSilent,
   onRenameImage,
   onDeleteImage,
   onPreviewImage,
@@ -195,6 +197,7 @@ export function CharacterRealPhotos({
         }
         onCopyImage={copyOne}
         onUploadFiles={onUploadFiles}
+        onRemoveImagesSilent={onRemoveImagesSilent}
         onRenameImage={onRenameImage}
         onDeleteImage={onDeleteImage}
         onPreviewImage={onPreviewImage}

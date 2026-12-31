@@ -56,7 +56,8 @@ interface StoryboardShotGridProps {
     shotId: string,
     file: File,
     frameRole: FrameAnchorRole,
-    framePosition?: number
+    framePosition?: number,
+    options?: { isPaste?: boolean }
   ) => Promise<void>;
   onClearShotImage: (shotId: string, frameRole: FrameAnchorRole) => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
@@ -258,8 +259,14 @@ export function StoryboardShotGrid({
                   onCopyImages={() =>
                     void onCopyCharacterFiles(shotSlots, shotImgKey)
                   }
-                  onUploadImage={(file, frameRole, framePosition) =>
-                    onUploadShotImage(shot.id, file, frameRole, framePosition)
+                  onUploadImage={(file, frameRole, framePosition, options) =>
+                    onUploadShotImage(
+                      shot.id,
+                      file,
+                      frameRole,
+                      framePosition,
+                      options
+                    )
                   }
                   onClearImage={(frameRole) =>
                     onClearShotImage(shot.id, frameRole)

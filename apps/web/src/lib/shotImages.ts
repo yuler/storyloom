@@ -16,7 +16,9 @@ export interface ShotLinkedImage {
   frameRole?: FrameAnchorRole;
   framePosition?: number;
   label: string;
+  assetId?: string;
   assetUrl?: string;
+  filename?: string;
 }
 
 /** Images wired into a shot: frame images (first -> middle -> last), then character refs. */
@@ -47,7 +49,9 @@ export function listShotLinkedImages(
         frameRole: anchor.role,
         framePosition: anchor.position,
         label: src.data.label || src.data.filename || "关键帧",
+        assetId: src.data.assetId,
         assetUrl: src.data.assetUrl,
+        filename: src.data.filename,
       });
       continue;
     }

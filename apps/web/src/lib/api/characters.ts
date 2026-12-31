@@ -92,6 +92,25 @@ export const charactersApi = {
       body: form,
     });
   },
+  attachImage: (
+    characterId: string,
+    options: {
+      assetId: string;
+      kind: CharacterImageKind;
+      label?: string;
+      isDefault?: boolean;
+    }
+  ) => {
+    const form = new FormData();
+    form.append("assetId", options.assetId);
+    form.append("kind", options.kind);
+    if (options.label) form.append("label", options.label);
+    if (options.isDefault) form.append("isDefault", "true");
+    return request<Character>(`/api/characters/${characterId}/images`, {
+      method: "POST",
+      body: form,
+    });
+  },
   updateImage: (
     characterId: string,
     imageId: string,

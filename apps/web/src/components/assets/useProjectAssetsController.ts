@@ -12,6 +12,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { api, getApiErrorMessage } from "@/lib/api";
+import {
+  showPasteErrorToast,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 
 export type AssetImageStatusFilter = "all" | "missing" | "ready";
 
@@ -214,34 +218,67 @@ export function useProjectAssetsController(project: Project, enabled = true) {
   );
 
   const uploadImages = useCallback(
-    async (assetId: string, files: File[]) => {
+    async (
+      assetId: string,
+      files: File[],
+      options?: { isPaste?: boolean }
+    ) => {
       if (files.length === 0) return;
+      const prevAsset = assets.find((a) => a.id === assetId);
+      const prevDefaultId = prevAsset?.images.find((i) => i.isDefault)?.id;
       setUploading(true);
       try {
+        const createdIds: string[] = [];
         for (let i = 0; i < files.length; i++) {
-          await api.projectAssets.uploadImage(assetId, files[i], {
-            setDefault: i === files.length - 1,
-          });
+          const created = await api.projectAssets.uploadImage(
+            assetId,
+            files[i],
+            { setDefault: i === files.length - 1 }
+          );
+          createdIds.push(created.id);
         }
         await invalidate();
-        toast.add({
-          type: "success",
-          title:
-            files.length === 1
-              ? "已上传设定图并设为默认主图"
-              : `已上传 ${files.length} 张设定图`,
-        });
+        if (options?.isPaste) {
+          showPasteUndoToast({
+            key: `project-asset:${assetId}`,
+            count: createdIds.length,
+            kind: "image",
+            undo: async () => {
+              for (const imgId of createdIds) {
+                await api.projectAssets.deleteImage(assetId, imgId);
+              }
+              if (prevDefaultId) {
+                await api.projectAssets.updateImage(assetId, prevDefaultId, {
+                  isDefault: true,
+                });
+              }
+              await invalidate();
+            },
+          });
+        } else {
+          toast.add({
+            type: "success",
+            title:
+              files.length === 1
+                ? "已上传设定图并设为默认主图"
+                : `已上传 ${files.length} 张设定图`,
+          });
+        }
       } catch (err) {
-        toast.add({
-          type: "error",
-          title: "上传设定图失败",
-          description: getApiErrorMessage(err),
-        });
+        if (options?.isPaste) {
+          showPasteErrorToast(err, "粘贴图片失败");
+        } else {
+          toast.add({
+            type: "error",
+            title: "上传设定图失败",
+            description: getApiErrorMessage(err),
+          });
+        }
       } finally {
         setUploading(false);
       }
     },
-    [invalidate]
+    [assets, invalidate]
   );
 
   const setDefaultImage = useCallback(

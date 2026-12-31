@@ -67,7 +67,8 @@ interface StoryboardShotCardProps {
   onUploadImage: (
     file: File,
     frameRole: FrameAnchorRole,
-    framePosition?: number
+    framePosition?: number,
+    options?: { isPaste?: boolean }
   ) => Promise<void>;
   onClearImage: (frameRole: FrameAnchorRole) => void;
   onPreviewImage: (image: StoryboardPreviewImage) => void;
@@ -422,8 +423,8 @@ export function StoryboardShotCard({
                       ? () => handleRemoveKeyframe(kf.role as "middle" | "last")
                       : undefined
                   }
-                  onUploadImage={(file) =>
-                    onUploadImage(file, kf.role, kf.position)
+                  onUploadImage={(file, options) =>
+                    onUploadImage(file, kf.role, kf.position, options)
                   }
                   onClearImage={() => onClearImage(kf.role)}
                   onPreviewImage={onPreviewImage}

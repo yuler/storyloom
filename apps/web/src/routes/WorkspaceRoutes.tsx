@@ -195,6 +195,8 @@ export function CharacterRoute({ mode }: { mode: "global" | "project" }) {
       onSavePrompt={projectActions.saveCharacterPrompt}
       onSavePromptGroup={projectActions.saveCharacterPromptGroup}
       onUploadImage={projectActions.uploadCharacterImage}
+      onAttachImage={projectActions.attachCharacterImage}
+      onRemoveImageSilent={projectActions.removeCharacterImageSilent}
       onRenameImage={projectActions.renameCharacterImage}
       onSetDefaultImage={projectActions.setDefaultCharacterImage}
       onDeleteImage={projectActions.deleteCharacterImage}

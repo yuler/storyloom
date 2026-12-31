@@ -37,6 +37,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { isEditableEventTarget, isMediaFile } from "@/lib/mediaClipboard";
+import {
+  showPasteEmptyToast,
+  showPasteErrorToast,
+} from "@/lib/pasteWithUndo";
 
 interface ProjectAssetDetailCardsProps {
   asset: ProjectAsset;
@@ -52,7 +56,7 @@ interface ProjectAssetDetailCardsProps {
   }) => void;
   onDelete: () => void;
   onCopyPrompt: () => void;
-  onUploadFiles: (files: File[]) => void;
+  onUploadFiles: (files: File[], options?: { isPaste?: boolean }) => void;
   onSetDefaultImage: (imageId: string) => void;
   onDeleteImage: (imageId: string) => void;
   onPreviewImage: (image: ProjectAssetImage) => void;
@@ -97,7 +101,7 @@ export function ProjectAssetDetailCards({
       const directFiles = extractClipboardImages(e.clipboardData);
       if (directFiles.length > 0) {
         e.preventDefault();
-        onUploadFiles(directFiles);
+        onUploadFiles(directFiles, { isPaste: true });
         return;
       }
       if (isEditableEventTarget(e.target)) return;
@@ -110,7 +114,7 @@ export function ProjectAssetDetailCards({
         try {
           const files = await readClipboardImageFiles();
           if (files.length > 0) {
-            onUploadFiles(files);
+            onUploadFiles(files, { isPaste: true });
           }
         } catch {
           // Ignore silent fallback errors on global paste
@@ -126,19 +130,12 @@ export function ProjectAssetDetailCards({
     try {
       const files = await readClipboardImageFiles();
       if (files.length === 0) {
-        toast.add({ type: "info", title: "剪贴板里没有图片" });
+        showPasteEmptyToast("image");
         return;
       }
-      onUploadFiles(files);
+      onUploadFiles(files, { isPaste: true });
     } catch (err) {
-      toast.add({
-        type: "error",
-        title: "读取剪贴板失败",
-        description:
-          err instanceof Error
-            ? err.message
-            : "请直接按 Cmd+V / Ctrl+V 粘贴图片",
-      });
+      showPasteErrorToast(err, "粘贴图片失败");
     }
   };
 

@@ -29,7 +29,7 @@ import {
   isMediaFile,
   captureClipboardMedia,
 } from "@/lib/mediaClipboard";
-import { deferPasteWithUndo } from "@/lib/deferredPaste";
+import { showPasteErrorToast, showPasteUndoToast } from "@/lib/pasteWithUndo";
 import type { VideoFlowNode } from "@/types/canvas";
 import {
   matchesCanvasReviewFilter,
@@ -58,8 +58,6 @@ export const VideoNode = memo(function VideoNode({
   const [dragging, setDragging] = useState(false);
   const [playerActive, setPlayerActive] = useState(false);
   const [autoPlayRequested, setAutoPlayRequested] = useState(false);
-  const labelRef = useRef(data.label);
-  labelRef.current = data.label;
 
   // Upstream shot ID and first-frame poster URL (no React Flow store scan on pan/zoom).
   const { shotId, posterUrl } = useCanvasVideoMeta(id);
@@ -122,6 +120,8 @@ export const VideoNode = memo(function VideoNode({
 
   const showNativeVideo = Boolean(displayUrl) && (selected || playerActive);
 
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const applyAsset = useCallback(
     (asset: { id: string; url: string; filename: string }) => {
       updateNodeData(id, {
@@ -129,7 +129,7 @@ export const VideoNode = memo(function VideoNode({
         assetUrl: asset.url,
         filename: asset.filename,
         activeVersionId: "uploaded",
-        label: labelRef.current || asset.filename,
+        label: dataRef.current.label || asset.filename,
       });
     },
     [id, updateNodeData]
@@ -155,24 +155,35 @@ export const VideoNode = memo(function VideoNode({
       if (document.querySelector('[role="dialog"]')) return;
       const captured = captureClipboardMedia(e.clipboardData, "video");
       if (!captured) return;
-      deferPasteWithUndo({
-        key: `node:${id}`,
-        title: "即将粘贴视频到节点",
-        files: captured.file ? [captured.file] : [],
-        commit: async () => {
-          setUploading(true);
-          try {
-            const asset = await captured.upload();
-            if (asset) applyAsset(asset);
-          } finally {
-            setUploading(false);
-          }
-        },
-      });
+      e.preventDefault();
+      void (async () => {
+        setUploading(true);
+        try {
+          const asset = await captured.upload();
+          if (!asset) return;
+          const prev = {
+            assetId: dataRef.current.assetId,
+            assetUrl: dataRef.current.assetUrl,
+            filename: dataRef.current.filename,
+            activeVersionId: dataRef.current.activeVersionId,
+            label: dataRef.current.label,
+          };
+          applyAsset(asset);
+          showPasteUndoToast({
+            key: `node:${id}`,
+            kind: "video",
+            undo: () => updateNodeData(id, prev),
+          });
+        } catch (err) {
+          showPasteErrorToast(err, "粘贴视频失败");
+        } finally {
+          setUploading(false);
+        }
+      })();
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [id, selected, uploading, applyAsset]);
+  }, [id, selected, uploading, applyAsset, updateNodeData]);
 
   const canDropFiles = (dt: DataTransfer) =>
     !uploading && Array.from(dt.types).includes("Files");

@@ -25,6 +25,10 @@ import {
   isMediaFile,
   uploadMediaFromClipboardButton,
 } from "@/lib/mediaClipboard";
+import {
+  showPasteButtonError,
+  showPasteUndoToast,
+} from "@/lib/pasteWithUndo";
 import type { VideoFlowNode } from "@/types/canvas";
 import { ShotReviewSection } from "./ShotReviewSection";
 import { VideoVersionList } from "./VideoVersionList";
@@ -182,9 +186,21 @@ export function VideoInspector({
     setUploading(true);
     try {
       const asset = await uploadMediaFromClipboardButton("video");
+      const prev = {
+        assetId: node.data.assetId,
+        assetUrl: node.data.assetUrl,
+        filename: node.data.filename,
+        activeVersionId: node.data.activeVersionId,
+        label: node.data.label,
+      };
       applyAsset(asset);
+      showPasteUndoToast({
+        key: `node:${node.id}`,
+        kind: "video",
+        undo: () => onUpdateNodeData(node.id, prev),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "粘贴视频失败");
+      showPasteButtonError(err, "video");
     } finally {
       setUploading(false);
     }

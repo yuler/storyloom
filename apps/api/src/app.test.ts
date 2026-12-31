@@ -251,6 +251,65 @@ describe("Storyloom REST API", () => {
     );
   });
 
+  it("restores a replaced character avatar by existing assetId", async () => {
+    const cRes = await app.request("/api/characters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "头像撤销测试" }),
+    });
+    expect(cRes.status).toBe(201);
+    const char = (await cRes.json()) as { id: string };
+
+    const uploadAvatar = (name: string) => {
+      const form = new FormData();
+      form.append("kind", "avatar");
+      form.append(
+        "file",
+        new File([new Uint8Array([137, 80, 78, 71])], name, {
+          type: "image/png",
+        })
+      );
+      return app.request(`/api/characters/${char.id}/images`, {
+        method: "POST",
+        body: form,
+      });
+    };
+
+    const res1 = await uploadAvatar("avatar1.png");
+    expect(res1.status).toBe(201);
+    const after1 = (await res1.json()) as {
+      images: Array<{ id: string; kind: string; assetId: string; label: string }>;
+    };
+    const avatar1 = after1.images.find((i) => i.kind === "avatar");
+    expect(avatar1).toBeTruthy();
+
+    const res2 = await uploadAvatar("avatar2.png");
+    expect(res2.status).toBe(201);
+    const after2 = (await res2.json()) as {
+      images: Array<{ id: string; kind: string; assetId: string; label: string }>;
+    };
+    const avatar2 = after2.images.find((i) => i.kind === "avatar");
+    expect(avatar2?.assetId).not.toBe(avatar1?.assetId);
+
+    const restoreForm = new FormData();
+    restoreForm.append("kind", "avatar");
+    restoreForm.append("assetId", avatar1!.assetId);
+    restoreForm.append("label", avatar1!.label);
+    const resRestore = await app.request(`/api/characters/${char.id}/images`, {
+      method: "POST",
+      body: restoreForm,
+    });
+    expect(resRestore.status).toBe(201);
+    const afterRestore = (await resRestore.json()) as {
+      images: Array<{ id: string; kind: string; assetId: string; label: string }>;
+    };
+    const restored = afterRestore.images.find((i) => i.kind === "avatar");
+    expect(restored?.assetId).toBe(avatar1!.assetId);
+    expect(afterRestore.images.filter((i) => i.kind === "avatar")).toHaveLength(
+      1
+    );
+  });
+
   it("limits reference images to 3 and allows unlimited portrait/detail images", async () => {
     const cRes = await app.request("/api/characters", {
       method: "POST",
