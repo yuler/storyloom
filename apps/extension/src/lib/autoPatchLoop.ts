@@ -99,7 +99,7 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function defaultUploadSlotImage(params: {
+export async function defaultUploadSlotImage(params: {
   apiUrl: string;
   episodeId: string;
   slot: EpisodeKeyframeSlot;
@@ -113,6 +113,36 @@ async function defaultUploadSlotImage(params: {
     : fetched.contentType?.includes("jpeg")
       ? "jpg"
       : "png";
+
+  if (slot.slotKind === "project_asset" && slot.projectAssetId) {
+    await client.uploadProjectAssetImage({
+      projectAssetId: slot.projectAssetId,
+      label: `Gemini #${String(image.index).padStart(2, "0")}`,
+      bytes: fetched.bytes,
+      contentType: fetched.contentType,
+      filename: `asset_${String(slot.order).padStart(2, "0")}.${ext}`,
+    });
+    return;
+  }
+
+  if (slot.slotKind === "character" && slot.characterId && slot.characterImageKind) {
+    const updated = await client.uploadCharacterImage({
+      characterId: slot.characterId,
+      kind: slot.characterImageKind,
+      label: slot.characterSlotLabel?.trim() || `Gemini #${String(image.index).padStart(2, "0")}`,
+      bytes: fetched.bytes,
+      contentType: fetched.contentType,
+      filename: `char_${slot.characterImageKind}_${String(slot.order).padStart(2, "0")}.${ext}`,
+      replaceImageId: slot.characterImageId,
+    });
+    const newestOfKind = [...(updated?.images ?? [])]
+      .reverse()
+      .find((img) => img.kind === slot.characterImageKind);
+    return newestOfKind
+      ? resolveApiAssetUrl(apiUrl, newestOfKind.assetUrl, newestOfKind.assetId)
+      : undefined;
+  }
+
   const res = await client.uploadEpisodeCanvasImage({
     episodeId,
     label: `Gemini #${String(image.index).padStart(2, "0")}`,
@@ -151,7 +181,16 @@ export async function runAutoPatchLoop(params: {
   episodeId: string;
   apiUrl: string;
   refineNote: string;
-  resolveRefsForSlot: (slot: EpisodeKeyframeSlot) => ReferenceImageCandidate[];
+  resolveRefsForSlot: (
+    slot: EpisodeKeyframeSlot,
+    extra?: { freshRealPhotoUrl?: string },
+  ) => ReferenceImageCandidate[];
+  /** Optional custom prompt builder (used for project assets and characters). */
+  buildPrompt?: (args: {
+    slot: EpisodeKeyframeSlot;
+    selectedRefs: ReferenceImageCandidate[];
+    refineNote: string;
+  }) => string;
   /** Optional continuity lookup so each auto-loop shot carries shot number & scene lock rules. */
   getContinuityForSlot?: (slot: EpisodeKeyframeSlot) => ShotContinuityContext | undefined;
   /** Optional live slot lookup so middle/last frames pick up freshly backfilled firstFrameAssetUrl. */
@@ -169,6 +208,7 @@ export async function runAutoPatchLoop(params: {
   const total = orderedSlots.length;
   const completedKeys: string[] = [];
   const uploadedFirstUrlByGroup = new Map<string, { url: string; label: string }>();
+  let freshRealPhotoUrl: string | undefined;
   const postInjectDelayMs = params.postInjectDelayMs ?? DEFAULT_POST_INJECT_DELAY_MS;
   const betweenTurnsDelayMs = params.betweenTurnsDelayMs ?? DEFAULT_BETWEEN_TURNS_DELAY_MS;
   const waitTimeoutMs = params.waitTimeoutMs ?? DEFAULT_WAIT_IMAGE_TIMEOUT_MS;
@@ -239,13 +279,19 @@ export async function runAutoPatchLoop(params: {
         step: "inject",
         message: `${stepPrefix}：正在注入提示词与参考图（${slot.label}）...`,
       });
-      const selectedRefs = params.resolveRefsForSlot(slot);
-      const prompt = buildGeminiPatchPrompt({
-        slots: [slot],
-        selectedRefs,
-        refineNote: params.refineNote,
-        continuity: params.getContinuityForSlot?.(slot),
-      });
+      const selectedRefs = params.resolveRefsForSlot(slot, { freshRealPhotoUrl });
+      const prompt = params.buildPrompt
+        ? params.buildPrompt({
+            slot,
+            selectedRefs,
+            refineNote: params.refineNote,
+          })
+        : buildGeminiPatchPrompt({
+            slots: [slot],
+            selectedRefs,
+            refineNote: params.refineNote,
+            continuity: params.getContinuityForSlot?.(slot),
+          });
 
       const files: InjectComposerFile[] = [];
       const failedRefs: string[] = [];
@@ -404,6 +450,14 @@ export async function runAutoPatchLoop(params: {
         fetched,
       });
       if (
+        typeof uploadedUrl === "string" &&
+        uploadedUrl &&
+        slot.slotKind === "character" &&
+        slot.characterImageKind === "real" &&
+        !freshRealPhotoUrl
+      ) {
+        freshRealPhotoUrl = uploadedUrl;
+      } else if (
         typeof uploadedUrl === "string" &&
         uploadedUrl &&
         ((slot.frameRole ?? "first") === "first" || slot.frameRole === "last")

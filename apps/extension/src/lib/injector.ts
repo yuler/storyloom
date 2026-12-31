@@ -116,12 +116,20 @@ function setEditorPromptText(doc: Document, editor: HTMLElement, prompt: string)
 
 function findComposerRoot(doc: Document, editor: HTMLElement): ParentNode {
   for (const selector of DROP_TARGET_SELECTORS) {
-    const closest = editor.closest(selector);
-    if (closest) return closest;
+    try {
+      const closest = editor.closest(selector);
+      if (closest) return closest;
+    } catch {
+      // Ignore unsupported CSS selector syntax (e.g. :has in older engines)
+    }
   }
   for (const selector of DROP_TARGET_SELECTORS) {
-    const el = doc.querySelector(selector);
-    if (el) return el;
+    try {
+      const el = doc.querySelector(selector);
+      if (el) return el;
+    } catch {
+      // Ignore unsupported CSS selector syntax
+    }
   }
   return editor.closest("form") ?? doc;
 }
@@ -246,10 +254,14 @@ function attachFilesViaDrop(doc: Document, editor: HTMLElement, files: readonly 
     }
     let dropTarget: HTMLElement = editor;
     for (const selector of DROP_TARGET_SELECTORS) {
-      const candidate = doc.querySelector<HTMLElement>(selector);
-      if (candidate) {
-        dropTarget = candidate;
-        break;
+      try {
+        const candidate = doc.querySelector<HTMLElement>(selector);
+        if (candidate) {
+          dropTarget = candidate;
+          break;
+        }
+      } catch {
+        // Ignore unsupported CSS selector syntax
       }
     }
     dropTarget.dispatchEvent(

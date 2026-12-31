@@ -25,7 +25,7 @@ import {
   DEFAULT_STORYLOOM_API_URL,
   normalizeApiUrl,
 } from "./lib/storyloom.ts";
-import type { EpisodeFillStrategy } from "./lib/types.ts";
+import type { EpisodeFillStrategy, TargetMode } from "./lib/types.ts";
 import { createPopupActions } from "./popup/actions.ts";
 import { createPopupDataLoader } from "./popup/data.ts";
 import {
@@ -96,7 +96,42 @@ const sseClient = createStoryloomSseClient({
   },
 });
 
+function applySharedTargetMode(mode: TargetMode): void {
+  state.prefs.targetMode = mode;
+  state.shotOverrides.clear();
+  if (mode === "character") {
+    if (state.lastScan) {
+      const desired = defaultCharacterSelectionCount(state.lastScan.images.length);
+      if (state.selectedIndices.size > desired) {
+        const orderedSelected = state.lastScan.images
+          .map((img) => img.index)
+          .filter((idx) => state.selectedIndices.has(idx));
+        state.selectedIndices = selectLastIndices(orderedSelected, desired);
+      }
+    }
+    void savePreferences(state.prefs);
+    view.updateActionButtons();
+    syncPatchPanel();
+    return;
+  }
+  view.syncEpisodeSelectForCurrentMode();
+  if (mode === "project") {
+    view.syncStartShotSelectForCurrentMode();
+    void savePreferences(state.prefs);
+    view.updateActionButtons();
+    syncPatchPanel();
+  } else {
+    void savePreferences(state.prefs);
+    syncPatchPanel();
+    void data.loadProjectAssetSlots(state.prefs.projectId);
+  }
+}
+
 const patchPanel = createPatchPanel({
+  onSelectTargetMode: (mode) => {
+    if (state.isBusy) return;
+    applySharedTargetMode(mode);
+  },
   onSelectEpisode: (episodeId) => {
     state.prefs.episodeId = episodeId;
     state.prefs.startShotKey = "";
@@ -106,8 +141,23 @@ const patchPanel = createPatchPanel({
     void savePreferences(state.prefs);
     void data.loadEpisodeShots(episodeId);
   },
+  onSelectCharacter: (characterId) => {
+    state.prefs.characterId = characterId;
+    els.characterSelect.value = characterId;
+    void savePreferences(state.prefs);
+    view.updateActionButtons();
+    syncPatchPanel();
+  },
   onEpisodeMutated: async () => {
     await data.loadEpisodeShots(state.prefs.episodeId, { preserveOverrides: true });
+  },
+  onProjectAssetsMutated: async () => {
+    await data.loadProjectAssetSlots(state.prefs.projectId, {
+      preserveOverrides: true,
+    });
+  },
+  onCharacterMutated: async () => {
+    await data.reloadCharacters();
   },
 });
 
@@ -117,12 +167,17 @@ function syncPatchPanel(): void {
   void patchPanel.syncContext({
     apiUrl: state.prefs.apiUrl,
     apiOnline: state.apiOnline,
+    targetMode: state.prefs.targetMode,
     project: activeProject,
     episodes: state.episodes,
     episodeId: state.prefs.episodeId,
     episodeDetail: state.currentEpisodeDetail,
     characters: state.characters,
-    projectAssets: state.currentProjectAssets,
+    characterId: state.prefs.characterId,
+    projectAssets:
+      state.allProjectAssets.length > 0
+        ? state.allProjectAssets
+        : state.currentProjectAssets,
     chatId: state.lastScan?.chatId,
     tabId: state.activeTabId,
   });
@@ -223,37 +278,17 @@ function bindEvents(): void {
 
   els.modeProjBtn.addEventListener("click", () => {
     if (state.isBusy) return;
-    state.prefs.targetMode = "project";
-    state.shotOverrides.clear();
-    view.syncEpisodeSelectForCurrentMode();
-    view.syncStartShotSelectForCurrentMode();
-    void savePreferences(state.prefs);
-    view.updateActionButtons();
+    applySharedTargetMode("project");
   });
 
   els.modeAssetsBtn.addEventListener("click", () => {
     if (state.isBusy) return;
-    state.prefs.targetMode = "project_assets";
-    state.shotOverrides.clear();
-    view.syncEpisodeSelectForCurrentMode();
-    void savePreferences(state.prefs);
-    void data.loadProjectAssetSlots(state.prefs.projectId);
+    applySharedTargetMode("project_assets");
   });
 
   els.modeCharBtn.addEventListener("click", () => {
     if (state.isBusy) return;
-    state.prefs.targetMode = "character";
-    if (state.lastScan) {
-      const desired = defaultCharacterSelectionCount(state.lastScan.images.length);
-      if (state.selectedIndices.size > desired) {
-        const orderedSelected = state.lastScan.images
-          .map((img) => img.index)
-          .filter((idx) => state.selectedIndices.has(idx));
-        state.selectedIndices = selectLastIndices(orderedSelected, desired);
-      }
-    }
-    void savePreferences(state.prefs);
-    view.updateActionButtons();
+    applySharedTargetMode("character");
   });
 
   els.projectSelect.addEventListener("change", () => {
@@ -307,6 +342,7 @@ function bindEvents(): void {
     state.prefs.characterId = els.characterSelect.value;
     void savePreferences(state.prefs);
     view.updateActionButtons();
+    syncPatchPanel();
   });
 
   els.resetMapBtn.addEventListener("click", () => {

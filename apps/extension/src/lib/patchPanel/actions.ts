@@ -1,9 +1,6 @@
-import { runAutoPatchLoop } from "../autoPatchLoop.ts";
+import { defaultUploadSlotImage, runAutoPatchLoop } from "../autoPatchLoop.ts";
 import { fetchSingleImage } from "../downloader.ts";
-import {
-  buildGeminiPatchPrompt,
-  selectLatestGeneratedImages,
-} from "../patchData.ts";
+import { selectLatestGeneratedImages } from "../patchData.ts";
 import { buildEpisodeSetupPrompt } from "../patchSetup.ts";
 import {
   clearPatchBaseline,
@@ -16,7 +13,6 @@ import {
   injectGeminiTab,
   scanGeminiTab,
 } from "../popupTransfer.ts";
-import { StoryloomClient } from "../storyloom.ts";
 import type {
   EpisodeKeyframeSlot,
   ExtractedImage,
@@ -30,6 +26,15 @@ import type {
   PatchPanelHelpers,
   PatchPanelState,
 } from "./types.ts";
+
+function setBtnLabel(btn: HTMLButtonElement, text: string): void {
+  const label = btn.querySelector<HTMLElement>(".btn-label");
+  if (label) {
+    label.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
 
 export async function resolveActiveGeminiTabId(): Promise<number | null> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -164,21 +169,21 @@ export async function handleInjectToGemini(
   }
 
   const { selected } = helpers.getResolvedRefs();
-  const continuityMap = helpers.getContinuityMap();
-  const prompt = buildGeminiPatchPrompt({
-    slots: targets,
-    selectedRefs: selected,
-    refineNote: els.refineInput.value,
-    continuity: targets.length === 1 ? continuityMap.get(targets[0]!.key) : undefined,
-    continuityBySlotKey: continuityMap,
-  });
+  const scopeKey = helpers.getScopeKey();
+  const mode = helpers.getTargetMode();
+  const unit = mode === "project" ? "帧" : "张";
+  const prompt = helpers.buildPromptForSlots(
+    targets,
+    selected,
+    els.refineInput.value,
+  );
 
   state.isBusy = true;
   helpers.renderComposer();
   helpers.setStatus(
     selected.length > 0
       ? "正在读取参考图并填入 Gemini..."
-      : "正在填入分镜提示词到 Gemini...",
+      : "正在填入提示词到 Gemini...",
   );
 
   try {
@@ -190,7 +195,7 @@ export async function handleInjectToGemini(
         .filter(Boolean);
       state.baselineImageKeys = new Set(keys);
       await savePatchBaseline(
-        { episodeId: state.ctx.episodeId, tabId, chatId: preScan.chatId },
+        { episodeId: scopeKey, tabId, chatId: preScan.chatId },
         keys,
       );
     } catch {
@@ -230,7 +235,7 @@ export async function handleInjectToGemini(
       const refSuffix =
         res.filesAttached > 0 ? ` + ${res.filesAttached} 张参考图` : "（纯文字）";
       helpers.setStatus(
-        `已填入 ${targets.length} 帧提示词${refSuffix}，请在 Gemini 确认后回车发送。`,
+        `已填入 ${targets.length} ${unit}提示词${refSuffix}，请在 Gemini 确认后回车发送。`,
         "success",
       );
     }
@@ -266,9 +271,10 @@ export async function handleGrabLatestAndConfirm(
 
   try {
     const scan = await scanGeminiTab(tabId);
-    if (!state.baselineImageKeys && state.ctx.episodeId) {
+    const scopeKey = helpers.getScopeKey();
+    if (!state.baselineImageKeys && scopeKey) {
       const persisted = await loadPatchBaseline({
-        episodeId: state.ctx.episodeId,
+        episodeId: scopeKey,
         tabId,
         chatId: scan.chatId,
       });
@@ -411,30 +417,20 @@ export async function executeConfirmedBackfill(
 
   state.isBusy = true;
   els.backfillConfirmBtn.disabled = true;
-  els.backfillConfirmBtn.textContent = "回填中...";
+  setBtnLabel(els.backfillConfirmBtn, "回填中...");
 
-  const client = new StoryloomClient(state.ctx.apiUrl);
   let succeeded = 0;
   const doneKeys: string[] = [];
 
   try {
     for (const { slot, image } of validPairs) {
       const fetched = await fetchSingleImage(image, tabId);
-      const ext = fetched.contentType?.includes("webp")
-        ? "webp"
-        : fetched.contentType?.includes("jpeg")
-          ? "jpg"
-          : "png";
-      await client.uploadEpisodeCanvasImage({
+      await defaultUploadSlotImage({
+        apiUrl: state.ctx.apiUrl,
         episodeId: state.ctx.episodeId,
-        label: `Gemini #${String(image.index).padStart(2, "0")}`,
-        bytes: fetched.bytes,
-        contentType: fetched.contentType,
-        filename: `patch_${String(slot.order).padStart(2, "0")}_${slot.frameRole ?? "first"}.${ext}`,
-        storyboardShotId: slot.storyboardShotId,
-        shotId: slot.shotId,
-        frameRole: slot.frameRole,
-        framePosition: slot.framePosition,
+        slot,
+        image,
+        fetched,
       });
       succeeded += 1;
       doneKeys.push(slot.key);
@@ -445,7 +441,7 @@ export async function executeConfirmedBackfill(
     }
     await helpers.persistQueue();
 
-    // Advance active focus to next remaining queued slot (or next slot in episode)
+    // Advance active focus to next remaining queued slot (or next slot in list)
     const nextQueued = state.slots.find((s) => state.queueKeys.has(s.key));
     if (nextQueued) {
       state.activeKey = nextQueued.key;
@@ -457,13 +453,15 @@ export async function executeConfirmedBackfill(
     }
 
     state.baselineImageKeys = null;
-    await clearPatchBaseline(state.ctx.episodeId);
+    await clearPatchBaseline(helpers.getScopeKey());
     els.refineInput.value = "";
     helpers.closeBackfillModal();
-    await callbacks.onEpisodeMutated();
-    helpers.setStatus(`已精准回填 ${succeeded} 帧到 Storyloom！`, "success");
+    await helpers.notifyMutated();
+    const unit = helpers.getTargetMode() === "project" ? "帧" : "张";
+    helpers.setStatus(`已精准回填 ${succeeded} ${unit}到 Storyloom！`, "success");
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    const unit = helpers.getTargetMode() === "project" ? "帧" : "张";
     if (doneKeys.length > 0) {
       const doneSet = new Set(doneKeys);
       for (const k of doneKeys) {
@@ -483,12 +481,12 @@ export async function executeConfirmedBackfill(
         }
       }
       try {
-        await callbacks.onEpisodeMutated();
+        await helpers.notifyMutated();
       } catch {
         // Preserve original upload failure message if refresh also fails
       }
       helpers.setStatus(
-        `部分回填失败（已成功 ${succeeded}/${validPairs.length} 帧，已移出队列，可重试剩余帧）：${errMsg}`,
+        `部分回填失败（已成功 ${succeeded}/${validPairs.length} ${unit}，已移出队列，可重试剩余项）：${errMsg}`,
         "error",
       );
     } else {
@@ -497,7 +495,7 @@ export async function executeConfirmedBackfill(
   } finally {
     state.isBusy = false;
     els.backfillConfirmBtn.disabled = false;
-    els.backfillConfirmBtn.textContent = "确认覆盖回填";
+    setBtnLabel(els.backfillConfirmBtn, "确认覆盖回填");
     helpers.renderAll();
   }
 }
@@ -524,13 +522,17 @@ export async function handleAutoPatchLoop(
   helpers.renderAll();
 
   try {
+    const unit = helpers.getTargetMode() === "project" ? "帧" : "张";
     const result = await runAutoPatchLoop({
       slots: queuedSlots,
       tabId,
-      episodeId: state.ctx.episodeId,
+      episodeId: helpers.getScopeKey(),
       apiUrl: state.ctx.apiUrl,
       refineNote: els.refineInput.value,
-      resolveRefsForSlot: (slot) => helpers.getResolvedRefsForSlots([slot]).selected,
+      resolveRefsForSlot: (slot, extra) =>
+        helpers.getResolvedRefsForSlots([slot], extra).selected,
+      buildPrompt: ({ slot, selectedRefs, refineNote }) =>
+        helpers.buildPromptForSlots([slot], selectedRefs, refineNote),
       getContinuityForSlot: (slot) => helpers.getContinuityMap().get(slot.key),
       getLatestSlot: (slotKey) => state.slots.find((s) => s.key === slotKey),
       signal: controller.signal,
@@ -546,26 +548,26 @@ export async function handleAutoPatchLoop(
         if (nextQueued) {
           state.activeKey = nextQueued.key;
         }
-        await callbacks.onEpisodeMutated();
+        await helpers.notifyMutated();
       },
     });
 
     state.baselineImageKeys = null;
     if (result.aborted) {
       helpers.setStatus(
-        `已停止自动出图（已完成 ${result.completedCount}/${result.totalCount} 帧）。`,
+        `已停止自动出图（已完成 ${result.completedCount}/${result.totalCount} ${unit}）。`,
         "normal",
       );
     } else if (result.error) {
       const where = result.failedSlotLabel ? `（${result.failedSlotLabel}）` : "";
       helpers.setStatus(
-        `自动出图中断${where}：${result.error}（已完成 ${result.completedCount}/${result.totalCount} 帧）`,
+        `自动出图中断${where}：${result.error}（已完成 ${result.completedCount}/${result.totalCount} ${unit}）`,
         "error",
       );
     } else {
       els.refineInput.value = "";
       helpers.setStatus(
-        `自动逐张出图完成！已回填 ${result.completedCount}/${result.totalCount} 帧到 Storyloom。`,
+        `自动逐张出图完成！已回填 ${result.completedCount}/${result.totalCount} ${unit}到 Storyloom。`,
         "success",
       );
     }

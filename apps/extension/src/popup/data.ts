@@ -102,6 +102,7 @@ export function createPopupDataLoader(deps: PopupDataDeps) {
     if (!state.apiOnline || !projectId) {
       state.projectAssetSlots = [];
       state.currentProjectAssets = [];
+      state.allProjectAssets = [];
       view.syncStartShotSelectForCurrentMode();
       view.updateActionButtons();
       deps.syncPatchPanel();
@@ -109,17 +110,41 @@ export function createPopupDataLoader(deps: PopupDataDeps) {
     }
     const client = new StoryloomClient(state.prefs.apiUrl);
     try {
-      const assets = await client.listProjectAssets(projectId, {
-        episodeId: state.prefs.assetEpisodeFilter || undefined,
-        missingFirst: true,
-      });
-      state.currentProjectAssets = assets;
-      state.projectAssetSlots = extractProjectAssetOptions(assets);
+      const episodeFilter = state.prefs.assetEpisodeFilter || undefined;
+      const [filteredAssets, allAssets] = episodeFilter
+        ? await Promise.all([
+            client.listProjectAssets(projectId, {
+              episodeId: episodeFilter,
+              missingFirst: true,
+            }),
+            client.listProjectAssets(projectId, { missingFirst: true }),
+          ])
+        : await client
+            .listProjectAssets(projectId, { missingFirst: true })
+            .then((list) => [list, list] as const);
+      state.currentProjectAssets = filteredAssets;
+      state.allProjectAssets = allAssets;
+      state.projectAssetSlots = extractProjectAssetOptions(filteredAssets);
     } catch {
       state.currentProjectAssets = [];
+      state.allProjectAssets = [];
       state.projectAssetSlots = [];
     }
     view.syncStartShotSelectForCurrentMode();
+    view.updateActionButtons();
+    deps.syncPatchPanel();
+  }
+
+  async function reloadCharacters(): Promise<void> {
+    if (!state.apiOnline) return;
+    const client = new StoryloomClient(state.prefs.apiUrl);
+    try {
+      state.characters = await client.listCharacters();
+      view.syncCharacterSelectForProject();
+      await persistFormCache();
+    } catch {
+      // Keep existing characters on transient failure
+    }
     view.updateActionButtons();
     deps.syncPatchPanel();
   }
@@ -320,6 +345,7 @@ export function createPopupDataLoader(deps: PopupDataDeps) {
     persistFormCache,
     loadEpisodeShots,
     loadProjectAssetSlots,
+    reloadCharacters,
     loadEpisodesForProject,
     refreshStoryloomConnection,
     runScan,

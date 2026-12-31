@@ -3,20 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Storyloom Gemini 助手</title>
+    <title>Storyloom</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="panel">
       <header class="header">
         <div class="header-left">
-          <img
+          <span
             id="brand-icon"
             class="brand-icon"
-            src="icons/icon-32.png"
-            alt="Storyloom"
-            title="Storyloom Gemini 助手"
-          />
+            title="Storyloom 项目"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.25 4.25A1.5 1.5 0 0 1 3.75 2.75h2.6l1.3 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-7.5Z" />
+            </svg>
+          </span>
           <div class="select-field header-project-field">
             <span class="select-prefix">项目</span>
             <select id="project-select" class="select" aria-label="项目"></select>
@@ -74,7 +77,11 @@
           role="tab"
           aria-selected="true"
         >
-          补图投喂
+          <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2.25 9.35 5.65 12.75 7 9.35 8.35 8 11.75 6.65 8.35 3.25 7 6.65 5.65 8 2.25Z" />
+            <path d="M12.75 11.25v2.5M11.5 12.5H14" />
+          </svg>
+          <span class="btn-label">补图投喂</span>
         </button>
         <button
           id="top-tab-capture"
@@ -83,26 +90,82 @@
           role="tab"
           aria-selected="false"
         >
-          抓图回传
+          <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
+            <path d="M8 2.5v7.25" />
+            <path d="M5.25 7 8 9.75 10.75 7" />
+          </svg>
+          <span class="btn-label">抓图回传</span>
         </button>
       </nav>
 
       <section id="patch-view" class="patch-view">
-        <div class="patch-toolbar">
-          <div class="select-field flex-1">
+        <div class="patch-mode-bar">
+          <div class="mode-tabs" role="tablist" aria-label="投喂目标">
+            <button
+              id="patch-target-project"
+              class="mode-tab"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="1.5" />
+                <path d="M5.5 3v10M10.5 3v10M2 6.5h3.5M10.5 6.5H14M2 9.5h3.5M10.5 9.5H14" />
+              </svg>
+              <span>分镜</span>
+            </button>
+            <button
+              id="patch-target-assets"
+              class="mode-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2 13.5 5 8 8 2.5 5 8 2Z" />
+                <path d="M2.5 8 8 11l5.5-3" />
+                <path d="M2.5 11 8 14l5.5-3" />
+              </svg>
+              <span>素材</span>
+            </button>
+            <button
+              id="patch-target-character"
+              class="mode-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="5.25" r="2.5" />
+                <path d="M3.25 13.25a4.75 4.75 0 0 1 9.5 0" />
+              </svg>
+              <span>角色</span>
+            </button>
+          </div>
+          <div class="patch-mode-actions">
+            <div class="mode-tabs" role="tablist" aria-label="槽位筛选">
+              <button id="patch-filter-all" class="mode-tab" type="button" role="tab" aria-selected="true">
+                全部 (0)
+              </button>
+              <button id="patch-filter-queue" class="mode-tab" type="button" role="tab" aria-selected="false">
+                待补 (0)
+              </button>
+            </div>
+            <button id="patch-select-missing" class="link-btn" type="button" hidden>选缺图</button>
+            <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
+          </div>
+        </div>
+
+        <div id="patch-toolbar" class="patch-toolbar">
+          <div id="patch-episode-wrap" class="select-field flex-1">
             <span class="select-prefix">剧集</span>
             <select id="patch-episode-select" class="select" aria-label="补图剧集"></select>
           </div>
-          <div class="mode-tabs" role="tablist" aria-label="关键帧筛选">
-            <button id="patch-filter-all" class="mode-tab" type="button" role="tab" aria-selected="true">
-              全部 (0)
-            </button>
-            <button id="patch-filter-queue" class="mode-tab" type="button" role="tab" aria-selected="false">
-              待补 (0)
-            </button>
+          <div id="patch-character-wrap" class="select-field flex-1" hidden>
+            <span class="select-prefix">角色</span>
+            <select id="patch-character-select" class="select" aria-label="补图角色"></select>
           </div>
-          <button id="patch-select-missing" class="link-btn" type="button" hidden>选缺图</button>
-          <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
         </div>
 
         <section id="patch-setup-card" class="patch-setup-card" data-fed="false">
@@ -116,7 +179,10 @@
             <div id="patch-setup-refs" class="patch-refs-list"></div>
             <div class="patch-setup-actions">
               <button id="patch-setup-inject-btn" class="secondary-btn patch-setup-btn" type="button" disabled>
-                填入开场设定
+                <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 2.25 9.35 5.65 12.75 7 9.35 8.35 8 11.75 6.65 8.35 3.25 7 6.65 5.65 8 2.25Z" />
+                </svg>
+                <span class="btn-label">填入开场设定</span>
               </button>
             </div>
           </div>
@@ -160,19 +226,34 @@
 
           <div class="patch-actions">
             <button id="patch-inject-btn" class="primary-btn" type="button" disabled>
-              填入 Gemini
+              <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2.5 7.5 9" />
+                <path d="M14 2.5 9.75 13.75 7.5 9 2.75 6.75 14 2.5Z" />
+              </svg>
+              <span class="btn-label">填入 Gemini</span>
             </button>
             <button id="patch-grab-btn" class="secondary-btn patch-grab-btn" type="button" disabled>
-              抓取最新图回填
+              <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2.5v7.25" />
+                <path d="M5.25 7 8 9.75 10.75 7" />
+                <path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11" />
+              </svg>
+              <span class="btn-label">抓取最新图回填</span>
             </button>
           </div>
 
           <div id="patch-auto-row" class="patch-auto-row" hidden>
             <button id="patch-auto-btn" class="secondary-btn patch-auto-btn" type="button" disabled>
-              自动逐张出图
+              <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="4.5,3 13,8 4.5,13" />
+              </svg>
+              <span class="btn-label">自动逐张出图</span>
             </button>
             <button id="patch-stop-btn" class="secondary-btn patch-stop-btn" type="button" hidden>
-              停止
+              <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="4" width="8" height="8" rx="1" />
+              </svg>
+              <span class="btn-label">停止</span>
             </button>
           </div>
         </div>
@@ -195,7 +276,11 @@
                 role="tab"
                 aria-selected="true"
               >
-                分镜
+                <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="12" height="10" rx="1.5" />
+                  <path d="M5.5 3v10M10.5 3v10M2 6.5h3.5M10.5 6.5H14M2 9.5h3.5M10.5 9.5H14" />
+                </svg>
+                <span>分镜</span>
               </button>
               <button
                 id="mode-assets-btn"
@@ -204,7 +289,12 @@
                 role="tab"
                 aria-selected="false"
               >
-                素材
+                <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 2 13.5 5 8 8 2.5 5 8 2Z" />
+                  <path d="M2.5 8 8 11l5.5-3" />
+                  <path d="M2.5 11 8 14l5.5-3" />
+                </svg>
+                <span>素材</span>
               </button>
               <button
                 id="mode-character-btn"
@@ -213,7 +303,11 @@
                 role="tab"
                 aria-selected="false"
               >
-                角色
+                <svg class="btn-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="8" cy="5.25" r="2.5" />
+                  <path d="M3.25 13.25a4.75 4.75 0 0 1 9.5 0" />
+                </svg>
+                <span>角色</span>
               </button>
             </div>
             <span id="chat-subtitle" class="chat-chip" title="正在连接页面...">连接中...</span>
@@ -335,7 +429,12 @@
 
           <div class="footer-actions">
             <button id="send-btn" class="primary-btn" type="button" disabled>
-              发送到 Storyloom
+              <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 10.5V3.25" />
+                <path d="M5.25 6 8 3.25 10.75 6" />
+                <path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11" />
+              </svg>
+              <span class="btn-label">发送到 Storyloom</span>
             </button>
 
             <div class="zip-split">
@@ -439,7 +538,12 @@
         <p id="patch-backfill-warn" class="inline-banner" data-tone="warn" hidden></p>
         <div id="patch-backfill-list" class="backfill-list"></div>
         <div class="backfill-footer">
-          <button id="patch-backfill-confirm" class="primary-btn" type="button">确认覆盖回填</button>
+          <button id="patch-backfill-confirm" class="primary-btn" type="button">
+            <svg class="btn-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.25 8.5 6.5 11.75 12.75 4.75" />
+            </svg>
+            <span class="btn-label">确认覆盖回填</span>
+          </button>
         </div>
       </div>
     </div>

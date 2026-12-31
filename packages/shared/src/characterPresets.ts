@@ -212,7 +212,9 @@ export const DEFAULT_PORTRAIT_PROMPTS: readonly CharacterPromptItem[] =
   buildPortraitPromptItems(PORTRAIT_PRESETS.map((p) => p.id));
 
 /** 解析角色的头像 Prompt（无保存值时回退默认）。 */
-export function resolveCharacterAvatarPrompt(character: Character): string {
+export function resolveCharacterAvatarPrompt(
+  character: Pick<Character, "geminiPrompts">
+): string {
   const saved = character.geminiPrompts?.items.find(
     (item) => item.kind === "avatar" || item.key === "avatar"
   )?.prompt;

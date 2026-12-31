@@ -372,6 +372,35 @@ describe("Storyloom REST API", () => {
       }
     );
     expect(patchRes.status).toBe(400);
+
+    // Single-slot replacement via replaceImageId works even when 3 real photos exist,
+    // replacing only that image and preserving the other 2 real photos.
+    const existingReal = withAll.images.filter((i) => i.kind === "real");
+    expect(existingReal).toHaveLength(3);
+    const replaceRealForm = new FormData();
+    replaceRealForm.append("kind", "real");
+    replaceRealForm.append("replaceImageId", existingReal[1].id);
+    replaceRealForm.append("label", "四分之三侧面生活照");
+    replaceRealForm.append(
+      "file",
+      new File([new Uint8Array([137, 80, 78, 71])], "real-replaced.png", {
+        type: "image/png",
+      })
+    );
+    const replaceRealRes = await app.request(`/api/characters/${char.id}/images`, {
+      method: "POST",
+      body: replaceRealForm,
+    });
+    expect(replaceRealRes.status).toBe(201);
+    const afterReplace = (await replaceRealRes.json()) as {
+      images: Array<{ id: string; kind: string; label: string }>;
+    };
+    const realsAfter = afterReplace.images.filter((i) => i.kind === "real");
+    expect(realsAfter).toHaveLength(3);
+    expect(realsAfter.map((i) => i.id)).toContain(existingReal[0].id);
+    expect(realsAfter.map((i) => i.id)).toContain(existingReal[2].id);
+    expect(realsAfter.map((i) => i.id)).not.toContain(existingReal[1].id);
+    expect(realsAfter.some((i) => i.label === "四分之三侧面生活照")).toBe(true);
   });
 
   it("generates and persists Gemini prompts for avatar and portrait via DeepSeek", async () => {

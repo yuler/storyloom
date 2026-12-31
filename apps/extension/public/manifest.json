@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Storyloom Gemini 助手",
+  "name": "Storyloom",
   "version": "0.2.0",
   "description": "Storyloom 与 Gemini 双向同步侧边栏：投喂镜头提示词与参考图、抓图回传与批量导出。",
   "permissions": [
@@ -21,7 +21,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "打开 Storyloom Gemini 侧边栏",
+    "default_title": "打开 Storyloom 侧边栏",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

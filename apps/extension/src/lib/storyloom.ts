@@ -143,7 +143,8 @@ export class StoryloomClient {
     contentType: string | null;
     filename: string;
     replace?: boolean;
-  }): Promise<void> {
+    replaceImageId?: string;
+  }): Promise<StoryloomCharacter | undefined> {
     const form = new FormData();
     const mime = params.contentType?.split(";")[0]?.trim() || "image/png";
     const copy = new Uint8Array(params.bytes.byteLength);
@@ -151,11 +152,13 @@ export class StoryloomClient {
     form.append("file", new Blob([copy], { type: mime }), params.filename);
     form.append("kind", params.kind);
     form.append("label", params.label);
-    if (params.replace) {
+    if (params.replaceImageId) {
+      form.append("replaceImageId", params.replaceImageId);
+    } else if (params.replace) {
       form.append("replace", "true");
     }
 
-    await this.http.postForm<unknown>(
+    return await this.http.postForm<StoryloomCharacter>(
       `/api/characters/${encodeURIComponent(params.characterId)}/images`,
       form,
     );

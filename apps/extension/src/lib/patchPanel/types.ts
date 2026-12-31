@@ -7,6 +7,7 @@ import type {
   StoryloomEpisodeSummary,
   StoryloomProject,
   StoryloomProjectAsset,
+  TargetMode,
 } from "../types.ts";
 import type {
   EpisodeSetupCandidate,
@@ -16,19 +17,26 @@ import type {
 export interface PatchPanelContext {
   apiUrl: string;
   apiOnline: boolean;
+  /** Active sub-mode inside Patch/Feed tab (defaults to "project"). */
+  targetMode?: TargetMode;
   project: StoryloomProject | null;
   episodes: StoryloomEpisodeSummary[];
   episodeId: string;
   episodeDetail: StoryloomEpisodeDetail | null;
   characters: StoryloomCharacter[];
+  characterId?: string;
   projectAssets: StoryloomProjectAsset[];
   chatId?: string;
   tabId?: number | null;
 }
 
 export interface PatchPanelCallbacks {
+  onSelectTargetMode?: (mode: TargetMode) => void;
   onSelectEpisode: (episodeId: string) => void;
+  onSelectCharacter?: (characterId: string) => void;
   onEpisodeMutated: () => Promise<void>;
+  onCharacterMutated?: () => Promise<void>;
+  onProjectAssetsMutated?: () => Promise<void>;
 }
 
 export interface BackfillPair {
@@ -45,7 +53,14 @@ export interface PendingBackfill {
 
 export interface PatchPanelElements {
   root: HTMLElement;
+  targetProjectBtn: HTMLButtonElement | null;
+  targetAssetsBtn: HTMLButtonElement | null;
+  targetCharacterBtn: HTMLButtonElement | null;
+  toolbarEl: HTMLElement | null;
+  episodeWrapEl: HTMLElement | null;
   episodeSelect: HTMLSelectElement;
+  characterWrapEl: HTMLElement | null;
+  characterSelect: HTMLSelectElement | null;
   filterAllBtn: HTMLButtonElement;
   filterQueueBtn: HTMLButtonElement;
   selectMissingBtn: HTMLButtonElement | null;
@@ -95,7 +110,24 @@ export interface PatchPanelElements {
 export function getPatchPanelElements(): PatchPanelElements {
   return {
     root: document.getElementById("patch-view") as HTMLElement,
+    targetProjectBtn: document.getElementById(
+      "patch-target-project",
+    ) as HTMLButtonElement | null,
+    targetAssetsBtn: document.getElementById(
+      "patch-target-assets",
+    ) as HTMLButtonElement | null,
+    targetCharacterBtn: document.getElementById(
+      "patch-target-character",
+    ) as HTMLButtonElement | null,
+    toolbarEl: document.getElementById("patch-toolbar") as HTMLElement | null,
+    episodeWrapEl: document.getElementById("patch-episode-wrap") as HTMLElement | null,
     episodeSelect: document.getElementById("patch-episode-select") as HTMLSelectElement,
+    characterWrapEl: document.getElementById(
+      "patch-character-wrap",
+    ) as HTMLElement | null,
+    characterSelect: document.getElementById(
+      "patch-character-select",
+    ) as HTMLSelectElement | null,
     filterAllBtn: document.getElementById("patch-filter-all") as HTMLButtonElement,
     filterQueueBtn: document.getElementById("patch-filter-queue") as HTMLButtonElement,
     selectMissingBtn: document.getElementById(
@@ -180,13 +212,25 @@ export interface ResolvedSetupRefs {
 
 export interface PatchPanelHelpers {
   setStatus: (message: string, tone?: "normal" | "success" | "error") => void;
+  getTargetMode: () => TargetMode;
+  getScopeKey: () => string;
+  getActiveCharacter: () => StoryloomCharacter | null;
   getActiveSlot: () => EpisodeKeyframeSlot | null;
   getTargetSlots: () => EpisodeKeyframeSlot[];
   getResolvedSetupRefs: () => ResolvedSetupRefs;
   getContinuityMap: () => Map<string, ShotContinuityContext>;
-  getResolvedRefsForSlots: (targetSlots: readonly EpisodeKeyframeSlot[]) => ResolvedRefs;
+  getResolvedRefsForSlots: (
+    targetSlots: readonly EpisodeKeyframeSlot[],
+    extra?: { freshRealPhotoUrl?: string },
+  ) => ResolvedRefs;
   getResolvedRefs: () => ResolvedRefs;
+  buildPromptForSlots: (
+    slots: readonly EpisodeKeyframeSlot[],
+    selectedRefs: readonly ReferenceImageCandidate[],
+    refineNote: string,
+  ) => string;
   persistQueue: () => Promise<void>;
+  notifyMutated: () => Promise<void>;
   revokeBackfillBlobs: () => void;
   openPreview: (index: number) => void;
   closePreview: () => void;

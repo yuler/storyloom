@@ -7,12 +7,23 @@ import type {
   PatchPanelState,
 } from "./types.ts";
 
+function setBtnLabel(btn: HTMLButtonElement, text: string): void {
+  const label = btn.querySelector<HTMLElement>(".btn-label");
+  if (label) {
+    label.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
 export function renderSetupCard(
   els: PatchPanelElements,
   state: PatchPanelState,
   helpers: PatchPanelHelpers,
 ): void {
-  const hasEpisode = state.ctx.apiOnline && Boolean(state.ctx.episodeDetail);
+  const mode = helpers.getTargetMode();
+  const hasEpisode =
+    mode === "project" && state.ctx.apiOnline && Boolean(state.ctx.episodeDetail);
   els.setupCardEl.hidden = !hasEpisode;
   if (!hasEpisode) return;
 
@@ -66,10 +77,91 @@ export function renderSetupCard(
   }
 
   els.setupInjectBtn.disabled = state.isBusy || !state.ctx.apiOnline || state.slots.length === 0;
-  els.setupInjectBtn.textContent =
+  setBtnLabel(
+    els.setupInjectBtn,
     selected.length > 0
       ? `填入开场设定（${selected.length} 图 + 图注规则）`
-      : "填入开场设定（纯文字规则）";
+      : "填入开场设定（纯文字规则）",
+  );
+}
+
+export function renderTargetToolbar(
+  els: PatchPanelElements,
+  state: PatchPanelState,
+  helpers: PatchPanelHelpers,
+): void {
+  const mode = helpers.getTargetMode();
+  els.targetProjectBtn?.setAttribute("aria-selected", String(mode === "project"));
+  els.targetAssetsBtn?.setAttribute("aria-selected", String(mode === "project_assets"));
+  els.targetCharacterBtn?.setAttribute("aria-selected", String(mode === "character"));
+  if (els.targetProjectBtn) els.targetProjectBtn.disabled = state.isBusy;
+  if (els.targetAssetsBtn) els.targetAssetsBtn.disabled = state.isBusy;
+  if (els.targetCharacterBtn) els.targetCharacterBtn.disabled = state.isBusy;
+
+  if (els.toolbarEl) {
+    els.toolbarEl.hidden = mode === "project_assets";
+  }
+  if (els.episodeWrapEl) {
+    els.episodeWrapEl.hidden = mode !== "project";
+  }
+  if (els.characterWrapEl) {
+    els.characterWrapEl.hidden = mode !== "character";
+  }
+
+  renderEpisodeSelect(els, state);
+  renderCharacterSelect(els, state);
+}
+
+export function renderCharacterSelect(
+  els: PatchPanelElements,
+  state: PatchPanelState,
+): void {
+  const select = els.characterSelect;
+  if (!select) return;
+  select.innerHTML = "";
+
+  if (!state.ctx.apiOnline || state.ctx.characters.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = state.ctx.apiOnline ? "暂无角色" : "未连接 API";
+    select.appendChild(opt);
+    select.disabled = true;
+    return;
+  }
+
+  select.disabled = state.isBusy;
+  const castOrder = (state.ctx.project?.cast ?? []).map((c) => c.characterId);
+  const castSet = new Set(castOrder);
+  const charById = new Map(state.ctx.characters.map((c) => [c.id, c]));
+  const projectChars = castOrder
+    .map((id) => charById.get(id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  const otherChars = state.ctx.characters.filter((c) => !castSet.has(c.id));
+
+  const appendOptions = (
+    container: HTMLElement,
+    list: readonly (typeof state.ctx.characters)[number][],
+  ) => {
+    for (const ch of list) {
+      const opt = document.createElement("option");
+      opt.value = ch.id;
+      opt.textContent = ch.name;
+      if (ch.id === state.ctx.characterId) opt.selected = true;
+      container.appendChild(opt);
+    }
+  };
+
+  if (projectChars.length > 0 && otherChars.length > 0) {
+    const projGroup = document.createElement("optgroup");
+    projGroup.label = `当前项目（${projectChars.length}）`;
+    appendOptions(projGroup, projectChars);
+    const otherGroup = document.createElement("optgroup");
+    otherGroup.label = `其他角色（${otherChars.length}）`;
+    appendOptions(otherGroup, otherChars);
+    select.append(projGroup, otherGroup);
+  } else {
+    appendOptions(select, projectChars.length > 0 ? projectChars : otherChars);
+  }
 }
 
 export function renderEpisodeSelect(
@@ -124,11 +216,16 @@ export function renderFrameList(
     return;
   }
   if (visible.length === 0) {
-    els.frameListEl.innerHTML = `<div class="patch-empty">${
+    const mode = helpers.getTargetMode();
+    const emptyText =
       state.filterMode === "queue"
-        ? "待补清单为空，可在「全部」中勾选需要修的帧。"
-        : "当前剧集暂无可补图的 i2v 关键帧。"
-    }</div>`;
+        ? "待补清单为空，可在「全部」中勾选需要补图的项。"
+        : mode === "project_assets"
+          ? "当前项目暂无场景/道具/元素素材，请先在 Web 端新增或由 AI 提取。"
+          : mode === "character"
+            ? "请先选择一个角色，或在 Web 端新建角色。"
+            : "当前剧集暂无可补图的 i2v 关键帧。";
+    els.frameListEl.innerHTML = `<div class="patch-empty">${emptyText}</div>`;
     return;
   }
 
@@ -226,16 +323,25 @@ export function renderComposer(
     state.feedMode = "single";
   }
 
+  const mode = helpers.getTargetMode();
+  const unit = mode === "project" ? "帧" : "张";
+
   els.modeSingleBtn.setAttribute("aria-selected", String(state.feedMode === "single"));
   els.modeBatchBtn.setAttribute("aria-selected", String(state.feedMode === "batch"));
+  els.modeSingleBtn.textContent = mode === "project" ? "单帧" : "单张";
   els.modeBatchBtn.disabled = queueCount === 0 || state.isBusy;
   els.modeBatchBtn.textContent = queueCount > 0 ? `打包待补 (${queueCount})` : "打包待补";
 
   const targets = helpers.getTargetSlots();
   if (targets.length === 0) {
-    els.activeLabelEl.textContent = "未选择关键帧";
+    els.activeLabelEl.textContent =
+      mode === "project_assets"
+        ? "未选择素材"
+        : mode === "character"
+          ? "未选择角色槽位"
+          : "未选择关键帧";
   } else if (state.feedMode === "batch") {
-    els.activeLabelEl.textContent = `小批量模式：共 ${targets.length} 帧`;
+    els.activeLabelEl.textContent = `小批量模式：共 ${targets.length} ${unit}`;
   } else {
     const queuedList = state.slots.filter((s) => state.queueKeys.has(s.key));
     const qIdx = queuedList.findIndex((s) => s.key === targets[0]!.key);
@@ -245,7 +351,7 @@ export function renderComposer(
 
   if (state.feedMode === "batch" && targets.length > PATCH_BATCH_SOFT_LIMIT) {
     els.batchWarnEl.hidden = false;
-    els.batchWarnEl.textContent = `已勾 ${targets.length} 帧，建议单批不超过 ${PATCH_BATCH_SOFT_LIMIT} 帧，避免 Gemini 中后段跑偏。`;
+    els.batchWarnEl.textContent = `已勾 ${targets.length} ${unit}，建议单批不超过 ${PATCH_BATCH_SOFT_LIMIT} ${unit}，避免 Gemini 中后段跑偏。`;
   } else {
     els.batchWarnEl.hidden = true;
   }
@@ -300,15 +406,19 @@ export function renderComposer(
   els.injectBtn.disabled = !canAct;
   els.grabBtn.disabled = !canAct;
   if (state.feedMode === "batch") {
-    els.injectBtn.textContent =
+    setBtnLabel(
+      els.injectBtn,
       selected.length > 0
-        ? `填入 Gemini（${targets.length} 帧 · ${selected.length} 图）`
-        : `填入 Gemini（${targets.length} 帧 · 纯文字）`;
+        ? `填入 Gemini（${targets.length} ${unit} · ${selected.length} 图）`
+        : `填入 Gemini（${targets.length} ${unit} · 纯文字）`,
+    );
   } else {
-    els.injectBtn.textContent =
+    setBtnLabel(
+      els.injectBtn,
       selected.length > 0
         ? `填入 Gemini（${selected.length} 图）`
-        : "填入 Gemini（纯文字）";
+        : "填入 Gemini（纯文字）",
+    );
   }
 
   const isAutoRunning = state.autoLoopAbort !== null;
@@ -316,8 +426,10 @@ export function renderComposer(
   els.autoBtn.hidden = isAutoRunning;
   els.stopBtn.hidden = !isAutoRunning;
   els.autoBtn.disabled = state.isBusy || !state.ctx.apiOnline || queueCount === 0;
-  els.autoBtn.textContent =
-    queueCount > 0 ? `自动逐张出图（${queueCount} 帧）` : "自动逐张出图";
+  setBtnLabel(
+    els.autoBtn,
+    queueCount > 0 ? `自动逐张出图（${queueCount} ${unit}）` : "自动逐张出图",
+  );
 }
 
 export function renderPreview(

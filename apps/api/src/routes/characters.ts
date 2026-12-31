@@ -532,8 +532,30 @@ export function createCharactersRoutes(
     const kind = kindParsed.data;
     const replaceExisting =
       body.replace === "true" || body.replace === "1";
+    const replaceImageId =
+      typeof body.replaceImageId === "string" ? body.replaceImageId.trim() : "";
 
-    if (kind === "avatar" || replaceExisting) {
+    let replacedImage:
+      | (typeof characterImages.$inferSelect)
+      | undefined;
+    if (replaceImageId) {
+      replacedImage = await db.query.characterImages.findFirst({
+        where: and(
+          eq(characterImages.id, replaceImageId),
+          eq(characterImages.characterId, characterId)
+        ),
+      });
+      if (replacedImage) {
+        await db
+          .delete(characterImages)
+          .where(
+            and(
+              eq(characterImages.id, replacedImage.id),
+              eq(characterImages.characterId, characterId)
+            )
+          );
+      }
+    } else if (kind === "avatar" || replaceExisting) {
       const kindsToDelete =
         kind === "portrait" ? ["portrait", "outfit"] : [kind];
       await db
@@ -560,6 +582,8 @@ export function createCharactersRoutes(
 
     const defaultLabel = CHARACTER_IMAGE_KIND_LABELS[kind];
     const rawLabel = typeof body.label === "string" ? body.label.trim() : "";
+    const effectiveRawLabel =
+      rawLabel || replacedImage?.label?.trim() || "";
     const label =
       kind === "portrait"
         ? resolveUploadedPortraitLabel({
@@ -569,11 +593,14 @@ export function createCharactersRoutes(
             existingPortraitLabels: currentImages
               .filter((i) => i.kind === "portrait" || i.kind === "outfit")
               .map((i) => i.label),
-            incomingLabel: rawLabel,
+            incomingLabel: effectiveRawLabel,
             fallbackLabel: defaultLabel,
           })
-        : rawLabel || defaultLabel;
-    const wantDefault = body.isDefault === "true" || body.isDefault === "1";
+        : effectiveRawLabel || defaultLabel;
+    const wantDefault =
+      body.isDefault === "true" ||
+      body.isDefault === "1" ||
+      Boolean(replacedImage?.isDefault);
 
     const hasDefaultPortrait = currentImages.some(
       (i) => i.isDefault && i.kind === "portrait"

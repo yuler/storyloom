@@ -1,7 +1,16 @@
 import {
+  buildGeminiPatchPrompt,
   extractEpisodeKeyframeSlots,
   resolveReferenceCandidates,
 } from "./patchData.ts";
+import {
+  buildCharacterPatchPrompt,
+  buildProjectAssetPatchPrompt,
+  extractCharacterPatchSlots,
+  extractProjectAssetPatchSlots,
+  resolveCharacterRefCandidates,
+  resolveProjectAssetRefCandidates,
+} from "./patchEntityData.ts";
 import {
   buildShotContinuityMap,
   resolveEpisodeSetupCandidates,
@@ -9,7 +18,12 @@ import {
 } from "./patchSetup.ts";
 import { loadEpisodeSetupState } from "./patchStorage.ts";
 import { loadPatchQueue, savePatchQueue } from "./storage.ts";
-import type { EpisodeKeyframeSlot } from "./types.ts";
+import type {
+  EpisodeKeyframeSlot,
+  ReferenceImageCandidate,
+  StoryloomCharacter,
+  TargetMode,
+} from "./types.ts";
 import {
   executeConfirmedBackfill,
   handleAutoPatchLoop,
@@ -19,10 +33,10 @@ import {
 } from "./patchPanel/actions.ts";
 import {
   renderComposer as renderComposerDom,
-  renderEpisodeSelect as renderEpisodeSelectDom,
   renderFrameList as renderFrameListDom,
   renderPreview as renderPreviewDom,
   renderSetupCard as renderSetupCardDom,
+  renderTargetToolbar as renderTargetToolbarDom,
 } from "./patchPanel/render.ts";
 import {
   getPatchPanelElements,
@@ -43,11 +57,13 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     ctx: {
       apiUrl: "",
       apiOnline: false,
+      targetMode: "project",
       project: null,
       episodes: [],
       episodeId: "",
       episodeDetail: null,
       characters: [],
+      characterId: "",
       projectAssets: [],
     },
     slots: [],
@@ -86,6 +102,31 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     els.statusEl.hidden = !message;
   }
 
+  function getTargetMode(): TargetMode {
+    return state.ctx.targetMode ?? "project";
+  }
+
+  function getScopeKeyFromCtx(ctx: PatchPanelContext): string {
+    const mode = ctx.targetMode ?? "project";
+    if (mode === "project_assets") {
+      return ctx.project?.id ? `pas:${ctx.project.id}` : "";
+    }
+    if (mode === "character") {
+      return ctx.characterId ? `char:${ctx.characterId}` : "";
+    }
+    return ctx.episodeId;
+  }
+
+  function getScopeKey(): string {
+    return getScopeKeyFromCtx(state.ctx);
+  }
+
+  function getActiveCharacter(): StoryloomCharacter | null {
+    const id = state.ctx.characterId;
+    if (!id) return state.ctx.characters[0] ?? null;
+    return state.ctx.characters.find((c) => c.id === id) ?? state.ctx.characters[0] ?? null;
+  }
+
   function getActiveSlot(): EpisodeKeyframeSlot | null {
     return state.slots.find((s) => s.key === state.activeKey) ?? state.slots[0] ?? null;
   }
@@ -99,6 +140,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   }
 
   function getResolvedSetupRefs(): ResolvedSetupRefs {
+    if (getTargetMode() !== "project") {
+      return { all: [], selected: [] };
+    }
     const all = resolveEpisodeSetupCandidates({
       episode: state.ctx.episodeDetail,
       slots: state.slots,
@@ -115,6 +159,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   }
 
   function getContinuityMap(): Map<string, ShotContinuityContext> {
+    if (getTargetMode() !== "project") {
+      return new Map();
+    }
     const { selected } = getResolvedSetupRefs();
     return buildShotContinuityMap({
       slots: state.slots,
@@ -125,14 +172,26 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
 
   function getResolvedRefsForSlots(
     targetSlots: readonly EpisodeKeyframeSlot[],
+    extra?: { freshRealPhotoUrl?: string },
   ): ResolvedRefs {
-    const all = resolveReferenceCandidates({
-      targetSlots,
-      characters: state.ctx.characters,
-      projectAssets: state.ctx.projectAssets,
-      project: state.ctx.project,
-      apiUrl: state.ctx.apiUrl,
-    });
+    const mode = getTargetMode();
+    const all =
+      mode === "project_assets"
+        ? resolveProjectAssetRefCandidates({ targetSlots })
+        : mode === "character"
+          ? resolveCharacterRefCandidates({
+              targetSlots,
+              character: getActiveCharacter(),
+              apiUrl: state.ctx.apiUrl,
+              freshRealPhotoUrl: extra?.freshRealPhotoUrl,
+            })
+          : resolveReferenceCandidates({
+              targetSlots,
+              characters: state.ctx.characters,
+              projectAssets: state.ctx.projectAssets,
+              project: state.ctx.project,
+              apiUrl: state.ctx.apiUrl,
+            });
     const selected = all.filter((ref) => {
       const ov = state.refOverrides.get(ref.id);
       return ov !== undefined ? ov : ref.defaultSelected;
@@ -145,11 +204,64 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     return getResolvedRefsForSlots(getTargetSlots());
   }
 
+  function buildPromptForSlots(
+    slots: readonly EpisodeKeyframeSlot[],
+    selectedRefs: readonly ReferenceImageCandidate[],
+    refineNote: string,
+  ): string {
+    const mode = getTargetMode();
+    if (mode === "project_assets") {
+      return buildProjectAssetPatchPrompt({
+        slots,
+        selectedRefs,
+        project: state.ctx.project,
+        refineNote,
+      });
+    }
+    if (mode === "character") {
+      return buildCharacterPatchPrompt({
+        slots,
+        selectedRefs,
+        character: getActiveCharacter(),
+        refineNote,
+      });
+    }
+    const continuityMap = getContinuityMap();
+    return buildGeminiPatchPrompt({
+      slots,
+      selectedRefs,
+      refineNote,
+      continuity: slots.length === 1 ? continuityMap.get(slots[0]!.key) : undefined,
+      continuityBySlotKey: continuityMap,
+    });
+  }
+
   async function persistQueue(): Promise<void> {
     const ordered = state.slots
       .filter((s) => state.queueKeys.has(s.key))
       .map((s) => s.key);
-    await savePatchQueue(state.ctx.episodeId, ordered);
+    await savePatchQueue(getScopeKey(), ordered);
+  }
+
+  async function notifyMutated(): Promise<void> {
+    const mode = getTargetMode();
+    if (mode === "project_assets") {
+      if (callbacks.onProjectAssetsMutated) {
+        await callbacks.onProjectAssetsMutated();
+      } else {
+        await callbacks.onEpisodeMutated();
+      }
+      return;
+    }
+    if (mode === "character") {
+      if (callbacks.onCharacterMutated) {
+        await callbacks.onCharacterMutated();
+      } else {
+        await callbacks.onEpisodeMutated();
+      }
+      return;
+    }
+    await callbacks.onEpisodeMutated();
   }
 
   function openPreview(index: number): void {
@@ -172,13 +284,18 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
 
   const helpers: PatchPanelHelpers = {
     setStatus,
+    getTargetMode,
+    getScopeKey,
+    getActiveCharacter,
     getActiveSlot,
     getTargetSlots,
     getResolvedSetupRefs,
     getContinuityMap,
     getResolvedRefsForSlots,
     getResolvedRefs,
+    buildPromptForSlots,
     persistQueue,
+    notifyMutated,
     revokeBackfillBlobs,
     openPreview,
     closePreview,
@@ -187,7 +304,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     renderFrameList: () => renderFrameListDom(els, state, helpers),
     renderComposer: () => renderComposerDom(els, state, helpers),
     renderAll: () => {
-      renderEpisodeSelectDom(els, state);
+      renderTargetToolbarDom(els, state, helpers);
       renderSetupCardDom(els, state, helpers);
       renderFrameListDom(els, state, helpers);
       renderComposerDom(els, state, helpers);
@@ -196,9 +313,39 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   };
 
   // Bind events
+  const bindTargetMode = (
+    btn: HTMLButtonElement | null,
+    mode: TargetMode,
+  ): void => {
+    btn?.addEventListener("click", () => {
+      if (state.isBusy || getTargetMode() === mode) return;
+      if (callbacks.onSelectTargetMode) {
+        callbacks.onSelectTargetMode(mode);
+      } else {
+        void syncContextImpl({ ...state.ctx, targetMode: mode });
+      }
+    });
+  };
+  bindTargetMode(els.targetProjectBtn, "project");
+  bindTargetMode(els.targetAssetsBtn, "project_assets");
+  bindTargetMode(els.targetCharacterBtn, "character");
+
   els.episodeSelect.addEventListener("change", () => {
     if (els.episodeSelect.value) {
       callbacks.onSelectEpisode(els.episodeSelect.value);
+    }
+  });
+
+  els.characterSelect?.addEventListener("change", () => {
+    if (els.characterSelect?.value) {
+      if (callbacks.onSelectCharacter) {
+        callbacks.onSelectCharacter(els.characterSelect.value);
+      } else {
+        void syncContextImpl({
+          ...state.ctx,
+          characterId: els.characterSelect.value,
+        });
+      }
     }
   });
 
@@ -322,15 +469,28 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     }
   });
 
-  return {
-    root: els.root,
-    isBusy: () => state.isBusy || state.autoLoopAbort !== null,
-    async syncContext(next: PatchPanelContext): Promise<void> {
-      const episodeChanged = next.episodeId !== state.ctx.episodeId;
-      const chatChanged =
-        (next.chatId ?? "") !== (state.ctx.chatId ?? "") ||
-        (next.tabId ?? null) !== (state.ctx.tabId ?? null);
-      state.ctx = next;
+  async function syncContextImpl(next: PatchPanelContext): Promise<void> {
+    const prevScopeKey = getScopeKey();
+    const nextScopeKey = getScopeKeyFromCtx(next);
+    const scopeChanged = nextScopeKey !== prevScopeKey;
+    const episodeChanged = next.episodeId !== state.ctx.episodeId;
+    const chatChanged =
+      (next.chatId ?? "") !== (state.ctx.chatId ?? "") ||
+      (next.tabId ?? null) !== (state.ctx.tabId ?? null);
+    state.ctx = next;
+
+    const mode = getTargetMode();
+    if (mode === "project_assets") {
+      state.slots = extractProjectAssetPatchSlots({
+        projectAssets: next.projectAssets,
+        apiUrl: next.apiUrl,
+      });
+    } else if (mode === "character") {
+      state.slots = extractCharacterPatchSlots({
+        character: getActiveCharacter(),
+        apiUrl: next.apiUrl,
+      });
+    } else {
       state.slots = next.episodeDetail
         ? extractEpisodeKeyframeSlots({
             episode: next.episodeDetail,
@@ -339,48 +499,55 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
             project: next.project,
           })
         : [];
+    }
 
-      if (episodeChanged) {
-        const saved = await loadPatchQueue(next.episodeId);
-        const validKeys = new Set(state.slots.map((s) => s.key));
-        state.queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
-        state.refOverrides.clear();
-        state.setupRefOverrides.clear();
-        state.refsExpanded = false;
-        // Leave the baseline unset so "grab latest" restores the persisted one
-        // with the current tab/chat scope instead of trusting another chat's keys.
-        state.baselineImageKeys = null;
-        state.lastAnchorKey = null;
+    if (scopeChanged) {
+      const saved = await loadPatchQueue(nextScopeKey);
+      const validKeys = new Set(state.slots.map((s) => s.key));
+      state.queueKeys = new Set(saved.filter((k) => validKeys.has(k)));
+      state.refOverrides.clear();
+      state.setupRefOverrides.clear();
+      state.refsExpanded = false;
+      state.feedMode = "single";
+      // Leave the baseline unset so "grab latest" restores the persisted one
+      // with the current tab/chat scope instead of trusting another chat's keys.
+      state.baselineImageKeys = null;
+      state.lastAnchorKey = null;
+      state.activeKey =
+        state.slots.find((s) => state.queueKeys.has(s.key))?.key ??
+        state.slots[0]?.key ??
+        "";
+    } else {
+      const validKeys = new Set(state.slots.map((s) => s.key));
+      state.queueKeys = new Set(
+        Array.from(state.queueKeys).filter((k) => validKeys.has(k)),
+      );
+      if (!validKeys.has(state.activeKey)) {
         state.activeKey =
           state.slots.find((s) => state.queueKeys.has(s.key))?.key ??
           state.slots[0]?.key ??
           "";
-      } else {
-        const validKeys = new Set(state.slots.map((s) => s.key));
-        state.queueKeys = new Set(
-          Array.from(state.queueKeys).filter((k) => validKeys.has(k)),
-        );
-        if (!validKeys.has(state.activeKey)) {
-          state.activeKey =
-            state.slots.find((s) => state.queueKeys.has(s.key))?.key ??
-            state.slots[0]?.key ??
-            "";
-        }
       }
+    }
 
-      if (episodeChanged || chatChanged) {
-        const persistedSetup = next.episodeId
-          ? await loadEpisodeSetupState({
-              episodeId: next.episodeId,
-              chatId: next.chatId,
-              tabId: next.tabId ?? undefined,
-            })
-          : null;
-        state.setupFed = Boolean(persistedSetup);
-        state.setupExpanded = !state.setupFed;
-      }
+    if (mode === "project" && (episodeChanged || chatChanged)) {
+      const persistedSetup = next.episodeId
+        ? await loadEpisodeSetupState({
+            episodeId: next.episodeId,
+            chatId: next.chatId,
+            tabId: next.tabId ?? undefined,
+          })
+        : null;
+      state.setupFed = Boolean(persistedSetup);
+      state.setupExpanded = !state.setupFed;
+    }
 
-      helpers.renderAll();
-    },
+    helpers.renderAll();
+  }
+
+  return {
+    root: els.root,
+    isBusy: () => state.isBusy || state.autoLoopAbort !== null,
+    syncContext: syncContextImpl,
   };
 }

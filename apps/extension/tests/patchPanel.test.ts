@@ -400,7 +400,7 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
     expect(setupCard.dataset.fed).toBe("false");
     expect(setupBody.hidden).toBe(false);
     expect(refsList.hidden).toBe(true);
-    expect(injectBtn.textContent).toBe("填入 Gemini（纯文字）");
+    expect(injectBtn.textContent?.trim()).toBe("填入 Gemini（纯文字）");
 
     // Step 1: inject episode setup (2 images + captions + rules)
     setupBtn.click();
@@ -548,7 +548,7 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
 
     expect(filterQueueBtn.textContent).toBe("待补 (1)");
     expect(selectMissingBtn.hidden).toBe(true);
-    expect(injectBtn.textContent).toBe("填入 Gemini（1 图）");
+    expect(injectBtn.textContent?.trim()).toBe("填入 Gemini（1 图）");
 
     injectBtn.click();
     await flushMicrotasks();

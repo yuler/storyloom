@@ -76,6 +76,12 @@ export const GEMINI_DROP_TARGET_SELECTORS = [
   "input-area",
   ".input-area-container",
   "rich-textarea",
+  "[data-test-id='input-area']",
+  "[data-testid='input-area']",
+  "[data-test-id*='composer']",
+  "[data-testid*='composer']",
+  "form:has([contenteditable='true'])",
+  "form:has(textarea)",
 ] as const;
 
 export const GEMINI_SEND_BUTTON_SELECTORS = [
@@ -210,6 +216,17 @@ export interface SelectorQueryDocument {
   querySelector(selector: string): unknown;
 }
 
+function safeQuerySelector(
+  doc: SelectorQueryDocument,
+  selector: string,
+): unknown {
+  try {
+    return doc.querySelector(selector);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Checks whether key Gemini composer selectors match on the active page.
  * Used at sidebar startup to warn early if Gemini's DOM structure changed.
@@ -217,12 +234,34 @@ export interface SelectorQueryDocument {
 export function checkGeminiSelectorsHealth(
   doc: SelectorQueryDocument,
 ): GeminiSelectorHealth {
-  const editorFound = GEMINI_EDITOR_SELECTORS.some((selector) =>
-    Boolean(doc.querySelector(selector)),
+  let matchedEditor: unknown = null;
+  for (const selector of GEMINI_EDITOR_SELECTORS) {
+    const found = safeQuerySelector(doc, selector);
+    if (found) {
+      matchedEditor = found;
+      break;
+    }
+  }
+  const editorFound = Boolean(matchedEditor);
+
+  const hasDropContainer = GEMINI_DROP_TARGET_SELECTORS.some((selector) =>
+    Boolean(safeQuerySelector(doc, selector)),
   );
-  const composerAreaFound = GEMINI_DROP_TARGET_SELECTORS.some((selector) =>
-    Boolean(doc.querySelector(selector)),
+  const editorInForm = Boolean(
+    matchedEditor &&
+      typeof matchedEditor === "object" &&
+      "closest" in matchedEditor &&
+      typeof (matchedEditor as { closest?: (s: string) => unknown }).closest ===
+        "function" &&
+      (matchedEditor as { closest: (s: string) => unknown }).closest("form"),
   );
+  const hasFileInputOrSendButton =
+    Boolean(safeQuerySelector(doc, "input[type='file']")) ||
+    GEMINI_SEND_BUTTON_SELECTORS.some((selector) =>
+      Boolean(safeQuerySelector(doc, selector)),
+    );
+  const composerAreaFound =
+    hasDropContainer || editorInForm || (editorFound && hasFileInputOrSendButton);
 
   const warnings: string[] = [];
   if (!editorFound) {

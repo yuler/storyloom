@@ -119,7 +119,7 @@ export type StoryloomProjectAsset = Pick<
   ProjectAsset,
   "id" | "projectId" | "kind" | "name"
 > &
-  Partial<Pick<ProjectAsset, "description">> & {
+  Partial<Pick<ProjectAsset, "description" | "imagePrompt">> & {
     images?: StoryloomProjectAssetImage[];
   };
 
@@ -128,7 +128,7 @@ export type StoryloomCharacterImage = Pick<CharacterImage, "id"> & {
 } & Partial<Pick<CharacterImage, "label" | "isDefault" | "assetId" | "assetUrl">>;
 
 export type StoryloomCharacter = Pick<Character, "id" | "name"> &
-  Partial<Pick<Character, "summary" | "description">> & {
+  Partial<Pick<Character, "summary" | "description" | "geminiPrompts">> & {
     images?: StoryloomCharacterImage[];
   };
 
@@ -206,7 +206,11 @@ export interface StoryloomEpisodeDetail {
   }>;
 }
 
+export type PatchSlotKind = "episode" | "project_asset" | "character";
+
 export interface EpisodeKeyframeSlot extends EpisodeShotOption {
+  /** Distinguishes episode keyframe slots from project asset and character slots. */
+  slotKind?: PatchSlotKind;
   /** Base shot identifier used to link first/middle/last frames of the same shot */
   shotGroupKey: string;
   prompt: string;
@@ -217,6 +221,18 @@ export interface EpisodeKeyframeSlot extends EpisodeShotOption {
   anchorShotGroupKey?: string;
   characterIds: string[];
   projectAssetIds: string[];
+  /** Project asset metadata when slotKind === "project_asset" */
+  assetKind?: ProjectAssetKind;
+  assetDescription?: string;
+  /** Character metadata when slotKind === "character" */
+  characterId?: string;
+  characterImageKind?: CharacterImageKind;
+  /** Existing character_images.id for single-slot replacement */
+  characterImageId?: string;
+  /** Canonical label to assign when uploading this character slot (e.g. preset style name) */
+  characterSlotLabel?: string;
+  /** 0-based order within same characterImageKind (0 = primary front real photo, etc.) */
+  characterSlotOrder?: number;
 }
 
 export type ReferenceImageKind =

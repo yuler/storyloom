@@ -34,6 +34,7 @@ export interface PopupState {
   projectAssetSlots: EpisodeShotOption[];
   currentEpisodeDetail: StoryloomEpisodeDetail | null;
   currentProjectAssets: StoryloomProjectAsset[];
+  allProjectAssets: StoryloomProjectAsset[];
   shotOverrides: Map<number, string>;
   binaryCache: Map<string, FetchBinaryResult>;
   previewUrlCache: Map<string, string>;
@@ -57,6 +58,7 @@ export function createPopupState(): PopupState {
     projectAssetSlots: [],
     currentEpisodeDetail: null,
     currentProjectAssets: [],
+    allProjectAssets: [],
     shotOverrides: new Map<number, string>(),
     binaryCache: new Map<string, FetchBinaryResult>(),
     previewUrlCache: new Map<string, string>(),

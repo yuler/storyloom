@@ -237,8 +237,14 @@ export function createPopupView(deps: PopupViewDeps) {
     els.targetWarn.hidden = !warnMessage;
     els.targetWarn.textContent = warnMessage;
     els.sendBtn.disabled = !canSend;
-    els.sendBtn.textContent =
+    const sendLabel = els.sendBtn.querySelector<HTMLElement>(".btn-label");
+    const nextSendText =
       selectedCount > 0 ? `发送到 Storyloom（${selectedCount} 张）` : "发送到 Storyloom";
+    if (sendLabel) {
+      sendLabel.textContent = nextSendText;
+    } else {
+      els.sendBtn.textContent = nextSendText;
+    }
 
     syncThumbnailControls();
   }
