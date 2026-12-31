@@ -232,10 +232,20 @@ export const ProjectAssetSchema = z.object({
 });
 export type ProjectAsset = z.infer<typeof ProjectAssetSchema>;
 
+export const ProductionPresetSchema = z.enum([
+  "general",
+  "live_action_vertical",
+]);
+export type ProductionPreset = z.infer<typeof ProductionPresetSchema>;
+
+export const SceneTransitionSchema = z.enum(["none", "fade_black"]);
+export type SceneTransition = z.infer<typeof SceneTransitionSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().default(""),
+  productionPreset: ProductionPresetSchema.optional().default("general"),
   stylePrefix: z.string(),
   styleSuffix: z.string(),
   defaults: VideoDefaultsSchema,
@@ -360,6 +370,26 @@ export const EpisodeStoryboardSchema = z.object({
 });
 export type EpisodeStoryboard = z.infer<typeof EpisodeStoryboardSchema>;
 
+export const SceneSchema = z.object({
+  id: z.string(),
+  episodeId: z.string(),
+  sortOrder: z.number().int().default(0),
+  title: z.string(),
+  summary: z.string().default(""),
+  location: z.string().default(""),
+  targetDurationSec: z.number().int().positive().nullable().optional(),
+  characterIds: z.array(z.string()).default([]),
+  characterOutfits: z.record(CharacterStylingSchema).default({}),
+  projectAssetIds: z.array(z.string()).default([]),
+  canvas: CanvasDataSchema,
+  bgmAssetId: z.string().nullable().optional(),
+  bgmVolume: z.number().min(0).max(2).default(0.25),
+  transitionOut: SceneTransitionSchema.default("none"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Scene = z.infer<typeof SceneSchema>;
+
 export const EpisodeSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -367,6 +397,7 @@ export const EpisodeSchema = z.object({
   sortOrder: z.number().int().default(0),
   defaults: VideoDefaultsSchema,
   canvas: CanvasDataSchema,
+  scenes: z.array(SceneSchema).optional(),
   storyboard: EpisodeStoryboardSchema.nullable().optional(),
   lastExport: EpisodeExportSchema.nullable().optional(),
   archivedAt: z.string().nullable().optional(),
@@ -378,6 +409,7 @@ export type Episode = z.infer<typeof EpisodeSchema>;
 export const ShotSchema = z.object({
   id: z.string(),
   episodeId: z.string(),
+  sceneId: z.string().nullable().optional(),
   sortOrder: z.number().int().default(0),
   name: z.string(),
   imagePrompt: z.string().default(""),

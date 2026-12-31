@@ -12,6 +12,7 @@ import type { AppDb } from "../db";
 import { characters, episodes, projectAssets, projects, shots } from "../db/schema";
 import { BundleError, importEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { ensureDefaultScene } from "../lib/sceneCanvas";
 import {
   loadProjectAssetFull,
   loadProjectAssets,
@@ -112,6 +113,7 @@ export function createProjectsRoutes(db: AppDb) {
       id,
       name: parsed.data.name,
       description: parsed.data.description,
+      productionPreset: "general",
       stylePrefix: parsed.data.stylePrefix,
       styleSuffix: parsed.data.styleSuffix,
       defaultsJson: JSON.stringify(parsed.data.defaults),
@@ -137,6 +139,7 @@ export function createProjectsRoutes(db: AppDb) {
       updatedAt: now,
     };
     await db.insert(episodes).values(firstEpisode);
+    await ensureDefaultScene(db, firstEpisode.id, firstEpisode.canvasJson);
 
     return c.json(toProjectDto(row, [firstEpisode]), 201);
   });
@@ -335,6 +338,7 @@ export function createProjectsRoutes(db: AppDb) {
       updatedAt: now,
     };
     await db.insert(episodes).values(row);
+    const defaultScene = await ensureDefaultScene(db, row.id, row.canvasJson);
 
     return c.json(
       {
@@ -344,6 +348,26 @@ export function createProjectsRoutes(db: AppDb) {
         sortOrder: row.sortOrder,
         defaults: parsed.data.defaults,
         canvas: { nodes: [], edges: [] },
+        scenes: [
+          {
+            id: defaultScene.id,
+            episodeId: defaultScene.episodeId,
+            sortOrder: defaultScene.sortOrder,
+            title: defaultScene.title,
+            summary: defaultScene.summary,
+            location: defaultScene.location,
+            targetDurationSec: defaultScene.targetDurationSec ?? null,
+            characterIds: [],
+            characterOutfits: {},
+            projectAssetIds: [],
+            canvas: { nodes: [], edges: [] },
+            bgmAssetId: null,
+            bgmVolume: defaultScene.bgmVolume ?? 0.25,
+            transitionOut: "none",
+            createdAt: defaultScene.createdAt,
+            updatedAt: defaultScene.updatedAt,
+          },
+        ],
         archivedAt: null,
         shots: [],
         createdAt: row.createdAt,

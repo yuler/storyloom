@@ -111,6 +111,11 @@ export function resolveMutationResources(
       ...(episodeId ? { episodeId } : {}),
     };
   }
+  if (path.startsWith("/api/scenes")) {
+    return {
+      resources: ["episodes", "shots"],
+    };
+  }
   if (path.startsWith("/api/shots")) {
     const match = path.match(/^\/api\/shots\/([^/]+)/);
     const shotId = match && match[1] !== "order" ? match[1] : undefined;

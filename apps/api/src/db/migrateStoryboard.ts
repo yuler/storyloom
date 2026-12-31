@@ -119,6 +119,7 @@ export async function migrateLegacyStoryboards(db: AppDb): Promise<void> {
       const inserted: typeof shots.$inferSelect = {
         id: newId("sht"),
         episodeId: ep.id,
+        sceneId: null,
         ...f,
         sortOrder: idx,
         modeManual: false,

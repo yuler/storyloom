@@ -10,6 +10,7 @@ import { asc, eq } from "drizzle-orm";
 import { strFromU8, unzipSync } from "fflate";
 import type { AppDb } from "../db";
 import { getAssetStore } from "./assetStore";
+import { migrateEpisodeScenes } from "../db/migrateScenes";
 import { migrateLegacyStoryboards } from "../db/migrateStoryboard";
 import {
   assets,
@@ -343,6 +344,7 @@ export async function importEpisodeBundle(
     const shotRow = {
       id: newShotId,
       episodeId: newEpisodeId,
+      sceneId: null as string | null,
       sortOrder: bShot.sortOrder ?? idx,
       name: bShot.name,
       imagePrompt: bShot.imagePrompt ?? "",
@@ -547,8 +549,9 @@ export async function importEpisodeBundle(
 
   // If importing a legacy bundle whose storyboard contained shots[], merge them into unified shots + canvas.
   if (remappedStoryboard && remappedStoryboard.shots.length > 0) {
-    migrateLegacyStoryboards(db);
+    await migrateLegacyStoryboards(db);
   }
+  await migrateEpisodeScenes(db);
 
   const finalEp = await db.query.episodes.findFirst({
     where: eq(episodes.id, newEpisodeId),

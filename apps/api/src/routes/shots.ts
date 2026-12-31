@@ -9,14 +9,15 @@ import {
   type EpisodeStoryboard,
   type ShotReviewStatus,
 } from "@storyloom/shared";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
-import { characters, episodes, generations, projects, shots } from "../db/schema";
+import { characters, episodes, generations, projects, scenes, shots } from "../db/schema";
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { setDataEventHint } from "../lib/events";
+import { ensureDefaultScene } from "../lib/sceneCanvas";
 import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
 import { refineShotContent } from "../lib/shotRefine";
 import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
@@ -25,6 +26,7 @@ import { TextModelConfigError } from "../lib/textModel";
 const createShotSchema = z.object({
   id: z.string().trim().min(1).optional(),
   episodeId: z.string().min(1),
+  sceneId: z.string().min(1).optional(),
   sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional().default(""),
@@ -43,6 +45,7 @@ const createShotSchema = z.object({
 });
 
 const updateShotSchema = z.object({
+  sceneId: z.string().min(1).optional(),
   sortOrder: z.number().int().optional(),
   name: z.string().trim().min(1).optional(),
   imagePrompt: z.string().optional(),
@@ -88,13 +91,23 @@ export function createShotsRoutes(
 
   app.get("/", async (c) => {
     const episodeId = c.req.query("episodeId");
-    if (!episodeId) {
-      return c.json({ error: "Query parameter 'episodeId' is required" }, 400);
+    const sceneId = c.req.query("sceneId");
+    if (!episodeId && !sceneId) {
+      return c.json(
+        { error: "Query parameter 'episodeId' or 'sceneId' is required" },
+        400
+      );
     }
+    const whereClause =
+      episodeId && sceneId
+        ? and(eq(shots.episodeId, episodeId), eq(shots.sceneId, sceneId))
+        : sceneId
+          ? eq(shots.sceneId, sceneId)
+          : eq(shots.episodeId, episodeId!);
     const rows = await db
       .select()
       .from(shots)
-      .where(eq(shots.episodeId, episodeId))
+      .where(whereClause)
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
     return c.json(rows.map(toShotDto));
   });
@@ -130,10 +143,24 @@ export function createShotsRoutes(
     if (!ep) return c.json({ error: "Episode not found" }, 404);
     setDataEventHint(c, { episodeId: ep.id });
 
+    let resolvedSceneId = parsed.data.sceneId;
+    if (resolvedSceneId) {
+      const targetScene = await db.query.scenes.findFirst({
+        where: and(
+          eq(scenes.id, resolvedSceneId),
+          eq(scenes.episodeId, ep.id)
+        ),
+      });
+      if (!targetScene) return c.json({ error: "Scene not found" }, 404);
+    } else {
+      const defaultScene = await ensureDefaultScene(db, ep.id, ep.canvasJson);
+      resolvedSceneId = defaultScene.id;
+    }
+
     const existingShots = await db
       .select()
       .from(shots)
-      .where(eq(shots.episodeId, parsed.data.episodeId));
+      .where(eq(shots.sceneId, resolvedSceneId));
 
     const now = nowIso();
     const id = parsed.data.id ?? newId("sht");
@@ -157,6 +184,7 @@ export function createShotsRoutes(
     const row = {
       id,
       episodeId: parsed.data.episodeId,
+      sceneId: resolvedSceneId,
       sortOrder: nextSortOrder,
       name,
       imagePrompt: getFirstKeyframePrompt(

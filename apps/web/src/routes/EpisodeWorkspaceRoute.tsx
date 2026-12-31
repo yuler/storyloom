@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   EnqueueFilter,
+  EpisodeStoryboard,
   GenerationView,
   QueueSnapshot,
   Shot,
@@ -22,12 +23,15 @@ import {
 } from "react-router";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { PolishWorkspace } from "@/components/polish/PolishWorkspace";
+import { EpisodeStoryDialog } from "@/components/shared/EpisodeStoryDialog";
 import { QueryErrorState } from "@/components/shared/QueryErrorState";
+import { SceneBar } from "@/components/shared/SceneBar";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
 import { toast } from "@/components/ui/toast";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
+import { useHotkeys } from "@/hooks/useHotkeys";
 import { QUEUE_KEY } from "@/hooks/useQueue";
 import {
   bringFloatingPanelToFront,
@@ -89,12 +93,14 @@ export function EpisodeWorkspaceRoute() {
   );
   const [highlightNonce, setHighlightNonce] = useState(0);
   const [stitchOpen, setStitchOpen] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
 
   const bumpHighlight = useCallback(
     () => setHighlightNonce((n) => n + 1),
     []
   );
   const openStitch = useCallback(() => setStitchOpen(true), []);
+  const openStory = useCallback(() => setStoryOpen(true), []);
 
   const setSearchParamsRef = useRef(setSearchParams);
   setSearchParamsRef.current = setSearchParams;
@@ -145,6 +151,66 @@ export function EpisodeWorkspaceRoute() {
   });
   const activeEpisode = episodeQuery.data ?? null;
 
+  const scenes = activeEpisode?.scenes ?? [];
+  const sceneParam = searchParams.get("scene");
+  const activeScene = useMemo(() => {
+    if (scenes.length === 0) return null;
+    if (sceneParam) {
+      const matched = scenes.find((s) => s.id === sceneParam);
+      if (matched) return matched;
+    }
+    return scenes[0];
+  }, [scenes, sceneParam]);
+
+  // In review mode, null means "all scenes" (整集连播).
+  const [reviewSceneId, setReviewSceneId] = useState<string | null>(null);
+
+  const setActiveSceneId = useCallback(
+    (nextId: string | null) => {
+      if (view === "review") {
+        setReviewSceneId(nextId);
+        return;
+      }
+      setSearchParamsRef.current(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextId) next.set("scene", nextId);
+          else next.delete("scene");
+          next.delete("node");
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [view]
+  );
+
+  // Scope canvas & storyboard views to the selected scene when multiple scenes exist.
+  const scopedEpisode = useMemo(() => {
+    if (!activeEpisode || !activeScene || scenes.length <= 1) {
+      return activeEpisode;
+    }
+    return {
+      ...activeEpisode,
+      canvas: activeScene.canvas,
+      shots: activeEpisode.shots.filter((s) => s.sceneId === activeScene.id),
+      updatedAt: activeScene.updatedAt,
+    };
+  }, [activeEpisode, activeScene, scenes.length]);
+
+  const reviewEpisode = useMemo(() => {
+    if (!activeEpisode || !reviewSceneId || scenes.length <= 1) {
+      return activeEpisode;
+    }
+    const sc = scenes.find((s) => s.id === reviewSceneId);
+    if (!sc) return activeEpisode;
+    return {
+      ...activeEpisode,
+      canvas: sc.canvas,
+      shots: activeEpisode.shots.filter((s) => s.sceneId === sc.id),
+    };
+  }, [activeEpisode, reviewSceneId, scenes]);
+
   const generationsQuery = useQuery({
     queryKey: ["generations", episodeId],
     queryFn: () => api.generations.list(episodeId!),
@@ -165,7 +231,8 @@ export function EpisodeWorkspaceRoute() {
   );
 
   const canvas = useEpisodeCanvas({
-    episode: activeEpisode,
+    episode: scopedEpisode,
+    activeSceneId: scenes.length > 1 ? (activeScene?.id ?? null) : null,
     shotsById,
     onCreateShot: episodeActions.createShot,
     onUpdateShot: episodeActions.updateShot,
@@ -174,7 +241,7 @@ export function EpisodeWorkspaceRoute() {
 
   const storyboard = useEpisodeStoryboard({
     project: activeProject,
-    episode: activeEpisode,
+    episode: scopedEpisode,
     charactersById,
     nodes: canvas.nodes,
     edges: canvas.edges,
@@ -272,6 +339,44 @@ export function EpisodeWorkspaceRoute() {
     [canvas.nodes]
   );
 
+  const handleSaveStory = useCallback(
+    async (story: string) => {
+      if (!activeEpisode) return;
+      const base = activeEpisode.storyboard;
+      const next: EpisodeStoryboard = {
+        story,
+        durationSec: base?.durationSec ?? null,
+        shotCount: base?.shotCount ?? null,
+        modeStrategy: base?.modeStrategy ?? "i2v",
+        keyframeStrategy: base?.keyframeStrategy ?? "balanced",
+        longTakeStrategy: base?.longTakeStrategy ?? "auto",
+        characterIds: base?.characterIds ?? canvasCharacterIds,
+        characterImageMap: base?.characterImageMap ?? {},
+        characterStylingMap: base?.characterStylingMap,
+        projectAssetIds: base?.projectAssetIds,
+        projectAssetImageMap: base?.projectAssetImageMap,
+        styleHint: base?.styleHint ?? "",
+        shots: [],
+        updatedAt: new Date().toISOString(),
+      };
+      await storyboard.saveStoryboard(next);
+    },
+    [activeEpisode, canvasCharacterIds, storyboard]
+  );
+
+  useHotkeys(
+    [
+      {
+        key: "s",
+        noModifiers: true,
+        shift: false,
+        preventDefault: true,
+        handler: () => setStoryOpen(true),
+      },
+    ],
+    { scope: "global", enabled: Boolean(activeEpisode) }
+  );
+
   const videoDefaults = useMemo(() => {
     const resolved = activeProject
       ? resolveDefaults(activeProject, activeEpisode)
@@ -340,12 +445,33 @@ export function EpisodeWorkspaceRoute() {
   }
 
   return (
-    <>
+    <div className="flex flex-col h-full min-h-0">
+      {activeEpisode && (
+        <SceneBar
+          episodeId={activeEpisode.id}
+          episodeStory={activeEpisode.storyboard?.story ?? ""}
+          scenes={scenes}
+          shots={activeEpisode.shots}
+          activeSceneId={
+            view === "review" ? reviewSceneId : (activeScene?.id ?? null)
+          }
+          showAllOption={view === "review"}
+          textModelConfigured={textModelConfigured}
+          onSelectScene={setActiveSceneId}
+          onChanged={(nextId) => {
+            void queryClient.invalidateQueries({
+              queryKey: ["episode", activeEpisode.id],
+            });
+            if (nextId) setActiveSceneId(nextId);
+          }}
+        />
+      )}
+      <div className="flex-1 min-h-0 relative flex flex-col">
       {view === "review" ? (
-        activeEpisode ? (
+        activeEpisode && reviewEpisode ? (
           <PolishWorkspace
             project={activeProject}
-            episode={activeEpisode}
+            episode={reviewEpisode}
             nodes={canvas.nodes}
             edges={canvas.edges}
             charactersById={charactersById}
@@ -369,6 +495,7 @@ export function EpisodeWorkspaceRoute() {
             onInspectEpisode={() =>
               navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
             }
+            onOpenStory={openStory}
             onOpenStitch={() => setStitchOpen(true)}
             onUpdateShot={episodeActions.updateShot}
             onAcceptShotVersion={episodeActions.acceptShotVersion}
@@ -444,10 +571,10 @@ export function EpisodeWorkspaceRoute() {
           renderLoading("加载审片中...")
         )
       ) : view === "storyboard" ? (
-        activeEpisode ? (
+        activeEpisode && scopedEpisode ? (
           <StoryboardPlanner
             project={activeProject}
-            episode={activeEpisode}
+            episode={scopedEpisode}
             shotPlans={storyboard.shotPlans}
             characters={characters}
             charactersById={charactersById}
@@ -463,6 +590,7 @@ export function EpisodeWorkspaceRoute() {
             onInspectEpisode={() =>
               navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
             }
+            onOpenStory={openStory}
             onOpenStitch={() => setStitchOpen(true)}
             onGenerateStoryboard={storyboard.generateStoryboard}
             onSaveStoryboard={storyboard.saveStoryboard}
@@ -486,7 +614,7 @@ export function EpisodeWorkspaceRoute() {
         <EpisodeCanvasStage
           projects={projects}
           activeProject={activeProject}
-          activeEpisode={activeEpisode}
+          activeEpisode={scopedEpisode}
           episodeId={episodeId}
           isEpisodePending={episodeQuery.isPending}
           charactersById={charactersById}
@@ -508,28 +636,39 @@ export function EpisodeWorkspaceRoute() {
           episodeActions={episodeActions}
           selectProjectCharacter={selectProjectCharacter}
           onEnqueue={handleEnqueue}
+          onOpenStory={openStory}
           onOpenStitch={openStitch}
         />
       )}
 
       {activeEpisode && (
-        <EpisodeStitchDialog
-          open={stitchOpen}
-          onOpenChange={setStitchOpen}
-          episode={activeEpisode}
-          generations={generationsQuery.data ?? []}
-          projectDefaults={activeProject.defaults ?? null}
-          defaultWidth={videoDefaults.width}
-          defaultHeight={videoDefaults.height}
-          textModelConfigured={textModelConfigured}
-          onStitched={() => {
-            void queryClient.invalidateQueries({
-              queryKey: ["episode", activeEpisode.id],
-            });
-            void queryClient.invalidateQueries({ queryKey: ["projects"] });
-          }}
-        />
+        <>
+          <EpisodeStoryDialog
+            open={storyOpen}
+            onOpenChange={setStoryOpen}
+            project={activeProject}
+            episode={activeEpisode}
+            onSaveStory={handleSaveStory}
+          />
+          <EpisodeStitchDialog
+            open={stitchOpen}
+            onOpenChange={setStitchOpen}
+            episode={activeEpisode}
+            generations={generationsQuery.data ?? []}
+            projectDefaults={activeProject.defaults ?? null}
+            defaultWidth={videoDefaults.width}
+            defaultHeight={videoDefaults.height}
+            textModelConfigured={textModelConfigured}
+            onStitched={() => {
+              void queryClient.invalidateQueries({
+                queryKey: ["episode", activeEpisode.id],
+              });
+              void queryClient.invalidateQueries({ queryKey: ["projects"] });
+            }}
+          />
+        </>
       )}
-    </>
+      </div>
+    </div>
   );
 }

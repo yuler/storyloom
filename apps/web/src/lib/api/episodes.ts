@@ -8,6 +8,7 @@ import type {
   GenerateSubtitlesResponse,
   ImportEpisodeBundleResult,
   ProjectAsset,
+  Scene,
   Shot,
   ShotKeyframePrompt,
   ShotMode,
@@ -25,6 +26,7 @@ import { jsonInit, request } from "./core";
 
 export interface EpisodeDetail extends Episode {
   shots: Shot[];
+  scenes?: Scene[];
 }
 
 export const episodesApi = {
@@ -75,6 +77,20 @@ export const episodesApi = {
       removedShotIds: string[];
       episode: EpisodeDetail;
     }>(`/api/episodes/${id}/storyboard/generate`, jsonInit("POST", data)),
+  planScenes: (
+    id: string,
+    data: {
+      story: string;
+      totalDurationSec?: number | null;
+      sceneCount?: number | null;
+      characterIds?: string[];
+      replace?: boolean;
+    }
+  ) =>
+    request<{
+      scenes: Scene[];
+      newProjectAssets: ProjectAsset[];
+    }>(`/api/episodes/${id}/plan-scenes`, jsonInit("POST", data)),
   extractProjectAssets: (
     id: string,
     data?: { story?: string; styleHint?: string }

@@ -6,6 +6,7 @@ import {
   type CharacterStyling,
   type EpisodeStoryboard,
   type FrameAnchorRole,
+  type GenerationView,
   type Project,
   type ProjectAsset,
   type StoryboardKeyframeStrategy,
@@ -22,11 +23,13 @@ interface UseStoryboardPlannerStateParams {
   episode: EpisodeDetail;
   shotPlans: StoryboardShotPlan[];
   charactersById: ReadonlyMap<string, Character>;
+  generationsByShotId: Map<string, GenerationView[]>;
   canvasCharacterIds: string[];
   confirm: (options: {
     title: string;
     description: string;
     confirmLabel?: string;
+    destructive?: boolean;
   }) => Promise<boolean>;
   onGenerateStoryboard: (data: {
     story: string;
@@ -64,6 +67,7 @@ export function useStoryboardPlannerState({
   episode,
   shotPlans,
   charactersById,
+  generationsByShotId,
   canvasCharacterIds,
   confirm,
   onGenerateStoryboard,
@@ -268,10 +272,27 @@ export function useStoryboardPlannerState({
     }
 
     if (shots.length > 0) {
+      const renderedCount = shots.filter((s) =>
+        (generationsByShotId.get(s.id) ?? []).some(
+          (g) => g.status === "done" && !g.discardedAt
+        )
+      ).length;
+      const replaceCount = shots.length - renderedCount;
+      const lines = [
+        `当前分集已有 ${shots.length} 个分镜：`,
+        replaceCount > 0
+          ? `• ${replaceCount} 个未出片分镜（含提示词、关键帧与画布节点）将被清空并重新生成`
+          : "• 所有分镜均已有成片视频，本次仅会追加新分镜或更新规划",
+        ...(renderedCount > 0
+          ? [`• ${renderedCount} 个已出片分镜及其视频将被保留`]
+          : []),
+        "此操作会直接覆盖画布上的未出片分镜，不可撤销。确定要重新生成吗？",
+      ];
       const ok = await confirm({
-        title: "重新生成分镜",
-        description: `当前分集已有 ${shots.length} 个镜头。重新生成将保留已有视频的镜头，替换其余未出片镜头并实时更新画布。确定继续吗？`,
+        title: "确认重新生成分镜方案？",
+        description: lines.join("\n"),
         confirmLabel: "确认重新生成",
+        destructive: true,
       });
       if (!ok) return;
     }
@@ -347,6 +368,18 @@ export function useStoryboardPlannerState({
     } finally {
       setUploadingAssetId(null);
     }
+  };
+
+  const handleSaveStory = () => {
+    if (story === (storyboard?.story ?? "")) return;
+    const next: EpisodeStoryboard = {
+      ...effectiveStoryboard,
+      shots: [],
+      updatedAt: new Date().toISOString(),
+    };
+    void onSaveStoryboard(next).catch((err) => {
+      setError(err instanceof Error ? err.message : "保存故事概要失败");
+    });
   };
 
   const handleChangeCharacterStyling = (
@@ -475,6 +508,7 @@ export function useStoryboardPlannerState({
     episodeGemini,
     toggleCharacter,
     handleGenerate,
+    handleSaveStory,
     handleExtractProjectAssets,
     handleUploadProjectAssetImage,
     handleChangeCharacterStyling,

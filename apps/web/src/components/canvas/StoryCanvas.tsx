@@ -59,6 +59,7 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ShortcutKbd } from "@/components/ui/kbd";
@@ -119,6 +120,8 @@ interface StoryCanvasProps {
   onInspectEpisode: () => void;
   onOpenStoryboard: () => void;
   onOpenPolish: () => void;
+  hasStory?: boolean;
+  onOpenStory: () => void;
   onOpenStitch: () => void;
   onEnqueueEpisode: (filter: EnqueueFilter) => void;
   canUndo?: boolean;
@@ -162,6 +165,8 @@ export const StoryCanvas = memo(function StoryCanvas({
   onInspectEpisode,
   onOpenStoryboard,
   onOpenPolish,
+  hasStory = false,
+  onOpenStory,
   onOpenStitch,
   onEnqueueEpisode,
   canUndo = false,
@@ -485,6 +490,11 @@ export const StoryCanvas = memo(function StoryCanvas({
             attentionCount={polishAttentionCount}
             onSelectStoryboard={onOpenStoryboard}
             onSelectReview={onOpenPolish}
+          />
+          <EpisodeStoryButton
+            hasStory={hasStory}
+            disabled={isLoading}
+            onClick={onOpenStory}
           />
           <Button
             variant="outline"

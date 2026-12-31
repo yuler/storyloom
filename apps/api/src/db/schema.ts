@@ -61,6 +61,7 @@ export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
+  productionPreset: text("production_preset").notNull().default("general"),
   stylePrefix: text("style_prefix").notNull().default(""),
   styleSuffix: text("style_suffix").notNull().default(""),
   defaultsJson: text("defaults_json").notNull().default("{}"),
@@ -114,11 +115,37 @@ export const episodes = sqliteTable("episodes", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const scenes = sqliteTable("scenes", {
+  id: text("id").primaryKey(),
+  episodeId: text("episode_id")
+    .notNull()
+    .references(() => episodes.id, { onDelete: "cascade" }),
+  sortOrder: integer("sort_order").notNull().default(0),
+  title: text("title").notNull().default("第 1 场"),
+  summary: text("summary").notNull().default(""),
+  location: text("location").notNull().default(""),
+  targetDurationSec: integer("target_duration_sec"),
+  characterIdsJson: text("character_ids_json").notNull().default("[]"),
+  characterOutfitsJson: text("character_outfits_json").notNull().default("{}"),
+  projectAssetIdsJson: text("project_asset_ids_json").notNull().default("[]"),
+  canvasJson: text("canvas_json").notNull().default('{"nodes":[],"edges":[]}'),
+  bgmAssetId: text("bgm_asset_id").references(() => assets.id, {
+    onDelete: "set null",
+  }),
+  bgmVolume: real("bgm_volume").notNull().default(0.25),
+  transitionOut: text("transition_out").notNull().default("none"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const shots = sqliteTable("shots", {
   id: text("id").primaryKey(),
   episodeId: text("episode_id")
     .notNull()
     .references(() => episodes.id, { onDelete: "cascade" }),
+  sceneId: text("scene_id").references(() => scenes.id, {
+    onDelete: "cascade",
+  }),
   sortOrder: integer("sort_order").notNull().default(0),
   name: text("name").notNull(),
   imagePrompt: text("image_prompt").notNull().default(""),

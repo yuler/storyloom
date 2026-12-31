@@ -18,6 +18,7 @@ import type { AppDb } from "../db";
 import { assets, episodes, generations, projects, shots } from "../db/schema";
 import { getAssetStore } from "./assetStore";
 import { newId, nowIso, parseJson } from "./ids";
+import { getMergedEpisodeCanvas, listEpisodeScenes } from "./sceneCanvas";
 import {
   buildAss,
   buildSrt,
@@ -458,16 +459,27 @@ export async function stitchEpisode(
     }
   }
 
-  const shotRows = await db
+  const sceneRows = await listEpisodeScenes(db, episodeId);
+  const sceneOrderMap = new Map(sceneRows.map((s, idx) => [s.id, idx]));
+  const rawShotRows = await db
     .select()
     .from(shots)
     .where(eq(shots.episodeId, episodeId))
     .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+  const shotRows =
+    sceneRows.length > 1
+      ? [...rawShotRows].sort((a, b) => {
+          const sa = a.sceneId ? (sceneOrderMap.get(a.sceneId) ?? 9999) : 9999;
+          const sb = b.sceneId ? (sceneOrderMap.get(b.sceneId) ?? 9999) : 9999;
+          if (sa !== sb) return sa - sb;
+          return a.sortOrder - b.sortOrder;
+        })
+      : rawShotRows;
 
   const storyboard = ep.storyboardJson
     ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
     : null;
-  const canvas = parseJson<CanvasData>(ep.canvasJson, { nodes: [], edges: [] });
+  const canvas = await getMergedEpisodeCanvas(db, episodeId, ep.canvasJson);
 
   const orderedShots = orderEpisodeShots(shotRows, storyboard, req.shotIds);
   const activeVersionMap = findActiveVersionByShotId(canvas);

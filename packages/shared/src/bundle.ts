@@ -11,6 +11,7 @@ import {
   EpisodeSchema,
   EpisodeStoryboardSchema,
   ProjectAssetKindSchema,
+  SceneTransitionSchema,
   ShotModeSchema,
   ShotSchema,
   VideoDefaultsSchema,
@@ -83,8 +84,24 @@ export const BundleProjectAssetSchema = z.object({
 });
 export type BundleProjectAsset = z.infer<typeof BundleProjectAssetSchema>;
 
+export const BundleSceneSchema = z.object({
+  id: z.string(),
+  sortOrder: z.number().int().default(0),
+  title: z.string(),
+  summary: z.string().default(""),
+  location: z.string().default(""),
+  targetDurationSec: z.number().int().positive().nullable().optional(),
+  characterIds: z.array(z.string()).default([]),
+  projectAssetIds: z.array(z.string()).default([]),
+  canvas: CanvasDataSchema.default({ nodes: [], edges: [] }),
+  bgmVolume: z.number().min(0).max(2).default(0.25),
+  transitionOut: SceneTransitionSchema.default("none"),
+});
+export type BundleScene = z.infer<typeof BundleSceneSchema>;
+
 export const BundleShotSchema = z.object({
   id: z.string(),
+  sceneId: z.string().nullable().optional(),
   sortOrder: z.number().int().default(0),
   name: z.string(),
   imagePrompt: z.string().default(""),
@@ -121,6 +138,7 @@ export const EpisodeBundleManifestSchema = z.object({
     canvas: CanvasDataSchema.default({ nodes: [], edges: [] }),
     storyboard: EpisodeStoryboardSchema.nullable().optional(),
   }),
+  scenes: z.array(BundleSceneSchema).optional().default([]),
   shots: z.array(BundleShotSchema).default([]),
   characters: z.array(BundleCharacterSchema).default([]),
   projectAssets: z.array(BundleProjectAssetSchema).optional().default([]),

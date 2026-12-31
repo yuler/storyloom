@@ -25,6 +25,7 @@ import {
 } from "../db/schema";
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import { getMergedEpisodeCanvas } from "../lib/sceneCanvas";
 import type { ExtractLastFrameFn } from "./handoff";
 
 function nextUnusedSeed(usedSeeds: Set<number>): number {
@@ -213,7 +214,7 @@ export async function enqueueShots(
       continue;
     }
 
-    const canvas = parseJson<CanvasData>(episode.canvasJson, { nodes: [], edges: [] });
+    const canvas = await getMergedEpisodeCanvas(db, episode.id, episode.canvasJson);
     const shotNode = canvas.nodes.find(
       (n) => n.type === "shot" && n.data.shotId === shot.id
     );

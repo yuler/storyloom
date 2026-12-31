@@ -9,6 +9,7 @@ import { migrate as migrateLibsql } from "drizzle-orm/libsql/migrator";
 import { ensureDataDirs, getDatabaseConfig } from "../config";
 import { backfillColabShotRuns } from "./backfillColabUsage";
 import { backfillProjectCast } from "./backfillProjectCast";
+import { migrateEpisodeScenes } from "./migrateScenes";
 import { migrateLegacyStoryboards } from "./migrateStoryboard";
 import * as schema from "./schema";
 
@@ -35,6 +36,7 @@ export async function createDb(dbPath?: string): Promise<DbContext> {
     const db = drizzleLibsql(client, { schema });
     await migrateLibsql(db, { migrationsFolder: MIGRATIONS_FOLDER });
     await migrateLegacyStoryboards(db);
+    await migrateEpisodeScenes(db);
     await backfillProjectCast(db);
     await backfillColabShotRuns(db);
     return {
@@ -54,6 +56,7 @@ export async function createDb(dbPath?: string): Promise<DbContext> {
   migrateBun(bunDb, { migrationsFolder: MIGRATIONS_FOLDER });
   const db = bunDb as unknown as AppDb;
   await migrateLegacyStoryboards(db);
+  await migrateEpisodeScenes(db);
   await backfillProjectCast(db);
   await backfillColabShotRuns(db);
   return {

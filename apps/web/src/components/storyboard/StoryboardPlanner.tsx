@@ -20,6 +20,7 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ShortcutKbd } from "@/components/ui/kbd";
@@ -54,6 +55,7 @@ interface StoryboardPlannerProps {
   onBackToCanvas: () => void;
   onOpenPolish: () => void;
   onInspectEpisode: () => void;
+  onOpenStory: () => void;
   onOpenStitch: () => void;
   onGenerateStoryboard: (data: {
     story: string;
@@ -111,6 +113,7 @@ export function StoryboardPlanner({
   onBackToCanvas,
   onOpenPolish,
   onInspectEpisode,
+  onOpenStory,
   onOpenStitch,
   onGenerateStoryboard,
   onSaveStoryboard,
@@ -150,6 +153,7 @@ export function StoryboardPlanner({
     episode,
     shotPlans,
     charactersById,
+    generationsByShotId,
     canvasCharacterIds,
     confirm,
     onGenerateStoryboard,
@@ -292,6 +296,10 @@ export function StoryboardPlanner({
             onSelectCanvas={onBackToCanvas}
             onSelectReview={onOpenPolish}
           />
+          <EpisodeStoryButton
+            hasStory={Boolean(state.story.trim())}
+            onClick={onOpenStory}
+          />
           <Button
             variant="outline"
             size="sm"
@@ -430,6 +438,7 @@ export function StoryboardPlanner({
           error={state.error}
           onToggleExpanded={() => state.setFormExpanded((v) => !v)}
           onStoryChange={state.setStory}
+          onStoryBlur={state.handleSaveStory}
           onDurationChange={state.setDurationStr}
           onShotCountChange={state.setShotCountStr}
           onModeStrategyChange={state.setModeStrategy}

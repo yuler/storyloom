@@ -18,6 +18,7 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { strToU8, zipSync, type Zippable } from "fflate";
 import type { AppDb } from "../db";
 import { getAssetStore } from "./assetStore";
+import { listEpisodeScenes, toSceneDto } from "./sceneCanvas";
 import {
   assets,
   characterImages,
@@ -278,6 +279,7 @@ export async function exportEpisodeBundle(
       })),
   }));
 
+  const sceneRows = await listEpisodeScenes(db, episodeId);
   const manifest: EpisodeBundleManifest = {
     formatVersion: EPISODE_BUNDLE_FORMAT_VERSION,
     exportedAt: nowIso(),
@@ -300,8 +302,25 @@ export async function exportEpisodeBundle(
       canvas: cleanCanvas,
       storyboard,
     },
+    scenes: sceneRows.map((sc) => {
+      const dto = toSceneDto(sc);
+      return {
+        id: dto.id,
+        sortOrder: dto.sortOrder,
+        title: dto.title,
+        summary: dto.summary,
+        location: dto.location,
+        targetDurationSec: dto.targetDurationSec ?? null,
+        characterIds: dto.characterIds,
+        projectAssetIds: dto.projectAssetIds,
+        canvas: dto.canvas,
+        bgmVolume: dto.bgmVolume,
+        transitionOut: dto.transitionOut,
+      };
+    }),
     shots: shotRows.map((s) => ({
       id: s.id,
+      sceneId: s.sceneId ?? null,
       sortOrder: s.sortOrder,
       name: s.name,
       imagePrompt: s.imagePrompt,

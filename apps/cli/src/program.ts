@@ -6,6 +6,7 @@ import { registerEpisodeCommands } from "./commands/episode";
 import { registerProjectCommands } from "./commands/project";
 import { registerProjectAssetCommands } from "./commands/projectAsset";
 import { registerQueueCommands } from "./commands/queue";
+import { registerSceneCommands } from "./commands/scene";
 import { registerShotCommands } from "./commands/shot";
 import { registerStorageCommands } from "./commands/storage";
 import { emitResult, shouldOutputJson } from "./io";
@@ -125,6 +126,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
   registerProjectCommands(program, getCtx);
   registerProjectAssetCommands(program, getCtx);
   registerEpisodeCommands(program, getCtx);
+  registerSceneCommands(program, getCtx);
   registerShotCommands(program, getCtx);
   registerCharacterCommands(program, getCtx);
   registerAssetCommands(program, getCtx);

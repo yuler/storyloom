@@ -49,6 +49,7 @@ interface StoryboardFormSidebarProps {
   error: string | null;
   onToggleExpanded: () => void;
   onStoryChange: (v: string) => void;
+  onStoryBlur?: () => void;
   onDurationChange: (v: string) => void;
   onShotCountChange: (v: string) => void;
   onModeStrategyChange: (v: StoryboardModeStrategy) => void;
@@ -125,6 +126,7 @@ export function StoryboardFormSidebar({
   error,
   onToggleExpanded,
   onStoryChange,
+  onStoryBlur,
   onDurationChange,
   onShotCountChange,
   onModeStrategyChange,
@@ -451,6 +453,7 @@ export function StoryboardFormSidebar({
                 rows={7}
                 value={story}
                 onChange={(e) => onStoryChange(e.target.value)}
+                onBlur={onStoryBlur}
                 placeholder="讲一下这一集的背景、剧情起承转合、关键情绪或台词..."
                 className="min-h-[150px] flex-1 text-xs leading-relaxed"
               />

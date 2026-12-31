@@ -46,6 +46,7 @@ export type CanvasSaveStatus = "saved" | "saving" | "dirty" | "error";
 
 interface UseEpisodeCanvasArgs {
   episode: EpisodeDetail | null;
+  activeSceneId?: string | null;
   shotsById: Map<string, Shot>;
   onCreateShot: (episodeId: string) => Promise<Shot>;
   onUpdateShot: (shotId: string, patch: { mode?: ShotMode }) => void;
@@ -58,6 +59,7 @@ function makeNodeId(prefix: string): string {
 
 export function useEpisodeCanvas({
   episode,
+  activeSceneId = null,
   shotsById,
   onCreateShot,
   onUpdateShot,
@@ -72,6 +74,8 @@ export function useEpisodeCanvas({
   );
 
   const hydratedIdRef = useRef<string | null>(null);
+  const activeSceneIdRef = useRef<string | null>(activeSceneId);
+  activeSceneIdRef.current = activeSceneId;
   const lastLocalSaveAtRef = useRef<string | null>(null);
   const lastSyncedRef = useRef<CanvasSnapshot | null>(null);
   const saveStatusRef = useRef(saveStatus);
@@ -130,7 +134,10 @@ export function useEpisodeCanvas({
         !liveShotIds.has(node.data.shotId)
     );
 
-    const isSameEpisode = hydratedIdRef.current === episode.id;
+    const hydrateKey = activeSceneId
+      ? `${episode.id}:${activeSceneId}`
+      : episode.id;
+    const isSameEpisode = hydratedIdRef.current === hydrateKey;
     if (isSameEpisode && !localHasStaleShotIds) {
       // Skip echo of our own save.
       if (
@@ -212,7 +219,7 @@ export function useEpisodeCanvas({
     if (!isSameEpisode) {
       resetHistory();
     }
-    hydratedIdRef.current = episode.id;
+    hydratedIdRef.current = hydrateKey;
     viewportRef.current = episode.canvas.viewport;
     lastSyncedRef.current = cloneCanvasSnapshot(hydratedNodes, hydratedEdges);
     const decorated = decorateEdges(hydratedEdges, hydratedNodes);
@@ -221,7 +228,7 @@ export function useEpisodeCanvas({
     setEdges(decorated);
     setSaveStatus("saved");
     setSaveError(null);
-  }, [episode, resetHistory]);
+  }, [episode, activeSceneId, resetHistory]);
 
   const persistCanvasRef = useRef<((epId: string) => Promise<boolean>) | null>(
     null
@@ -240,7 +247,11 @@ export function useEpisodeCanvas({
     setSaveStatus("saving");
     setSaveError(null);
     try {
-      const res = await api.episodes.saveCanvas(epId, payload);
+      const sceneId = activeSceneIdRef.current;
+      const realEpisodeId = epId.includes(":") ? epId.split(":")[0] : epId;
+      const res = sceneId
+        ? await api.scenes.saveCanvas(sceneId, payload)
+        : await api.episodes.saveCanvas(realEpisodeId, payload);
       lastLocalSaveAtRef.current = res.updatedAt;
       lastSyncedRef.current = snapshotBeforeSave;
       const current = cloneCanvasSnapshot(

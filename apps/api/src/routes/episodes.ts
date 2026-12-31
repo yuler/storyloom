@@ -35,13 +35,20 @@ import {
   episodes,
   generations,
   projects,
+  scenes,
   shots,
 } from "../db/schema";
 import { saveUploadedFile } from "../lib/assets";
+import { planEpisodeScenes } from "../lib/deepseekScenePlan";
 import { generateEpisodeStoryboardWithAssets } from "../lib/deepseekStoryboard";
 import { generateEpisodeSubtitles } from "../lib/deepseekSubtitles";
 import { BundleError, exportEpisodeBundle } from "../lib/episodeBundle";
 import { newId, nowIso, parseJson } from "../lib/ids";
+import {
+  ensureDefaultScene,
+  listEpisodeScenes,
+  toSceneDto,
+} from "../lib/sceneCanvas";
 import {
   appendNewProjectAssets,
   extractEpisodeProjectAssets,
@@ -72,9 +79,18 @@ const generateStoryboardSchema = z.object({
   styleHint: z.string().optional().default(""),
 });
 
+const planScenesSchema = z.object({
+  story: z.string().trim().min(1, "请输入整集剧本或故事大纲"),
+  totalDurationSec: z.coerce.number().positive().max(1800).nullable().optional(),
+  sceneCount: z.coerce.number().int().positive().max(20).nullable().optional(),
+  characterIds: z.array(z.string()).optional(),
+  replace: z.boolean().optional().default(true),
+});
+
 function toEpisodeDto(
   row: typeof episodes.$inferSelect,
-  shotRows?: Array<typeof shots.$inferSelect>
+  shotRows?: Array<typeof shots.$inferSelect>,
+  sceneRows?: Array<typeof scenes.$inferSelect>
 ) {
   return {
     id: row.id,
@@ -83,6 +99,7 @@ function toEpisodeDto(
     sortOrder: row.sortOrder,
     defaults: parseJson(row.defaultsJson, {}),
     canvas: parseJson(row.canvasJson, { nodes: [], edges: [] }),
+    ...(sceneRows ? { scenes: sceneRows.map(toSceneDto) } : {}),
     storyboard: row.storyboardJson
       ? parseJson<EpisodeStoryboard | null>(row.storyboardJson, null)
       : null,
@@ -153,17 +170,31 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       where: eq(episodes.id, id),
     });
     if (!row) return c.json({ error: "Episode not found" }, 404);
-    const shotRows = await db
+    let sceneRows = await listEpisodeScenes(db, id);
+    if (sceneRows.length === 0) {
+      sceneRows = [await ensureDefaultScene(db, id, row.canvasJson)];
+    }
+    const sceneOrderMap = new Map(sceneRows.map((s, idx) => [s.id, idx]));
+    const rawShotRows = await db
       .select()
       .from(shots)
       .where(eq(shots.episodeId, id))
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+    const shotRows =
+      sceneRows.length > 1
+        ? [...rawShotRows].sort((a, b) => {
+            const sa = a.sceneId ? (sceneOrderMap.get(a.sceneId) ?? 9999) : 9999;
+            const sb = b.sceneId ? (sceneOrderMap.get(b.sceneId) ?? 9999) : 9999;
+            if (sa !== sb) return sa - sb;
+            return a.sortOrder - b.sortOrder;
+          })
+        : rawShotRows;
     const currentCanvas = CanvasDataSchema.parse(
       parseJson<CanvasData>(row.canvasJson, { nodes: [], edges: [] })
     );
     const reconciled = reconcileCanvasWithShots(currentCanvas, shotRows);
     if (!reconciled.updated) {
-      return c.json(toEpisodeDto(row, shotRows));
+      return c.json(toEpisodeDto(row, shotRows, sceneRows));
     }
 
     const updatedAt = nowIso();
@@ -172,8 +203,15 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       .update(episodes)
       .set({ canvasJson, updatedAt })
       .where(eq(episodes.id, id));
+    if (sceneRows.length === 1) {
+      await db
+        .update(scenes)
+        .set({ canvasJson, updatedAt })
+        .where(eq(scenes.id, sceneRows[0].id));
+      sceneRows = [{ ...sceneRows[0], canvasJson, updatedAt }];
+    }
     return c.json(
-      toEpisodeDto({ ...row, canvasJson, updatedAt }, shotRows)
+      toEpisodeDto({ ...row, canvasJson, updatedAt }, shotRows, sceneRows)
     );
   });
 
@@ -225,13 +263,23 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
     const reconciled = reconcileCanvasWithShots(parsed.data, shotRows);
 
     const updatedAt = nowIso();
+    const canvasJson = JSON.stringify(reconciled.canvas);
     await db
       .update(episodes)
       .set({
-        canvasJson: JSON.stringify(reconciled.canvas),
+        canvasJson,
         updatedAt,
       })
       .where(eq(episodes.id, id));
+
+    // Keep default Scene 1 synced when single-scene.
+    const sceneRows = await listEpisodeScenes(db, id);
+    if (sceneRows.length === 1) {
+      await db
+        .update(scenes)
+        .set({ canvasJson, updatedAt })
+        .where(eq(scenes.id, sceneRows[0].id));
+    }
 
     return c.json({ ok: true, updatedAt });
   });
@@ -595,6 +643,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         shot: typeof shots.$inferSelect;
       }> = [];
 
+      const defaultScene = await ensureDefaultScene(db, id, existing.canvasJson);
       const sortedPlans = [...generatedShots].sort((a, b) => a.order - b.order);
       for (let idx = 0; idx < sortedPlans.length; idx++) {
         const plan = sortedPlans[idx];
@@ -602,6 +651,7 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
         const inserted: typeof shots.$inferSelect = {
           id: newId("sht"),
           episodeId: id,
+          sceneId: defaultScene.id,
           ...f,
           sortOrder: orderOffset + idx,
           modeManual: false,
@@ -1003,6 +1053,136 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       }
       const message =
         err instanceof Error ? err.message : "AI 字幕生成失败";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/:id/plan-scenes", async (c) => {
+    const id = c.req.param("id");
+    const existing = await db.query.episodes.findFirst({
+      where: eq(episodes.id, id),
+    });
+    if (!existing) return c.json({ error: "Episode not found" }, 404);
+
+    const parsed = planScenesSchema.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+    const project = await db.query.projects.findFirst({
+      where: eq(projects.id, existing.projectId),
+    });
+    const projectCast = project
+      ? parseJson<ProjectCastMember[]>(project.castJson, [])
+      : [];
+    const targetCharIds =
+      parsed.data.characterIds && parsed.data.characterIds.length > 0
+        ? parsed.data.characterIds
+        : projectCast.map((m) => m.characterId);
+
+    const charRows =
+      targetCharIds.length > 0
+        ? await db
+            .select()
+            .from(characters)
+            .where(inArray(characters.id, targetCharIds))
+        : await db.select().from(characters).orderBy(asc(characters.sortOrder));
+
+    const existingProjectAssets = await loadProjectAssets(db, existing.projectId);
+    const resolvedDefaults = resolveDefaults(
+      { defaults: parseJson(project?.defaultsJson ?? "{}", {}) },
+      { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
+    );
+
+    try {
+      const { scenes: planned, newProjectAssets } = await planEpisodeScenes(
+        {
+          story: parsed.data.story,
+          projectDescription: project?.description ?? "",
+          totalDurationSec: parsed.data.totalDurationSec ?? null,
+          sceneCount: parsed.data.sceneCount ?? null,
+          aspectRatio: {
+            width: resolvedDefaults.width,
+            height: resolvedDefaults.height,
+          },
+          characters: charRows.map((ch) => ({
+            id: ch.id,
+            name: ch.name,
+            summary: ch.summary,
+            description: ch.description,
+          })),
+          projectAssets: existingProjectAssets.map((a) => ({
+            id: a.id,
+            kind: a.kind,
+            name: a.name,
+            description: a.description,
+          })),
+        },
+        fetchImpl
+      );
+
+      const { created: createdProjectAssets, idByNormalizedName } =
+        await appendNewProjectAssets(db, existing.projectId, newProjectAssets);
+
+      const existingScenes = await listEpisodeScenes(db, id);
+      const keptScenes: Array<typeof scenes.$inferSelect> = [];
+      if (parsed.data.replace) {
+        // Keep scenes that already have shots; delete empty scenes so we don't wipe work.
+        const episodeShots = await db
+          .select({ sceneId: shots.sceneId })
+          .from(shots)
+          .where(eq(shots.episodeId, id));
+        const nonEmptySceneIds = new Set(
+          episodeShots.map((s) => s.sceneId).filter((s): s is string => Boolean(s))
+        );
+        for (const s of existingScenes) {
+          if (nonEmptySceneIds.has(s.id)) {
+            keptScenes.push(s);
+          } else {
+            await db.delete(scenes).where(eq(scenes.id, s.id));
+          }
+        }
+      } else {
+        keptScenes.push(...existingScenes);
+      }
+
+      const now = nowIso();
+      const baseOrder = keptScenes.length;
+      for (let i = 0; i < planned.length; i++) {
+        const p = planned[i];
+        const assetIds = new Set<string>(p.projectAssetIds);
+        for (const name of p.proposedAssetNames) {
+          const matched = idByNormalizedName.get(name.trim().toLowerCase());
+          if (matched) assetIds.add(matched);
+        }
+        await db.insert(scenes).values({
+          id: newId("scn"),
+          episodeId: id,
+          sortOrder: baseOrder + i,
+          title: p.title,
+          summary: p.summary,
+          location: p.location,
+          targetDurationSec: p.targetDurationSec,
+          characterIdsJson: JSON.stringify(p.characterIds),
+          characterOutfitsJson: "{}",
+          projectAssetIdsJson: JSON.stringify(Array.from(assetIds)),
+          canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+          bgmAssetId: null,
+          bgmVolume: 0.25,
+          transitionOut: p.transitionOut,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      const finalScenes = await listEpisodeScenes(db, id);
+      return c.json({
+        scenes: finalScenes.map(toSceneDto),
+        newProjectAssets: createdProjectAssets,
+      });
+    } catch (err) {
+      if (err instanceof TextModelConfigError) {
+        return c.json({ error: err.message }, 503);
+      }
+      const message = err instanceof Error ? err.message : "AI 拆场失败";
       return c.json({ error: message }, 502);
     }
   });

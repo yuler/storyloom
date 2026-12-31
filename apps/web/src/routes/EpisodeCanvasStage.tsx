@@ -63,6 +63,7 @@ interface EpisodeCanvasStageProps {
     episodeId?: string;
     filter?: EnqueueFilter;
   }) => Promise<void>;
+  onOpenStory: () => void;
   onOpenStitch: () => void;
 }
 
@@ -93,6 +94,7 @@ export function EpisodeCanvasStage({
   episodeActions,
   selectProjectCharacter,
   onEnqueue,
+  onOpenStory,
   onOpenStitch,
 }: EpisodeCanvasStageProps) {
   const navigate = useNavigate();
@@ -465,6 +467,8 @@ export function EpisodeCanvasStage({
             onInspectEpisode={handleInspectEpisodeToggle}
             onOpenStoryboard={handleOpenStoryboard}
             onOpenPolish={handleOpenPolish}
+            hasStory={Boolean(activeEpisode?.storyboard?.story?.trim())}
+            onOpenStory={onOpenStory}
             onOpenStitch={onOpenStitch}
             onEnqueueEpisode={handleEnqueueEpisode}
             canUndo={canvas.canUndo}

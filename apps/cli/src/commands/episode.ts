@@ -398,6 +398,49 @@ export function registerEpisodeCommands(
 
   // --- bundle export / import ---
   episode
+    .command("plan-scenes <episodeId>")
+    .description("Split a long script or outline into structured scenes (Stage 1)")
+    .option("--story <text>", "Full episode script or outline")
+    .option("-f, --file <path>", "Read script/outline from file or '-' for stdin")
+    .option("--duration <sec>", "Target total duration in seconds (e.g. 600)")
+    .option("--scenes <n>", "Target number of scenes (e.g. 6)")
+    .option("--characters <ids>", "Comma-separated character IDs")
+    .option("--append", "Append scenes instead of replacing empty scenes", false)
+    .action(async (episodeId: string, opts) => {
+      const { rt, api } = getCtx();
+      const story =
+        opts.file !== undefined
+          ? await readTextInput(rt, opts.file)
+          : opts.story;
+      if (!story || !story.trim()) {
+        throw new Error("Provide --story or --file");
+      }
+      const body: Record<string, unknown> = {
+        story: story.trim(),
+        replace: !opts.append,
+      };
+      if (opts.duration !== undefined) {
+        body.totalDurationSec = parseOptionalInt(opts.duration, "--duration");
+      }
+      if (opts.scenes !== undefined) {
+        body.sceneCount = parseOptionalInt(opts.scenes, "--scenes");
+      }
+      if (opts.characters !== undefined) {
+        body.characterIds = parseCsv(opts.characters);
+      }
+      const data = await api.post<{
+        scenes: Array<{ id: string; title: string; targetDurationSec?: number | null }>;
+        newProjectAssets?: Array<{ id: string; name: string }>;
+      }>(`/api/episodes/${encodeURIComponent(episodeId)}/plan-scenes`, body);
+      emitResult(
+        rt,
+        data,
+        () =>
+          `Planned ${data.scenes.length} scene(s): ${data.scenes.map((s) => s.title).join(", ")}`
+      );
+    });
+
+  episode
     .command("export-bundle <episodeId>")
     .description(
       "Export an episode bundle (.zip) containing storyboard, canvas, shots, images, and referenced characters"

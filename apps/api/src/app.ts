@@ -17,6 +17,7 @@ import { createCharactersRoutes } from "./routes/characters";
 import { createEpisodesRoutes } from "./routes/episodes";
 import { createProjectAssetsRoutes } from "./routes/projectAssets";
 import { createProjectsRoutes } from "./routes/projects";
+import { createScenesRoutes } from "./routes/scenes";
 import {
   createEventsRoutes,
   createGenerationsRoutes,
@@ -101,6 +102,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.route("/api/projects", createProjectsRoutes(db));
   app.route("/api/project-assets", createProjectAssetsRoutes(db));
   app.route("/api/episodes", createEpisodesRoutes(db, options?.fetchImpl));
+  app.route("/api/scenes", createScenesRoutes(db, options?.fetchImpl));
   app.route("/api/shots", createShotsRoutes(db, options?.fetchImpl));
   app.route("/api/queue", createQueueRoutes(db, scheduler));
   app.route("/api/events", createEventsRoutes(scheduler, dataEvents));

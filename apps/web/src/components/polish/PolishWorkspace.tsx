@@ -28,6 +28,7 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -59,6 +60,7 @@ interface PolishWorkspaceProps {
   onJumpToCanvasNode: (nodeId: string) => void;
   onOpenStoryboard: () => void;
   onInspectEpisode: () => void;
+  onOpenStory: () => void;
   onOpenStitch: () => void;
   onUpdateShot: (
     shotId: string,
@@ -112,6 +114,7 @@ export function PolishWorkspace({
   onJumpToCanvasNode,
   onOpenStoryboard,
   onInspectEpisode,
+  onOpenStory,
   onOpenStitch,
   onUpdateShot,
   onAcceptShotVersion,
@@ -346,6 +349,11 @@ export function PolishWorkspace({
             attentionCount={polishAttentionCount}
             onSelectCanvas={onOpenCanvas}
             onSelectStoryboard={onOpenStoryboard}
+          />
+
+          <EpisodeStoryButton
+            hasStory={Boolean(episode.storyboard?.story?.trim())}
+            onClick={onOpenStory}
           />
 
           <Button
