@@ -188,6 +188,29 @@ describe("Scenes API & two-stage AI scene planning", () => {
     expect(enq.queued.map((q) => q.shotId)).not.toContain(sh1.id);
   });
 
+  test("auto-populates 9:16 defaults and live-action style prefix for live_action_vertical preset", async () => {
+    const { app } = await setup();
+
+    const projRes = await app.request("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "竖屏微短剧预设测试",
+        productionPreset: "live_action_vertical",
+      }),
+    });
+    expect(projRes.status).toBe(201);
+    const proj = (await projRes.json()) as {
+      productionPreset: string;
+      stylePrefix: string;
+      defaults: { width?: number; height?: number };
+    };
+    expect(proj.productionPreset).toBe("live_action_vertical");
+    expect(proj.defaults.width).toBe(544);
+    expect(proj.defaults.height).toBe(960);
+    expect(proj.stylePrefix).toContain("9:16");
+  });
+
   test("idempotently migrates legacy episodes with no scenes and orphan shots", async () => {
     const { app, db } = await setup();
 

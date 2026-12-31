@@ -37,6 +37,13 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   marginBottomPct: 8,
 };
 
+/** Safe-zone subtitle defaults for 9:16 vertical short dramas (clears bottom 22% mobile UI). */
+export const VERTICAL_SHORT_DRAMA_SUBTITLE_STYLE: SubtitleStyle = {
+  preset: "warm_yellow",
+  fontScale: 1.15,
+  marginBottomPct: 22,
+};
+
 export interface SubtitleStylePresetConfig {
   label: string;
   description: string;
@@ -225,7 +232,10 @@ export function computeSubtitleLayout(
   const fontSize = Math.max(12, Math.round(shortEdge * 0.056 * style.fontScale));
   const assFontSize = Math.max(14, Math.round(fontSize * ASS_FONT_HEIGHT_RATIO));
   const marginV = Math.max(6, Math.round((safeH * style.marginBottomPct) / 100));
-  const marginH = Math.max(10, Math.round(safeW * 0.06));
+  const marginH = Math.max(
+    10,
+    Math.round(safeW * (safeH > safeW ? 0.1 : 0.06))
+  );
   const usableW = Math.max(fontSize * 4, safeW - marginH * 2);
   const maxCharsPerLine = Math.max(6, Math.floor(usableW / fontSize));
   const outline = Number((fontSize * presetConfig.outlineRatio).toFixed(2));
@@ -392,6 +402,10 @@ export type StitchSubtitleStyleInput = z.infer<
 
 export const StitchEpisodeRequestSchema = z.object({
   muteAudio: z.boolean().default(false),
+  normalizeAudio: z.boolean().default(true),
+  bgmAssetId: z.string().nullable().optional(),
+  bgmVolume: z.number().min(0).max(2).default(0.22),
+  bgmDucking: z.boolean().default(true),
   transition: StitchTransitionSchema.default("none"),
   transitionSec: z.number().min(0).max(2).default(0.35),
   burnSubtitles: z.boolean().default(true),

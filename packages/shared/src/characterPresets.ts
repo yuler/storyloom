@@ -14,10 +14,22 @@ export interface RealPhotoPreset {
   text: string;
 }
 
-/**
- * 4 个默认风格按「真人 / 2D 正常比例 / Q 版 / 3D」拉开差异，避免风格互相撞车。
+/** 4 个默认风格按「真人 / 2D 正常比例 / Q 版 / 3D」拉开差异，避免风格互相撞车。
  * 文案针对 Gemini Nano Banana Pro（Gemini 3 Pro Image）优化：自然语言叙述 + 关键英文术语。
  */
+export const LIVE_ACTION_VERTICAL_STYLE_PREFIX =
+  "真人写实影视摄影（photorealistic live-action vertical drama），9:16 竖屏微短剧实景电影质感，85mm/50mm 镜头，真实自然皮肤纹理、毛孔与发丝细节，自然实景环境光与电影明暗层次，反棚拍感、反塑料感、反网红磨皮滤镜，绝无动漫或插画感。";
+
+export const LIVE_ACTION_VERTICAL_STYLE_SUFFIX =
+  "满画幅 9:16 竖屏实景电影静帧，无黑边，无文字水印。";
+
+export const LIVE_ACTION_VERTICAL_DEFAULTS = {
+  width: 544,
+  height: 960,
+  fps: 24,
+  steps: 8,
+} as const;
+
 export const PORTRAIT_PRESETS: readonly PortraitPreset[] = [
   {
     id: "realistic",

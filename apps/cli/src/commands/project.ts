@@ -54,6 +54,7 @@ export function registerProjectCommands(
     .description("Create a new project (auto-creates Episode 1)")
     .requiredOption("--name <name>", "Project name")
     .option("--description <text>", "Project story synopsis / world-building description")
+    .option("--preset <general|live_action_vertical>", "Production preset (live_action_vertical sets 9:16 + live-action rules)")
     .option("--style-prefix <text>", "Style prefix prepended to shot prompts")
     .option("--style-suffix <text>", "Style suffix appended to shot prompts")
     .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")
@@ -62,6 +63,7 @@ export function registerProjectCommands(
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = { name: opts.name };
       if (opts.description !== undefined) body.description = opts.description;
+      if (opts.preset !== undefined) body.productionPreset = opts.preset;
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
       const defaultsFile = opts.file ?? opts.defaults;
@@ -88,6 +90,7 @@ export function registerProjectCommands(
       const body: Record<string, unknown> = {};
       if (opts.name !== undefined) body.name = opts.name;
       if (opts.description !== undefined) body.description = opts.description;
+      if (opts.preset !== undefined) body.productionPreset = opts.preset;
       if (opts.stylePrefix !== undefined) body.stylePrefix = opts.stylePrefix;
       if (opts.styleSuffix !== undefined) body.styleSuffix = opts.styleSuffix;
       const defaultsFile = opts.file ?? opts.defaults;

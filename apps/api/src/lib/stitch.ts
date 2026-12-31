@@ -4,6 +4,7 @@ import {
   hasSubtitleTimestamps,
   parseShotSubtitles,
   resolveSubtitleStyle,
+  VERTICAL_SHORT_DRAMA_SUBTITLE_STYLE,
   type CanvasData,
   type EpisodeExport,
   type EpisodeStoryboard,
@@ -268,6 +269,11 @@ export async function runFfmpegStitch(options: {
   srtPath?: string | null;
   assPath?: string | null;
   muteAudio: boolean;
+  normalizeAudio?: boolean;
+  bgmPath?: string | null;
+  bgmVolume?: number;
+  bgmDucking?: boolean;
+  totalDurationSec?: number;
   burnSubtitles: boolean;
   transition: StitchTransition;
   effectiveTransSec: number;
@@ -278,6 +284,11 @@ export async function runFfmpegStitch(options: {
     srtPath,
     assPath,
     muteAudio,
+    normalizeAudio = true,
+    bgmPath = null,
+    bgmVolume = 0.22,
+    bgmDucking = true,
+    totalDurationSec,
     burnSubtitles,
     transition,
     effectiveTransSec,
@@ -287,10 +298,14 @@ export async function runFfmpegStitch(options: {
   const targetH = clips[0].height;
   const useXfade =
     transition !== "none" && effectiveTransSec > 0 && clips.length > 1;
+  const hasBgm = !muteAudio && Boolean(bgmPath);
 
   const cmd: string[] = ["ffmpeg", "-y"];
   for (const clip of clips) {
     cmd.push("-i", clip.filePath);
+  }
+  if (hasBgm && bgmPath) {
+    cmd.push("-stream_loop", "-1", "-i", bgmPath);
   }
 
   const filters: string[] = [];
@@ -306,8 +321,9 @@ export async function runFfmpegStitch(options: {
         const aTrim = trimChained
           ? `,atrim=start=${ONE_FRAME_SEC.toFixed(6)},asetpts=PTS-STARTPTS`
           : "";
+        const norm = normalizeAudio ? ",loudnorm=I=-16:TP=-1.5:LRA=11" : "";
         filters.push(
-          `[${i}:a]asetpts=PTS-STARTPTS,aresample=32000,aformat=channel_layouts=stereo${aTrim}[a${i}]`
+          `[${i}:a]asetpts=PTS-STARTPTS,aresample=32000,aformat=channel_layouts=stereo${aTrim}${norm}[a${i}]`
         );
       } else {
         const dur = trimChained
@@ -371,6 +387,33 @@ export async function runFfmpegStitch(options: {
         aOut = "acat";
       }
     }
+  }
+
+  if (hasBgm) {
+    const bgmIdx = clips.length;
+    const estDur =
+      totalDurationSec && totalDurationSec > 0
+        ? totalDurationSec
+        : clips.reduce((sum, c) => sum + c.durationSec, 0);
+    const fadeStart = Math.max(0, estDur - 0.8);
+    const safeVol = Math.max(0, Math.min(2, bgmVolume));
+    filters.push(
+      `[${bgmIdx}:a]aresample=32000,aformat=channel_layouts=stereo,atrim=0:${estDur.toFixed(3)},asetpts=PTS-STARTPTS,volume=${safeVol.toFixed(3)},afade=t=out:st=${fadeStart.toFixed(3)}:d=0.8[bgm_base]`
+    );
+    if (bgmDucking) {
+      filters.push(`[${aOut}]asplit=2[voice_sc][voice_mix]`);
+      filters.push(
+        `[bgm_base][voice_sc]sidechaincompress=threshold=0.03:ratio=4:attack=120:release=450[bgm_ducked]`
+      );
+      filters.push(
+        `[voice_mix][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[amix]`
+      );
+    } else {
+      filters.push(
+        `[${aOut}][bgm_base]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[amix]`
+      );
+    }
+    aOut = "amix";
   }
 
   if (burnSubtitles && assPath) {
@@ -596,13 +639,39 @@ export async function stitchEpisode(
       srtUrl = `/api/assets/${srtAssetId}/file`;
 
       if (req.burnSubtitles) {
+        const isPortrait = probedClips[0].height > probedClips[0].width;
+        const effectiveSubStyle = resolveSubtitleStyle(
+          req.subtitleStyle,
+          prevExport?.subtitleStyle,
+          projectDefaults.subtitleStyle,
+          isPortrait ? VERTICAL_SHORT_DRAMA_SUBTITLE_STYLE : undefined
+        );
         assAbsPath = path.join(stitchTmpDir, `${srtAssetId}.ass`);
         const assContent = buildAss(cues, {
           width: probedClips[0].width,
           height: probedClips[0].height,
-          style: resolvedSubtitleStyle,
+          style: effectiveSubStyle,
         });
         await Bun.write(assAbsPath, assContent);
+      }
+    }
+
+    let bgmPath: string | null = null;
+    const effectiveBgmAssetId =
+      req.bgmAssetId ??
+      sceneRows.find((s) => Boolean(s.bgmAssetId))?.bgmAssetId ??
+      null;
+    const effectiveBgmVolume =
+      req.bgmAssetId !== undefined
+        ? req.bgmVolume
+        : (sceneRows.find((s) => Boolean(s.bgmAssetId))?.bgmVolume ??
+          req.bgmVolume);
+    if (!req.muteAudio && effectiveBgmAssetId) {
+      const bgmRow = await db.query.assets.findFirst({
+        where: eq(assets.id, effectiveBgmAssetId),
+      });
+      if (bgmRow) {
+        bgmPath = await assetStore.ensureLocalFile(bgmRow.relPath);
       }
     }
 
@@ -616,6 +685,11 @@ export async function stitchEpisode(
       srtPath: srtAbsPath,
       assPath: assAbsPath,
       muteAudio: req.muteAudio,
+      normalizeAudio: req.normalizeAudio,
+      bgmPath,
+      bgmVolume: effectiveBgmVolume,
+      bgmDucking: req.bgmDucking,
+      totalDurationSec,
       burnSubtitles: req.burnSubtitles && hasSubtitles,
       transition: req.transition,
       effectiveTransSec,

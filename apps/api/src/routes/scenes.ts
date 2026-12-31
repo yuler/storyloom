@@ -413,6 +413,10 @@ export function createScenesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
           stylePrefix: project?.stylePrefix ?? "",
           styleSuffix: project?.styleSuffix ?? "",
           styleHint: parsed.data.styleHint,
+          productionPreset:
+            project?.productionPreset === "live_action_vertical"
+              ? "live_action_vertical"
+              : "general",
           aspectRatio: {
             width: resolvedDefaults.width,
             height: resolvedDefaults.height,

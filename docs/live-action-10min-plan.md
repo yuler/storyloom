@@ -119,18 +119,18 @@ erDiagram
 
 ### P2：真人竖屏短剧专项与成片后制
 
-- [ ] **P2.1 项目级「真人竖屏短剧」预设**
+- [x] **P2.1 项目级「真人竖屏短剧」预设**
   - `packages/shared/src/characterPresets.ts`：新增真人剧照/定妆摄影强化规则（实景电影布光、自然皮肤纹理、反棚拍感/反网红滤镜/反塑料感），并支持 9:16 竖屏关键帧构图指引。
   - `apps/api/src/lib/deepseekStoryboard.ts` & `h3VideoRules.ts`：当项目为 `live_action_vertical` 时：
     - 默认画幅 `544×960 (9:16)`、强制 `modeStrategy = "i2v"`（禁用 `ref2va` 防换脸）；
     - 分镜偏向近景/中近景/特写与正反打、强情绪钩子、3–6s 快切节奏，克制大远景与多人复杂手部互动。
   - 同步更新 `skills/storyloom/references/prompt-authoring.md`。
-- [ ] **P2.2 跨场成片拼接、音量归一化与 BGM 混音**
+- [x] **P2.2 跨场成片拼接、音量归一化与 BGM 混音**
   - `apps/api/src/lib/stitch.ts`：
     - 支持按 `Episode` 跨全部 `Scene` 顺序拼接，尊重 `continueFromPrev` 0s 去重硬切与场间 `transitionOut`（硬切 / 短黑场）。
     - 新增单镜音频响度归一化（ffmpeg `loudnorm`），消除 H3 跨镜人声忽大忽小问题。
     - 支持按 `Scene` 挂载本地 BGM 音频（循环/淡入淡出），并通过 `sidechaincompress` 在人声出现时自动压低 BGM（ducking）。
-- [ ] **P2.3 9:16 竖屏字幕安全区预设**
+- [x] **P2.3 9:16 竖屏字幕安全区预设**
   - `apps/api/src/lib/stitchSubtitles.ts`：新增竖屏短剧字幕预设（避开底部 22% 互动/标题区与右侧按钮区、大号高对比描边、单行控字数防折行遮脸）。
   - 预留独立后处理超分接口/脚本约定（如导出成片后接 Real-ESRGAN 2x 升 1080p），不阻塞常规拼接速度。
 

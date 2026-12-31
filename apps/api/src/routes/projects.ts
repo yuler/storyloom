@@ -1,8 +1,13 @@
 import {
+  LIVE_ACTION_VERTICAL_DEFAULTS,
+  LIVE_ACTION_VERTICAL_STYLE_PREFIX,
+  LIVE_ACTION_VERTICAL_STYLE_SUFFIX,
+  ProductionPresetSchema,
   ProjectAssetKindSchema,
   ProjectCastMemberSchema,
   VideoDefaultsSchema,
   type EpisodeStoryboard,
+  type ProductionPreset,
   type ProjectCastMember,
 } from "@storyloom/shared";
 import { asc, eq, inArray, max } from "drizzle-orm";
@@ -22,6 +27,7 @@ import { parseShotProjectAssetIds } from "../lib/storyboardSync";
 const createProjectSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().optional().default(""),
+  productionPreset: ProductionPresetSchema.optional().default("general"),
   stylePrefix: z.string().optional().default(""),
   styleSuffix: z.string().optional().default(""),
   defaults: VideoDefaultsSchema.optional().default({}),
@@ -31,6 +37,7 @@ const createProjectSchema = z.object({
 const updateProjectSchema = z.object({
   name: z.string().trim().min(1).optional(),
   description: z.string().optional(),
+  productionPreset: ProductionPresetSchema.optional(),
   stylePrefix: z.string().optional(),
   styleSuffix: z.string().optional(),
   defaults: VideoDefaultsSchema.optional(),
@@ -50,6 +57,9 @@ function toProjectDto(
     id: row.id,
     name: row.name,
     description: row.description,
+    productionPreset: (row.productionPreset === "live_action_vertical"
+      ? "live_action_vertical"
+      : "general") as ProductionPreset,
     stylePrefix: row.stylePrefix,
     styleSuffix: row.styleSuffix,
     defaults: parseJson(row.defaultsJson, {}),
@@ -109,14 +119,26 @@ export function createProjectsRoutes(db: AppDb) {
     const [{ top }] = await db
       .select({ top: max(projects.sortOrder) })
       .from(projects);
+    const isLiveActionVertical =
+      parsed.data.productionPreset === "live_action_vertical";
+    const effectiveDefaults = isLiveActionVertical
+      ? { ...LIVE_ACTION_VERTICAL_DEFAULTS, ...parsed.data.defaults }
+      : parsed.data.defaults;
+    const effectiveStylePrefix =
+      parsed.data.stylePrefix.trim() ||
+      (isLiveActionVertical ? LIVE_ACTION_VERTICAL_STYLE_PREFIX : "");
+    const effectiveStyleSuffix =
+      parsed.data.styleSuffix.trim() ||
+      (isLiveActionVertical ? LIVE_ACTION_VERTICAL_STYLE_SUFFIX : "");
+
     const row = {
       id,
       name: parsed.data.name,
       description: parsed.data.description,
-      productionPreset: "general",
-      stylePrefix: parsed.data.stylePrefix,
-      styleSuffix: parsed.data.styleSuffix,
-      defaultsJson: JSON.stringify(parsed.data.defaults),
+      productionPreset: parsed.data.productionPreset,
+      stylePrefix: effectiveStylePrefix,
+      styleSuffix: effectiveStyleSuffix,
+      defaultsJson: JSON.stringify(effectiveDefaults),
       castJson: JSON.stringify(parsed.data.cast),
       sortOrder: (top ?? -1) + 1,
       archivedAt: null,
@@ -198,6 +220,8 @@ export function createProjectsRoutes(db: AppDb) {
     const updated = {
       name: parsed.data.name ?? existing.name,
       description: parsed.data.description ?? existing.description,
+      productionPreset:
+        parsed.data.productionPreset ?? existing.productionPreset,
       stylePrefix: parsed.data.stylePrefix ?? existing.stylePrefix,
       styleSuffix: parsed.data.styleSuffix ?? existing.styleSuffix,
       defaultsJson:

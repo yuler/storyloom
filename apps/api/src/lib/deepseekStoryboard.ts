@@ -8,6 +8,7 @@ import {
   formatH3SpokenDialogue,
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
+  type ProductionPreset,
   type ProjectAssetKind,
   type StoryboardKeyframeStrategy,
   type StoryboardLongTakeStrategy,
@@ -48,6 +49,7 @@ export interface GenerateStoryboardInput {
   stylePrefix?: string;
   styleSuffix?: string;
   styleHint?: string;
+  productionPreset?: ProductionPreset;
   characters: StoryboardCharacterBrief[];
   projectAssets?: StoryboardProjectAssetBrief[];
   aspectRatio?: { width?: number | null; height?: number | null };
@@ -105,7 +107,11 @@ export async function generateEpisodeStoryboardWithAssets(
   input: GenerateStoryboardInput,
   fetchImpl: typeof fetch = fetch
 ): Promise<GenerateStoryboardWithAssetsResult> {
-  const modeStrategy: StoryboardModeStrategy = input.modeStrategy ?? "i2v";
+  const isLiveActionVertical =
+    input.productionPreset === "live_action_vertical";
+  const modeStrategy: StoryboardModeStrategy = isLiveActionVertical
+    ? "i2v"
+    : (input.modeStrategy ?? "i2v");
   const keyframeStrategy: StoryboardKeyframeStrategy =
     input.keyframeStrategy ?? "balanced";
   const longTakeStrategy: StoryboardLongTakeStrategy =
@@ -190,6 +196,15 @@ export async function generateEpisodeStoryboardWithAssets(
     "【单镜时长与接力长镜头规则】每个镜头的 durationSec 需在 3~10 秒之间，严禁超过 10 秒。如果输入的故事概要/脚本中已显式标注每镜时长（如「7s」「8s」「0:00–0:07」），优先严格保留脚本标注的单镜时长（超过 10 秒时拆为接力长镜）；自由规划时：",
     "   - 无台词镜头（纯反应、空镜、动作过场）：控制在 3~5 秒保持节奏干脆；",
     "   - 有台词镜头：至少 5 秒起步，按「汉字数÷3.5 + 1.2 秒呼吸余量」给足时长（6~10 秒很正常），避免镜头频繁跳跃、台词说不完；",
+    ...(isLiveActionVertical
+      ? [
+          "【9:16 真人竖屏微短剧专项规范】",
+          "   - 全部镜头强制使用 i2v（禁用 ref2va 防止真人换脸漂移）。",
+          "   - 镜头语言优先中近景（medium close-up）、特写（close-up）与正反打（shot-reverse-shot），充分利用竖屏纵向构图突出人物微表情与情绪冲突，克制大远景与多人复杂手部接触动作（降低真人肢体畸变风险）。",
+          "   - 节奏偏向强冲突快切（多数镜头控制在 4~7 秒），每 2~3 镜制造一次情绪递进或信息反转。",
+          "   - 关键帧 imagePrompt 强调真实电影实景摄影质感、自然皮肤纹理、真实环境光影，绝不写网红磨皮、棚拍白底或动漫风格。",
+        ]
+      : []),
     longTakeStrategyRule,
     "同时请保持相邻镜头之间的叙事衔接、空间连贯与时间一致性。",
     "对于每个镜头，请用 characterIds 标注本镜出场的角色 ID（必须从用户提供的角色列表中选取；若无角色出场则填 []）。",
