@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import {
   TEXT_MODEL_ACTION_LABELS,
   type TextModelCallItem,
@@ -68,13 +69,59 @@ function buildPageNumbers(current: number, total: number): Array<number | "...">
   return pages;
 }
 
+const VALID_RANGES = new Set<UsageRange>(["today", "7d", "30d", "all"]);
+const VALID_PROVIDERS = new Set<UsageProviderFilter>([
+  "all",
+  "deepseek",
+  "google",
+]);
+
+function parseUsageRange(raw: string | null): UsageRange {
+  return raw && VALID_RANGES.has(raw as UsageRange) ? (raw as UsageRange) : "7d";
+}
+
+function parseUsageProvider(raw: string | null): UsageProviderFilter {
+  return raw && VALID_PROVIDERS.has(raw as UsageProviderFilter)
+    ? (raw as UsageProviderFilter)
+    : "all";
+}
+
+function parsePositiveInt(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parsePageSize(raw: string | null): number {
+  const parsed = parsePositiveInt(raw, 20);
+  return parsed === 50 ? 50 : 20;
+}
+
 export function UsageDashboard() {
-  const [range, setRange] = useState<UsageRange>("7d");
-  const [provider, setProvider] = useState<UsageProviderFilter>("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const range = parseUsageRange(searchParams.get("range"));
+  const provider = parseUsageProvider(searchParams.get("provider"));
+  const page = parsePositiveInt(searchParams.get("page"), 1);
+  const pageSize = parsePageSize(searchParams.get("pageSize"));
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+
+  const updateParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(patch)) {
+            if (v === null) next.delete(k);
+            else next.set(k, v);
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
   const usageQuery = useQuery({
     queryKey: ["usage", range, provider, page, pageSize],
@@ -100,23 +147,36 @@ export function UsageDashboard() {
   );
 
   const handleRangeChange = (next: UsageRange) => {
-    setRange(next);
-    setPage(1);
+    updateParams({
+      range: next === "7d" ? null : next,
+      page: null,
+      colabPage: null,
+    });
   };
 
   const handleProviderChange = (next: UsageProviderFilter) => {
-    setProvider(next);
-    setPage(1);
+    updateParams({
+      provider: next === "all" ? null : next,
+      page: null,
+    });
   };
 
   const handlePageSizeChange = (next: number) => {
-    setPageSize(next);
-    setPage(1);
+    updateParams({
+      pageSize: next === 20 ? null : String(next),
+      page: null,
+    });
+  };
+
+  const setPage = (next: number) => {
+    updateParams({
+      page: next <= 1 ? null : String(next),
+    });
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/20">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-5 py-5">
         {/* Shared Page Header & Time Range */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -358,7 +418,7 @@ export function UsageDashboard() {
                   size="sm"
                   className="h-7 gap-1 px-2 text-xs"
                   disabled={pagination.page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setPage(Math.max(1, page - 1))}
                 >
                   <ChevronLeft className="size-3.5" />
                   上一页
@@ -391,7 +451,7 @@ export function UsageDashboard() {
                   className="h-7 gap-1 px-2 text-xs"
                   disabled={pagination.page >= pagination.totalPages}
                   onClick={() =>
-                    setPage((p) => Math.min(pagination.totalPages, p + 1))
+                    setPage(Math.min(pagination.totalPages, page + 1))
                   }
                 >
                   下一页

@@ -1,10 +1,13 @@
 import type {
   StorageArchiveFilter,
   StorageCategoryFilter,
+  StorageCleanupAction,
   StorageStatsResponse,
   StorageTimePreset,
   StorageVersionStatusFilter,
 } from "@storyloom/shared";
+import { ChevronRight, HardDrive, Sparkles, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { formatBytes } from "./storageFormat";
 
 const TIME_OPTIONS: Array<{ value: StorageTimePreset; label: string }> = [
@@ -206,5 +209,126 @@ function KpiCard({
         {sub}
       </div>
     </div>
+  );
+}
+
+export function StorageScopeBar({
+  hasProjectRoute,
+  projectName,
+  episodeName,
+  cleaningAction,
+  scopeDiscardedBytes,
+  scopeHistoricalBytes,
+  scopeOrphanBytes,
+  showOrphanCleanup,
+  onGoRoot,
+  onGoProject,
+  onCleanup,
+}: {
+  hasProjectRoute: boolean;
+  projectName: string | null;
+  episodeName: string | null;
+  cleaningAction: StorageCleanupAction | null;
+  scopeDiscardedBytes: number;
+  scopeHistoricalBytes: number;
+  scopeOrphanBytes: number;
+  showOrphanCleanup: boolean;
+  onGoRoot: () => void;
+  onGoProject: () => void;
+  onCleanup: (action: StorageCleanupAction) => void;
+}) {
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
+      <nav className="flex flex-wrap items-center gap-1 text-xs">
+        <button
+          type="button"
+          onClick={onGoRoot}
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors ${
+            !hasProjectRoute
+              ? "text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <HardDrive className="size-3.5" />
+          全部存储
+        </button>
+        {projectName && (
+          <>
+            <ChevronRight className="size-3.5 text-muted-foreground" />
+            <button
+              type="button"
+              onClick={onGoProject}
+              className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                !episodeName
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {projectName}
+            </button>
+          </>
+        )}
+        {episodeName && (
+          <>
+            <ChevronRight className="size-3.5 text-muted-foreground" />
+            <span className="px-1.5 py-0.5 font-medium text-foreground">
+              {episodeName}
+            </span>
+          </>
+        )}
+      </nav>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={cleaningAction !== null || scopeDiscardedBytes <= 0}
+          onClick={() => onCleanup("discarded")}
+          className="gap-1.5 text-xs text-rose-600 hover:text-rose-700 dark:text-rose-400"
+        >
+          <Trash2 className="size-3.5" />
+          清理已废弃
+          {scopeDiscardedBytes > 0 && (
+            <span className="tabular-nums">
+              ({formatBytes(scopeDiscardedBytes)})
+            </span>
+          )}
+        </Button>
+
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={cleaningAction !== null || scopeHistoricalBytes <= 0}
+          onClick={() => onCleanup("historical")}
+          className="gap-1.5 text-xs text-amber-600 hover:text-amber-700 dark:text-amber-400"
+        >
+          <Sparkles className="size-3.5" />
+          精简历史版本
+          {scopeHistoricalBytes > 0 && (
+            <span className="tabular-nums">
+              ({formatBytes(scopeHistoricalBytes)})
+            </span>
+          )}
+        </Button>
+
+        {showOrphanCleanup && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={cleaningAction !== null || scopeOrphanBytes <= 0}
+            onClick={() => onCleanup("orphans")}
+            className="gap-1.5 text-xs"
+          >
+            <Trash2 className="size-3.5" />
+            清理孤立资源
+            {scopeOrphanBytes > 0 && (
+              <span className="tabular-nums">
+                ({formatBytes(scopeOrphanBytes)})
+              </span>
+            )}
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useSearchParams } from "react-router";
 import type {
   ColabOverheadBreakdown,
   ColabShotStatusFilter,
@@ -31,6 +32,32 @@ const STATUS_OPTIONS: Array<{ value: ColabShotStatusFilter; label: string }> = [
   { value: "skipped", label: "跳过" },
 ];
 
+const VALID_COLAB_VIEWS = new Set<ColabUsageView>(["shots", "sessions"]);
+const VALID_COLAB_STATUSES = new Set<ColabShotStatusFilter>([
+  "all",
+  "done",
+  "failed",
+  "skipped",
+]);
+
+function parseColabView(raw: string | null): ColabUsageView {
+  return raw && VALID_COLAB_VIEWS.has(raw as ColabUsageView)
+    ? (raw as ColabUsageView)
+    : "shots";
+}
+
+function parseColabStatus(raw: string | null): ColabShotStatusFilter {
+  return raw && VALID_COLAB_STATUSES.has(raw as ColabShotStatusFilter)
+    ? (raw as ColabShotStatusFilter)
+    : "all";
+}
+
+function parsePositiveInt(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 export function ColabUsageSection({
   range,
   refreshToken,
@@ -38,18 +65,35 @@ export function ColabUsageSection({
   range: UsageRange;
   refreshToken: number;
 }) {
-  const [view, setView] = useState<ColabUsageView>("shots");
-  const [gpu, setGpu] = useState<string>("all");
-  const [mode, setMode] = useState<string>("all");
-  const [status, setStatus] = useState<ColabShotStatusFilter>("all");
-  const [account, setAccount] = useState<string>("all");
-  const [scope, setScope] = useState({ project: "all", episode: "all" });
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = parseColabView(searchParams.get("colabView"));
+  const gpu = searchParams.get("gpu") || "all";
+  const mode = searchParams.get("mode") || "all";
+  const status = parseColabStatus(searchParams.get("status"));
+  const account = searchParams.get("account") || "all";
+  const scope = {
+    project: searchParams.get("project") || "all",
+    episode: searchParams.get("episode") || "all",
+  };
+  const page = parsePositiveInt(searchParams.get("colabPage"), 1);
+  const pageSize = parsePositiveInt(searchParams.get("colabPageSize"), 20) === 50 ? 50 : 20;
 
-  useEffect(() => {
-    setPage(1);
-  }, [range]);
+  const updateParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(patch)) {
+            if (v === null) next.delete(k);
+            else next.set(k, v);
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
   const query = useQuery({
     queryKey: [
@@ -92,10 +136,13 @@ export function ColabUsageSection({
     if (!options || query.isPlaceholderData) return;
     const next = resolveStaleScope(options, scope.project, scope.episode);
     if (next) {
-      setScope(next);
-      setPage(1);
+      updateParams({
+        project: next.project === "all" ? null : next.project,
+        episode: next.episode === "all" ? null : next.episode,
+        colabPage: null,
+      });
     }
-  }, [options, query.isPlaceholderData, scope.project, scope.episode]);
+  }, [options, query.isPlaceholderData, scope.project, scope.episode, updateParams]);
 
   return (
     <section className="flex flex-col gap-4 border-t pt-6">
@@ -121,10 +168,12 @@ export function ColabUsageSection({
               <button
                 key={opt.value}
                 type="button"
-                onClick={() => {
-                  setView(opt.value);
-                  setPage(1);
-                }}
+                onClick={() =>
+                  updateParams({
+                    colabView: opt.value === "shots" ? null : opt.value,
+                    colabPage: null,
+                  })
+                }
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   view === opt.value
                     ? "bg-primary text-primary-foreground"
@@ -140,18 +189,23 @@ export function ColabUsageSection({
             options={options}
             project={scope.project}
             episode={scope.episode}
-            onChange={(next) => {
-              setScope(next);
-              setPage(1);
-            }}
+            onChange={(next) =>
+              updateParams({
+                project: next.project === "all" ? null : next.project,
+                episode: next.episode === "all" ? null : next.episode,
+                colabPage: null,
+              })
+            }
           />
 
           <Select
             value={gpu}
             onValueChange={(value) => {
               if (value) {
-                setGpu(value);
-                setPage(1);
+                updateParams({
+                  gpu: value === "all" ? null : value,
+                  colabPage: null,
+                });
               }
             }}
           >
@@ -180,8 +234,10 @@ export function ColabUsageSection({
                 value={mode}
                 onValueChange={(value) => {
                   if (value) {
-                    setMode(value);
-                    setPage(1);
+                    updateParams({
+                      mode: value === "all" ? null : value,
+                      colabPage: null,
+                    });
                   }
                 }}
               >
@@ -208,8 +264,10 @@ export function ColabUsageSection({
                 value={status}
                 onValueChange={(value) => {
                   if (value) {
-                    setStatus(value as ColabShotStatusFilter);
-                    setPage(1);
+                    updateParams({
+                      status: value === "all" ? null : value,
+                      colabPage: null,
+                    });
                   }
                 }}
               >
@@ -243,8 +301,10 @@ export function ColabUsageSection({
               value={account}
               onValueChange={(value) => {
                 if (value) {
-                  setAccount(value);
-                  setPage(1);
+                  updateParams({
+                    account: value === "all" ? null : value,
+                    colabPage: null,
+                  });
                 }
               }}
             >
@@ -379,11 +439,15 @@ export function ColabUsageSection({
           <ColabPaginationFooter
             pagination={data.pagination}
             pageSize={pageSize}
-            onPageChange={setPage}
-            onPageSizeChange={(next) => {
-              setPageSize(next);
-              setPage(1);
-            }}
+            onPageChange={(next) =>
+              updateParams({ colabPage: next <= 1 ? null : String(next) })
+            }
+            onPageSizeChange={(next) =>
+              updateParams({
+                colabPageSize: next === 20 ? null : String(next),
+                colabPage: null,
+              })
+            }
           />
         )}
       </section>

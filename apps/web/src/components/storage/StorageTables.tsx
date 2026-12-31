@@ -29,14 +29,14 @@ export function ProjectsStorageTable({
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
-            <th className="px-4 py-2.5 font-medium">项目</th>
-            <th className="px-3 py-2.5 text-right font-medium">分集数</th>
-            <th className="px-3 py-2.5 text-right font-medium">当前视频</th>
-            <th className="px-3 py-2.5 text-right font-medium">历史版本</th>
-            <th className="px-3 py-2.5 text-right font-medium">已废弃</th>
-            <th className="px-3 py-2.5 text-right font-medium">图片/成片/素材</th>
-            <th className="px-3 py-2.5 text-right font-medium">可释放</th>
-            <th className="px-4 py-2.5 text-right font-medium">总占用</th>
+            <th className="whitespace-nowrap px-3 py-2 font-medium first:pl-4">项目</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">分集</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">当前视频</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">历史版本</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">已废弃</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">图/片/素材</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">可释放</th>
+            <th className="whitespace-nowrap px-3 py-2 text-right font-medium last:pr-4">总占用</th>
           </tr>
         </thead>
         <tbody className="divide-y">
@@ -49,40 +49,40 @@ export function ProjectsStorageTable({
                 onClick={() => onSelectProject(p.projectId)}
                 className="cursor-pointer transition-colors hover:bg-muted/40"
               >
-                <td className="px-4 py-2.5 font-medium">
-                  <div className="flex items-center gap-2">
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                    <span>{p.projectName}</span>
+                <td className="px-3 py-2 pl-4 font-medium">
+                  <div className="flex items-center gap-1.5">
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{p.projectName}</span>
                     {p.archivedAt && (
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
                         已归档
                       </Badge>
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-muted-foreground">
                   {p.episodeCount}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums">
                   {formatBytes(p.currentVideoBytes)}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-amber-600 dark:text-amber-400">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
                   {p.historicalVideoBytes > 0
                     ? `${formatBytes(p.historicalVideoBytes)} (${p.historicalVideoCount})`
                     : "—"}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-400">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-rose-600 dark:text-rose-400">
                   {p.discardedVideoBytes > 0
                     ? `${formatBytes(p.discardedVideoBytes)} (${p.discardedVideoCount})`
                     : "—"}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-muted-foreground">
                   {formatBytes(otherBytes)}
                 </td>
-                <td className="px-3 py-2.5 text-right font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                <td className="whitespace-nowrap px-2.5 py-2 text-right font-medium tabular-nums text-amber-600 dark:text-amber-400">
                   {p.reclaimableBytes > 0 ? formatBytes(p.reclaimableBytes) : "—"}
                 </td>
-                <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 pr-4 text-right font-semibold tabular-nums">
                   {formatBytes(p.totalBytes)}
                 </td>
               </tr>
@@ -113,14 +113,14 @@ export function EpisodesStorageTable({
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
-            <th className="px-4 py-2.5 font-medium">分集</th>
-            <th className="px-3 py-2.5 text-right font-medium">镜头数</th>
-            <th className="px-3 py-2.5 text-right font-medium">当前视频</th>
-            <th className="px-3 py-2.5 text-right font-medium">历史版本</th>
-            <th className="px-3 py-2.5 text-right font-medium">已废弃</th>
-            <th className="px-3 py-2.5 text-right font-medium">拼接成片</th>
-            <th className="px-3 py-2.5 text-right font-medium">图片</th>
-            <th className="px-4 py-2.5 text-right font-medium">总占用</th>
+            <th className="whitespace-nowrap px-3 py-2 pl-4 font-medium">分集</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">镜头</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">当前视频</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">历史版本</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">已废弃</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">拼接成片</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">图片</th>
+            <th className="whitespace-nowrap px-3 py-2 pr-4 text-right font-medium">总占用</th>
           </tr>
         </thead>
         <tbody className="divide-y">
@@ -130,42 +130,42 @@ export function EpisodesStorageTable({
               onClick={() => onSelectEpisode(ep.episodeId)}
               className="cursor-pointer transition-colors hover:bg-muted/40"
             >
-              <td className="px-4 py-2.5 font-medium">
-                <div className="flex items-center gap-2">
-                  <ChevronRight className="size-3.5 text-muted-foreground" />
-                  <span>{ep.episodeName}</span>
+              <td className="px-3 py-2 pl-4 font-medium">
+                <div className="flex items-center gap-1.5">
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{ep.episodeName}</span>
                   {ep.archivedAt && (
-                    <Badge variant="secondary" className="text-[10px]">
+                    <Badge variant="secondary" className="shrink-0 text-[10px]">
                       已归档
                     </Badge>
                   )}
                 </div>
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-muted-foreground">
                 {ep.shotCount}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums">
                 {formatBytes(ep.currentVideoBytes)}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums text-amber-600 dark:text-amber-400">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-amber-600 dark:text-amber-400">
                 {ep.historicalVideoBytes > 0
                   ? `${formatBytes(ep.historicalVideoBytes)} (${ep.historicalVideoCount})`
                   : "—"}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-400">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-rose-600 dark:text-rose-400">
                 {ep.discardedVideoBytes > 0
                   ? `${formatBytes(ep.discardedVideoBytes)} (${ep.discardedVideoCount})`
                   : "—"}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums text-sky-600 dark:text-sky-400">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-sky-600 dark:text-sky-400">
                 {ep.stitchedExportBytes > 0
                   ? formatBytes(ep.stitchedExportBytes)
                   : "—"}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+              <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-muted-foreground">
                 {ep.imageBytes > 0 ? formatBytes(ep.imageBytes) : "—"}
               </td>
-              <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+              <td className="whitespace-nowrap px-3 py-2 pr-4 text-right font-semibold tabular-nums">
                 {formatBytes(ep.totalBytes)}
               </td>
             </tr>
@@ -192,13 +192,13 @@ export function ShotsStorageTable({ shots }: { shots: StorageShotItem[] }) {
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
-            <th className="px-4 py-2.5 font-medium">镜头</th>
-            <th className="px-3 py-2.5 text-right font-medium">视频版本数</th>
-            <th className="px-3 py-2.5 text-right font-medium">当前视频</th>
-            <th className="px-3 py-2.5 text-right font-medium">历史版本</th>
-            <th className="px-3 py-2.5 text-right font-medium">已废弃</th>
-            <th className="px-3 py-2.5 text-right font-medium">关键帧图片</th>
-            <th className="px-4 py-2.5 text-right font-medium">总占用</th>
+            <th className="whitespace-nowrap px-3 py-2 pl-4 font-medium">镜头</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">版本数</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">当前视频</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">历史版本</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">已废弃</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">关键帧图</th>
+            <th className="whitespace-nowrap px-3 py-2 pr-4 text-right font-medium">总占用</th>
           </tr>
         </thead>
         <tbody className="divide-y">

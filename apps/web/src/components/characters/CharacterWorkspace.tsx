@@ -151,7 +151,7 @@ export function CharacterWorkspace({
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto max-w-5xl space-y-5 p-6 pb-8">
+          <div className="mx-auto w-full max-w-[1440px] space-y-5 px-5 py-5 pb-8">
             <CharacterProfileCard
               character={selectedCharacter}
               textModelConfigured={textModelConfigured}
@@ -256,7 +256,7 @@ export function CharacterWorkspace({
             </p>
           </div>
         ) : (
-          <div className="mx-auto grid max-w-6xl grid-cols-2 gap-4 p-6 md:grid-cols-3 xl:grid-cols-4">
+          <div className="mx-auto grid w-full max-w-[1440px] grid-cols-2 gap-4 px-5 py-5 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
             {characters.map((char) => {
               const avatar = getCharacterAvatarImage(char);
               const realCount = char.images.filter(

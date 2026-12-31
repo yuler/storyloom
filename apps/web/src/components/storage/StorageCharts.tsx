@@ -14,11 +14,17 @@ export function StorageDonutChart({
   subtitle,
   slices,
   totalBytes,
+  headerBadge,
+  centerValue,
+  centerLabel = "总占用",
 }: {
   title: string;
   subtitle?: string;
   slices: DonutSlice[];
   totalBytes: number;
+  headerBadge?: string;
+  centerValue?: string;
+  centerLabel?: string;
 }) {
   const nonEmpty = slices.filter((s) => s.bytes > 0);
   const radius = 52;
@@ -35,11 +41,18 @@ export function StorageDonutChart({
   });
 
   return (
-    <section className="flex flex-col rounded-xl border bg-card p-4">
-      <div className="mb-3">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {subtitle && (
-          <p className="text-[11px] text-muted-foreground">{subtitle}</p>
+    <section className="flex h-full flex-col rounded-xl border bg-card p-4">
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {subtitle && (
+            <p className="text-[11px] text-muted-foreground">{subtitle}</p>
+          )}
+        </div>
+        {headerBadge && (
+          <span className="shrink-0 rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+            {headerBadge}
+          </span>
         )}
       </div>
 
@@ -83,10 +96,12 @@ export function StorageDonutChart({
               </g>
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-xs font-semibold">
-                {formatBytes(totalBytes)}
+              <span className="text-xs font-semibold tabular-nums">
+                {centerValue ?? formatBytes(totalBytes)}
               </span>
-              <span className="text-[10px] text-muted-foreground">总占用</span>
+              <span className="text-[10px] text-muted-foreground">
+                {centerLabel}
+              </span>
             </div>
           </div>
 
@@ -139,18 +154,20 @@ export function StorageStackedBarChart({
   title,
   subtitle,
   items,
+  showLegend = true,
   emptyText = "当前筛选条件下暂无数据",
 }: {
   title: string;
   subtitle?: string;
   items: StackedBarItem[];
+  showLegend?: boolean;
   emptyText?: string;
 }) {
   const maxBytes = items.reduce((m, item) => Math.max(m, item.totalBytes), 0);
   const topItems = items.slice(0, 12);
 
   return (
-    <section className="flex flex-col rounded-xl border bg-card p-4">
+    <section className="flex h-full flex-col rounded-xl border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">{title}</h3>
@@ -158,18 +175,20 @@ export function StorageStackedBarChart({
             <p className="text-[11px] text-muted-foreground">{subtitle}</p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-          {(
-            ["current", "historical", "discarded", "imageAndExport"] as const
-          ).map((key) => (
-            <span key={key} className="flex items-center gap-1.5">
-              <span
-                className={`size-2 rounded-full ${SEGMENT_COLORS[key].dot}`}
-              />
-              {SEGMENT_COLORS[key].label}
-            </span>
-          ))}
-        </div>
+        {showLegend && (
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
+            {(
+              ["current", "historical", "discarded", "imageAndExport"] as const
+            ).map((key) => (
+              <span key={key} className="flex items-center gap-1.5">
+                <span
+                  className={`size-2 rounded-full ${SEGMENT_COLORS[key].dot}`}
+                />
+                {SEGMENT_COLORS[key].label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {topItems.length === 0 || maxBytes <= 0 ? (

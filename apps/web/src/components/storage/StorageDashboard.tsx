@@ -1,20 +1,7 @@
 import { useMemo, useState } from "react";
-import type {
-  StorageArchiveFilter,
-  StorageCategoryFilter,
-  StorageCleanupAction,
-  StorageTimePreset,
-  StorageVersionStatusFilter,
-} from "@storyloom/shared";
+import type { StorageCleanupAction } from "@storyloom/shared";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ChevronRight,
-  HardDrive,
-  RefreshCw,
-  Search,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { SidebarExpandButton } from "@/components/SidebarToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,9 +9,17 @@ import { toast } from "@/components/ui/toast";
 import { useWorkspaceContext } from "@/layouts/WorkspaceLayout";
 import { api, getApiErrorMessage } from "@/lib/api";
 import { StorageDonutChart, StorageStackedBarChart } from "./StorageCharts";
-import { buildDonutConfig, buildStackedBarConfig } from "./storageChartData";
+import {
+  buildDonutConfig,
+  buildHealthDonutConfig,
+  buildStackedBarConfig,
+} from "./storageChartData";
 import { formatBytes } from "./storageFormat";
-import { StorageFilterBar, StorageKpiGrid } from "./StorageOverviewBar";
+import {
+  StorageFilterBar,
+  StorageKpiGrid,
+  StorageScopeBar,
+} from "./StorageOverviewBar";
 import {
   CharactersStorageTable,
   EpisodesStorageTable,
@@ -32,8 +27,7 @@ import {
   ProjectsStorageTable,
   ShotsStorageTable,
 } from "./StorageTables";
-
-type RootTab = "projects" | "characters" | "orphans";
+import { useStorageRouteState } from "./useStorageRouteState";
 
 const ACTION_LABELS: Record<StorageCleanupAction, string> = {
   discarded: "已废弃视频版本",
@@ -44,23 +38,29 @@ const ACTION_LABELS: Record<StorageCleanupAction, string> = {
 export function StorageDashboard() {
   const queryClient = useQueryClient();
   const { confirm, selectGlobalCharacter } = useWorkspaceContext();
+  const {
+    time,
+    archive,
+    category,
+    versionStatus,
+    rootTab,
+    selectedProjectId,
+    selectedEpisodeId,
+    hasActiveFilters,
+    setTime,
+    setArchive,
+    setCategory,
+    setVersionStatus,
+    setRootTab,
+    clearFilters,
+    goToRoot,
+    goToProject,
+    goToEpisode,
+  } = useStorageRouteState();
 
-  const [time, setTime] = useState<StorageTimePreset>("all");
-  const [archive, setArchive] = useState<StorageArchiveFilter>("all");
-  const [category, setCategory] = useState<StorageCategoryFilter>("all");
-  const [versionStatus, setVersionStatus] =
-    useState<StorageVersionStatusFilter>("all");
   const [scanStorageOrphans, setScanStorageOrphans] = useState<
     boolean | undefined
   >(undefined);
-
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    null
-  );
-  const [selectedEpisodeId, setSelectedEpisodeId] = useState<string | null>(
-    null
-  );
-  const [rootTab, setRootTab] = useState<RootTab>("projects");
   const [cleaningAction, setCleaningAction] =
     useState<StorageCleanupAction | null>(null);
 
@@ -91,7 +91,8 @@ export function StorageDashboard() {
   const selectedProject = useMemo(
     () =>
       selectedProjectId
-        ? (data?.projects.find((p) => p.projectId === selectedProjectId) ?? null)
+        ? (data?.projects.find((p) => p.projectId === selectedProjectId) ??
+          null)
         : null,
     [data?.projects, selectedProjectId]
   );
@@ -105,6 +106,12 @@ export function StorageDashboard() {
         : null,
     [selectedProject, selectedEpisodeId]
   );
+
+  const missingDrilldownTarget =
+    Boolean(data) &&
+    !statsQuery.isLoading &&
+    ((Boolean(selectedProjectId) && !selectedProject) ||
+      (Boolean(selectedEpisodeId) && !selectedEpisode));
 
   const scopeLabel = selectedEpisode
     ? `${selectedProject?.projectName} / ${selectedEpisode.episodeName}`
@@ -210,6 +217,16 @@ export function StorageDashboard() {
         summary,
         onSelectRootTab: setRootTab,
       }),
+    [selectedEpisode, selectedProject, setRootTab, summary]
+  );
+
+  const healthDonutConfig = useMemo(
+    () =>
+      buildHealthDonutConfig({
+        selectedEpisode,
+        selectedProject,
+        summary,
+      }),
     [selectedEpisode, selectedProject, summary]
   );
 
@@ -218,19 +235,34 @@ export function StorageDashboard() {
       buildStackedBarConfig({
         selectedEpisode,
         selectedProject,
+        rootTab,
         projects: data?.projects ?? [],
-        onSelectProject: (projectId) => {
-          setSelectedProjectId(projectId);
-          setSelectedEpisodeId(null);
+        characters: data?.characters ?? [],
+        orphans: data?.orphans ?? [],
+        onSelectProject: goToProject,
+        onSelectEpisode: (epId) => {
+          if (selectedProject) {
+            goToEpisode(selectedProject.projectId, epId);
+          }
         },
-        onSelectEpisode: (episodeId) => setSelectedEpisodeId(episodeId),
+        onOpenCharacter: selectGlobalCharacter,
       }),
-    [data?.projects, selectedEpisode, selectedProject]
+    [
+      data?.characters,
+      data?.orphans,
+      data?.projects,
+      goToEpisode,
+      goToProject,
+      rootTab,
+      selectGlobalCharacter,
+      selectedEpisode,
+      selectedProject,
+    ]
   );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/20">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-5 py-5">
         {/* Page Header */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -289,222 +321,193 @@ export function StorageDashboard() {
           versionStatus={versionStatus}
           onTimeChange={setTime}
           onArchiveChange={setArchive}
-          onCategoryChange={(v) => {
-            setCategory(v);
-            if (v === "characters") {
-              setSelectedProjectId(null);
-              setSelectedEpisodeId(null);
-              setRootTab("characters");
-            } else if (v === "orphans") {
-              setSelectedProjectId(null);
-              setSelectedEpisodeId(null);
-              setRootTab("orphans");
-            }
-          }}
+          onCategoryChange={setCategory}
           onVersionStatusChange={setVersionStatus}
         />
 
         <StorageKpiGrid data={data} />
 
-        {/* Breadcrumb + Scope Cleanup Bar */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
-          <nav className="flex flex-wrap items-center gap-1 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedProjectId(null);
-                setSelectedEpisodeId(null);
-              }}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors ${
-                !selectedProject
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <HardDrive className="size-3.5" />
-              全部存储
-            </button>
-            {selectedProject && (
-              <>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <button
-                  type="button"
-                  onClick={() => setSelectedEpisodeId(null)}
-                  className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
-                    !selectedEpisode
-                      ? "text-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }`}
+        <StorageScopeBar
+          hasProjectRoute={Boolean(selectedProjectId)}
+          projectName={selectedProject?.projectName ?? null}
+          episodeName={selectedEpisode?.episodeName ?? null}
+          cleaningAction={cleaningAction}
+          scopeDiscardedBytes={scopeDiscardedBytes}
+          scopeHistoricalBytes={scopeHistoricalBytes}
+          scopeOrphanBytes={scopeOrphanBytes}
+          showOrphanCleanup={!selectedProject && !selectedEpisode}
+          onGoRoot={() => goToRoot()}
+          onGoProject={() => {
+            if (selectedProject) goToProject(selectedProject.projectId);
+          }}
+          onCleanup={(action) => void handleCleanup(action)}
+        />
+
+        {missingDrilldownTarget ? (
+          <section className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card px-6 py-12 text-center">
+            <AlertCircle className="size-7 text-muted-foreground" />
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold">
+                当前筛选条件下未找到对应的
+                {selectedProject ? "分集" : "项目"}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                该{selectedProject ? "分集" : "项目"}
+                可能已被当前筛选条件过滤，或者已经删除 / 尚无符合条件的存储记录。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {hasActiveFilters && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={clearFilters}
+                  className="text-xs"
                 >
-                  {selectedProject.projectName}
-                </button>
-              </>
-            )}
-            {selectedEpisode && (
-              <>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <span className="px-1.5 py-0.5 font-medium text-foreground">
-                  {selectedEpisode.episodeName}
-                </span>
-              </>
-            )}
-          </nav>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={cleaningAction !== null || scopeDiscardedBytes <= 0}
-              onClick={() => void handleCleanup("discarded")}
-              className="gap-1.5 text-xs text-rose-600 hover:text-rose-700 dark:text-rose-400"
-            >
-              <Trash2 className="size-3.5" />
-              清理已废弃
-              {scopeDiscardedBytes > 0 && (
-                <span className="tabular-nums">
-                  ({formatBytes(scopeDiscardedBytes)})
-                </span>
+                  清除筛选条件
+                </Button>
               )}
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={cleaningAction !== null || scopeHistoricalBytes <= 0}
-              onClick={() => void handleCleanup("historical")}
-              className="gap-1.5 text-xs text-amber-600 hover:text-amber-700 dark:text-amber-400"
-            >
-              <Sparkles className="size-3.5" />
-              精简历史版本
-              {scopeHistoricalBytes > 0 && (
-                <span className="tabular-nums">
-                  ({formatBytes(scopeHistoricalBytes)})
-                </span>
+              {selectedProject && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => goToProject(selectedProject.projectId)}
+                  className="text-xs"
+                >
+                  返回「{selectedProject.projectName}」
+                </Button>
               )}
-            </Button>
-
-            {!selectedProject && !selectedEpisode && (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={cleaningAction !== null || scopeOrphanBytes <= 0}
-                onClick={() => void handleCleanup("orphans")}
-                className="gap-1.5 text-xs"
+                onClick={() => goToRoot()}
+                className="text-xs"
               >
-                <Trash2 className="size-3.5" />
-                清理孤立资源
-                {scopeOrphanBytes > 0 && (
-                  <span className="tabular-nums">
-                    ({formatBytes(scopeOrphanBytes)})
-                  </span>
-                )}
+                返回全部存储
               </Button>
-            )}
-          </div>
-        </section>
+            </div>
+          </section>
+        ) : (
+          <>
+            {/* Row 1: Dual Breakdown Donuts */}
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <StorageDonutChart
+                title={donutConfig.title}
+                subtitle={donutConfig.subtitle}
+                slices={donutConfig.slices}
+                totalBytes={donutConfig.totalBytes}
+                headerBadge={donutConfig.headerBadge}
+                centerValue={donutConfig.centerValue}
+                centerLabel={donutConfig.centerLabel}
+              />
+              <StorageDonutChart
+                title={healthDonutConfig.title}
+                subtitle={healthDonutConfig.subtitle}
+                slices={healthDonutConfig.slices}
+                totalBytes={healthDonutConfig.totalBytes}
+                headerBadge={healthDonutConfig.headerBadge}
+                centerValue={healthDonutConfig.centerValue}
+                centerLabel={healthDonutConfig.centerLabel}
+              />
+            </section>
 
-        {/* Charts Row */}
-        <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <StorageDonutChart
-              title={donutConfig.title}
-              subtitle={donutConfig.subtitle}
-              slices={donutConfig.slices}
-              totalBytes={donutConfig.totalBytes}
-            />
-          </div>
-          <div className="lg:col-span-7">
-            <StorageStackedBarChart
-              title={barConfig.title}
-              subtitle={barConfig.subtitle}
-              items={barConfig.items}
-            />
-          </div>
-        </section>
-
-        {/* Drill-down Detail Table */}
-        <section className="overflow-hidden rounded-xl border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-            {selectedEpisode ? (
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold">
-                  镜头与视频版本明细（{selectedEpisode.shots.length}）
-                </h2>
-                <span className="text-[11px] text-muted-foreground">
-                  点击镜头行可展开所有视频版本
-                </span>
+            {/* Row 2: Ranking Chart + Detail Table Side-by-Side */}
+            <section className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+              <div className="xl:col-span-5">
+                <StorageStackedBarChart
+                  title={barConfig.title}
+                  subtitle={barConfig.subtitle}
+                  items={barConfig.items}
+                  showLegend={barConfig.showLegend}
+                  emptyText={barConfig.emptyText}
+                />
               </div>
-            ) : selectedProject ? (
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold">
-                  分集存储明细（{selectedProject.episodes.length}）
-                </h2>
-                {selectedProject.projectAssetBytes > 0 && (
-                  <Badge variant="secondary" className="text-[10px]">
-                    另含项目素材 {formatBytes(selectedProject.projectAssetBytes)} (
-                    {selectedProject.projectAssetCount} 图)
-                  </Badge>
+
+              <div className="overflow-hidden rounded-xl border bg-card xl:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                  {selectedEpisode ? (
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-semibold">
+                        镜头与视频版本明细（{selectedEpisode.shots.length}）
+                      </h2>
+                      <span className="text-[11px] text-muted-foreground">
+                        点击镜头行可展开所有视频版本
+                      </span>
+                    </div>
+                  ) : selectedProject ? (
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-semibold">
+                        分集存储明细（{selectedProject.episodes.length}）
+                      </h2>
+                      {selectedProject.projectAssetBytes > 0 && (
+                        <Badge variant="secondary" className="text-[10px]">
+                          另含项目素材{" "}
+                          {formatBytes(selectedProject.projectAssetBytes)} (
+                          {selectedProject.projectAssetCount} 图)
+                        </Badge>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="inline-flex rounded-lg border bg-muted/30 p-0.5">
+                      {(
+                        [
+                          {
+                            id: "projects",
+                            label: `项目 (${data?.projects.length ?? 0})`,
+                          },
+                          {
+                            id: "characters",
+                            label: `全局角色 (${data?.characters.length ?? 0})`,
+                          },
+                          {
+                            id: "orphans",
+                            label: `孤立资源 (${data?.orphans.length ?? 0})`,
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setRootTab(tab.id)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                            rootTab === tab.id
+                              ? "bg-card text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {selectedEpisode ? (
+                  <ShotsStorageTable shots={selectedEpisode.shots} />
+                ) : selectedProject ? (
+                  <EpisodesStorageTable
+                    episodes={selectedProject.episodes}
+                    onSelectEpisode={(epId) =>
+                      goToEpisode(selectedProject.projectId, epId)
+                    }
+                  />
+                ) : rootTab === "projects" ? (
+                  <ProjectsStorageTable
+                    projects={data?.projects ?? []}
+                    onSelectProject={goToProject}
+                  />
+                ) : rootTab === "characters" ? (
+                  <CharactersStorageTable
+                    characters={data?.characters ?? []}
+                    onOpenCharacter={selectGlobalCharacter}
+                  />
+                ) : (
+                  <OrphansStorageTable orphans={data?.orphans ?? []} />
                 )}
               </div>
-            ) : (
-              <div className="inline-flex rounded-lg border bg-muted/30 p-0.5">
-                {(
-                  [
-                    {
-                      id: "projects",
-                      label: `项目 (${data?.projects.length ?? 0})`,
-                    },
-                    {
-                      id: "characters",
-                      label: `全局角色 (${data?.characters.length ?? 0})`,
-                    },
-                    {
-                      id: "orphans",
-                      label: `孤立资源 (${data?.orphans.length ?? 0})`,
-                    },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setRootTab(tab.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                      rootTab === tab.id
-                        ? "bg-card text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {selectedEpisode ? (
-            <ShotsStorageTable shots={selectedEpisode.shots} />
-          ) : selectedProject ? (
-            <EpisodesStorageTable
-              episodes={selectedProject.episodes}
-              onSelectEpisode={(epId) => setSelectedEpisodeId(epId)}
-            />
-          ) : rootTab === "projects" ? (
-            <ProjectsStorageTable
-              projects={data?.projects ?? []}
-              onSelectProject={(projId) => {
-                setSelectedProjectId(projId);
-                setSelectedEpisodeId(null);
-              }}
-            />
-          ) : rootTab === "characters" ? (
-            <CharactersStorageTable
-              characters={data?.characters ?? []}
-              onOpenCharacter={selectGlobalCharacter}
-            />
-          ) : (
-            <OrphansStorageTable orphans={data?.orphans ?? []} />
-          )}
-        </section>
+            </section>
+          </>
+        )}
       </div>
     </div>
   );

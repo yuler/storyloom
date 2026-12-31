@@ -47,6 +47,14 @@ export function App() {
         />
         <Route path="/usage" element={<UsageDashboard />} />
         <Route path="/storage" element={<StorageDashboard />} />
+        <Route
+          path="/storage/projects/:projectId"
+          element={<StorageDashboard />}
+        />
+        <Route
+          path="/storage/projects/:projectId/episodes/:episodeId"
+          element={<StorageDashboard />}
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

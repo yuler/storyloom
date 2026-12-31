@@ -105,8 +105,8 @@ export function CharacterBottomBar({
   };
 
   return (
-    <div className="shrink-0 border-t bg-card/95 px-4 py-2.5 backdrop-blur">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2">
+    <div className="shrink-0 border-t bg-card/95 px-5 py-2.5 backdrop-blur">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center">
             <Button

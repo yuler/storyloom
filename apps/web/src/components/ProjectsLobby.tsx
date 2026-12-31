@@ -66,7 +66,7 @@ export function ProjectsLobby({
       </header>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-5xl space-y-6 p-6">
+        <div className="mx-auto w-full max-w-[1440px] space-y-6 px-5 py-5">
           {activeProjects.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-6 py-16 text-center">
               <div className="mb-3 grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
@@ -87,7 +87,7 @@ export function ProjectsLobby({
               </Button>
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {activeProjects.map((project) => {
                 const activeEpisodes = project.episodes.filter(
                   (e) => !e.archivedAt
@@ -225,7 +225,7 @@ export function ProjectsLobby({
               </button>
 
               {showArchived && (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {archivedProjects.map((project) => (
                     <div
                       key={project.id}
