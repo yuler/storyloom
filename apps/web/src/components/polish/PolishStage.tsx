@@ -259,51 +259,71 @@ export function PolishStage({
       />
 
       {/* Video Monitor Stage (never auto-plays, never loops) */}
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto p-3">
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-4 py-6">
         {compareMode && playableVersions.length >= 2 && leftVer && rightVer ? (
-          <PolishCompareView
-            playableVersions={playableVersions}
-            leftVer={leftVer}
-            rightVer={rightVer}
-            leftVideoRef={leftVideoRef}
-            rightVideoRef={rightVideoRef}
-            posterUrl={posterUrl}
-            aspectRatio={{ width: aspectInfo.width, height: aspectInfo.height }}
-            syncPlaying={syncPlaying}
-            onToggleSyncPlayback={toggleSyncPlayback}
-            onSyncEnded={() => setSyncPlaying(false)}
-            onPickLeft={setLeftId}
-            onPickRight={setRightId}
-            onSelectActiveVersion={onSelectActiveVersion}
-          />
+          <div className="my-auto flex w-full justify-center">
+            <PolishCompareView
+              playableVersions={playableVersions}
+              leftVer={leftVer}
+              rightVer={rightVer}
+              leftVideoRef={leftVideoRef}
+              rightVideoRef={rightVideoRef}
+              posterUrl={posterUrl}
+              aspectRatio={{ width: aspectInfo.width, height: aspectInfo.height }}
+              syncPlaying={syncPlaying}
+              onToggleSyncPlayback={toggleSyncPlayback}
+              onSyncEnded={() => setSyncPlaying(false)}
+              onPickLeft={setLeftId}
+              onPickRight={setRightId}
+              onSelectActiveVersion={onSelectActiveVersion}
+            />
+          </div>
         ) : (
-          <div className="grid w-full max-w-6xl grid-cols-1 items-center gap-3 lg:grid-cols-[auto_minmax(0,1fr)_188px] xl:grid-cols-[auto_minmax(0,1fr)_204px]">
-            {/* Left of monitor: Editable Keyframes */}
-            <div className="max-h-[54vh] w-fit max-w-full overflow-y-auto rounded-xl border bg-card/85 p-2.5 lg:max-w-[268px] xl:max-w-[288px]">
-              {shotNodeId ? (
-                <PolishKeyframeRail
-                  shotId={shot.id}
-                  shotNodeId={shotNodeId}
-                  nodes={nodes}
-                  edges={edges}
-                  charactersById={charactersById}
-                  characterRefsContext={characterRefsContext}
-                  targetAspect={targetAspect}
-                  onJumpToCanvasNode={onJumpToCanvasNode}
-                  onUpdateImageNodeData={onUpdateImageNodeData}
-                  onRemoveKeyframeSlot={onRemoveKeyframeSlot}
-                />
-              ) : (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">
-                  画布未关联此分镜
-                </p>
-              )}
-            </div>
+          <div className="my-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-8 lg:flex-nowrap xl:gap-10">
+            {/* Left group: Keyframes + Character Refs side-by-side */}
+            {shotNodeId ? (
+              <div className="flex shrink-0 items-center justify-center gap-7 xl:gap-9">
+                <div className="flex flex-col items-center justify-center">
+                  <PolishKeyframeRail
+                    shotId={shot.id}
+                    shotNodeId={shotNodeId}
+                    nodes={nodes}
+                    edges={edges}
+                    charactersById={charactersById}
+                    characterRefsContext={characterRefsContext}
+                    targetAspect={targetAspect}
+                    onJumpToCanvasNode={onJumpToCanvasNode}
+                    onUpdateImageNodeData={onUpdateImageNodeData}
+                    onRemoveKeyframeSlot={onRemoveKeyframeSlot}
+                  />
+                </div>
+                <div className="flex flex-col items-center justify-center">
+                  <ShotLinkedImages
+                    shotNodeId={shotNodeId}
+                    shotMode={shot.mode}
+                    nodes={nodes}
+                    edges={edges}
+                    charactersById={charactersById}
+                    characterRefsContext={characterRefsContext}
+                    targetAspect={targetAspect}
+                    highlightedNodeId={null}
+                    onHighlightNode={onJumpToCanvasNode}
+                    preferPreviewOnClick
+                    layout="rail"
+                    section="characterRefs"
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="py-4 text-center text-[11px] text-muted-foreground">
+                画布未关联此分镜
+              </p>
+            )}
 
-            {/* Center: Video Monitor + Subtitles */}
+            {/* Right group: Video Monitor + Vertically-centered Subtitles */}
             <div className="flex min-w-0 flex-col items-center gap-2">
-              {current?.assetUrl ? (
-                <>
+              <div className="flex min-w-0 flex-col items-center gap-6 md:flex-row md:items-center xl:gap-8">
+                {current?.assetUrl ? (
                   <div
                     style={{
                       aspectRatio: `${aspectInfo.width} / ${aspectInfo.height}`,
@@ -312,7 +332,7 @@ export function PolishStage({
                       "relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm",
                       aspectInfo.orientation === "portrait"
                         ? "h-[48vh] max-w-full"
-                        : "max-h-[50vh] w-full"
+                        : "max-h-[50vh] w-full max-w-lg"
                     )}
                   >
                     <video
@@ -340,68 +360,47 @@ export function PolishStage({
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                    <span className="font-mono font-medium text-foreground">
-                      {current.label}
-                    </span>
-                    {current.mode && <span>{current.mode}</span>}
-                    {current.seed ? <span>seed {current.seed}</span> : null}
-                    <span>
-                      {new Date(
-                        current.completedAt ?? current.createdAt
-                      ).toLocaleString("zh-CN", { hour12: false })}
-                    </span>
-                    {current.note?.trim() && (
-                      <span className="text-foreground/85">
-                        · 备注：{current.note}
-                      </span>
+                ) : (
+                  <div className="flex w-full max-w-md flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/60 px-8 py-12 text-center text-muted-foreground">
+                    {current &&
+                    (current.status === "queued" ||
+                      current.status === "running") ? (
+                      <Loader2 className="size-6 animate-spin text-primary" />
+                    ) : (
+                      <Film className="size-6 opacity-60" />
                     )}
+                    <p className="text-xs font-medium text-foreground">
+                      {current
+                        ? `${current.label} · ${generationStatusLabel(current, queue)}`
+                        : "本镜暂无可用视频"}
+                    </p>
+                    <p className="text-[11px]">
+                      可在右侧修改备注或 Prompt 后入队，或点右上角「下一镜」先跳过。
+                    </p>
                   </div>
-                </>
-              ) : (
-                <div className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-card/60 px-8 py-12 text-center text-muted-foreground">
-                  {current &&
-                  (current.status === "queued" ||
-                    current.status === "running") ? (
-                    <Loader2 className="size-6 animate-spin text-primary" />
-                  ) : (
-                    <Film className="size-6 opacity-60" />
+                )}
+
+                <PolishSubtitleRail subtitle={shot.subtitle} />
+              </div>
+
+              {current?.assetUrl && (
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <span className="font-mono font-medium text-foreground">
+                    {current.label}
+                  </span>
+                  {current.mode && <span>{current.mode}</span>}
+                  {current.seed ? <span>seed {current.seed}</span> : null}
+                  <span>
+                    {new Date(
+                      current.completedAt ?? current.createdAt
+                    ).toLocaleString("zh-CN", { hour12: false })}
+                  </span>
+                  {current.note?.trim() && (
+                    <span className="text-foreground/85">
+                      · 备注：{current.note}
+                    </span>
                   )}
-                  <p className="text-xs font-medium text-foreground">
-                    {current
-                      ? `${current.label} · ${generationStatusLabel(current, queue)}`
-                      : "本镜暂无可用视频"}
-                  </p>
-                  <p className="text-[11px]">
-                    可在右侧修改备注或 Prompt 后入队，或点右上角「下一镜」先跳过。
-                  </p>
                 </div>
-              )}
-
-              <PolishSubtitleRail subtitle={shot.subtitle} />
-            </div>
-
-            {/* Right of monitor: Character Reference Images */}
-            <div className="max-h-[54vh] overflow-y-auto rounded-xl border bg-card/85 p-2.5">
-              {shotNodeId ? (
-                <ShotLinkedImages
-                  shotNodeId={shotNodeId}
-                  shotMode={shot.mode}
-                  nodes={nodes}
-                  edges={edges}
-                  charactersById={charactersById}
-                  characterRefsContext={characterRefsContext}
-                  targetAspect={targetAspect}
-                  highlightedNodeId={null}
-                  onHighlightNode={onJumpToCanvasNode}
-                  preferPreviewOnClick
-                  layout="rail"
-                  section="characterRefs"
-                />
-              ) : (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">
-                  画布未关联此分镜
-                </p>
               )}
             </div>
           </div>

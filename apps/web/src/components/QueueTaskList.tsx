@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { QueueTaskView } from "@storyloom/shared";
 import { ArrowUpToLine, GripVertical, RotateCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useFlipList } from "@/hooks/useFlipList";
 import { moveId, promoteId } from "@/lib/reorder";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +63,10 @@ export function QueueTaskList({
   const display = tasks.map((t) =>
     isDraggable(t) ? byId.get(orderedIds[next++])! : t
   );
+  const { listRef, getItemRef } = useFlipList(
+    display.map((t) => t.id),
+    layout
+  );
 
   const applyReorder = (reordered: string[]) => {
     if (reordered === orderedIds) return;
@@ -87,7 +92,9 @@ export function QueueTaskList({
 
   return (
     <ul
+      ref={listRef}
       className={cn(
+        "relative",
         isList
           ? "flex flex-col gap-1"
           : "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-1.5"
@@ -171,6 +178,7 @@ export function QueueTaskList({
         return (
           <li
             key={t.id}
+            ref={getItemRef(t.id)}
             draggable={draggable}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
