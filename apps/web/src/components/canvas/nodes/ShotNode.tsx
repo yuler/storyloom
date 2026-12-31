@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Clapperboard, Link2, Lock, Play, StickyNote, Subtitles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +47,9 @@ export const ShotNode = memo(function ShotNode({
 
   const isEditing =
     Boolean(shot) && (selected || isTextareaFocused || isSubtitleFocused);
+  const showSubtitle = Boolean(
+    shot?.subtitle?.trim() || subtitleDraft.trim() || isSubtitleFocused
+  );
 
   // Sync external prompt changes (e.g. from the inspector) when not actively typing.
   useEffect(() => {
@@ -109,21 +112,6 @@ export const ShotNode = memo(function ShotNode({
       }
     };
   }, []);
-
-  // Auto-size textareas to fit full text without internal scrollbars.
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!isEditing || !el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.max(el.scrollHeight, 48)}px`;
-  }, [isEditing, draft]);
-
-  useLayoutEffect(() => {
-    const el = subtitleTextareaRef.current;
-    if (!isEditing || !el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
-  }, [isEditing, subtitleDraft]);
 
   // Focus textarea if user clicked directly on the prompt or subtitle text to start editing.
   useEffect(() => {
@@ -211,44 +199,52 @@ export const ShotNode = memo(function ShotNode({
 
       <div className="space-y-2 p-2.5">
         {isEditing ? (
-          <textarea
-            ref={textareaRef}
-            value={draft}
-            placeholder="编写分镜 prompt..."
-            rows={3}
-            className="nodrag nowheel block min-h-[3rem] w-full resize-none overflow-hidden rounded-md border border-input bg-background/80 px-1.5 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
-            onClick={(e) => e.stopPropagation()}
-            onFocus={() => setIsTextareaFocused(true)}
-            onBlur={() => {
-              setIsTextareaFocused(false);
-              commitDraft(draft);
-            }}
-            onChange={(e) => {
-              const next = e.target.value;
-              setDraft(next);
-              if (debounceRef.current !== null) {
-                window.clearTimeout(debounceRef.current);
-              }
-              debounceRef.current = window.setTimeout(() => {
-                commitDraft(next);
-              }, 400);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.currentTarget.blur();
-                return;
-              }
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          <div className="grid grid-cols-[minmax(0,1fr)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none invisible col-start-1 row-start-1 min-h-[3rem] min-w-0 whitespace-pre-wrap break-words rounded-md border border-transparent px-1.5 py-1 text-xs leading-relaxed"
+            >
+              {draft ? (draft.endsWith("\n") ? `${draft} ` : draft) : " "}
+            </div>
+            <textarea
+              ref={textareaRef}
+              value={draft}
+              placeholder="编写分镜 prompt..."
+              rows={1}
+              className="nodrag nowheel col-start-1 row-start-1 block h-full min-h-[3rem] w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-md border border-input bg-background/80 px-1.5 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+              onClick={(e) => e.stopPropagation()}
+              onFocus={() => setIsTextareaFocused(true)}
+              onBlur={() => {
+                setIsTextareaFocused(false);
                 commitDraft(draft);
-                e.currentTarget.blur();
-                return;
-              }
-              e.stopPropagation();
-            }}
-          />
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraft(next);
+                if (debounceRef.current !== null) {
+                  window.clearTimeout(debounceRef.current);
+                }
+                debounceRef.current = window.setTimeout(() => {
+                  commitDraft(next);
+                }, 400);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.blur();
+                  return;
+                }
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  commitDraft(draft);
+                  e.currentTarget.blur();
+                  return;
+                }
+                e.stopPropagation();
+              }}
+            />
+          </div>
         ) : (
           <p
-            className="min-h-[3rem] cursor-text whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90"
+            className="min-h-[3rem] cursor-text whitespace-pre-wrap break-words rounded-md border border-transparent px-1.5 py-1 text-xs leading-relaxed text-foreground/90"
             onClick={() => {
               pendingAutoFocusRef.current = "prompt";
             }}
@@ -263,62 +259,72 @@ export const ShotNode = memo(function ShotNode({
           </p>
         )}
 
-        {isEditing ? (
-          <div className="space-y-1 rounded-md border border-border/70 bg-muted/35 p-1.5">
-            <div className="flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
-              <Subtitles className="size-3 shrink-0" />
-              <span>字幕</span>
+        {showSubtitle &&
+          (isEditing ? (
+            <div className="flex items-start gap-1.5 rounded-md border border-input bg-background/80 px-2 py-1.5 text-[11px] leading-snug focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/40">
+              <Subtitles className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+              <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none invisible col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words"
+                >
+                  {subtitleDraft
+                    ? subtitleDraft.endsWith("\n")
+                      ? `${subtitleDraft} `
+                      : subtitleDraft
+                    : " "}
+                </div>
+                <textarea
+                  ref={subtitleTextareaRef}
+                  value={subtitleDraft}
+                  placeholder="台词字幕（无对白可留空）..."
+                  rows={1}
+                  className="nodrag nowheel col-start-1 row-start-1 block h-full w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[11px] leading-snug text-foreground focus:outline-none"
+                  onClick={(e) => e.stopPropagation()}
+                  onFocus={() => setIsSubtitleFocused(true)}
+                  onBlur={() => {
+                    setIsSubtitleFocused(false);
+                    commitSubtitle(subtitleDraft);
+                  }}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSubtitleDraft(next);
+                    if (subtitleDebounceRef.current !== null) {
+                      window.clearTimeout(subtitleDebounceRef.current);
+                    }
+                    subtitleDebounceRef.current = window.setTimeout(() => {
+                      commitSubtitle(next);
+                    }, 400);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.currentTarget.blur();
+                      return;
+                    }
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      commitSubtitle(subtitleDraft);
+                      e.currentTarget.blur();
+                      return;
+                    }
+                    e.stopPropagation();
+                  }}
+                />
+              </div>
             </div>
-            <textarea
-              ref={subtitleTextareaRef}
-              value={subtitleDraft}
-              placeholder="台词字幕（无对白可留空）..."
-              rows={1}
-              className="nodrag nowheel block min-h-[1.75rem] w-full resize-none overflow-hidden rounded border border-input bg-background/80 px-1.5 py-1 text-[11px] leading-snug text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
-              onClick={(e) => e.stopPropagation()}
-              onFocus={() => setIsSubtitleFocused(true)}
-              onBlur={() => {
-                setIsSubtitleFocused(false);
-                commitSubtitle(subtitleDraft);
+          ) : (
+            <div
+              className="flex cursor-text items-start gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-[11px] leading-snug text-foreground/85"
+              title="点击编辑台词字幕"
+              onClick={() => {
+                pendingAutoFocusRef.current = "subtitle";
               }}
-              onChange={(e) => {
-                const next = e.target.value;
-                setSubtitleDraft(next);
-                if (subtitleDebounceRef.current !== null) {
-                  window.clearTimeout(subtitleDebounceRef.current);
-                }
-                subtitleDebounceRef.current = window.setTimeout(() => {
-                  commitSubtitle(next);
-                }, 400);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.currentTarget.blur();
-                  return;
-                }
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  commitSubtitle(subtitleDraft);
-                  e.currentTarget.blur();
-                  return;
-                }
-                e.stopPropagation();
-              }}
-            />
-          </div>
-        ) : shot?.subtitle?.trim() ? (
-          <div
-            className="flex cursor-text items-start gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-[11px] leading-snug text-foreground/85"
-            title="点击编辑台词字幕"
-            onClick={() => {
-              pendingAutoFocusRef.current = "subtitle";
-            }}
-          >
-            <Subtitles className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-              {shot.subtitle}
-            </p>
-          </div>
-        ) : null}
+            >
+              <Subtitles className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+              <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                {shot?.subtitle}
+              </p>
+            </div>
+          ))}
 
         <div className="flex items-center justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
           <span className="flex items-center gap-1.5">

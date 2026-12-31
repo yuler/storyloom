@@ -39,7 +39,52 @@ export function renderTargetToolbar(
   }
 
   renderEpisodeSelect(els, state);
+  renderSceneSelect(els, state, helpers);
   renderCharacterSelect(els, state);
+}
+
+export function renderSceneSelect(
+  els: PatchPanelElements,
+  state: PatchPanelState,
+  helpers: PatchPanelHelpers,
+): void {
+  const wrap = els.episodeWrapEl;
+  if (!wrap) return;
+  const scenes = state.ctx.episodeDetail?.scenes ?? [];
+  let select = wrap.querySelector<HTMLSelectElement>("#patch-scene-select");
+  if (!state.ctx.apiOnline || scenes.length <= 1) {
+    if (select) select.hidden = true;
+    return;
+  }
+  if (!select) {
+    select = document.createElement("select");
+    select.id = "patch-scene-select";
+    select.className = els.episodeSelect.className;
+    select.style.marginLeft = "6px";
+    select.style.maxWidth = "140px";
+    select.addEventListener("change", () => {
+      helpers.onSelectScene?.(select!.value);
+    });
+    wrap.appendChild(select);
+  }
+  select.hidden = false;
+  select.disabled = state.isBusy;
+  select.innerHTML = "";
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = `全部场次 (${scenes.length})`;
+  if (!state.sceneId) allOpt.selected = true;
+  select.appendChild(allOpt);
+
+  const shots = state.ctx.episodeDetail?.shots ?? [];
+  for (const sc of scenes) {
+    const count = shots.filter((s) => s.sceneId === sc.id).length;
+    const opt = document.createElement("option");
+    opt.value = sc.id;
+    opt.textContent = `${sc.title} (${count}镜)`;
+    if (sc.id === state.sceneId) opt.selected = true;
+    select.appendChild(opt);
+  }
 }
 
 export function renderCharacterSelect(

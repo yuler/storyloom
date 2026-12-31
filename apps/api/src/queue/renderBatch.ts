@@ -248,7 +248,21 @@ export async function executeRenderBatch(
   }
   await drainPendingEvents();
 
-  const requeue = summary?.status === "aborted" || summary?.status === "budget";
+  const isDisconnect =
+    Boolean(fatal) ||
+    (summary?.status === "error" &&
+      /(disconnect|closed|econnreset|timeout|timed out|preempt|terminated|ssh|broken pipe|not found)/i.test(
+        summary.error ?? ""
+      ));
+  const requeue =
+    summary?.status === "aborted" ||
+    summary?.status === "budget" ||
+    isDisconnect;
+  if (isDisconnect) {
+    p.log(
+      `[recover] Colab 会话意外断开（${fatal ?? summary?.error ?? "unknown"}），未完成任务已自动退回队列，重连 Session 后可继续断点续跑。`
+    );
+  }
   await settleUnfinishedTasks(p.db, claimedRows, requeue, fatal ?? summary?.error ?? "未完成");
 
   if (summary?.remote) {

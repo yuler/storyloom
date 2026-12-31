@@ -53,6 +53,7 @@ export function registerQueueCommands(
       "--filter <filter>",
       "Episode filter: all | needs_rerun | needs_rerun_and_pending | unrendered | not_ok"
     )
+    .option("--scene <sceneId>", "Enqueue all eligible shots in a single scene")
     .option(
       "--status <statuses>",
       "Comma-separated review statuses to include (e.g. needs_rerun,pending)"
@@ -62,6 +63,7 @@ export function registerQueueCommands(
       const { rt, api } = getCtx();
       const body: Record<string, unknown> = {};
       if (opts.episode) body.episodeId = opts.episode;
+      if (opts.scene) body.sceneId = opts.scene;
       const shotIds = parseCsv(opts.shots);
       if (shotIds && shotIds.length > 0) body.shotIds = shotIds;
       if (opts.filter) body.filter = opts.filter;

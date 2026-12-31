@@ -62,6 +62,7 @@ export const queueApi = {
   enqueue: (data: {
     shotIds?: string[];
     episodeId?: string;
+    sceneId?: string;
     filter?: EnqueueFilter;
     statuses?: ShotReviewStatus[];
     note?: string;

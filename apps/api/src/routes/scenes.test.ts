@@ -124,6 +124,70 @@ describe("Scenes API & two-stage AI scene planning", () => {
     expect(delRes.status).toBe(200);
   });
 
+  test("enqueues shots scoped to a single scene via sceneId", async () => {
+    const { app } = await setup();
+
+    const projRes = await app.request("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "分场入队测试" }),
+    });
+    const proj = (await projRes.json()) as {
+      episodes: Array<{ id: string }>;
+    };
+    const epId = proj.episodes[0].id;
+    const epRes = await app.request(`/api/episodes/${epId}`);
+    const ep = (await epRes.json()) as { scenes: Array<{ id: string }> };
+    const scene1Id = ep.scenes[0].id;
+
+    const s2Res = await app.request("/api/scenes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ episodeId: epId, title: "第 2 场" }),
+    });
+    const scene2 = (await s2Res.json()) as { id: string };
+
+    const sh1 = (await (
+      await app.request("/api/shots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episodeId: epId,
+          sceneId: scene1Id,
+          name: "场1镜1",
+          mode: "t2v",
+          prompt: "Scene 1 test shot",
+        }),
+      })
+    ).json()) as { id: string };
+
+    const sh2 = (await (
+      await app.request("/api/shots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          episodeId: epId,
+          sceneId: scene2.id,
+          name: "场2镜1",
+          mode: "t2v",
+          prompt: "Scene 2 test shot",
+        }),
+      })
+    ).json()) as { id: string };
+
+    const enqRes = await app.request("/api/queue/enqueue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sceneId: scene2.id }),
+    });
+    expect(enqRes.status).toBe(200);
+    const enq = (await enqRes.json()) as {
+      queued: Array<{ shotId: string }>;
+    };
+    expect(enq.queued.map((q) => q.shotId)).toEqual([sh2.id]);
+    expect(enq.queued.map((q) => q.shotId)).not.toContain(sh1.id);
+  });
+
   test("idempotently migrates legacy episodes with no scenes and orphan shots", async () => {
     const { app, db } = await setup();
 

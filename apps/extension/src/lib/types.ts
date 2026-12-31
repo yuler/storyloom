@@ -173,6 +173,14 @@ export type StoryloomStoryboardShot = Pick<
     >;
   };
 
+export interface StoryloomSceneSummary {
+  id: string;
+  sortOrder?: number;
+  title: string;
+  location?: string;
+  canvas?: StoryloomEpisodeDetail["canvas"];
+}
+
 export interface StoryloomEpisodeDetail {
   id: string;
   name: string;
@@ -186,6 +194,7 @@ export interface StoryloomEpisodeDetail {
     >;
     edges?: Array<Pick<CanvasEdge, "source" | "target" | "data">>;
   };
+  scenes?: StoryloomSceneSummary[];
   storyboard?: {
     story?: string;
     styleHint?: string;
@@ -195,6 +204,7 @@ export interface StoryloomEpisodeDetail {
   } | null;
   shots?: Array<{
     id: string;
+    sceneId?: string | null;
     name: string;
     mode?: string;
     continueFromPrev?: boolean;
@@ -213,6 +223,8 @@ export type PatchSlotKind = "episode" | "project_asset" | "character";
 export interface EpisodeKeyframeSlot extends EpisodeShotOption {
   /** Distinguishes episode keyframe slots from project asset and character slots. */
   slotKind?: PatchSlotKind;
+  /** Optional scene ID for multi-scene episodes */
+  sceneId?: string;
   /** Base shot identifier used to link first/middle/last frames of the same shot */
   shotGroupKey: string;
   prompt: string;

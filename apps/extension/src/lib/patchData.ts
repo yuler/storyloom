@@ -109,12 +109,26 @@ function inferCharacterIdsFromPrompt(
 export function extractEpisodeKeyframeSlots(params: {
   episode: StoryloomEpisodeDetail;
   apiUrl: string;
+  sceneId?: string;
   characters?: readonly StoryloomCharacter[];
   project?: StoryloomProject | null;
 }): EpisodeKeyframeSlot[] {
-  const { episode, apiUrl, characters = [], project = null } = params;
-  const nodes = episode.canvas?.nodes ?? [];
-  const edges = episode.canvas?.edges ?? [];
+  const { episode, apiUrl, sceneId, characters = [], project = null } = params;
+  const sceneCanvases =
+    episode.scenes && episode.scenes.length > 0
+      ? episode.scenes
+          .filter((sc) => !sceneId || sc.id === sceneId)
+          .map((sc) => sc.canvas)
+          .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      : [];
+  const canvasesToScan =
+    sceneCanvases.length > 0
+      ? sceneCanvases
+      : episode.canvas
+        ? [episode.canvas]
+        : [];
+  const nodes = canvasesToScan.flatMap((c) => c.nodes ?? []);
+  const edges = canvasesToScan.flatMap((c) => c.edges ?? []);
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
@@ -282,9 +296,9 @@ export function extractEpisodeKeyframeSlots(params: {
     prevShotGroupKey = shotGroupKey;
   }
 
-  const orderedShots = [...(episode.shots ?? [])].sort(
-    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
-  );
+  const orderedShots = [...(episode.shots ?? [])]
+    .filter((s) => !sceneId || s.sceneId === sceneId)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   let nextOrder = slots.length > 0 ? Math.max(...slots.map((s) => s.order)) + 1 : 1;
   let prevCanvasAnchorUrl: string | undefined;
   let prevCanvasAnchorLabel: string | undefined;

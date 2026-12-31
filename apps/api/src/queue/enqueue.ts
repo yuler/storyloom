@@ -107,6 +107,7 @@ export async function enqueueShots(
   input: {
     shotIds?: string[];
     episodeId?: string;
+    sceneId?: string;
     filter?: EnqueueFilter;
     statuses?: ShotReviewStatus[];
     note?: string;
@@ -116,9 +117,19 @@ export async function enqueueShots(
 ): Promise<EnqueueResult> {
   const rawShotRows = input.shotIds?.length
     ? await db.select().from(shots).where(inArray(shots.id, input.shotIds))
-    : input.episodeId
-      ? await db.select().from(shots).where(eq(shots.episodeId, input.episodeId))
-      : [];
+    : input.sceneId
+      ? await db
+          .select()
+          .from(shots)
+          .where(eq(shots.sceneId, input.sceneId))
+          .orderBy(asc(shots.sortOrder), asc(shots.createdAt))
+      : input.episodeId
+        ? await db
+            .select()
+            .from(shots)
+            .where(eq(shots.episodeId, input.episodeId))
+            .orderBy(asc(shots.sortOrder), asc(shots.createdAt))
+        : [];
 
   let shotRows = rawShotRows;
   if (input.statuses && input.statuses.length > 0) {

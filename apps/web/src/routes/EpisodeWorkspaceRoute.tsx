@@ -258,6 +258,7 @@ export function EpisodeWorkspaceRoute() {
     async (input: {
       shotIds?: string[];
       episodeId?: string;
+      sceneId?: string;
       filter?: EnqueueFilter;
       statuses?: ShotReviewStatus[];
       note?: string;
@@ -458,6 +459,9 @@ export function EpisodeWorkspaceRoute() {
           showAllOption={view === "review"}
           textModelConfigured={textModelConfigured}
           onSelectScene={setActiveSceneId}
+          onEnqueueScene={(sceneId) =>
+            void handleEnqueue({ sceneId, filter: "unrendered" })
+          }
           onChanged={(nextId) => {
             void queryClient.invalidateQueries({
               queryKey: ["episode", activeEpisode.id],

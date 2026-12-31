@@ -3,6 +3,7 @@ import type { Scene, Shot } from "@storyloom/shared";
 import {
   Clapperboard,
   Loader2,
+  Play,
   Plus,
   Sparkles,
   Trash2,
@@ -30,6 +31,7 @@ interface SceneBarProps {
   showAllOption?: boolean;
   textModelConfigured: boolean;
   onSelectScene: (sceneId: string | null) => void;
+  onEnqueueScene?: (sceneId: string) => void;
   onChanged: (nextSceneId?: string) => void;
 }
 
@@ -42,6 +44,7 @@ export function SceneBar({
   showAllOption = false,
   textModelConfigured,
   onSelectScene,
+  onEnqueueScene,
   onChanged,
 }: SceneBarProps) {
   const [planOpen, setPlanOpen] = useState(false);
@@ -213,6 +216,18 @@ export function SceneBar({
         <div className="ml-auto flex items-center gap-1.5 shrink-0">
           {!isSingleScene && activeScene && (
             <>
+              {onEnqueueScene && (shotCountByScene.get(activeScene.id) ?? 0) > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-xs"
+                  title={`将 ${activeScene.title} 中未渲染的镜头加入队列`}
+                  onClick={() => onEnqueueScene(activeScene.id)}
+                >
+                  <Play className="size-3 mr-1" />
+                  入队本场
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"

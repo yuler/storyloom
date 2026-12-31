@@ -202,6 +202,7 @@ export function getPatchPanelElements(): PatchPanelElements {
 
 export interface PatchPanelState {
   ctx: PatchPanelContext;
+  sceneId: string;
   slots: EpisodeKeyframeSlot[];
   queueKeys: Set<string>;
   activeKey: string;
@@ -239,6 +240,7 @@ export interface ResolvedSetupRefs {
 export interface PatchPanelHelpers {
   setStatus: (message: string, tone?: "normal" | "success" | "error") => void;
   getTargetMode: () => TargetMode;
+  onSelectScene?: (sceneId: string) => void;
   getScopeKey: () => string;
   getActiveCharacter: () => StoryloomCharacter | null;
   getActiveSlot: () => EpisodeKeyframeSlot | null;

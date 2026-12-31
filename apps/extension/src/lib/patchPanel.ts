@@ -72,6 +72,7 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
       characterId: "",
       projectAssets: [],
     },
+    sceneId: "",
     slots: [],
     queueKeys: new Set<string>(),
     activeKey: "",
@@ -352,6 +353,26 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
   const helpers: PatchPanelHelpers = {
     setStatus,
     getTargetMode,
+    onSelectScene: (nextSceneId: string) => {
+      state.sceneId = nextSceneId;
+      state.slots = state.ctx.episodeDetail
+        ? extractEpisodeKeyframeSlots({
+            episode: state.ctx.episodeDetail,
+            apiUrl: state.ctx.apiUrl,
+            sceneId: state.sceneId || undefined,
+            characters: state.ctx.characters,
+            project: state.ctx.project,
+          })
+        : [];
+      const validKeys = new Set(state.slots.map((s) => s.key));
+      if (!validKeys.has(state.activeKey)) {
+        state.activeKey =
+          state.slots.find((s) => state.queueKeys.has(s.key))?.key ??
+          state.slots[0]?.key ??
+          "";
+      }
+      helpers.renderAll();
+    },
     getScopeKey,
     getActiveCharacter,
     getActiveSlot,
@@ -546,6 +567,9 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     const nextScopeKey = getScopeKeyFromCtx(next);
     const scopeChanged = nextScopeKey !== prevScopeKey;
     const episodeChanged = next.episodeId !== state.ctx.episodeId;
+    if (episodeChanged) {
+      state.sceneId = "";
+    }
     const chatChanged =
       (next.chatId ?? "") !== (state.ctx.chatId ?? "") ||
       (next.tabId ?? null) !== (state.ctx.tabId ?? null);
@@ -563,10 +587,17 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
         apiUrl: next.apiUrl,
       });
     } else {
+      const validScene = (next.episodeDetail?.scenes ?? []).some(
+        (s) => s.id === state.sceneId,
+      );
+      if (state.sceneId && !validScene) {
+        state.sceneId = "";
+      }
       state.slots = next.episodeDetail
         ? extractEpisodeKeyframeSlots({
             episode: next.episodeDetail,
             apiUrl: next.apiUrl,
+            sceneId: state.sceneId || undefined,
             characters: next.characters,
             project: next.project,
           })

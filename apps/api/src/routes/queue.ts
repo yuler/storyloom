@@ -21,11 +21,15 @@ const enqueueSchema = z
   .object({
     shotIds: z.array(z.string().min(1)).optional(),
     episodeId: z.string().min(1).optional(),
+    sceneId: z.string().min(1).optional(),
     filter: EnqueueFilterSchema.optional(),
     statuses: z.array(ShotReviewStatusSchema).optional(),
     note: z.string().optional(),
   })
-  .refine((v) => v.shotIds?.length || v.episodeId, "需要 shotIds 或 episodeId");
+  .refine(
+    (v) => v.shotIds?.length || v.episodeId || v.sceneId,
+    "需要 shotIds、sceneId 或 episodeId"
+  );
 
 const startSchema = z.object({
   budget: z.number().positive().optional(),
