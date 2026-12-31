@@ -525,11 +525,8 @@ export function createEpisodesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       { defaults: parseJson(existing.defaultsJson ?? "{}", {}) }
     );
 
-    const isLiveActionVertical =
-      project?.productionPreset === "live_action_vertical";
     const effectiveKeyframeStrategy =
-      parsed.data.keyframeStrategy ??
-      (isLiveActionVertical ? "rich" : "balanced");
+      parsed.data.keyframeStrategy ?? "balanced";
 
     try {
       const {

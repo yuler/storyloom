@@ -396,8 +396,7 @@ export function createScenesRoutes(db: AppDb, fetchImpl?: typeof fetch) {
       ? "i2v"
       : parsed.data.modeStrategy;
     const effectiveKeyframeStrategy =
-      parsed.data.keyframeStrategy ??
-      (isLiveActionVertical ? "rich" : "balanced");
+      parsed.data.keyframeStrategy ?? "balanced";
 
     try {
       const {

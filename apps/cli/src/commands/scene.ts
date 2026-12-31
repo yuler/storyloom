@@ -170,7 +170,7 @@ export function registerSceneCommands(
     .option("--mode <auto|i2v|ref2va>", "Mode strategy", "i2v")
     .option(
       "--keyframes <rich|balanced|first_only>",
-      "Keyframe strategy (defaults to rich for live_action_vertical, balanced otherwise)"
+      "Keyframe strategy (default: balanced)"
     )
     .option("--long-take <auto|none|more>", "Long take strategy", "auto")
     .option("--style-hint <text>", "Extra style hint")

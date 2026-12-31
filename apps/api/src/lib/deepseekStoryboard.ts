@@ -113,7 +113,7 @@ export async function generateEpisodeStoryboardWithAssets(
     ? "i2v"
     : (input.modeStrategy ?? "i2v");
   const keyframeStrategy: StoryboardKeyframeStrategy =
-    input.keyframeStrategy ?? (isLiveActionVertical ? "rich" : "balanced");
+    input.keyframeStrategy ?? "balanced";
   const longTakeStrategy: StoryboardLongTakeStrategy =
     input.longTakeStrategy ?? "auto";
   const hasCharacters = input.characters.length > 0;
@@ -145,10 +145,10 @@ export async function generateEpisodeStoryboardWithAssets(
       ? "   - 当 mode=\"i2v\" 时（关键帧策略：仅首帧）：每个 i2v 镜头只规划 1 张首帧（keyframes 仅包含 1 项 role=\"first\"），不要额外添加 middle 或 last。"
       : keyframeStrategy === "balanced"
         ? [
-            "   - 当 mode=\"i2v\" 时（关键帧策略：适度多帧，默认推荐），支持为单镜规划 1~3 张关键帧（必有首帧 role=\"first\"，可选 1 张中间帧 role=\"middle\" 带 position 1~99，可选 1 张尾帧 role=\"last\"），目标让整集约 30%~45% 的 i2v 镜头使用多帧：",
-            "     * 仅首帧（1 帧，占 55%~70%）：适用于 3~5 秒常规镜头、单一连续动作、轻微表情变化或画外音静帧微推；",
-            "     * 首帧 + 尾帧（2 帧）：适用于同一机位下人物姿态、表情、动作幅度或道具状态有明显起止反差、需要精准落点的镜头；",
-            "     * 首帧 + 中间帧 + 尾帧（3 帧）：仅限 ≥7 秒的核心高潮长镜或包含 2 个以上关键动作转折节点的高光镜头（中间帧标明 position 如 40~60），切忌滥用 3 帧。",
+            "   - 当 mode=\"i2v\" 时（关键帧策略：精准克制多帧，默认推荐），支持为单镜规划 1~3 张关键帧（必有首帧 role=\"first\"，可选 1 张中间帧 role=\"middle\" 带 position 1~99，可选 1 张尾帧 role=\"last\"），目标让整集/本场约 25%~40% 的 i2v 镜头使用多帧，严格省图控时：",
+            "     * 【单首帧红线（占 60%~75%）】：凡是纯对白正反打、微表情变化（冷笑/皱眉/眼神微动/轻微转头/眨眼/落泪）、静态立像、情绪反应、常规 3~5 秒短镜或画外音静帧微推，严禁加 middle/last 尾帧，一律仅配 1 张首帧让 H3 自然表演；",
+            "     * 首帧 + 尾帧（2 帧）：仅限同一机位下发生「大幅肢体位移/姿态切换」（如蹲下捡物→起身、推门入画→落座）或「关键道具状态变化」（如掏出支票甩出、测谎钟亮红警报、翻开契约拍桌）的镜头；",
+            "     * 首帧 + 中间帧 + 尾帧（3 帧）：仅限 ≥7 秒的核心高潮长镜且包含 2 个以上明显物理动作/道具状态转折节点的高光镜头（中间帧标明 position 如 40~60），切忌滥用 3 帧。",
           ].join("\n")
         : [
             "   - 当 mode=\"i2v\" 时（关键帧策略：丰富多帧，积极锚定画面演进），每个 i2v 镜头可规划 1~3 张关键帧（必有首帧 role=\"first\"，可选 1 张中间帧 role=\"middle\" 带 position 1~99，可选 1 张尾帧 role=\"last\"）。请积极利用多关键帧提升 MiniMax H3 视频的动作可控性与剧情张力，目标让整集约 60%~75% 的 i2v 镜头使用 2~3 张关键帧：",
@@ -161,8 +161,8 @@ export async function generateEpisodeStoryboardWithAssets(
     longTakeStrategy === "none"
       ? "   - 接力长镜头策略（none：不自动规划）：除非故事概要中显式要求某段落做一镜到底/接力长镜头，否则全部镜头设 continueFromPrev=false。"
       : longTakeStrategy === "more"
-        ? "   - 接力长镜头策略（more：积极规划）：请积极在连续对话、追逐/互动戏与核心高潮段落规划多组 2~3 段连续的 7~10 秒接力长镜头（每组总长约 15~27 秒）。每组第 1 段设 continueFromPrev=false（可按需配 last 尾帧）；第 2~3 段设 continueFromPrev=true（首帧由上段成片真实尾帧自动接力，无需单独出 first 图，imagePrompt/first 与上段末尾画面保持一致，同时鼓励按需配备 last 尾帧或 middle+last 锚定长镜落点，防止长镜后半段漂移；videoPrompt 紧接上段末尾动作与运镜无缝推进，不切机位）。若故事概要明确说明不需要长镜头则优先遵从故事概要。"
-        : "   - 接力长镜头策略（auto：自动规划）：当整集/本场目标时长 ≥45 秒（或故事概要显式要求长镜头）时，自动在核心高潮、连续走位或连续对话段落规划 1~2 组 2~3 段连续的 6~10 秒接力长镜头（每组总长约 15~27 秒）：每组第 1 段设 continueFromPrev=false（配 last 交接尾帧）；第 2~3 段设 continueFromPrev=true（首帧由上段成片真实尾帧自动接力，无需单独出 first 图，imagePrompt/first 与上段末尾画面保持一致，同时允许按需配备 last 尾帧或 middle+last 锚定长镜落点，防止长镜后半段漂移；videoPrompt 紧接上段末尾动作与运镜无缝推进，不切机位）。常规换机位硬切一律设 continueFromPrev=false。若故事概要明确指定或禁止长镜头，优先遵从故事概要。";
+        ? "   - 接力长镜头策略（more：积极规划）：请积极在连续对话、追逐/互动戏与核心高潮段落规划多组 2~3 段连续的 7~10 秒接力长镜头（每组总长约 15~27 秒）。每组第 1 段设 continueFromPrev=false；第 2~3 段设 continueFromPrev=true（首帧由上段成片真实尾帧自动接力，无需单独出 first 图，imagePrompt/first 与上段末尾画面保持一致；默认不强配 middle/last 尾帧以节省出图，仅当该接力段本身包含大幅位移或关键道具状态变化时才配 1 张 last 落点帧；videoPrompt 紧接上段末尾动作与运镜无缝推进，不切机位）。若故事概要明确说明不需要长镜头则优先遵从故事概要。"
+        : "   - 接力长镜头策略（auto：自动规划）：当整集/本场目标时长 ≥45 秒（或故事概要显式要求长镜头）时，自动在核心高潮、连续走位或连续对话段落规划 1~2 组 2~3 段连续的 6~10 秒接力长镜头（每组总长约 15~27 秒）：每组第 1 段设 continueFromPrev=false；第 2~3 段设 continueFromPrev=true（首帧由上段成片真实尾帧自动接力，无需单独出 first 图，imagePrompt/first 与上段末尾画面保持一致；默认不强配 middle/last 尾帧以节省出图，仅当该接力段本身包含大幅位移或关键道具状态变化时才配 1 张 last 落点帧；videoPrompt 紧接上段末尾动作与运镜无缝推进，不切机位）。常规换机位硬切一律设 continueFromPrev=false。若故事概要明确指定或禁止长镜头，优先遵从故事概要。";
 
   const ar = describeAspectRatio(
     input.aspectRatio?.width,
@@ -202,7 +202,7 @@ export async function generateEpisodeStoryboardWithAssets(
           "   - 全部镜头强制使用 i2v（禁用 ref2va 防止真人换脸漂移）。",
           "   - 镜头语言优先中近景（medium close-up）、特写（close-up）与正反打（shot-reverse-shot），充分利用竖屏纵向构图突出人物微表情与情绪冲突，克制大远景与多人复杂手部接触动作（降低真人肢体畸变风险）。",
           "   - 节奏采用「强冲突快切 + 核心接力长镜」结合：常规对白正反打控制在 4~7 秒快切，每 2~3 镜制造一次情绪递进或信息反转；同时当本场/本集目标时长 ≥60 秒且 longTakeStrategy 非 none 时，必须包含 1~2 组 2~3 段连续的 6~9 秒接力长镜头（continueFromPrev=true，总长约 15~25 秒，用于连续入场走位、压迫逼近或高潮反转一镜到底推进），严禁整场 0 组接力长镜。",
-          "   - 接力长镜后续段（continueFromPrev=true）首帧沿用上段成片尾帧，但鼓励配备 last（或 middle+last）锁死长镜落点以降低真人动作与表情漂移。",
+          "   - 关键帧严控出图成本：纯对白与微表情变化一律只用 1 张首帧；仅大幅肢体位移或关键道具状态变化才加尾帧；接力后续段（continueFromPrev=true）默认不强配尾帧（仅当该段含大幅位移或道具状态切换时才配 1 张 last 落点）。",
           "   - 关键帧 imagePrompt 强调真实电影实景摄影质感、自然皮肤纹理、真实环境光影，绝不写网红磨皮、棚拍白底或动漫风格。",
         ]
       : []),

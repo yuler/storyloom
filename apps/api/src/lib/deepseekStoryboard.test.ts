@@ -386,7 +386,7 @@ describe("generateEpisodeStoryboard", () => {
       }) as typeof fetch
     );
 
-    expect(balancedSystem).toContain("适度多帧");
+    expect(balancedSystem).toContain("精准克制多帧");
     expect(balancedSystem).toContain("同镜多帧红线");
     expect(balancedSystem).toContain("接力长镜头策略（more：积极规划）");
     expect(balancedShots[0].keyframes?.map((k) => k.role)).toEqual([
@@ -438,7 +438,7 @@ describe("generateEpisodeStoryboard", () => {
     expect(firstOnlyShots[0].keyframes?.map((k) => k.role)).toEqual(["first"]);
   });
 
-  it("defaults live_action_vertical to rich keyframes and enforces chained long takes per >=60s scene", async () => {
+  it("defaults live_action_vertical to balanced lean keyframes and enforces chained long takes per >=60s scene", async () => {
     process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
     let capturedSystem = "";
 
@@ -493,8 +493,9 @@ describe("generateEpisodeStoryboard", () => {
       }) as typeof fetch
     );
 
-    expect(capturedSystem).toContain("丰富多帧");
+    expect(capturedSystem).toContain("精准克制多帧");
+    expect(capturedSystem).toContain("纯对白正反打、微表情变化");
     expect(capturedSystem).toContain("严禁整场 0 组接力长镜");
-    expect(capturedSystem).toContain("鼓励配备 last（或 middle+last）锁死长镜落点");
+    expect(capturedSystem).toContain("默认不强配尾帧");
   });
 });
