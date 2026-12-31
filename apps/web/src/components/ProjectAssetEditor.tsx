@@ -3,6 +3,7 @@ import {
   describeAspectRatio,
   PROJECT_ASSET_KIND_LABELS,
   type ProjectAsset,
+  type ProjectAssetImage,
   type ProjectAssetKind,
 } from "@storyloom/shared";
 import { Check, Copy, ImagePlus, Loader2, Star, Trash2 } from "lucide-react";
@@ -38,6 +39,7 @@ export interface ProjectAssetEditorProps {
   onUploadFile: (file: File) => void;
   onSetDefaultImage: (imageId: string) => void;
   onDeleteImage: (imageId: string) => void;
+  onPreviewImage?: (image: ProjectAssetImage) => void;
 }
 
 export function ProjectAssetEditor({
@@ -52,6 +54,7 @@ export function ProjectAssetEditor({
   onUploadFile,
   onSetDefaultImage,
   onDeleteImage,
+  onPreviewImage,
 }: ProjectAssetEditorProps) {
   const [name, setName] = useState(asset.name);
   const [description, setDescription] = useState(asset.description);
@@ -191,10 +194,13 @@ export function ProjectAssetEditor({
                   img.isDefault ? "ring-2 ring-primary" : ""
                 }`}
               >
-                <div
+                <button
+                  type="button"
+                  disabled={!onPreviewImage || !img.assetUrl}
+                  onClick={() => onPreviewImage?.(img)}
                   className={`flex w-full items-center justify-center bg-muted ${
                     img.assetUrl ? "" : "aspect-video"
-                  }`}
+                  } ${onPreviewImage ? "cursor-pointer" : "cursor-default"}`}
                 >
                   {img.assetUrl && (
                     <img
@@ -203,7 +209,7 @@ export function ProjectAssetEditor({
                       className="block h-auto max-h-72 w-full object-contain"
                     />
                   )}
-                </div>
+                </button>
                 <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px]">
                   <span className="truncate text-muted-foreground">
                     {img.label}
