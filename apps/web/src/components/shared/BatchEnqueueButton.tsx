@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   getActiveGenerations,
   type EnqueueFilter,
@@ -119,36 +119,36 @@ export function BatchEnqueueButton({
       {
         filter: "needs_rerun",
         shortcut: "1",
-        label: "仅重跑「待重跑」",
-        desc: "把标记不满意的镜头一键加入队列",
+        label: "待重跑",
+        desc: "仅入队标记为待重跑的镜头",
         count: counts.needs_rerun,
       },
       {
         filter: "needs_rerun_and_pending",
         shortcut: "2",
-        label: "重跑「待重跑 + 待定」",
-        desc: "包含待重跑和待定镜头",
+        label: "待重跑 + 待定",
+        desc: "入队待重跑和待定的镜头",
         count: counts.needs_rerun_and_pending,
       },
       {
         filter: "unrendered",
         shortcut: "3",
-        label: "补跑未出片镜头",
+        label: "未出片",
         desc: "仅尚未生成可用视频的镜头",
         count: counts.unrendered,
       },
       {
         filter: "not_ok",
         shortcut: "4",
-        label: "重跑全部未 OK 镜头",
+        label: "未 OK",
         desc: "跳过已标记 OK 的镜头",
         count: counts.not_ok,
       },
       {
         filter: "all",
         shortcut: "5",
-        label: "全集全部生成",
-        desc: "无论状态，本集全部镜头入队",
+        label: "全部镜头",
+        desc: "无论状态，本集全部入队",
         count: counts.all,
       },
     ],
@@ -301,39 +301,44 @@ export function BatchEnqueueButton({
           ref={menuRef}
           role="menu"
           tabIndex={-1}
-          className="absolute right-0 top-full z-50 mt-1.5 w-72 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
+          className="absolute right-0 top-full z-50 mt-1.5 w-56 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
         >
           <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
-            选择批量入队范围
+            入队范围
           </div>
           {options.map((opt, idx) => (
-            <button
-              key={opt.filter}
-              ref={(el) => {
-                itemRefs.current[idx] = el;
-              }}
-              type="button"
-              role="menuitem"
-              disabled={opt.count === 0}
-              onClick={() => {
-                setOpen(false);
-                onEnqueue(opt.filter);
-              }}
-              className="flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <div className="min-w-0">
-                <div className="text-xs font-medium">{opt.label}</div>
-                <div className="text-[10px] text-muted-foreground">
-                  {opt.desc}
-                </div>
-              </div>
-              <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-foreground">
-                  {opt.count}
+            <Fragment key={opt.filter}>
+              {opt.filter === "all" && (
+                <div
+                  role="separator"
+                  className="my-1 border-t border-border/60"
+                />
+              )}
+              <button
+                ref={(el) => {
+                  itemRefs.current[idx] = el;
+                }}
+                type="button"
+                role="menuitem"
+                title={opt.desc}
+                disabled={opt.count === 0}
+                onClick={() => {
+                  setOpen(false);
+                  onEnqueue(opt.filter);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span className="truncate text-xs font-medium">
+                  {opt.label}
                 </span>
-                <ShortcutKbd keys={opt.shortcut} />
-              </div>
-            </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-foreground">
+                    {opt.count}
+                  </span>
+                  <ShortcutKbd keys={opt.shortcut} />
+                </div>
+              </button>
+            </Fragment>
           ))}
         </div>
       )}
