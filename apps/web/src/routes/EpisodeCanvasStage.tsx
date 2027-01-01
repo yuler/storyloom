@@ -19,6 +19,7 @@ import {
   type CanvasReviewFilter,
 } from "@/components/canvas/CanvasContext";
 import { StoryCanvas } from "@/components/canvas/StoryCanvas";
+import type { EpisodeHeaderStatsValue } from "@/components/shared/EpisodeHeaderStats";
 import { VIRTUAL_ASSET_PREFIX } from "@/components/canvas/nodes/ProjectAssetNode";
 import { InspectorPanel } from "@/components/inspector/InspectorPanel";
 import type { ConfirmOptions } from "@/components/ui/confirm-dialog";
@@ -39,6 +40,7 @@ interface EpisodeCanvasStageProps {
   activeProject: ProjectWithEpisodes;
   activeEpisode: EpisodeDetail | null;
   activeSceneId?: string | null;
+  headerStats?: EpisodeHeaderStatsValue | null;
   episodeId?: string;
   isEpisodePending: boolean;
   charactersById: Map<string, Character>;
@@ -75,6 +77,7 @@ export function EpisodeCanvasStage({
   activeProject,
   activeEpisode,
   activeSceneId = null,
+  headerStats = null,
   episodeId,
   isEpisodePending,
   charactersById,
@@ -459,6 +462,7 @@ export function EpisodeCanvasStage({
               activeEpisode?.name ?? activeEpisodeSummary?.name ?? "加载中..."
             }
             projectName={activeProject.name}
+            headerStats={headerStats}
             isLoading={!activeEpisode || isEpisodePending}
             nodes={canvas.nodes}
             edges={canvas.edges}

@@ -20,6 +20,10 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import {
+  EpisodeHeaderStats,
+  type EpisodeHeaderStatsValue,
+} from "@/components/shared/EpisodeHeaderStats";
 import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -50,6 +54,7 @@ import { useStoryboardPlannerState } from "./useStoryboardPlannerState";
 interface StoryboardPlannerProps {
   project: Project;
   episode: EpisodeDetail;
+  headerStats?: EpisodeHeaderStatsValue | null;
   shotPlans: StoryboardShotPlan[];
   characters: Character[];
   charactersById: ReadonlyMap<string, Character>;
@@ -109,6 +114,7 @@ interface StoryboardPlannerProps {
 export function StoryboardPlanner({
   project,
   episode,
+  headerStats = null,
   shotPlans,
   characters,
   charactersById,
@@ -287,43 +293,22 @@ export function StoryboardPlanner({
     <div className="flex min-h-0 flex-1 flex-col bg-muted/15">
       <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
         <SidebarExpandButton />
-        <button
-          type="button"
-          onClick={onInspectEpisode}
-          title={`${project.name} / ${episode.name} · 分集设置`}
-          className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
-        >
-          <span className="hidden max-w-[55%] truncate text-muted-foreground @[520px]:block">
-            {project.name}
-          </span>
-          <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
-          <span className="truncate font-semibold">{episode.name}</span>
-          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
-
-        {state.shots.length > 0 && (
-          <div className="hidden items-center gap-2 text-[11px] text-muted-foreground lg:flex">
-            <span>共 {state.shots.length} 镜</span>
-            <span>·</span>
-            <span>约 {state.plannedTotalSec} 秒</span>
-            {state.ref2vaCount > 0 && (
-              <>
-                <span>·</span>
-                <span>
-                  {state.i2vShots.length} i2v / {state.ref2vaCount} ref2va
-                </span>
-              </>
-            )}
-            {state.i2vShots.length > 0 && (
-              <>
-                <span>·</span>
-                <span>
-                  关键帧 {state.uploadedCount}/{state.totalKeyframeCount}
-                </span>
-              </>
-            )}
-          </div>
-        )}
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button
+            type="button"
+            onClick={onInspectEpisode}
+            title={`${project.name} / ${episode.name} · 分集设置`}
+            className="flex min-w-0 shrink items-center gap-2 hover:text-primary"
+          >
+            <span className="hidden max-w-[260px] truncate text-muted-foreground @[520px]:block">
+              {project.name}
+            </span>
+            <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
+            <span className="truncate font-semibold">{episode.name}</span>
+            <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          <EpisodeHeaderStats stats={headerStats} />
+        </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <EpisodeViewTabs

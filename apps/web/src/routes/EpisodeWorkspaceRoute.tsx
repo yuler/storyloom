@@ -22,6 +22,11 @@ import {
 } from "react-router";
 import { EpisodeStitchDialog } from "@/components/export/EpisodeStitchDialog";
 import { PolishWorkspace } from "@/components/polish/PolishWorkspace";
+import {
+  computeEpisodeHeaderStats,
+  type CanvasGraphLike,
+  type EpisodeHeaderStatsValue,
+} from "@/components/shared/EpisodeHeaderStats";
 import { EpisodeStoryDialog } from "@/components/shared/EpisodeStoryDialog";
 import { QueryErrorState } from "@/components/shared/QueryErrorState";
 import { SceneBar } from "@/components/shared/SceneBar";
@@ -408,6 +413,101 @@ export function EpisodeWorkspaceRoute() {
     [activeProject?.cast, activeEpisode?.storyboard]
   );
 
+  const liveCanvasGraph = useMemo<CanvasGraphLike>(
+    () => ({ nodes: canvas.nodes, edges: canvas.edges }),
+    [canvas.nodes, canvas.edges]
+  );
+
+  const fullEpisodeStats = useMemo(() => {
+    if (!activeEpisode) return null;
+    const canvases: CanvasGraphLike[] =
+      scenes.length > 0
+        ? scenes.map((sc) =>
+            activeScene && sc.id === activeScene.id
+              ? liveCanvasGraph
+              : {
+                  nodes: sc.canvas.nodes as CanvasGraphLike["nodes"],
+                  edges: sc.canvas.edges,
+                }
+          )
+        : [liveCanvasGraph];
+    return computeEpisodeHeaderStats({
+      shots: activeEpisode.shots,
+      canvases,
+      generationsByShotId,
+      defaultFps: videoDefaults.fps,
+      defaultLength: videoDefaults.length,
+    });
+  }, [
+    activeEpisode,
+    scenes,
+    activeScene,
+    liveCanvasGraph,
+    generationsByShotId,
+    videoDefaults.fps,
+    videoDefaults.length,
+  ]);
+
+  const scopedHeaderStats = useMemo<EpisodeHeaderStatsValue | null>(() => {
+    if (!activeEpisode || !fullEpisodeStats) return null;
+    if (scenes.length <= 1 || !activeScene || !scopedEpisode) {
+      return { current: fullEpisodeStats };
+    }
+    const current = computeEpisodeHeaderStats({
+      shots: scopedEpisode.shots,
+      canvases: [liveCanvasGraph],
+      generationsByShotId,
+      defaultFps: videoDefaults.fps,
+      defaultLength: videoDefaults.length,
+    });
+    return {
+      current,
+      total: fullEpisodeStats,
+      scopeLabel: "本场",
+    };
+  }, [
+    activeEpisode,
+    fullEpisodeStats,
+    scenes.length,
+    activeScene,
+    scopedEpisode,
+    liveCanvasGraph,
+    generationsByShotId,
+    videoDefaults.fps,
+    videoDefaults.length,
+  ]);
+
+  const reviewHeaderStats = useMemo<EpisodeHeaderStatsValue | null>(() => {
+    if (!activeEpisode || !fullEpisodeStats) return null;
+    if (scenes.length <= 1 || !reviewSceneId || !reviewEpisode) {
+      return { current: fullEpisodeStats };
+    }
+    const targetCanvas = reviewCanvas.reviewSceneCanvases.get(reviewSceneId);
+    const current = computeEpisodeHeaderStats({
+      shots: reviewEpisode.shots,
+      canvases: targetCanvas ? [targetCanvas] : [liveCanvasGraph],
+      generationsByShotId,
+      defaultFps: videoDefaults.fps,
+      defaultLength: videoDefaults.length,
+    });
+    return {
+      current,
+      total: fullEpisodeStats,
+      scopeLabel: "本场",
+    };
+  }, [
+    activeEpisode,
+    fullEpisodeStats,
+    scenes.length,
+    reviewSceneId,
+    reviewEpisode,
+    reviewCanvas.reviewSceneCanvases,
+    liveCanvasGraph,
+    generationsByShotId,
+    videoDefaults.fps,
+    videoDefaults.length,
+  ]);
+
   if (rawView === "polish" && params.projectId && episodeId) {
     return (
       <Navigate
@@ -486,6 +586,7 @@ export function EpisodeWorkspaceRoute() {
           <PolishWorkspace
             project={activeProject}
             episode={reviewEpisode}
+            headerStats={reviewHeaderStats}
             nodes={canvas.nodes}
             edges={canvas.edges}
             sceneCanvases={reviewCanvas.reviewSceneCanvases}
@@ -574,6 +675,7 @@ export function EpisodeWorkspaceRoute() {
           <StoryboardPlanner
             project={activeProject}
             episode={scopedEpisode}
+            headerStats={scopedHeaderStats}
             shotPlans={storyboard.shotPlans}
             characters={characters}
             charactersById={charactersById}
@@ -639,6 +741,7 @@ export function EpisodeWorkspaceRoute() {
           activeProject={activeProject}
           activeEpisode={scopedEpisode}
           activeSceneId={scenes.length > 1 ? (activeScene?.id ?? null) : null}
+          headerStats={scopedHeaderStats}
           episodeId={episodeId}
           isEpisodePending={episodeQuery.isPending}
           charactersById={charactersById}

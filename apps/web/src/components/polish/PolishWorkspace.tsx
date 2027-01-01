@@ -29,6 +29,10 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import {
+  EpisodeHeaderStats,
+  type EpisodeHeaderStatsValue,
+} from "@/components/shared/EpisodeHeaderStats";
 import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
@@ -50,6 +54,7 @@ import { useReviewProgress } from "./useReviewProgress";
 interface PolishWorkspaceProps {
   project: Project;
   episode: EpisodeDetail;
+  headerStats?: EpisodeHeaderStatsValue | null;
   nodes: StoryFlowNode[];
   edges: Edge[];
   sceneCanvases?: ReadonlyMap<
@@ -114,6 +119,7 @@ interface PolishWorkspaceProps {
 export function PolishWorkspace({
   project,
   episode,
+  headerStats = null,
   nodes,
   edges,
   sceneCanvases,
@@ -340,19 +346,22 @@ export function PolishWorkspace({
     <div className="flex min-h-0 flex-1 @container flex-col bg-background">
       <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
         <SidebarExpandButton />
-        <button
-          type="button"
-          onClick={() => onInspectEpisode(selectedShot?.sceneId)}
-          title={`${project.name} / ${episode.name} · 分集设置`}
-          className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
-        >
-          <span className="hidden max-w-[45%] truncate text-muted-foreground @[560px]:block">
-            {project.name}
-          </span>
-          <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[560px]:block" />
-          <span className="truncate font-semibold">{episode.name}</span>
-          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onInspectEpisode(selectedShot?.sceneId)}
+            title={`${project.name} / ${episode.name} · 分集设置`}
+            className="flex min-w-0 shrink items-center gap-2 hover:text-primary"
+          >
+            <span className="hidden max-w-[260px] truncate text-muted-foreground @[560px]:block">
+              {project.name}
+            </span>
+            <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[560px]:block" />
+            <span className="truncate font-semibold">{episode.name}</span>
+            <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          <EpisodeHeaderStats stats={headerStats} />
+        </div>
 
         {discardedStats.count > 0 && (
           <Button

@@ -59,6 +59,10 @@ import {
   countPolishAttention,
   EpisodeViewTabs,
 } from "@/components/shared/EpisodeViewTabs";
+import {
+  EpisodeHeaderStats,
+  type EpisodeHeaderStatsValue,
+} from "@/components/shared/EpisodeHeaderStats";
 import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -96,6 +100,7 @@ const NODE_TYPES: NodeTypes = {
 interface StoryCanvasProps {
   episodeName: string;
   projectName: string;
+  headerStats?: EpisodeHeaderStatsValue | null;
   isLoading?: boolean;
   nodes: StoryFlowNode[];
   edges: Edge[];
@@ -142,6 +147,7 @@ interface StoryCanvasProps {
 export const StoryCanvas = memo(function StoryCanvas({
   episodeName,
   projectName,
+  headerStats = null,
   isLoading = false,
   nodes,
   edges,
@@ -419,19 +425,22 @@ export const StoryCanvas = memo(function StoryCanvas({
     >
       <header className="@container flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 text-[13px]">
         <SidebarExpandButton />
-        <button
-          type="button"
-          onClick={onInspectEpisode}
-          title={`${projectName} / ${episodeName} · 分集设置`}
-          className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
-        >
-          <span className="hidden max-w-[55%] truncate text-muted-foreground @[520px]:block">
-            {projectName}
-          </span>
-          <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
-          <span className="truncate font-semibold">{episodeName}</span>
-          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button
+            type="button"
+            onClick={onInspectEpisode}
+            title={`${projectName} / ${episodeName} · 分集设置`}
+            className="flex min-w-0 shrink items-center gap-2 hover:text-primary"
+          >
+            <span className="hidden max-w-[260px] truncate text-muted-foreground @[520px]:block">
+              {projectName}
+            </span>
+            <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground @[520px]:block" />
+            <span className="truncate font-semibold">{episodeName}</span>
+            <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          <EpisodeHeaderStats stats={headerStats} />
+        </div>
         <span
           role="status"
           aria-live="polite"

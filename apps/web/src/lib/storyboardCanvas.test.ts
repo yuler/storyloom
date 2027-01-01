@@ -109,9 +109,8 @@ describe("storyboardCanvas", () => {
     );
     expect(shot2Placeholder).toBeDefined();
     const charNode = res.nodes.find((n) => n.type === "character");
-    expect(charNode?.type === "character" && charNode.data.imageIds).toEqual([
-      "img_portrait_1",
-    ]);
+    // Without a shot-level override, imageIds is omitted so the node dynamically inherits episode/project styling.
+    expect(charNode?.type === "character" ? charNode.data.imageIds : null).toBeUndefined();
 
     // Uploading image for shot_2 later should fill the existing placeholder ImageNode in place
     const afterUpload = upsertShotImageOnCanvas({
