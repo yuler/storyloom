@@ -7,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
+import { Kbd, ShortcutToken } from "@/components/ui/kbd";
 import { hasOpenModalDialog, isEditableTarget, useHotkeys } from "@/hooks/useHotkeys";
 import {
   usePendingChord,
@@ -54,9 +54,10 @@ function ShortcutKeys({ item }: { item: ShortcutEntry }) {
               {sep === "then" ? "→" : sep}
             </span>
           )}
-          <Kbd className="h-5 min-w-5 bg-background px-1.5 text-[11px] text-foreground">
-            {formatShortcutToken(token)}
-          </Kbd>
+          <ShortcutToken
+            token={token}
+            className="h-5 min-w-5 bg-background px-1.5 text-[11px] text-foreground"
+          />
         </Fragment>
       ))}
     </span>
@@ -140,7 +141,9 @@ export function ShortcutHelpDialog({
                 快捷键指南
               </DialogTitle>
               <DialogDescription className="mt-1">
-                输入框内默认屏蔽普通快捷键（仅放行 Esc 失焦及 ⌘B / ⌘J 布局键），弹窗打开时自动暂停背景快捷键。
+                输入框内默认屏蔽普通快捷键（仅放行 Esc 失焦及{" "}
+                {formatShortcutToken("mod+B")} / {formatShortcutToken("mod+J")}{" "}
+                布局键），弹窗打开时自动暂停背景快捷键。
               </DialogDescription>
             </div>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs select-none hover:bg-muted/70">

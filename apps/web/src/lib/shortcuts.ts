@@ -35,25 +35,69 @@ export interface GChordItem {
   needsProject?: boolean;
 }
 
+export type ShortcutPlatform = "mac" | "windows" | "linux";
+
+export type ShortcutKeyIcon =
+  | "command"
+  | "control"
+  | "option"
+  | "shift"
+  | "windows"
+  | "backspace"
+  | "enter"
+  | "space"
+  | "arrow-left"
+  | "arrow-right"
+  | "arrow-up"
+  | "arrow-down";
+
+export interface ShortcutKeyPart {
+  /** Optional vector icon to render for modifier / special keys. */
+  icon?: ShortcutKeyIcon;
+  /** Accessible / plain-text label for this key part. */
+  label: string;
+  /** Render both the icon and text label (e.g. Space keycap). */
+  showLabelWithIcon?: boolean;
+}
+
+export function detectShortcutPlatform(
+  platformOverride?: string
+): ShortcutPlatform {
+  const raw =
+    platformOverride !== undefined
+      ? platformOverride
+      : typeof navigator === "undefined"
+        ? "MacIntel"
+        : ((navigator as Navigator & { userAgentData?: { platform?: string } })
+            .userAgentData?.platform ??
+          navigator.platform ??
+          navigator.userAgent ??
+          "");
+
+  if (/mac|iphone|ipad|ipod/i.test(raw)) return "mac";
+  if (/win/i.test(raw)) return "windows";
+  if (/linux|x11|cros/i.test(raw)) return "linux";
+  return "windows";
+}
+
 export function detectMacOS(): boolean {
-  if (typeof navigator === "undefined") return true;
-  const platform =
-    (navigator as Navigator & { userAgentData?: { platform?: string } })
-      .userAgentData?.platform ??
-    navigator.platform ??
-    navigator.userAgent ??
-    "";
-  return /mac|iphone|ipad|ipod/i.test(platform);
+  return detectShortcutPlatform() === "mac";
 }
 
 const MAC_TOKENS: Record<string, string> = {
   mod: "⌘",
   ctrl: "⌃",
   alt: "⌥",
+  meta: "⌘",
+  super: "⌘",
+  win: "⌘",
   shift: "⇧",
   backspace: "⌫",
   delete: "Del",
+  enter: "⏎",
+  return: "⏎",
   esc: "Esc",
+  escape: "Esc",
   space: "Space",
 };
 
@@ -61,25 +105,126 @@ const WIN_TOKENS: Record<string, string> = {
   mod: "Ctrl",
   ctrl: "Ctrl",
   alt: "Alt",
+  meta: "Win",
+  super: "Win",
+  win: "Win",
   shift: "Shift",
   backspace: "Backspace",
   delete: "Del",
+  enter: "Enter",
+  return: "Enter",
   esc: "Esc",
+  escape: "Esc",
   space: "Space",
 };
+
+const LINUX_TOKENS: Record<string, string> = {
+  ...WIN_TOKENS,
+  meta: "Super",
+  super: "Super",
+  win: "Super",
+};
+
+function resolvePlatform(
+  platformOrIsMac: ShortcutPlatform | boolean
+): ShortcutPlatform {
+  if (typeof platformOrIsMac === "boolean") {
+    return platformOrIsMac ? "mac" : "windows";
+  }
+  return platformOrIsMac;
+}
+
+/** Splits a canonical combo token like "mod+shift+Z" into structured visual parts. */
+export function parseShortcutToken(
+  token: string,
+  platform: ShortcutPlatform = detectShortcutPlatform()
+): ShortcutKeyPart[] {
+  const rawParts = token === "+" ? ["+"] : token.split("+");
+  return rawParts.map((raw) => {
+    const part = raw.trim();
+    const lower = part.toLowerCase();
+
+    if (lower === "mod") {
+      return platform === "mac"
+        ? { icon: "command", label: "⌘" }
+        : { label: "Ctrl" };
+    }
+    if (lower === "ctrl") {
+      return platform === "mac"
+        ? { icon: "control", label: "⌃" }
+        : { label: "Ctrl" };
+    }
+    if (lower === "alt") {
+      return platform === "mac"
+        ? { icon: "option", label: "⌥" }
+        : { label: "Alt" };
+    }
+    if (lower === "meta" || lower === "super" || lower === "win") {
+      if (platform === "mac") return { icon: "command", label: "⌘" };
+      if (platform === "windows") return { icon: "windows", label: "Win" };
+      return { label: "Super" };
+    }
+    if (lower === "shift") {
+      return {
+        icon: "shift",
+        label: platform === "mac" ? "⇧" : "Shift",
+      };
+    }
+    if (lower === "backspace") {
+      return {
+        icon: "backspace",
+        label: platform === "mac" ? "⌫" : "Backspace",
+      };
+    }
+    if (lower === "delete" || lower === "del") {
+      return { label: "Del" };
+    }
+    if (lower === "enter" || lower === "return") {
+      return {
+        icon: "enter",
+        label: platform === "mac" ? "⏎" : "Enter",
+      };
+    }
+    if (lower === "esc" || lower === "escape") {
+      return { label: "Esc" };
+    }
+    if (lower === "space") {
+      return { icon: "space", label: "Space", showLabelWithIcon: true };
+    }
+    if (part === "←" || lower === "arrowleft" || lower === "left") {
+      return { icon: "arrow-left", label: "←" };
+    }
+    if (part === "→" || lower === "arrowright" || lower === "right") {
+      return { icon: "arrow-right", label: "→" };
+    }
+    if (part === "↑" || lower === "arrowup" || lower === "up") {
+      return { icon: "arrow-up", label: "↑" };
+    }
+    if (part === "↓" || lower === "arrowdown" || lower === "down") {
+      return { icon: "arrow-down", label: "↓" };
+    }
+    return { label: part };
+  });
+}
 
 /** Formats a single canonical combo string like "mod+shift+Z" into platform display text. */
 export function formatShortcutToken(
   token: string,
-  isMac: boolean = detectMacOS()
+  platformOrIsMac: ShortcutPlatform | boolean = detectShortcutPlatform()
 ): string {
-  const map = isMac ? MAC_TOKENS : WIN_TOKENS;
-  const parts = token.split("+");
+  const platform = resolvePlatform(platformOrIsMac);
+  const map =
+    platform === "mac"
+      ? MAC_TOKENS
+      : platform === "linux"
+        ? LINUX_TOKENS
+        : WIN_TOKENS;
+  const parts = token === "+" ? ["+"] : token.split("+");
   const mapped = parts.map((part) => {
     const lower = part.toLowerCase();
     return map[lower] ?? part;
   });
-  if (isMac) {
+  if (platform === "mac") {
     // Join compactly when leading parts are single-char Mac symbols (⌘, ⌃, ⌥, ⇧).
     let out = "";
     for (let i = 0; i < mapped.length; i += 1) {
@@ -97,9 +242,9 @@ export function formatShortcutToken(
 export function withShortcutTitle(
   label: string,
   shortcut: string,
-  isMac: boolean = detectMacOS()
+  platformOrIsMac: ShortcutPlatform | boolean = detectShortcutPlatform()
 ): string {
-  return `${label} (${formatShortcutToken(shortcut, isMac)})`;
+  return `${label} (${formatShortcutToken(shortcut, platformOrIsMac)})`;
 }
 
 export const G_CHORD_ITEMS: readonly GChordItem[] = [
