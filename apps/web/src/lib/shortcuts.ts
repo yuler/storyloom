@@ -208,9 +208,15 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       },
       {
         id: "pan",
-        keys: ["Space", "拖动"],
-        separator: "plus",
+        keys: ["滚轮 / 双指", "拖拽空白"],
+        separator: "or",
         desc: "平移画布",
+      },
+      {
+        id: "wheel-zoom",
+        keys: ["mod+滚轮", "双指捏合"],
+        separator: "or",
+        desc: "缩放画布（亦支持 Ctrl+滚轮）",
       },
       {
         id: "zoom",

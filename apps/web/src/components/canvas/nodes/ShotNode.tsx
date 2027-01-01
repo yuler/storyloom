@@ -211,7 +211,7 @@ export const ShotNode = memo(function ShotNode({
               value={draft}
               placeholder="编写分镜 prompt..."
               rows={1}
-              className="nodrag nowheel col-start-1 row-start-1 block h-full min-h-[3rem] w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-md border border-input bg-background/80 px-1.5 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+              className="nodrag col-start-1 row-start-1 block h-full min-h-[3rem] w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words rounded-md border border-input bg-background/80 px-1.5 py-1 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
               onClick={(e) => e.stopPropagation()}
               onFocus={() => setIsTextareaFocused(true)}
               onBlur={() => {
@@ -279,7 +279,7 @@ export const ShotNode = memo(function ShotNode({
                   value={subtitleDraft}
                   placeholder="台词字幕（无对白可留空）..."
                   rows={1}
-                  className="nodrag nowheel col-start-1 row-start-1 block h-full w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[11px] leading-snug text-foreground focus:outline-none"
+                  className="nodrag col-start-1 row-start-1 block h-full w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words border-0 bg-transparent p-0 text-[11px] leading-snug text-foreground focus:outline-none"
                   onClick={(e) => e.stopPropagation()}
                   onFocus={() => setIsSubtitleFocused(true)}
                   onBlur={() => {

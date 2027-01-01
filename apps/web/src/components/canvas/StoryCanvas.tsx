@@ -83,6 +83,7 @@ import { VideoNode } from "./nodes/VideoNode";
 const ASSET_CARD_WIDTH = 208;
 const ASSET_CARD_STEP = 232;
 const ASSET_ROW_OFFSET_Y = 400;
+const ZOOM_ACTIVATION_KEYS = ["Meta", "Control"];
 
 const NODE_TYPES: NodeTypes = {
   character: CharacterNode,
@@ -523,6 +524,11 @@ export const StoryCanvas = memo(function StoryCanvas({
             minZoom={0.05}
             proOptions={{ hideAttribution: true }}
             onlyRenderVisibleElements
+            panOnScroll
+            panOnScrollSpeed={1}
+            zoomOnScroll={false}
+            zoomOnPinch
+            zoomActivationKeyCode={ZOOM_ACTIVATION_KEYS}
             nodesDraggable={!locked}
             nodesConnectable={!locked}
             elementsSelectable={!locked}
