@@ -9,6 +9,7 @@ import {
   type GenerationView,
   type Project,
   type QueueSnapshot,
+  type Scene,
   type ShotKeyframePrompt,
   type ShotReviewStatus,
 } from "@storyloom/shared";
@@ -51,15 +52,21 @@ interface PolishWorkspaceProps {
   episode: EpisodeDetail;
   nodes: StoryFlowNode[];
   edges: Edge[];
+  sceneCanvases?: ReadonlyMap<
+    string,
+    { nodes: StoryFlowNode[]; edges: Edge[] }
+  >;
+  scenes?: Scene[];
+  showSceneDividers?: boolean;
   charactersById: Map<string, Character>;
   characterRefsContext?: ResolveNodeImagesContext;
   generationsByShotId: Map<string, GenerationView[]>;
   queue?: QueueSnapshot;
   textModelConfigured: boolean;
-  onOpenCanvas: () => void;
-  onJumpToCanvasNode: (nodeId: string) => void;
-  onOpenStoryboard: () => void;
-  onInspectEpisode: () => void;
+  onOpenCanvas: (sceneId?: string | null) => void;
+  onJumpToCanvasNode: (nodeId: string, sceneId?: string | null) => void;
+  onOpenStoryboard: (sceneId?: string | null) => void;
+  onInspectEpisode: (sceneId?: string | null) => void;
   onOpenStory: () => void;
   onOpenStitch: () => void;
   onUpdateShot: (
@@ -89,7 +96,11 @@ interface PolishWorkspaceProps {
   onSelectActiveVersion: (shotId: string, generationId: string) => void;
   onEnqueueEpisode: (filter: EnqueueFilter) => void;
   onEnqueueShot: (shotId: string) => void;
-  onUpdateImageNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
+  onUpdateImageNodeData: (
+    nodeId: string,
+    patch: Record<string, unknown>,
+    sceneId?: string | null
+  ) => void;
   onRemoveKeyframeSlot: (args: {
     shotId: string;
     shotNodeId: string;
@@ -105,6 +116,9 @@ export function PolishWorkspace({
   episode,
   nodes,
   edges,
+  sceneCanvases,
+  scenes,
+  showSceneDividers = false,
   charactersById,
   characterRefsContext,
   generationsByShotId,
@@ -156,7 +170,20 @@ export function PolishWorkspace({
     shotNodeIdByShotId,
     hasPendingToReview,
     jumpToNextPending,
-  } = useReviewProgress({ episode, nodes, edges, generationsByShotId });
+  } = useReviewProgress({
+    episode,
+    nodes,
+    edges,
+    sceneCanvases,
+    generationsByShotId,
+  });
+
+  const selectedSceneCanvas = useMemo(() => {
+    if (selectedShot?.sceneId && sceneCanvases?.has(selectedShot.sceneId)) {
+      return sceneCanvases.get(selectedShot.sceneId)!;
+    }
+    return { nodes, edges };
+  }, [selectedShot?.sceneId, sceneCanvases, nodes, edges]);
 
   const selectedGens = useMemo(
     () => (selectedShot ? (generationsByShotId.get(selectedShot.id) ?? []) : []),
@@ -315,7 +342,7 @@ export function PolishWorkspace({
         <SidebarExpandButton />
         <button
           type="button"
-          onClick={onInspectEpisode}
+          onClick={() => onInspectEpisode(selectedShot?.sceneId)}
           title={`${project.name} / ${episode.name} · 分集设置`}
           className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary"
         >
@@ -347,8 +374,8 @@ export function PolishWorkspace({
           <EpisodeViewTabs
             active="review"
             attentionCount={polishAttentionCount}
-            onSelectCanvas={onOpenCanvas}
-            onSelectStoryboard={onOpenStoryboard}
+            onSelectCanvas={() => onOpenCanvas(selectedShot?.sceneId)}
+            onSelectStoryboard={() => onOpenStoryboard(selectedShot?.sceneId)}
           />
 
           <EpisodeStoryButton
@@ -391,8 +418,8 @@ export function PolishWorkspace({
                 <PolishStage
                   shot={selectedShot}
                   shotNodeId={shotNodeIdByShotId.get(selectedShot.id)}
-                  nodes={nodes}
-                  edges={edges}
+                  nodes={selectedSceneCanvas.nodes}
+                  edges={selectedSceneCanvas.edges}
                   charactersById={charactersById}
                   characterRefsContext={characterRefsContext}
                   shotPositionLabel={`#${String(selectedFullIdx + 1).padStart(2, "0")} / ${orderedShots.length}`}
@@ -407,7 +434,9 @@ export function PolishWorkspace({
                   editorOpen={editorOpen}
                   onAutoAdvanceChange={setAutoAdvance}
                   onToggleEditor={() => setEditorOpen(!editorOpen)}
-                  onJumpToCanvasNode={onJumpToCanvasNode}
+                  onJumpToCanvasNode={(nodeId) =>
+                    onJumpToCanvasNode(nodeId, selectedShot.sceneId)
+                  }
                   onPrevShot={goPrevShot}
                   onNextShot={goNextShot}
                   onSelectActiveVersion={(genId) =>
@@ -433,7 +462,9 @@ export function PolishWorkspace({
                       title: discarded ? "已软作废该版本" : "已恢复该版本",
                     });
                   }}
-                  onUpdateImageNodeData={onUpdateImageNodeData}
+                  onUpdateImageNodeData={(nodeId, patch) =>
+                    onUpdateImageNodeData(nodeId, patch, selectedShot.sceneId)
+                  }
                   onRemoveKeyframeSlot={onRemoveKeyframeSlot}
                 />
 
@@ -446,7 +477,9 @@ export function PolishWorkspace({
                     inheritedLength={resolvedDefaults.length}
                     fps={resolvedDefaults.fps}
                     textModelConfigured={textModelConfigured}
-                    onJumpToCanvasNode={onJumpToCanvasNode}
+                    onJumpToCanvasNode={(nodeId) =>
+                      onJumpToCanvasNode(nodeId, selectedShot.sceneId)
+                    }
                     onUpdateShot={onUpdateShot}
                     onUpdateGenerationNote={(genId, note) =>
                       onUpdateGeneration(genId, { note })
@@ -460,6 +493,8 @@ export function PolishWorkspace({
 
           <PolishShotList
             shots={orderedShots}
+            scenes={scenes}
+            showSceneDividers={showSceneDividers}
             selectedShotId={selectedShot?.id ?? null}
             filter={filter}
             fps={resolvedDefaults.fps}

@@ -3,6 +3,7 @@ import {
   getActiveGenerations,
   hasNewVersionToReview,
   type GenerationView,
+  type Scene,
   type Shot,
   type ShotReviewStatus,
 } from "@storyloom/shared";
@@ -25,6 +26,8 @@ export type PolishFilter =
 
 interface PolishShotListProps {
   shots: Shot[];
+  scenes?: Scene[];
+  showSceneDividers?: boolean;
   selectedShotId: string | null;
   filter: PolishFilter;
   fps: number;
@@ -55,6 +58,8 @@ export function matchesPolishFilter(
 
 export function PolishShotList({
   shots,
+  scenes,
+  showSceneDividers = false,
   selectedShotId,
   filter,
   fps,
@@ -100,6 +105,7 @@ export function PolishShotList({
   const visibleShots = shots.filter((s) =>
     matchesPolishFilter(s, filter, generationsByShotId.get(s.id))
   );
+  const sceneById = new Map((scenes ?? []).map((sc) => [sc.id, sc]));
   const okPct = shots.length > 0 ? Math.round((counts.ok / shots.length) * 100) : 0;
 
   const filterPills: Array<{ key: PolishFilter; label: string; accent?: string }> = [
@@ -195,7 +201,13 @@ export function PolishShotList({
             当前筛选下没有镜头
           </div>
         ) : (
-          visibleShots.map((shot) => {
+          visibleShots.map((shot, visIdx) => {
+            const prevShot = visIdx > 0 ? visibleShots[visIdx - 1] : null;
+            const shotScene = shot.sceneId ? sceneById.get(shot.sceneId) : undefined;
+            const showDivider =
+              showSceneDividers &&
+              Boolean(shotScene) &&
+              shot.sceneId !== prevShot?.sceneId;
             const gens = generationsByShotId.get(shot.id);
             const activeGens = getActiveGenerations(gens);
             const labeled = labelGenerations(gens);
@@ -220,6 +232,7 @@ export function PolishShotList({
                 ? `${String(Math.round(frames / fps)).padStart(2, "0")}s`
                 : null;
             const tooltip = [
+              shotScene && showSceneDividers ? shotScene.title : null,
               `#${String(orderIdx).padStart(2, "0")} ${shot.name}`,
               shot.reviewNote?.trim() ? `备注：${shot.reviewNote.trim()}` : null,
               latestDone ? `${activeGens.length} 个可用版本` : "尚未出片",
@@ -228,22 +241,35 @@ export function PolishShotList({
               .join("\n");
 
             return (
-              <button
-                key={shot.id}
-                ref={(el) => {
-                  if (el) itemRefs.current.set(shot.id, el);
-                  else itemRefs.current.delete(shot.id);
-                }}
-                type="button"
-                title={tooltip}
-                onClick={() => onSelectShot(shot.id)}
-                className={cn(
-                  "group relative flex w-28 shrink-0 flex-col overflow-hidden rounded-md border bg-background text-left transition-all",
-                  isSelected
-                    ? "border-primary ring-2 ring-primary/40 shadow-xs"
-                    : "border-border hover:border-primary/50"
+              <div key={shot.id} className="flex shrink-0 items-stretch gap-1.5">
+                {showDivider && shotScene && (
+                  <div
+                    title={shotScene.title}
+                    className={cn(
+                      "flex shrink-0 flex-col items-center justify-center rounded-md border border-border/70 bg-muted/50 px-1.5 py-1 text-center",
+                      visIdx > 0 && "ml-1"
+                    )}
+                  >
+                    <span className="max-w-[68px] text-[10px] leading-tight font-medium text-muted-foreground line-clamp-3">
+                      {shotScene.title}
+                    </span>
+                  </div>
                 )}
-              >
+                <button
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(shot.id, el);
+                    else itemRefs.current.delete(shot.id);
+                  }}
+                  type="button"
+                  title={tooltip}
+                  onClick={() => onSelectShot(shot.id)}
+                  className={cn(
+                    "group relative flex w-28 shrink-0 flex-col overflow-hidden rounded-md border bg-background text-left transition-all",
+                    isSelected
+                      ? "border-primary ring-2 ring-primary/40 shadow-xs"
+                      : "border-border hover:border-primary/50"
+                  )}
+                >
                 {/* Color-coded NLE status strip */}
                 <div className={cn("h-0.5 w-full shrink-0", statusDot)} />
 
@@ -312,6 +338,7 @@ export function PolishShotList({
                   <ShotReviewBadge status={status} compact />
                 </div>
               </button>
+              </div>
             );
           })
         )}

@@ -74,14 +74,17 @@ export function EpisodeStitchDialog({
   onStitched,
 }: EpisodeStitchDialogProps) {
   const orderedShots = useMemo<Shot[]>(
-    () => orderEpisodeShots(episode.shots, episode.storyboard),
-    [episode.shots, episode.storyboard]
+    () => orderEpisodeShots(episode.shots, episode.storyboard, episode.scenes),
+    [episode.shots, episode.storyboard, episode.scenes]
   );
 
-  const activeVideoByShotId = useMemo(
-    () => resolveActiveVideoByShotId(episode.canvas, generations),
-    [episode.canvas, generations]
-  );
+  const activeVideoByShotId = useMemo(() => {
+    const canvases =
+      episode.scenes && episode.scenes.length > 1
+        ? episode.scenes.map((sc) => sc.canvas)
+        : [episode.canvas];
+    return resolveActiveVideoByShotId(canvases, generations);
+  }, [episode.canvas, episode.scenes, generations]);
 
   const [excludedShotIds, setExcludedShotIds] = useState<Set<string>>(
     () => new Set()

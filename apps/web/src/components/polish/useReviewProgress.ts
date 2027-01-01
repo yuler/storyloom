@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   hasNewVersionToReview,
+  orderEpisodeShots,
   readImageEdgeAnchor,
   type GenerationView,
   type Shot,
@@ -64,11 +65,16 @@ export function useReviewProgress({
   episode,
   nodes,
   edges,
+  sceneCanvases,
   generationsByShotId,
 }: {
   episode: EpisodeDetail;
   nodes: StoryFlowNode[];
   edges: Edge[];
+  sceneCanvases?: ReadonlyMap<
+    string,
+    { nodes: StoryFlowNode[]; edges: Edge[] }
+  >;
   generationsByShotId: Map<string, GenerationView[]>;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -79,32 +85,14 @@ export function useReviewProgress({
       : "all"
   );
 
-  const orderedShots = useMemo<Shot[]>(() => {
-    const sorted = [...episode.shots].sort(
-      (a, b) =>
-        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-        a.createdAt.localeCompare(b.createdAt)
-    );
-    const sbShots = episode.storyboard?.shots;
-    if (!sbShots || sbShots.length === 0) return sorted;
-
-    const byId = new Map(sorted.map((s) => [s.id, s]));
-    const ordered: Shot[] = [];
-    const seen = new Set<string>();
-    for (const sb of [...sbShots].sort((a, b) => a.order - b.order)) {
-      if (sb.syncedShotId) {
-        const row = byId.get(sb.syncedShotId);
-        if (row && !seen.has(row.id)) {
-          ordered.push(row);
-          seen.add(row.id);
-        }
-      }
-    }
-    for (const row of sorted) {
-      if (!seen.has(row.id)) ordered.push(row);
-    }
-    return ordered;
-  }, [episode.shots, episode.storyboard]);
+  const orderedShots = useMemo<Shot[]>(
+    () =>
+      orderEpisodeShots(episode.shots, {
+        scenes: episode.scenes,
+        storyboardShots: episode.storyboard?.shots,
+      }),
+    [episode.shots, episode.scenes, episode.storyboard]
+  );
 
   const [selection, setSelection] = useState<{
     episodeId: string;
@@ -216,43 +204,53 @@ export function useReviewProgress({
   ]);
 
   const { activeVersionByShotId, posterByShotId, shotNodeIdByShotId } = useMemo(() => {
-    const nodeById = new Map(nodes.map((n) => [n.id, n]));
-    const shotNodeToShotId = new Map<string, string>();
-    const shotIdToNodeId = new Map<string, string>();
-    const videoNodeActive = new Map<string, string>();
-
-    for (const node of nodes) {
-      if (node.type === "shot" && typeof node.data?.shotId === "string") {
-        shotNodeToShotId.set(node.id, node.data.shotId);
-        shotIdToNodeId.set(node.data.shotId, node.id);
-      } else if (
-        node.type === "video" &&
-        typeof node.data?.activeVersionId === "string"
-      ) {
-        videoNodeActive.set(node.id, node.data.activeVersionId);
-      }
-    }
-
     const activeMap = new Map<string, string>();
     const posterMap = new Map<string, string>();
     const fallbackPosterMap = new Map<string, string>();
+    const shotIdToNodeId = new Map<string, string>();
 
-    for (const edge of edges) {
-      const srcShotId = shotNodeToShotId.get(edge.source);
-      const vid = videoNodeActive.get(edge.target);
-      if (srcShotId && vid) activeMap.set(srcShotId, vid);
+    const canvases =
+      sceneCanvases && sceneCanvases.size > 0
+        ? Array.from(sceneCanvases.values())
+        : [{ nodes, edges }];
 
-      const targetShotId = shotNodeToShotId.get(edge.target);
-      if (targetShotId) {
-        const srcNode = nodeById.get(edge.source);
-        if (srcNode?.type === "image" && typeof srcNode.data?.assetUrl === "string") {
-          const anchor = readImageEdgeAnchor(
-            edge.data as Record<string, unknown> | undefined
-          );
-          if (anchor.role === "first") {
-            posterMap.set(targetShotId, srcNode.data.assetUrl);
-          } else if (!fallbackPosterMap.has(targetShotId)) {
-            fallbackPosterMap.set(targetShotId, srcNode.data.assetUrl);
+    for (const canvas of canvases) {
+      const nodeById = new Map(canvas.nodes.map((n) => [n.id, n]));
+      const shotNodeToShotId = new Map<string, string>();
+      const videoNodeActive = new Map<string, string>();
+
+      for (const node of canvas.nodes) {
+        if (node.type === "shot" && typeof node.data?.shotId === "string") {
+          shotNodeToShotId.set(node.id, node.data.shotId);
+          shotIdToNodeId.set(node.data.shotId, node.id);
+        } else if (
+          node.type === "video" &&
+          typeof node.data?.activeVersionId === "string"
+        ) {
+          videoNodeActive.set(node.id, node.data.activeVersionId);
+        }
+      }
+
+      for (const edge of canvas.edges) {
+        const srcShotId = shotNodeToShotId.get(edge.source);
+        const vid = videoNodeActive.get(edge.target);
+        if (srcShotId && vid) activeMap.set(srcShotId, vid);
+
+        const targetShotId = shotNodeToShotId.get(edge.target);
+        if (targetShotId) {
+          const srcNode = nodeById.get(edge.source);
+          if (
+            srcNode?.type === "image" &&
+            typeof srcNode.data?.assetUrl === "string"
+          ) {
+            const anchor = readImageEdgeAnchor(
+              edge.data as Record<string, unknown> | undefined
+            );
+            if (anchor.role === "first") {
+              posterMap.set(targetShotId, srcNode.data.assetUrl);
+            } else if (!fallbackPosterMap.has(targetShotId)) {
+              fallbackPosterMap.set(targetShotId, srcNode.data.assetUrl);
+            }
           }
         }
       }
@@ -266,7 +264,7 @@ export function useReviewProgress({
       posterByShotId: posterMap,
       shotNodeIdByShotId: shotIdToNodeId,
     };
-  }, [nodes, edges]);
+  }, [nodes, edges, sceneCanvases]);
 
   const navList = visibleShots.length > 0 ? visibleShots : orderedShots;
   const selectedShot =

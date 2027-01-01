@@ -63,7 +63,11 @@ export function SceneBar({
     shotCountByScene.set(s.sceneId, (shotCountByScene.get(s.sceneId) ?? 0) + 1);
   }
 
-  const activeScene = scenes.find((s) => s.id === activeSceneId) ?? scenes[0] ?? null;
+  const activeScene = activeSceneId
+    ? (scenes.find((s) => s.id === activeSceneId) ?? null)
+    : showAllOption
+      ? null
+      : (scenes[0] ?? null);
 
   const handleCreateScene = async () => {
     setCreating(true);

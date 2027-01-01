@@ -1,6 +1,7 @@
 import {
   getFirstKeyframePrompt,
   normalizeShotKeyframePrompts,
+  orderEpisodeShots,
   resolveDefaults,
   ShotKeyframePromptSchema,
   ShotModeSchema,
@@ -17,7 +18,7 @@ import { characters, episodes, generations, projects, scenes, shots } from "../d
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
 import { setDataEventHint } from "../lib/events";
-import { ensureDefaultScene } from "../lib/sceneCanvas";
+import { ensureDefaultScene, listEpisodeScenes } from "../lib/sceneCanvas";
 import { setCanvasActiveVersionForShot } from "../lib/shotCanvasSync";
 import { refineShotContent } from "../lib/shotRefine";
 import { parseShotKeyframePrompts, toShotDto } from "../lib/storyboardSync";
@@ -109,6 +110,11 @@ export function createShotsRoutes(
       .from(shots)
       .where(whereClause)
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+    if (episodeId && !sceneId) {
+      const sceneRows = await listEpisodeScenes(db, episodeId);
+      const ordered = orderEpisodeShots(rows, { scenes: sceneRows });
+      return c.json(ordered.map(toShotDto));
+    }
     return c.json(rows.map(toShotDto));
   });
 
@@ -130,7 +136,9 @@ export function createShotsRoutes(
       .from(shots)
       .where(eq(shots.episodeId, episodeId))
       .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
-    return c.json(rows.map(toShotDto));
+    const sceneRows = await listEpisodeScenes(db, episodeId);
+    const ordered = orderEpisodeShots(rows, { scenes: sceneRows });
+    return c.json(ordered.map(toShotDto));
   });
 
   app.post("/", async (c) => {

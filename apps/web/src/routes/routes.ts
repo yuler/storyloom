@@ -7,11 +7,13 @@ export function episodePath(
   projectId: string,
   episodeId: string,
   view: EpisodeView = "canvas",
-  nodeId?: string | null
+  nodeId?: string | null,
+  sceneId?: string | null
 ): string {
   const base = `/projects/${projectId}/episodes/${episodeId}/${view}`;
-  if (view === "canvas" && nodeId) {
-    return `${base}?node=${encodeURIComponent(nodeId)}`;
-  }
-  return base;
+  const params = new URLSearchParams();
+  if (sceneId) params.set("scene", sceneId);
+  if (view === "canvas" && nodeId) params.set("node", nodeId);
+  const query = params.toString();
+  return query ? `${base}?${query}` : base;
 }

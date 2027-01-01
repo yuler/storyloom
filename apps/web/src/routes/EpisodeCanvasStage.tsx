@@ -38,6 +38,7 @@ interface EpisodeCanvasStageProps {
   projects: ProjectWithEpisodes[];
   activeProject: ProjectWithEpisodes;
   activeEpisode: EpisodeDetail | null;
+  activeSceneId?: string | null;
   episodeId?: string;
   isEpisodePending: boolean;
   charactersById: Map<string, Character>;
@@ -73,6 +74,7 @@ export function EpisodeCanvasStage({
   projects,
   activeProject,
   activeEpisode,
+  activeSceneId = null,
   episodeId,
   isEpisodePending,
   charactersById,
@@ -252,6 +254,7 @@ export function EpisodeCanvasStage({
   const latestRef = useRef({
     activeProject,
     activeEpisode,
+    activeSceneId,
     episodeId,
     selectedNodeId,
     highlightedNodeId,
@@ -262,6 +265,7 @@ export function EpisodeCanvasStage({
   latestRef.current = {
     activeProject,
     activeEpisode,
+    activeSceneId,
     episodeId,
     selectedNodeId,
     highlightedNodeId,
@@ -292,19 +296,27 @@ export function EpisodeCanvasStage({
   }, [setSelectedNodeId]);
 
   const handleOpenStoryboard = useCallback(() => {
-    const { activeProject: proj, activeEpisode: ep, episodeId: epId } =
-      latestRef.current;
+    const {
+      activeProject: proj,
+      activeEpisode: ep,
+      activeSceneId: scId,
+      episodeId: epId,
+    } = latestRef.current;
     const targetEpId = ep?.id ?? epId;
     if (!targetEpId) return;
-    navigate(episodePath(proj.id, targetEpId, "storyboard"));
+    navigate(episodePath(proj.id, targetEpId, "storyboard", null, scId));
   }, [navigate]);
 
   const handleOpenPolish = useCallback(() => {
-    const { activeProject: proj, activeEpisode: ep, episodeId: epId } =
-      latestRef.current;
+    const {
+      activeProject: proj,
+      activeEpisode: ep,
+      activeSceneId: scId,
+      episodeId: epId,
+    } = latestRef.current;
     const targetEpId = ep?.id ?? epId;
     if (!targetEpId) return;
-    navigate(episodePath(proj.id, targetEpId, "review"));
+    navigate(episodePath(proj.id, targetEpId, "review", null, scId));
   }, [navigate]);
 
   const handleEnqueueEpisode = useCallback(
@@ -364,10 +376,14 @@ export function EpisodeCanvasStage({
   );
 
   const handleInspectorOpenStoryboard = useCallback(() => {
-    const { activeProject: proj, episodeId: epId } = latestRef.current;
+    const {
+      activeProject: proj,
+      activeSceneId: scId,
+      episodeId: epId,
+    } = latestRef.current;
     if (!epId) return;
     setEpisodeInspectorOpen(false);
-    navigate(episodePath(proj.id, epId, "storyboard"));
+    navigate(episodePath(proj.id, epId, "storyboard", null, scId));
   }, [navigate]);
 
   const handleInspectorInspectEpisode = useCallback(() => {

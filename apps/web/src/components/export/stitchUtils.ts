@@ -1,66 +1,54 @@
 import {
   isGenerationDiscarded,
+  orderEpisodeShots as orderEpisodeShotsShared,
   type GenerationView,
+  type Scene,
   type Shot,
 } from "@storyloom/shared";
 import type { EpisodeDetail } from "@/lib/api";
 
 export function orderEpisodeShots(
   shots: Shot[],
-  storyboard: EpisodeDetail["storyboard"]
+  storyboard: EpisodeDetail["storyboard"],
+  scenes?: Scene[]
 ): Shot[] {
-  const sorted = [...shots].sort(
-    (a, b) =>
-      (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
-      a.createdAt.localeCompare(b.createdAt)
-  );
-  const sbShots = storyboard?.shots;
-  if (!sbShots || sbShots.length === 0) return sorted;
-
-  const byId = new Map(sorted.map((s) => [s.id, s]));
-  const ordered: Shot[] = [];
-  const seen = new Set<string>();
-  for (const sb of [...sbShots].sort((a, b) => a.order - b.order)) {
-    if (sb.syncedShotId) {
-      const row = byId.get(sb.syncedShotId);
-      if (row && !seen.has(row.id)) {
-        ordered.push(row);
-        seen.add(row.id);
-      }
-    }
-  }
-  for (const row of sorted) {
-    if (!seen.has(row.id)) {
-      ordered.push(row);
-      seen.add(row.id);
-    }
-  }
-  return ordered;
+  return orderEpisodeShotsShared(shots, {
+    scenes,
+    storyboardShots: storyboard?.shots,
+  });
 }
 
 export function resolveActiveVideoByShotId(
-  canvas: EpisodeDetail["canvas"],
+  canvasOrCanvases:
+    | EpisodeDetail["canvas"]
+    | Array<EpisodeDetail["canvas"] | undefined>,
   generations: GenerationView[]
 ): Map<string, GenerationView> {
-  const shotNodeToShotId = new Map<string, string>();
-  const videoNodeActiveVersion = new Map<string, string>();
-  for (const node of canvas?.nodes ?? []) {
-    if (node.type === "shot" && typeof node.data?.shotId === "string") {
-      shotNodeToShotId.set(node.id, node.data.shotId);
-    } else if (
-      node.type === "video" &&
-      typeof node.data?.activeVersionId === "string" &&
-      node.data.activeVersionId.trim()
-    ) {
-      videoNodeActiveVersion.set(node.id, node.data.activeVersionId);
-    }
-  }
+  const canvases = Array.isArray(canvasOrCanvases)
+    ? canvasOrCanvases
+    : [canvasOrCanvases];
   const activeVersionByShot = new Map<string, string>();
-  for (const edge of canvas?.edges ?? []) {
-    const shotId = shotNodeToShotId.get(edge.source);
-    const versionId = videoNodeActiveVersion.get(edge.target);
-    if (shotId && versionId) {
-      activeVersionByShot.set(shotId, versionId);
+  for (const canvas of canvases) {
+    if (!canvas) continue;
+    const shotNodeToShotId = new Map<string, string>();
+    const videoNodeActiveVersion = new Map<string, string>();
+    for (const node of canvas.nodes ?? []) {
+      if (node.type === "shot" && typeof node.data?.shotId === "string") {
+        shotNodeToShotId.set(node.id, node.data.shotId);
+      } else if (
+        node.type === "video" &&
+        typeof node.data?.activeVersionId === "string" &&
+        node.data.activeVersionId.trim()
+      ) {
+        videoNodeActiveVersion.set(node.id, node.data.activeVersionId);
+      }
+    }
+    for (const edge of canvas.edges ?? []) {
+      const shotId = shotNodeToShotId.get(edge.source);
+      const versionId = videoNodeActiveVersion.get(edge.target);
+      if (shotId && versionId) {
+        activeVersionByShot.set(shotId, versionId);
+      }
     }
   }
 

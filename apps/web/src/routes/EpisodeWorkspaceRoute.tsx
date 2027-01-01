@@ -9,7 +9,6 @@ import type {
 } from "@storyloom/shared";
 import {
   DEFAULT_VIDEO_PARAMS,
-  normalizeShotKeyframePrompts,
   resolveDefaults,
 } from "@storyloom/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +31,7 @@ import { toast } from "@/components/ui/toast";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { useReviewSceneCanvases } from "@/hooks/useReviewSceneCanvases";
 import { QUEUE_KEY } from "@/hooks/useQueue";
 import {
   bringFloatingPanelToFront,
@@ -162,21 +162,21 @@ export function EpisodeWorkspaceRoute() {
     return scenes[0];
   }, [scenes, sceneParam]);
 
-  // In review mode, null means "all scenes" (整集连播).
-  const [reviewSceneId, setReviewSceneId] = useState<string | null>(null);
+  // In review mode, null means "all scenes" (整集连播) and follows URL ?scene=.
+  const reviewSceneId = useMemo(() => {
+    if (scenes.length <= 1 || !sceneParam) return null;
+    return scenes.some((s) => s.id === sceneParam) ? sceneParam : null;
+  }, [scenes, sceneParam]);
 
   const setActiveSceneId = useCallback(
     (nextId: string | null) => {
-      if (view === "review") {
-        setReviewSceneId(nextId);
-        return;
-      }
       setSearchParamsRef.current(
         (prev) => {
           const next = new URLSearchParams(prev);
           if (nextId) next.set("scene", nextId);
           else next.delete("scene");
-          next.delete("node");
+          if (view === "canvas") next.delete("node");
+          if (view === "review") next.delete("shot");
           return next;
         },
         { replace: true }
@@ -237,6 +237,16 @@ export function EpisodeWorkspaceRoute() {
     onCreateShot: episodeActions.createShot,
     onUpdateShot: episodeActions.updateShot,
     onDeleteShot: episodeActions.deleteShot,
+  });
+
+  const reviewCanvas = useReviewSceneCanvases({
+    activeEpisode,
+    scenes,
+    activeSceneId: activeScene?.id ?? null,
+    canvas,
+    shotsById,
+    queryClient,
+    onUpdateShot: episodeActions.updateShot,
   });
 
   const storyboard = useEpisodeStoryboard({
@@ -478,26 +488,65 @@ export function EpisodeWorkspaceRoute() {
             episode={reviewEpisode}
             nodes={canvas.nodes}
             edges={canvas.edges}
+            sceneCanvases={reviewCanvas.reviewSceneCanvases}
+            scenes={scenes}
+            showSceneDividers={scenes.length > 1 && reviewSceneId === null}
             charactersById={charactersById}
             characterRefsContext={characterRefsContext}
             generationsByShotId={generationsByShotId}
             textModelConfigured={textModelConfigured}
-            onOpenCanvas={() =>
-              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
-            }
-            onJumpToCanvasNode={(nodeId) =>
+            onOpenCanvas={(targetSceneId) =>
               navigate(
-                episodePath(activeProject.id, activeEpisode.id, "canvas", nodeId),
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "canvas",
+                  null,
+                  scenes.length > 1
+                    ? (reviewSceneId ?? targetSceneId ?? activeScene?.id)
+                    : null
+                )
+              )
+            }
+            onJumpToCanvasNode={(nodeId, targetSceneId) =>
+              navigate(
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "canvas",
+                  nodeId,
+                  scenes.length > 1
+                    ? (targetSceneId ?? reviewSceneId ?? activeScene?.id)
+                    : null
+                ),
                 { state: { highlightNode: true } }
               )
             }
-            onOpenStoryboard={() =>
+            onOpenStoryboard={(targetSceneId) =>
               navigate(
-                episodePath(activeProject.id, activeEpisode.id, "storyboard")
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "storyboard",
+                  null,
+                  scenes.length > 1
+                    ? (reviewSceneId ?? targetSceneId ?? activeScene?.id)
+                    : null
+                )
               )
             }
-            onInspectEpisode={() =>
-              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+            onInspectEpisode={(targetSceneId) =>
+              navigate(
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "canvas",
+                  null,
+                  scenes.length > 1
+                    ? (reviewSceneId ?? targetSceneId ?? activeScene?.id)
+                    : null
+                )
+              )
             }
             onOpenStory={openStory}
             onOpenStitch={() => setStitchOpen(true)}
@@ -505,71 +554,17 @@ export function EpisodeWorkspaceRoute() {
             onAcceptShotVersion={episodeActions.acceptShotVersion}
             onUpdateGeneration={episodeActions.updateGeneration}
             onPurgeDiscarded={episodeActions.purgeDiscarded}
-            onSelectActiveVersion={(shotId, generationId) => {
-              const shotNode = canvas.nodes.find(
-                (n) => n.type === "shot" && n.data.shotId === shotId
-              );
-              if (!shotNode) return;
-              const outEdge = canvas.edges.find(
-                (e) => e.source === shotNode.id
-              );
-              const vidNode = outEdge
-                ? canvas.nodes.find(
-                    (n) => n.id === outEdge.target && n.type === "video"
-                  )
-                : undefined;
-              if (vidNode) {
-                canvas.updateNodeData(vidNode.id, {
-                  activeVersionId: generationId,
-                });
-              }
-            }}
+            onSelectActiveVersion={reviewCanvas.selectActiveVersion}
             onEnqueueEpisode={(filter) =>
-              void handleEnqueue({ episodeId: activeEpisode.id, filter })
+              void handleEnqueue(
+                reviewSceneId
+                  ? { sceneId: reviewSceneId, filter }
+                  : { episodeId: activeEpisode.id, filter }
+              )
             }
             onEnqueueShot={(shotId) => void handleEnqueue({ shotIds: [shotId] })}
-            onUpdateImageNodeData={canvas.updateNodeData}
-            onRemoveKeyframeSlot={async ({
-              shotId,
-              shotNodeId,
-              nodeId,
-              edgeId,
-              frameRole,
-            }) => {
-              const targetShot = shotsById.get(shotId);
-              if (
-                targetShot &&
-                (frameRole === "middle" || frameRole === "last")
-              ) {
-                const normalized = normalizeShotKeyframePrompts({
-                  imagePrompt: targetShot.imagePrompt,
-                  keyframePrompts: targetShot.keyframePrompts,
-                  mode: targetShot.mode,
-                });
-                const nextPrompts = normalized.filter(
-                  (k) => k.role !== frameRole
-                );
-                episodeActions.updateShot(targetShot.id, {
-                  keyframePrompts: nextPrompts,
-                });
-              }
-              const nextEdges = canvas.edges.filter((e) =>
-                edgeId
-                  ? e.id !== edgeId
-                  : !(e.source === nodeId && e.target === shotNodeId)
-              );
-              const stillReferenced = nextEdges.some(
-                (e) => e.source === nodeId || e.target === nodeId
-              );
-              const stillMirrored = canvas.nodes.some(
-                (n) => n.type === "image" && n.data.mirrorOfNodeId === nodeId
-              );
-              const nextNodes =
-                stillReferenced || stillMirrored
-                  ? canvas.nodes
-                  : canvas.nodes.filter((n) => n.id !== nodeId);
-              await canvas.replaceCanvas(nextNodes, nextEdges);
-            }}
+            onUpdateImageNodeData={reviewCanvas.updateImageNodeData}
+            onRemoveKeyframeSlot={reviewCanvas.removeKeyframeSlot}
           />
         ) : (
           renderLoading("加载审片中...")
@@ -586,13 +581,37 @@ export function EpisodeWorkspaceRoute() {
             canvasCharacterIds={canvasCharacterIds}
             textModelConfigured={textModelConfigured}
             onBackToCanvas={() =>
-              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+              navigate(
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "canvas",
+                  null,
+                  scenes.length > 1 ? activeScene?.id : null
+                )
+              )
             }
             onOpenPolish={() =>
-              navigate(episodePath(activeProject.id, activeEpisode.id, "review"))
+              navigate(
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "review",
+                  null,
+                  scenes.length > 1 ? activeScene?.id : null
+                )
+              )
             }
             onInspectEpisode={() =>
-              navigate(episodePath(activeProject.id, activeEpisode.id, "canvas"))
+              navigate(
+                episodePath(
+                  activeProject.id,
+                  activeEpisode.id,
+                  "canvas",
+                  null,
+                  scenes.length > 1 ? activeScene?.id : null
+                )
+              )
             }
             onOpenStory={openStory}
             onOpenStitch={() => setStitchOpen(true)}
@@ -619,6 +638,7 @@ export function EpisodeWorkspaceRoute() {
           projects={projects}
           activeProject={activeProject}
           activeEpisode={scopedEpisode}
+          activeSceneId={scenes.length > 1 ? (activeScene?.id ?? null) : null}
           episodeId={episodeId}
           isEpisodePending={episodeQuery.isPending}
           charactersById={charactersById}
