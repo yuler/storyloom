@@ -20,7 +20,10 @@ import { z } from "zod";
 import { requestTextJson } from "./textModel";
 import { newId } from "./ids";
 import { H3_VIDEO_PROMPT_RULES } from "./h3VideoRules";
-import type { ProposedProjectAsset } from "./projectAssets";
+import {
+  buildProjectAssetAuthoringRule,
+  type ProposedProjectAsset,
+} from "./projectAssets";
 
 export interface StoryboardCharacterBrief {
   id: string;
@@ -212,7 +215,7 @@ export async function generateEpisodeStoryboardWithAssets(
     "4. 项目级基础视觉素材（newProjectAssets 与每镜 projectAssetIds / projectAssetNames）：",
     "   - 分类：scene（核心场景/地点）、prop（核心道具/物件）、element（标志/特效/载具等特殊视觉元素）。",
     "   - 优先复用用户提供的「项目已有素材」：直接把已有素材 id 填入对应镜头的 projectAssetIds，严禁在 newProjectAssets 里重复建档。",
-    `   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并为每个新增素材写清 description（视觉设定）和给 Gemini 用的 ${ar.promptLabel}纯净参考图 imagePrompt（无人物无文字无水印）。`,
+    `   - 克制新增：仅当本集出现跨镜头复用或对视觉一致性至关重要的新核心场景/道具/元素时，才放入 newProjectAssets（每集通常只新增 2~6 个；一次性普通背景或无关小物件不要建档），并${buildProjectAssetAuthoringRule(ar.promptLabel)}`,
     "   - 每个镜头用 projectAssetIds（已有素材 ID）和 projectAssetNames（对应已有或新增素材的名称）标注本镜用到的素材。",
     `严格只返回合法 JSON，结构为：{"newProjectAssets": [{"kind": "scene|prop|element", "name": "客厅", "description": "视觉设定", "imagePrompt": "${ar.label} 纯净空镜设定图描述"}], "shots": [{"title": "简短镜名", "durationSec": 6, "mode": "i2v", "continueFromPrev": false, "characterIds": ["chr_xxx"], "projectAssetIds": ["pas_xxx"], "projectAssetNames": ["客厅"], "imagePrompt": "首帧描述...", "keyframes": [{"role": "first", "prompt": "首帧描述..."}, {"role": "middle", "position": 50, "prompt": "可选中间帧描述..."}, {"role": "last", "prompt": "可选尾帧描述..."}], "videoPrompt": "...", "subtitle": "..."}]}（单帧镜头 keyframes 只放 1 项 first；ref2va 镜头 imagePrompt 为 "" 且 keyframes 为 []；无需新增素材时 newProjectAssets 填 []）。不要输出 markdown 代码块或任何多余解释。`,
   ].join("\n");

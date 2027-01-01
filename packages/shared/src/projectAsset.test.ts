@@ -123,12 +123,31 @@ describe("project assets & storyboard reference numbering", () => {
   });
 
   test("builds batch Gemini prompt for project assets in order", () => {
+    const elementScreen: ProjectAsset = {
+      id: "pas_3",
+      projectId: "prj_1",
+      kind: "element",
+      name: "转账警报屏",
+      description: "显示红色警报框的暗色显示器",
+      imagePrompt: "Dark computer monitor with red alert popup, no people, no hands",
+      sortOrder: 2,
+      images: [],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
     const batch = buildGeminiProjectAssetsBatchPrompt(
-      [sceneLivingRoom, propPhone],
-      "2D 动画风格"
+      [sceneLivingRoom, propPhone, elementScreen],
+      "写实摄影，自然皮肤纹理与发丝细节",
+      "现代都市商战背景"
     );
-    expect(batch).toContain("逐张生成 2 张独立");
+    expect(batch).toContain("逐张生成 3 张独立");
     expect(batch).toContain("【素材 1｜场景：客厅】");
     expect(batch).toContain("【素材 2｜道具：复古手机】");
+    expect(batch).toContain("【素材 3｜元素：转账警报屏】");
+    expect(batch).toContain("严禁出现任何人物、人影、手部或任何人体局部");
+    expect(batch).toContain("忽略其中涉及的任何角色人物、剧情动作以及皮肤/发丝等人体描述");
+    expect(batch).toContain("项目世界观参考");
+    expect(batch).toContain("严格无人物、无人手、无任何人体部位");
   });
 });

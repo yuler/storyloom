@@ -322,7 +322,7 @@ export function useProjectAssetsController(project: Project, enabled = true) {
     const text = buildGeminiProjectAssetsBatchPrompt(
       target,
       styleContext,
-      undefined,
+      project.description,
       targetAspect
     );
     await navigator.clipboard.writeText(text);
@@ -331,20 +331,20 @@ export function useProjectAssetsController(project: Project, enabled = true) {
       type: "success",
       title: `已复制 ${target.length} 个素材的 Gemini 批量出图 Prompt`,
     });
-  }, [assets, markCopied, missingAssets, styleContext, targetAspect]);
+  }, [assets, markCopied, missingAssets, project.description, styleContext, targetAspect]);
 
   const copySinglePrompt = useCallback(
     async (asset: ProjectAsset) => {
       const text = buildGeminiSingleProjectAssetPrompt(
         asset,
         styleContext,
-        undefined,
+        project.description,
         targetAspect
       );
       await navigator.clipboard.writeText(text);
       markCopied(asset.id);
     },
-    [markCopied, styleContext, targetAspect]
+    [markCopied, project.description, styleContext, targetAspect]
   );
 
   return {

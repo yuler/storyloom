@@ -102,6 +102,18 @@ export interface ProposedProjectAsset {
 }
 
 /**
+ * Shared authoring rule for AI-generated project assets (scene / prop / element)
+ * used across scene planning, storyboard generation, and asset extraction.
+ */
+export function buildProjectAssetAuthoringRule(aspectPromptLabel: string): string {
+  return [
+    `为每个新增素材写出简洁清晰的中文 description（仅描述物体或空间本身的外观、材质、配色、结构与光影氛围，严禁出现角色姓名、手持或人物互动动作），以及给 Gemini 生成 ${aspectPromptLabel}独立设定参考图的 imagePrompt：`,
+    "场景（scene）写无人物的满画幅纯净空镜与光线陈设；道具（prop）与元素（element）写单独摆放或居中特写的独立静物外观、材质质感与简洁背景；",
+    "所有三类素材的 imagePrompt 都必须显式声明严格无人物、无人影、无人手握持、无任何人体部位（如 empty uninhabited space / isolated standalone object, no people, no hands, no human figures），严禁出现角色名、手部动作或无关水印标签。",
+  ].join("");
+}
+
+/**
  * Upsert AI-proposed project assets into a project's library without deleting or overwriting existing ones.
  * Matches existing assets by normalized name; creates new rows only for genuinely new names.
  */
@@ -239,7 +251,7 @@ export async function extractEpisodeProjectAssets(
     "【克制原则（非常重要）】：",
     "1. 优先复用「项目已有素材」：只要已有素材能覆盖本集需求，把它的 id 放进 existingAssetIds，严禁重复创建同名或近义新素材。",
     "2. 本集新增素材（newAssets）必须严格克制：只提取跨镜头复用或对画面一致性至关重要的核心素材，每集通常只新增 2~6 个；一次性路过背景或普通小物件绝不建档。",
-    `3. 为每个新增素材写出简洁清晰的中文 description（外观、材质、配色、空间特征），以及给 Gemini 生成 ${ar.promptLabel}独立设定参考图的 imagePrompt（场景写无人物的满画幅纯净空镜与光线陈设；道具/元素写居中清晰的主体外观、材质质感与简洁中性背景；严禁包含任何文字、标签、水印或角色人物）。`,
+    `3. ${buildProjectAssetAuthoringRule(ar.promptLabel)}`,
     `严格只返回合法 JSON，结构为：{"existingAssetIds": ["pas_xxx"], "newAssets": [{"kind": "scene|prop|element", "name": "简短名称", "description": "视觉设定描述", "imagePrompt": "给 Gemini 的 ${ar.label} 设定图提示词"}]}。不要输出 markdown 代码块或任何多余解释。`,
   ].join("\n");
 

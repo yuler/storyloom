@@ -192,7 +192,7 @@ export function StoryboardPlanner({
     projectCast: project.cast,
     projectAssetsById: state.projectAssetsById,
     styleContext: state.styleContext,
-    story: state.story,
+    projectDescription: project.description,
     targetAspect,
     episodeGemini: state.episodeGemini,
     onClearError: () => state.setError(null),

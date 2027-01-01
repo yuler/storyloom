@@ -6,7 +6,10 @@ import {
   type SceneTransition,
 } from "@storyloom/shared";
 import { z } from "zod";
-import type { ProposedProjectAsset } from "./projectAssets";
+import {
+  buildProjectAssetAuthoringRule,
+  type ProposedProjectAsset,
+} from "./projectAssets";
 import { requestTextJson } from "./textModel";
 
 export interface ScenePlanCharacterBrief {
@@ -102,7 +105,7 @@ export async function planEpisodeScenes(
     `1. ${targetRule}`,
     "2. 同一时间、同一地点内的连续冲突归为同一场；发生明显地点切换、时间跳跃或剧情重大转折时开启新场次。",
     "3. 每场的 summary 必须足够具体：写清本场开场状态、核心冲突推进、关键台词要点与结尾钩子/落点，使下一阶段分镜导演仅看 summary 就能写出完整 15~25 镜分镜。",
-    "4. 优先复用已有项目素材（scene/prop/element）；仅对跨多场出现的核心场景/关键道具在 newProjectAssets 中提出新增，保持克制。",
+    `4. 优先复用已有项目素材（scene/prop/element）；仅对跨多场出现的核心场景/关键道具在 newProjectAssets 中提出新增，保持克制。${buildProjectAssetAuthoringRule(aspect.promptLabel)}`,
     "5. transitionOut：常规快切用 \"none\"，明显时间跳跃或大转场用 \"fade_black\"。",
     "【输出格式】严格输出 JSON 对象，不含任何 Markdown 包裹：",
     '{ "newProjectAssets": [{ "kind": "scene"|"prop"|"element", "name": "...", "description": "...", "imagePrompt": "..." }], "scenes": [{ "title": "第 1 场 · ...", "location": "地点 · 时间段", "targetDurationSec": 90, "summary": "...", "characterIds": [], "characterNames": [], "projectAssetIds": [], "projectAssetNames": [], "transitionOut": "none"|"fade_black" }] }',

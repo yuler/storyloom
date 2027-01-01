@@ -21,7 +21,7 @@ interface UseStoryboardClipboardParams {
   projectCast: Project["cast"];
   projectAssetsById: ReadonlyMap<string, ProjectAsset>;
   styleContext: string;
-  story: string;
+  projectDescription?: string;
   targetAspect: { width: number; height: number };
   episodeGemini: ReturnType<typeof resolveEpisodeGeminiRefs>;
   onClearError: () => void;
@@ -54,7 +54,7 @@ export function useStoryboardClipboard({
   projectCast,
   projectAssetsById,
   styleContext,
-  story,
+  projectDescription,
   targetAspect,
   episodeGemini,
   onClearError,
@@ -126,7 +126,7 @@ export function useStoryboardClipboard({
     const text = buildGeminiProjectAssetsBatchPrompt(
       targets,
       styleContext,
-      story,
+      projectDescription,
       targetAspect
     );
     if (!text) return;
