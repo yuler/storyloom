@@ -467,6 +467,18 @@ export function createPatchPanel(callbacks: PatchPanelCallbacks) {
     helpers.renderAll();
   });
 
+  els.selectAllBtn?.addEventListener("click", () => {
+    if (state.isBusy || state.slots.length === 0) return;
+    for (const slot of state.slots) {
+      state.queueKeys.add(slot.key);
+    }
+    if (!state.queueKeys.has(state.activeKey)) {
+      state.activeKey = state.slots[0]!.key;
+    }
+    void persistQueue();
+    helpers.renderAll();
+  });
+
   els.clearQueueBtn.addEventListener("click", () => {
     state.queueKeys.clear();
     state.feedMode = "single";

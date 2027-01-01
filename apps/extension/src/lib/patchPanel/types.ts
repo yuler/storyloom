@@ -65,6 +65,7 @@ export interface PatchPanelElements {
   filterAllBtn: HTMLButtonElement;
   filterQueueBtn: HTMLButtonElement;
   selectMissingBtn: HTMLButtonElement | null;
+  selectAllBtn: HTMLButtonElement | null;
   clearQueueBtn: HTMLButtonElement;
   setupCardEl: HTMLElement;
   setupToggleBtn: HTMLButtonElement;
@@ -144,6 +145,9 @@ export function getPatchPanelElements(): PatchPanelElements {
     filterQueueBtn: document.getElementById("patch-filter-queue") as HTMLButtonElement,
     selectMissingBtn: document.getElementById(
       "patch-select-missing",
+    ) as HTMLButtonElement | null,
+    selectAllBtn: document.getElementById(
+      "patch-select-all",
     ) as HTMLButtonElement | null,
     clearQueueBtn: document.getElementById("patch-clear-queue") as HTMLButtonElement,
     setupCardEl: document.getElementById("patch-setup-card") as HTMLElement,

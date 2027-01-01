@@ -101,7 +101,7 @@
 
       <section id="patch-view" class="patch-view">
         <div class="patch-mode-bar">
-          <div class="mode-tabs" role="tablist" aria-label="投喂目标">
+          <div class="mode-tabs patch-target-tabs" role="tablist" aria-label="投喂目标">
             <button
               id="patch-target-project"
               class="mode-tab"
@@ -152,8 +152,11 @@
                 待补 (0)
               </button>
             </div>
-            <button id="patch-select-missing" class="link-btn" type="button" hidden>选缺图</button>
-            <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
+            <div class="patch-queue-links">
+              <button id="patch-select-missing" class="link-btn" type="button" hidden>选缺图</button>
+              <button id="patch-select-all" class="link-btn" type="button" hidden>全选</button>
+              <button id="patch-clear-queue" class="link-btn" type="button" hidden>清空</button>
+            </div>
           </div>
         </div>
 

@@ -178,6 +178,11 @@ export function renderFrameList(
     els.selectMissingBtn.disabled = state.isBusy;
     els.selectMissingBtn.textContent = `选缺图 (${missingSlots.length})`;
   }
+  if (els.selectAllBtn) {
+    const hasUnqueuedAny = state.slots.some((s) => !state.queueKeys.has(s.key));
+    els.selectAllBtn.hidden = !state.ctx.apiOnline || !hasUnqueuedAny;
+    els.selectAllBtn.disabled = state.isBusy;
+  }
   els.clearQueueBtn.hidden = state.queueKeys.size === 0;
 
   const visible =

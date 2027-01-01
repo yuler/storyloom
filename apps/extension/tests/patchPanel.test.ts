@@ -593,6 +593,9 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
     const selectMissingBtn = win.document.getElementById(
       "patch-select-missing",
     ) as unknown as HTMLButtonElement;
+    const selectAllBtn = win.document.getElementById(
+      "patch-select-all",
+    ) as unknown as HTMLButtonElement;
     const filterQueueBtn = win.document.getElementById(
       "patch-filter-queue",
     ) as unknown as HTMLButtonElement;
@@ -602,12 +605,14 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
 
     expect(selectMissingBtn.hidden).toBe(false);
     expect(selectMissingBtn.textContent).toBe("选缺图 (1)");
+    expect(selectAllBtn.hidden).toBe(false);
 
     selectMissingBtn.click();
     await flushMicrotasks();
 
     expect(filterQueueBtn.textContent).toBe("待补 (1)");
     expect(selectMissingBtn.hidden).toBe(true);
+    expect(selectAllBtn.hidden).toBe(false);
     expect(injectBtn.textContent?.trim()).toBe("填入 Gemini（1 图）");
 
     injectBtn.click();
@@ -618,5 +623,11 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
     expect(injectedCalls[0]!.prompt).toContain("图1：同镜首帧");
     expect(injectedCalls[0]!.prompt).toContain("请严格以图1（同镜首帧）");
     expect(injectedCalls[0]!.prompt).not.toContain("刚才生成");
+
+    selectAllBtn.click();
+    await flushMicrotasks();
+
+    expect(filterQueueBtn.textContent).toBe("待补 (2)");
+    expect(selectAllBtn.hidden).toBe(true);
   });
 });
