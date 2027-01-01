@@ -423,8 +423,8 @@ export function StorageDashboard() {
                 />
               </div>
 
-              <div className="overflow-hidden rounded-xl border bg-card xl:col-span-7">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+              <div className="flex max-h-[min(65vh,620px)] flex-col overflow-hidden rounded-xl border bg-card xl:col-span-7">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
                   {selectedEpisode ? (
                     <div className="flex items-center gap-2">
                       <h2 className="text-sm font-semibold">

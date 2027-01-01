@@ -25,9 +25,9 @@ export function ProjectsStorageTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
             <th className="whitespace-nowrap px-3 py-2 font-medium first:pl-4">项目</th>
             <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">分集</th>
@@ -109,9 +109,9 @@ export function EpisodesStorageTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
             <th className="whitespace-nowrap px-3 py-2 pl-4 font-medium">分集</th>
             <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">镜头</th>
@@ -188,9 +188,9 @@ export function ShotsStorageTable({ shots }: { shots: StorageShotItem[] }) {
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
             <th className="whitespace-nowrap px-3 py-2 pl-4 font-medium">镜头</th>
             <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">版本数</th>
@@ -318,9 +318,9 @@ export function CharactersStorageTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
             <th className="px-4 py-2.5 font-medium">角色名称</th>
             <th className="px-3 py-2.5 font-medium">引用项目</th>
@@ -382,9 +382,9 @@ export function OrphansStorageTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="border-b bg-muted/30 text-left text-[11px] text-muted-foreground">
             <th className="px-4 py-2.5 font-medium">类型</th>
             <th className="px-3 py-2.5 font-medium">文件名 / 路径</th>

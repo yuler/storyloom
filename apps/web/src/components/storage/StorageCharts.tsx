@@ -167,8 +167,8 @@ export function StorageStackedBarChart({
   const topItems = items.slice(0, 12);
 
   return (
-    <section className="flex h-full flex-col rounded-xl border bg-card p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+    <section className="flex max-h-[min(65vh,620px)] flex-col rounded-xl border bg-card p-4">
+      <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold">{title}</h3>
           {subtitle && (
@@ -196,7 +196,7 @@ export function StorageStackedBarChart({
           {emptyText}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
           {topItems.map((item) => {
             const totalPct =
               maxBytes > 0 ? Math.max((item.totalBytes / maxBytes) * 100, 1.5) : 0;
