@@ -9,7 +9,8 @@
 import type { QueueSnapshot } from "@storyloom/shared";
 
 const API = process.env.API_URL ?? `http://127.0.0.1:${process.env.STORYLOOM_API_PORT?.trim() || "17321"}`;
-const POLL_MS = Number(process.env.POLL_MS ?? 10_000);
+const RAW_POLL_MS = Number(process.env.POLL_MS ?? 10_000);
+const POLL_MS = Number.isFinite(RAW_POLL_MS) && RAW_POLL_MS >= 1000 ? RAW_POLL_MS : 10_000;
 const MAX_API_DOWN_MS = 5 * 60_000;
 const MAX_START_ATTEMPTS = 5;
 
@@ -20,19 +21,54 @@ async function api(path: string, init?: RequestInit) {
   return fetch(`${API}/api/queue${path}`, { ...init, signal: AbortSignal.timeout(30_000) });
 }
 
-let finalizing = false;
-
-async function finalize(reason: string) {
-  if (finalizing) return;
-  finalizing = true;
-  log(`finalizing: ${reason}`);
+async function stopViaColabCliFallback() {
+  const bin = process.env.COLAB_BIN || "colab";
   try {
-    const r = await api("/session/stop", { method: "POST" });
-    log(`stop colab session -> ${r.status}`);
+    const listProc = Bun.spawn([bin, "sessions"], { stdout: "pipe", stderr: "pipe" });
+    const [stdout, exitCode] = await Promise.all([
+      new Response(listProc.stdout).text(),
+      listProc.exited,
+    ]);
+    if (exitCode !== 0) return;
+    for (const line of stdout.split("\n")) {
+      const m = line.trim().match(/^\[(storyloom-[^\]]+)\]/);
+      if (!m) continue;
+      const name = m[1];
+      log(`fallback: stopping ${name} via colab CLI`);
+      const stopProc = Bun.spawn([bin, "stop", "-s", name], { stdout: "ignore", stderr: "pipe" });
+      await stopProc.exited;
+    }
   } catch (err) {
-    log(`stop colab session failed: ${(err as Error).message}`);
+    log(`colab CLI fallback failed: ${(err as Error).message}`);
   }
-  log("done");
+}
+
+let finalizePromise: Promise<void> | null = null;
+
+function finalize(reason: string): Promise<void> {
+  if (finalizePromise) return finalizePromise;
+  finalizePromise = (async () => {
+    log(`finalizing: ${reason}`);
+    let stopped = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const r = await api("/session/stop", { method: "POST" });
+        log(`stop colab session (attempt ${attempt}) -> ${r.status}`);
+        if (r.ok || r.status === 409) {
+          stopped = true;
+          break;
+        }
+      } catch (err) {
+        log(`stop colab session attempt ${attempt} failed: ${(err as Error).message}`);
+      }
+      if (attempt < 3) await sleep(3_000);
+    }
+    if (!stopped) {
+      await stopViaColabCliFallback();
+    }
+    log("done");
+  })();
+  return finalizePromise;
 }
 
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -45,25 +81,37 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 
 let downSince: number | null = null;
 let starts = 0;
+let lastPending: number | null = null;
 
 while (true) {
   let snap: QueueSnapshot;
   try {
-    snap = (await (await api("")).json()) as QueueSnapshot;
+    const res = await api("");
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    snap = (await res.json()) as QueueSnapshot;
+    if (!snap || !Array.isArray(snap.tasks)) {
+      throw new Error("Invalid queue snapshot payload");
+    }
     downSince = null;
   } catch (err) {
     downSince ??= Date.now();
     log(`api unreachable: ${(err as Error).message}`);
-    if (Date.now() - downSince > MAX_API_DOWN_MS) await finalize("api down too long");
-    else {
-      await sleep(POLL_MS);
-      continue;
+    if (Date.now() - downSince > MAX_API_DOWN_MS) {
+      await finalize("api down too long");
+      break;
     }
-    break;
+    await sleep(POLL_MS);
+    continue;
   }
 
   const pending = snap.tasks.filter((t) => t.status === "queued" || t.status === "running").length;
   const status = snap.session?.status ?? null;
+  if (status === "rendering" || (lastPending !== null && pending < lastPending)) {
+    starts = 0;
+  }
+  lastPending = pending;
 
   if (pending === 0 && status !== "creating" && status !== "rendering") {
     await finalize("all tasks finished");

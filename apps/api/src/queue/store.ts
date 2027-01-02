@@ -417,9 +417,19 @@ export async function claimNextQueuedTask(
   const extractImpl = opts?.extractLastFrameImpl ?? extractShotLastFrame;
 
   for (const next of queued) {
-    let params = GenerationParamsSchema.parse(
+    const parsedParams = GenerationParamsSchema.safeParse(
       parseJson(next.generation.paramsSnapshotJson, {})
     );
+    if (!parsedParams.success) {
+      await failShotTask(
+        db,
+        next.task.id,
+        next.generation.id,
+        `任务参数快照损坏：${parsedParams.error.issues[0]?.message ?? "invalid params"}`
+      );
+      continue;
+    }
+    let params = parsedParams.data;
 
     if (params.handoffFromShotId) {
       const depState = await getHandoffDependencyState(db, params.handoffFromShotId);
@@ -457,7 +467,8 @@ export async function claimNextQueuedTask(
     }
 
     const now = nowIso();
-    await db
+    // Atomic CAS claim so concurrent machines on Turso never claim the same queued task.
+    const claimed = await db
       .update(tasks)
       .set({
         status: "running",
@@ -466,7 +477,11 @@ export async function claimNextQueuedTask(
         attempts: (next.task.attempts ?? 0) + 1,
         updatedAt: now,
       })
-      .where(eq(tasks.id, next.task.id));
+      .where(and(eq(tasks.id, next.task.id), eq(tasks.status, "queued")))
+      .returning({ id: tasks.id });
+    if (claimed.length === 0) {
+      continue;
+    }
     await db
       .update(generations)
       .set({ status: "running" })
@@ -503,9 +518,11 @@ export async function peekQueuedTasks(db: AppDb, limit: number) {
 
   for (const { task, generation } of queued) {
     if (ready.length >= limit) break;
-    const params = GenerationParamsSchema.parse(
+    const parsedParams = GenerationParamsSchema.safeParse(
       parseJson(generation.paramsSnapshotJson, {})
     );
+    if (!parsedParams.success) continue;
+    const params = parsedParams.data;
     if (params.handoffFromShotId) {
       // Do not pre-upload chained shots until their real last frame has been extracted.
       continue;

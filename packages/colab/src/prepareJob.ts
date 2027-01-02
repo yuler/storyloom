@@ -65,22 +65,48 @@ function prepareShotWithRegistry(
   return { shot: out as Job["shots"][number], uploads: deps };
 }
 
-function createRefRegistry(baseDir: string) {
+const ALLOWED_REF_IMAGE_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".bmp",
+  ".avif",
+]);
+
+export interface PrepareRemoteOptions {
+  /** Allow ref paths outside baseDir (only for trusted internal callers like API jobFiles). */
+  allowAbsolutePaths?: boolean;
+}
+
+function createRefRegistry(baseDir: string, opts?: PrepareRemoteOptions) {
   const uploads: Upload[] = [];
   const byRemote = new Map<string, Upload>();
   const localCache = new Map<string, Upload>();
+  const resolvedBase = path.resolve(baseDir);
 
   const register = (relPath: string): Upload => {
-    const local = path.resolve(baseDir, relPath);
+    const local = path.resolve(resolvedBase, relPath);
+    if (
+      !opts?.allowAbsolutePaths &&
+      local !== resolvedBase &&
+      !local.startsWith(resolvedBase + path.sep)
+    ) {
+      throw new Error(`Reference image path escapes job directory: ${relPath}`);
+    }
     const cached = localCache.get(local);
     if (cached) return cached;
 
     if (!existsSync(local) || !statSync(local).isFile()) {
       throw new Error(`Reference image not found: ${local}`);
     }
+    const ext = path.extname(relPath).toLowerCase();
+    if (ext && !ALLOWED_REF_IMAGE_EXTS.has(ext)) {
+      throw new Error(`Unsupported reference image extension '${ext}': ${relPath}`);
+    }
     const data = readFileSync(local);
     const hash = createHash("sha256").update(data).digest("hex").slice(0, 16);
-    const ext = path.extname(relPath).toLowerCase();
     const name = `${hash}${ext}`;
     const remote = `${REMOTE_JOB_DIR}/refs/${name}`;
 
@@ -103,9 +129,10 @@ function createRefRegistry(baseDir: string) {
  */
 export function prepareRemoteShot(
   shot: Job["shots"][number],
-  baseDir: string
+  baseDir: string,
+  opts?: PrepareRemoteOptions
 ): PreparedRemoteShot {
-  const { register } = createRefRegistry(baseDir);
+  const { register } = createRefRegistry(baseDir, opts);
   return prepareShotWithRegistry(shot, register);
 }
 
@@ -114,8 +141,12 @@ export function prepareRemoteShot(
  * and add the `remote_ref_name(s)` remote_worker.py expects.
  * Returns a copy of the job, deduplicated batch uploads, and per-shot upload deps.
  */
-export function prepareRemoteJob(job: Job, baseDir: string): PreparedRemoteJob {
-  const { uploads, register } = createRefRegistry(baseDir);
+export function prepareRemoteJob(
+  job: Job,
+  baseDir: string,
+  opts?: PrepareRemoteOptions
+): PreparedRemoteJob {
+  const { uploads, register } = createRefRegistry(baseDir, opts);
   const shotUploads: Record<string, Upload[]> = {};
 
   const shots = job.shots.map((shot) => {

@@ -25,16 +25,22 @@ function writeFakeColab(script: string): string {
 }
 
 describe("createColabBackend allocate", () => {
-  test("adopts an anonymous assignment if colab new times out after the VM exists", async () => {
+  test("adopts a newly created anonymous assignment if colab new times out after the VM exists", async () => {
+    const createdMarker = path.join(dir, "created");
     const bin = writeFakeColab(`#!/usr/bin/env bash
 set -euo pipefail
 cmd="$1"
 if [[ "$cmd" == "new" ]]; then
   echo "[colab] Creating session 'storyloom-run_x'..."
+  touch "${createdMarker}"
   exec sleep 30
 fi
 if [[ "$cmd" == "sessions" ]]; then
-  echo "[?] gpu-a100-s-orphan | Hardware: A100 | Shape: STANDARD | Variant: GPU"
+  if [[ -f "${createdMarker}" ]]; then
+    echo "[?] gpu-a100-s-orphan | Hardware: A100 | Shape: STANDARD | Variant: GPU"
+  else
+    echo "[colab] No active sessions found on server."
+  fi
   exit 0
 fi
 echo "unexpected $cmd" >&2
@@ -59,6 +65,28 @@ exit 1
     const stored = JSON.parse(readFileSync(storePath, "utf-8"));
     expect(stored["storyloom-run_x"].endpoint).toBe("gpu-a100-s-orphan");
     expect(logs.some((l) => l.includes("Recovered assignment"))).toBe(true);
+  });
+
+  test("does not hijack a pre-existing unrelated [?] session when colab new fails", async () => {
+    const bin = writeFakeColab(`#!/usr/bin/env bash
+set -euo pipefail
+cmd="$1"
+if [[ "$cmd" == "new" ]]; then
+  echo "[colab] Backend returned HTTP 503." >&2
+  exit 1
+fi
+if [[ "$cmd" == "sessions" ]]; then
+  echo "[?] gpu-a100-s-user-notebook | Hardware: A100 | Shape: STANDARD | Variant: GPU"
+  exit 0
+fi
+exit 1
+`);
+    const backend = createColabBackend({
+      colabBin: bin,
+      allocateTimeoutMs: 5_000,
+      sessionStorePath: path.join(dir, "sessions.json"),
+    });
+    await expect(backend.allocate("storyloom-run_x", "A100")).rejects.toThrow("HTTP 503");
   });
 
   test("rethrows allocate failure when no session appeared", async () => {

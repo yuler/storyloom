@@ -35,8 +35,14 @@ const outDir = path.resolve(
 );
 
 const controller = new AbortController();
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
+let abortCount = 0;
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(sig, () => {
+    abortCount += 1;
+    if (abortCount >= 2) {
+      console.error(`[cli] Second ${sig} received, exiting immediately.`);
+      process.exit(130);
+    }
     console.error(`[cli] ${sig} received, aborting and stopping session...`);
     controller.abort();
   });
@@ -51,13 +57,23 @@ const backend = values["dry-run"]
     })
   : createColabBackend({ signal: controller.signal, log });
 
+let budgetCu: number | undefined;
+if (values.budget !== undefined) {
+  const parsed = Number(values.budget);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    console.error(`Invalid --budget value: "${values.budget}" (must be a positive number)`);
+    process.exit(2);
+  }
+  budgetCu = parsed;
+}
+
 const summary = await runJob({
   job,
   baseDir: path.dirname(jobPath),
   outDir,
   backend,
   gpu: values.gpu,
-  budgetCu: values.budget ? Number(values.budget) : undefined,
+  budgetCu,
   reuseSession: values["reuse-session"],
   keepSession: values["keep-session"],
   signal: controller.signal,

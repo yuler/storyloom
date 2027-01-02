@@ -125,7 +125,9 @@ export async function prepareShotSpec(
     ...(params.refImageAssetIds ? { refImages: params.refImageAssetIds.map(refPath) } : {}),
   };
   const built = buildJob({ ...job, items: [item] });
-  const prepared = prepareRemoteShot(built.shots[0], "/");
+  const prepared = prepareRemoteShot(built.shots[0], "/", {
+    allowAbsolutePaths: true,
+  });
   return {
     id,
     defaults: built.defaults,

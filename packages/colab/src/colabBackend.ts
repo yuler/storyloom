@@ -1,7 +1,17 @@
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SAFE_GPU_SPEC_RE, SAFE_IDENTIFIER_RE } from "@storyloom/shared";
 import { exec, execRetry, resolveColabBin, sleep } from "./exec";
 import { getHfToken } from "./hfToken";
 import {
@@ -24,8 +34,23 @@ import {
 
 export const REMOTE_JOB_DIR = "/content/h3_job";
 const RC_SENTINEL_PREFIX = "__STORYLOOM_RC__=";
-const RC_SENTINEL_RE = /(?:^|\n)__STORYLOOM_RC__=(\d+)\r?\n?$/;
-const REMOTE_NOT_FOUND_RE = /not found/i;
+const REMOTE_NOT_FOUND_RE = /not found|no such session|404/i;
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SETUP_PHASE_TIMEOUT_MS = 30 * 60_000;
+const RENDER_PHASE_TIMEOUT_MS = 20 * 60_000;
+const MAX_CONSECUTIVE_POLL_ERRORS = 12;
+
+function assertSafeIdentifier(value: string, label: string): void {
+  if (!SAFE_IDENTIFIER_RE.test(value)) {
+    throw new Error(`Invalid ${label}: "${value}"`);
+  }
+}
+
+function assertSafeGpu(value: string): void {
+  if (!SAFE_GPU_SPEC_RE.test(value)) {
+    throw new Error(`Invalid GPU spec: "${value}"`);
+  }
+}
 /**
  * Colab CLI assign defaults: 120s HTTP timeout × 4 POSTs + 10/20/40s backoff
  * (~9.5 min). Keep a small margin so `colab new` can finish its own retries.
@@ -188,11 +213,10 @@ export function createColabBackend(
     const localHash = sha256Hex(content);
     if (inv.worker["hf.env"] === localHash) return false;
 
-    const tmp = path.join(
-      process.env.TMPDIR ?? "/tmp",
-      `storyloom-hf-${Date.now()}.env`
-    );
-    await Bun.write(tmp, content);
+    const tmpDir = mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "storyloom-hf-"));
+    chmodSync(tmpDir, 0o700);
+    const tmp = path.join(tmpDir, "hf.env");
+    writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
     try {
       await run(["upload", "-s", session, tmp, `${REMOTE_JOB_DIR}/hf.env`]);
       await run(
@@ -202,7 +226,7 @@ export function createColabBackend(
       inv.worker["hf.env"] = localHash;
       return true;
     } finally {
-      await Bun.file(tmp).delete().catch(() => {});
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   }
 
@@ -225,46 +249,86 @@ export function createColabBackend(
     shotId?: string,
     opts?: PhaseOptions
   ): Promise<void> {
+    assertSafeIdentifier(session, "session");
+    if (shotId !== undefined) assertSafeIdentifier(shotId, "shotId");
+
     const tag = shotId ? `${action}_${shotId}` : action;
+    const nonce = randomBytes(6).toString("hex");
+    const sentinelPrefix = `${RC_SENTINEL_PREFIX}${nonce}:`;
+    const sentinelRe = new RegExp(`(?:^|\\n)__STORYLOOM_RC__=(?:${nonce}:)?(\\d+)\\r?\\n?`);
     const logFile = `${REMOTE_JOB_DIR}/${tag}.log`;
     const rcFile = `${REMOTE_JOB_DIR}/${tag}.rc`;
-    const env = [
-      `H3_ACTION=${action}`,
-      ...(shotId ? [`H3_SHOT_ID=${shotId}`] : []),
-      ...(opts?.prefetchRef2va ? ["H3_PREFETCH_REF2VA=1"] : []),
-    ];
+    const lockFile = `${REMOTE_JOB_DIR}/${tag}.${nonce}.launched`;
+    const childEnv: Record<string, string> = {
+      PYTHONUNBUFFERED: "1",
+      H3_ACTION: action,
+      ...(shotId ? { H3_SHOT_ID: shotId } : {}),
+      ...(opts?.prefetchRef2va ? { H3_PREFETCH_REF2VA: "1" } : {}),
+    };
 
-    const shellCmd = `PYTHONUNBUFFERED=1 ${env.join(" ")} python3 ${REMOTE_JOB_DIR}/remote_worker.py > ${logFile} 2>&1; rc=$?; echo $rc > ${rcFile}; printf '\\n${RC_SENTINEL_PREFIX}%s\\n' "$rc" >> ${logFile}`;
+    const runnerPy = [
+      "import os, pathlib, subprocess, sys",
+      `log_path = pathlib.Path(${JSON.stringify(logFile)})`,
+      `rc_path = pathlib.Path(${JSON.stringify(rcFile)})`,
+      `env = {**os.environ, **${JSON.stringify(childEnv)}}`,
+      "with open(log_path, 'wb', buffering=0) as lf:",
+      `    p = subprocess.run([sys.executable, ${JSON.stringify(`${REMOTE_JOB_DIR}/remote_worker.py`)}], env=env, stdout=lf, stderr=subprocess.STDOUT)`,
+      "    rc = p.returncode",
+      "    rc_path.write_text(str(rc), encoding='utf-8')",
+      `    lf.write((f"\\n{${JSON.stringify(sentinelPrefix)}}{rc}\\n").encode('utf-8'))`,
+    ].join("\n");
+
     const launchPy = [
-      "import pathlib, subprocess",
+      "import os, pathlib, subprocess, sys",
+      `lock_path = pathlib.Path(${JSON.stringify(lockFile)})`,
+      "try:",
+      "    fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)",
+      "    os.close(fd)",
+      "except FileExistsError:",
+      "    print('ALREADY_LAUNCHED')",
+      "    raise SystemExit(0)",
       `pathlib.Path(${JSON.stringify(rcFile)}).unlink(missing_ok=True)`,
       `pathlib.Path(${JSON.stringify(logFile)}).write_text('', encoding='utf-8')`,
-      `subprocess.Popen(['bash', '-c', ${JSON.stringify(shellCmd)}], start_new_session=True)`,
+      `subprocess.Popen([sys.executable, '-c', ${JSON.stringify(runnerPy)}], start_new_session=True)`,
       "print('LAUNCHED')",
     ].join("\n");
+
     log(`[phase] Launching detached remote phase: ${tag}`);
     await run(["exec", "-s", session], launchPy);
 
     const tmpLog = path.join(
       process.env.TMPDIR ?? "/tmp",
-      `storyloom-poll-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`
+      `storyloom-poll-${tag}-${nonce}.log`
     );
+    const tmpRc = path.join(
+      process.env.TMPDIR ?? "/tmp",
+      `storyloom-poll-${tag}-${nonce}.rc`
+    );
+    const phaseTimeoutMs =
+      action === "setup" ? SETUP_PHASE_TIMEOUT_MS : RENDER_PHASE_TIMEOUT_MS;
+    const deadline = Date.now() + phaseTimeoutMs;
     let offset = 0;
     let retrySoon = false;
+    let consecutiveErrors = 0;
+
     try {
       for (;;) {
+        if (Date.now() > deadline) {
+          throw new Error(
+            `Remote phase '${tag}' timed out after ${Math.round(phaseTimeoutMs / 60_000)}m`
+          );
+        }
         const waitMs = retrySoon ? Math.min(pollSec * 1000, 2_000) : pollSec * 1000;
         await sleep(waitMs, signal);
         let data: Buffer;
         try {
-          // Poll via Contents REST (`colab download`) instead of `colab exec`
-          // to avoid reconnecting the unstable Colab kernel WebSocket.
           await exec([bin, "download", "-s", session, logFile, tmpLog], {
             signal,
             timeoutMs: 10_000,
           });
           data = readFileSync(tmpLog);
           retrySoon = false;
+          consecutiveErrors = 0;
         } catch (err) {
           if (
             err instanceof AbortedError ||
@@ -273,8 +337,21 @@ export function createColabBackend(
           ) {
             throw err;
           }
+          const msg = (err as Error).message;
+          consecutiveErrors += 1;
+          if (
+            REMOTE_NOT_FOUND_RE.test(msg) &&
+            consecutiveErrors >= 3
+          ) {
+            throw new Error(`Remote session '${session}' unavailable during '${tag}': ${msg}`);
+          }
+          if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            throw new Error(
+              `Remote phase '${tag}' aborted after ${consecutiveErrors} consecutive poll failures: ${msg}`
+            );
+          }
           retrySoon = true;
-          log(`[warn] poll transient error (${(err as Error).message}), continuing...`);
+          log(`[warn] poll transient error (${consecutiveErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}: ${msg}), continuing...`);
           continue;
         }
 
@@ -282,13 +359,29 @@ export function createColabBackend(
         const rawChunk = data.subarray(start).toString("utf-8");
         offset = data.length;
 
-        const match = RC_SENTINEL_RE.exec(rawChunk);
-        const rc = match ? Number(match[1]) : null;
-        const cleanChunk = match
-          ? rawChunk.slice(0, match.index)
-          : rawChunk;
+        const tailWindow = data.subarray(Math.max(0, data.length - 512)).toString("utf-8");
+        const match = sentinelRe.exec(tailWindow);
+        let rc = match ? Number(match[1]) : null;
+        const cleanChunk = rawChunk.replace(sentinelRe, "");
 
         if (cleanChunk.trimEnd()) log(cleanChunk.trimEnd());
+
+        if (rc === null && rawChunk.length === 0) {
+          // Best-effort check of rcFile if log stopped growing (guards against truncated sentinel).
+          try {
+            await exec([bin, "download", "-s", session, rcFile, tmpRc], {
+              signal,
+              timeoutMs: 8_000,
+            });
+            const rcText = readFileSync(tmpRc, "utf-8").trim();
+            if (/^\d+$/.test(rcText)) {
+              rc = Number(rcText);
+            }
+          } catch {
+            // rcFile not written yet.
+          }
+        }
+
         if (rc !== null) {
           if (rc !== 0) {
             throw new Error(`Remote phase '${tag}' exited with status ${rc}`);
@@ -301,6 +394,7 @@ export function createColabBackend(
       }
     } finally {
       rmSync(tmpLog, { force: true });
+      rmSync(tmpRc, { force: true });
     }
   }
 
@@ -321,15 +415,19 @@ export function createColabBackend(
     info: ColabSessionInfo,
     useSignal: boolean
   ): Promise<void> {
+    assertSafeIdentifier(name, "session");
+    if (FORBIDDEN_PROTO_KEYS.has(name)) {
+      throw new Error(`Forbidden session name: ${name}`);
+    }
     const storePath = sessionStorePath;
     mkdirSync(path.dirname(storePath), { recursive: true });
-    let current: Record<string, unknown> = {};
+    const current: Record<string, unknown> = Object.create(null);
     if (existsSync(storePath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(storePath, "utf-8"));
-        if (parsed && typeof parsed === "object") current = parsed;
-      } catch {
-        current = {};
+      const parsed = JSON.parse(readFileSync(storePath, "utf-8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!FORBIDDEN_PROTO_KEYS.has(k)) current[k] = v;
+        }
       }
     }
     const shape = /high/i.test(info.shape) ? "HIGHMEM" : "STANDARD";
@@ -343,7 +441,10 @@ export function createColabBackend(
       accelerator: info.gpu.toUpperCase() === "CPU" ? "NONE" : info.gpu.toUpperCase(),
       machine_shape: shape,
     };
-    writeFileSync(storePath, JSON.stringify(current, null, 2), { mode: 0o600 });
+    const tmpStore = `${storePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    writeFileSync(tmpStore, JSON.stringify(current, null, 2), { mode: 0o600 });
+    renameSync(tmpStore, storePath);
+    chmodSync(storePath, 0o600);
     // Trigger colab-cli sync_sessions() so it refreshes runtime_proxy_info (token + url).
     await execRetry([bin, "sessions"], {
       ...retryOpts,
@@ -357,24 +458,34 @@ export function createColabBackend(
   /** If `colab new` died after the backend assigned a VM, adopt it instead of retrying. */
   async function recoverAllocated(
     session: string,
-    gpu: string
+    gpu: string,
+    beforeEndpoints?: ReadonlySet<string>
   ): Promise<ColabSessionInfo | null> {
-    try {
-      const live = await fetchSessions(false);
-      const found = pickRecoveredSession(live, session, gpu);
-      if (!found) return null;
-      if (found.name !== session) {
-        await bindSession(session, found, false);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const live = await fetchSessions(false);
+        const found = pickRecoveredSession(live, session, gpu, beforeEndpoints);
+        if (found) {
+          if (found.name !== session) {
+            await bindSession(session, found, false);
+          }
+          log(
+            `[colab] Recovered assignment ${found.endpoint} (${found.gpu}) as session ${session}`
+          );
+          return found;
+        }
+        if (attempt === 1) {
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      } catch (err) {
+        if (err instanceof ColabAuthError) throw err;
+        log(`[warn] session reconcile after allocate failed: ${(err as Error).message}`);
+        if (attempt === 1) {
+          await new Promise((r) => setTimeout(r, 2000));
+        }
       }
-      log(
-        `[colab] Recovered assignment ${found.endpoint} (${found.gpu}) as session ${session}`
-      );
-      return found;
-    } catch (err) {
-      if (err instanceof ColabAuthError) throw err;
-      log(`[warn] session reconcile after allocate failed: ${(err as Error).message}`);
-      return null;
     }
+    return null;
   }
 
   return {
@@ -410,6 +521,12 @@ export function createColabBackend(
     },
 
     async allocate(session, gpu) {
+      assertSafeIdentifier(session, "session");
+      assertSafeGpu(gpu);
+      inventoryCache.delete(session);
+      const beforeLive = await fetchSessions(false).catch(() => []);
+      const beforeEndpoints = new Set(beforeLive.map((s) => s.endpoint));
+
       log(`$ colab new -s ${session} --gpu ${gpu}`);
       try {
         await exec([bin, "new", "-s", session, "--gpu", gpu], {
@@ -418,7 +535,7 @@ export function createColabBackend(
         });
       } catch (err) {
         if (err instanceof ColabAuthError) throw err;
-        const recovered = await recoverAllocated(session, gpu);
+        const recovered = await recoverAllocated(session, gpu, beforeEndpoints);
         if (signal?.aborted || err instanceof AbortedError) {
           if (recovered) {
             try {
@@ -527,33 +644,36 @@ export function createColabBackend(
     },
 
     async download(session, fileName, localPath) {
+      assertSafeIdentifier(session, "session");
+      assertSafeIdentifier(fileName, "fileName");
       log(`[download] Downloading ${fileName} from ${session}...`);
-      // No signal: an already-rendered clip should finish transferring even if
-      // the batch is aborted; `colab download` (Contents REST API) runs safely
-      // alongside `colab exec` (Kernel WebSocket) on the same session.
+      const aborted = Boolean(signal?.aborted);
       await execRetry(
         [bin, "download", "-s", session, `${REMOTE_JOB_DIR}/out/${fileName}`, localPath],
         {
           onRetry: retryOpts.onRetry,
-          timeoutMs: 180_000,
+          retries: aborted ? 1 : 3,
+          timeoutMs: aborted ? 30_000 : 180_000,
         }
       );
       log(`[download] Saved ${fileName}`);
     },
 
     async remoteMetrics(session) {
+      assertSafeIdentifier(session, "session");
       const tmp = path.join(
         process.env.TMPDIR ?? "/tmp",
-        `storyloom-metrics-${Date.now()}.json`
+        `storyloom-metrics-${process.pid}-${randomBytes(4).toString("hex")}.json`
       );
       try {
-        await run([
-          "download",
-          "-s",
-          session,
-          `${REMOTE_JOB_DIR}/remote_metrics.json`,
-          tmp,
-        ]);
+        await execRetry(
+          [bin, "download", "-s", session, `${REMOTE_JOB_DIR}/remote_metrics.json`, tmp],
+          {
+            ...retryOpts,
+            retries: 1,
+            timeoutMs: 15_000,
+          }
+        );
         return JSON.parse(await Bun.file(tmp).text());
       } finally {
         await Bun.file(tmp).delete().catch(() => {});
@@ -561,6 +681,7 @@ export function createColabBackend(
     },
 
     async stop(session) {
+      assertSafeIdentifier(session, "session");
       inventoryCache.delete(session);
       // No signal: teardown must still run after an abort.
       await execRetry([bin, "stop", "-s", session], {

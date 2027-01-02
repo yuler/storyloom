@@ -76,7 +76,28 @@ export function createRefUploadQueue(opts: UploadQueueOptions): RefUploadQueue {
     pending.push(upload.remote);
   }
 
+  const rejectPending = () => {
+    while (pending.length > 0) {
+      const key = pending.shift()!;
+      const entry = entries.get(key);
+      if (entry && !entry.started && !entry.settled) {
+        entry.settled = true;
+        entry.reject(new AbortedError());
+      }
+    }
+  };
+
+  const onAbort = () => {
+    stopped = true;
+    rejectPending();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
   const pump = () => {
+    if (stopped || signal?.aborted) {
+      rejectPending();
+      return;
+    }
     while (!stopped && !signal?.aborted && active < concurrency && pending.length > 0) {
       const key = pending.shift()!;
       const entry = entries.get(key);
@@ -146,15 +167,8 @@ export function createRefUploadQueue(opts: UploadQueueOptions): RefUploadQueue {
 
     async stop(): Promise<void> {
       stopped = true;
-      // Drain unstarted queue items cleanly.
-      while (pending.length > 0) {
-        const key = pending.shift()!;
-        const entry = entries.get(key);
-        if (entry && !entry.started && !entry.settled) {
-          entry.settled = true;
-          entry.reject(new AbortedError());
-        }
-      }
+      signal?.removeEventListener("abort", onAbort);
+      rejectPending();
       if (inFlight.size > 0) {
         await Promise.allSettled([...inFlight]);
       }

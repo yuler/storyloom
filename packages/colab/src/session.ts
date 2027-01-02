@@ -118,9 +118,16 @@ export async function createColabSession(
     setupSec = elapsed(tSetup);
 
     const [usageAfter, remote] = await Promise.all([
-      backend.usage().catch(() => null),
-      backend.remoteMetrics(session).catch(() => undefined),
+      backend.usage().catch((err) => {
+        if (err instanceof AbortedError || signal?.aborted) throw new AbortedError();
+        return null;
+      }),
+      backend.remoteMetrics(session).catch((err) => {
+        if (err instanceof AbortedError || signal?.aborted) throw new AbortedError();
+        return undefined;
+      }),
     ]);
+    if (signal?.aborted) throw new AbortedError();
     const cuAfter = usageAfter?.balance ?? null;
     const cuUsed =
       usageBefore.balance !== null && cuAfter !== null

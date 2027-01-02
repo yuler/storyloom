@@ -48,22 +48,36 @@ function killHard(proc: ReturnType<typeof Bun.spawn>): void {
 
 async function readStream(
   stream: ReadableStream<Uint8Array> | undefined,
-  onChunk: (full: string) => void
+  onChunk: (chunk: string) => void,
+  stopSignal: { stop: boolean }
 ): Promise<string> {
   if (!stream) return "";
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let out = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    out += decoder.decode(value, { stream: true });
-    onChunk(out);
-  }
-  const tail = decoder.decode();
-  if (tail) {
-    out += tail;
-    onChunk(out);
+  try {
+    for (;;) {
+      if (stopSignal.stop) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      out += chunk;
+      onChunk(chunk);
+    }
+    if (!stopSignal.stop) {
+      const tail = decoder.decode();
+      if (tail) {
+        out += tail;
+        onChunk(tail);
+      }
+    }
+  } catch {
+    // Stream cancelled after process kill/timeout/abort.
+  } finally {
+    reader.releaseLock();
   }
   return out;
 }
@@ -82,41 +96,63 @@ export async function exec(
 
   let stdout = "";
   let stderr = "";
+  let stderrTail = "";
   let lost = false;
   let timedOut = false;
+  const stopSignal = { stop: false };
 
-  const maybeKillLost = () => {
-    if (lost || timedOut || signal?.aborted) return;
-    if (CONNECTION_LOST_RE.test(stderr) || CONNECTION_LOST_RE.test(stdout)) {
-      lost = true;
-      killHard(proc);
+  const cancelAndKill = () => {
+    stopSignal.stop = true;
+    killHard(proc);
+    try {
+      proc.stdout?.cancel().catch(() => {});
+    } catch {
+      // Ignore already locked/closed stream.
+    }
+    try {
+      proc.stderr?.cancel().catch(() => {});
+    } catch {
+      // Ignore already locked/closed stream.
     }
   };
 
-  const onAbort = () => killHard(proc);
+  const maybeKillLost = (chunk: string) => {
+    if (lost || timedOut || signal?.aborted) return;
+    stderrTail = (stderrTail + chunk).slice(-256);
+    if (CONNECTION_LOST_RE.test(stderrTail)) {
+      lost = true;
+      cancelAndKill();
+    }
+  };
+
+  const onAbort = () => cancelAndKill();
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer =
     timeoutMs !== undefined
       ? setTimeout(() => {
           timedOut = true;
-          killHard(proc);
+          cancelAndKill();
         }, timeoutMs)
       : undefined;
 
   try {
-    const [out, err, code] = await Promise.all([
-      readStream(proc.stdout, (full) => {
-        stdout = full;
-        maybeKillLost();
-      }),
-      readStream(proc.stderr, (full) => {
-        stderr = full;
-        maybeKillLost();
-      }),
-      proc.exited,
-    ]);
-    stdout = out;
-    stderr = err;
+    const stdoutPromise = readStream(proc.stdout, () => {}, stopSignal);
+    const stderrPromise = readStream(
+      proc.stderr,
+      (chunk) => maybeKillLost(chunk),
+      stopSignal
+    );
+    const code = await proc.exited;
+    if (lost || timedOut || signal?.aborted) {
+      stopSignal.stop = true;
+      const grace = new Promise<string>((r) => setTimeout(() => r(""), 200));
+      [stdout, stderr] = await Promise.all([
+        Promise.race([stdoutPromise, grace]),
+        Promise.race([stderrPromise, grace]),
+      ]);
+    } else {
+      [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
+    }
 
     if (signal?.aborted) throw new AbortedError();
     const detail = (stderr || stdout).trim().slice(-400);

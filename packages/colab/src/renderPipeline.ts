@@ -1,7 +1,7 @@
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Job, RunnerEvent } from "@storyloom/shared";
-import { AbortedError, type ColabBackend, type ShotResult } from "./types";
+import { AbortedError, ColabAuthError, type ColabBackend, type ShotResult } from "./types";
 
 const round = (n: number, digits = 1) => Number(n.toFixed(digits));
 
@@ -149,9 +149,18 @@ export async function runRenderPipeline(
     })();
   };
 
+  const tPipelineStart = Date.now();
+  const fallbackRatePerHour = 11.77;
+  let lastKnownRatePerHour: number | null = null;
+  const estimateSpentCu = () =>
+    round(((Date.now() - tPipelineStart) / 3_600_000) * (lastKnownRatePerHour ?? fallbackRatePerHour), 4);
+
   async function checkUsage(): Promise<number | null> {
     try {
       const u = await backend.usage();
+      if (u.ratePerHour !== null && Number.isFinite(u.ratePerHour)) {
+        lastKnownRatePerHour = u.ratePerHour;
+      }
       const used =
         cuBefore !== null && u.balance !== null
           ? round(cuBefore - u.balance, 4)
@@ -168,6 +177,16 @@ export async function runRenderPipeline(
     const remaining = [...opts.shots];
     while (remaining.length > 0) {
       if (signal?.aborted) throw new AbortedError();
+
+      const preLimit = opts.getBudgetCu ? opts.getBudgetCu() : opts.budgetCu;
+      if (preLimit !== undefined) {
+        const preUsed = lastKnownUsed ?? (cuBefore === null ? estimateSpentCu() : null);
+        if (preUsed !== null && preUsed >= preLimit) {
+          budgetExceeded = true;
+          log(`[budget] Session spent ${preUsed} CU >= budget ${preLimit} before next shot, stopping.`);
+          break;
+        }
+      }
 
       let nextIdx = 0;
       if (opts.pickNextShot) {
@@ -245,7 +264,7 @@ export async function runRenderPipeline(
           );
         }
       } catch (err) {
-        if (err instanceof AbortedError) throw err;
+        if (err instanceof AbortedError || err instanceof ColabAuthError) throw err;
         const message = (err as Error).message;
         const sec = elapsed(tShot);
         const endedAt = new Date().toISOString();
@@ -282,10 +301,12 @@ export async function runRenderPipeline(
 
       if (mustCheckSync) {
         await drainInFlightUsage();
-        const used = await checkUsage();
-        if (used !== null && used >= limit) {
+        const measured = await checkUsage();
+        const effectiveUsed = measured ?? estimateSpentCu();
+        if (effectiveUsed >= limit) {
           budgetExceeded = true;
-          log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
+          const modeLabel = measured === null ? "estimated " : "";
+          log(`[budget] Session spent ${modeLabel}${effectiveUsed} CU >= budget ${limit}, stopping.`);
           break;
         }
       } else if (!inFlightUsage) {

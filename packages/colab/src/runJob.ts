@@ -5,6 +5,7 @@ import { runRenderPipeline } from "./renderPipeline";
 import { createRefUploadQueue, type RefUploadQueue } from "./uploadQueue";
 import {
   AbortedError,
+  ColabAuthError,
   type RunJobOptions,
   type RunSummary,
   type ShotResult,
@@ -65,7 +66,7 @@ export async function runJob(opts: RunJobOptions): Promise<RunSummary> {
             allocated = true;
             return;
           } catch (err) {
-            if (err instanceof AbortedError) throw err;
+            if (err instanceof AbortedError || err instanceof ColabAuthError) throw err;
             lastErr = err as Error;
             emit({
               type: "alloc",

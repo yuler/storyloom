@@ -8,6 +8,7 @@ import type {
 } from "@storyloom/shared";
 import {
   AbortedError,
+  ColabAuthError,
   type ColabBackend,
   type RunSummary,
   type ShotResult,
@@ -105,7 +106,28 @@ function createDynamicPreuploader(opts: {
     return entry;
   };
 
+  const rejectPending = () => {
+    while (pending.length > 0) {
+      const key = pending.shift()!;
+      const entry = entries.get(key);
+      if (entry && !entry.started && !entry.settled) {
+        entry.settled = true;
+        entry.reject(new AbortedError());
+      }
+    }
+  };
+
+  const onAbort = () => {
+    stopped = true;
+    rejectPending();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
   const pump = () => {
+    if (stopped || signal?.aborted) {
+      rejectPending();
+      return;
+    }
     while (!stopped && !signal?.aborted && active < concurrency && pending.length > 0) {
       const key = pending.shift()!;
       const entry = entries.get(key);
@@ -121,6 +143,10 @@ function createDynamicPreuploader(opts: {
           entry.resolve();
         } catch (err) {
           entry.settled = true;
+          // Evict failed entries so transient pre-upload errors don't permanently poison shared refs.
+          if (entries.get(key) === entry) {
+            entries.delete(key);
+          }
           entry.reject(err);
         } finally {
           active -= 1;
@@ -214,14 +240,8 @@ function createDynamicPreuploader(opts: {
 
     async stop() {
       stopped = true;
-      while (pending.length > 0) {
-        const key = pending.shift()!;
-        const entry = entries.get(key);
-        if (entry && !entry.started && !entry.settled) {
-          entry.settled = true;
-          entry.reject(new AbortedError());
-        }
-      }
+      signal?.removeEventListener("abort", onAbort);
+      rejectPending();
       if (inFlight.size > 0) {
         await Promise.allSettled([...inFlight]);
       }
@@ -397,9 +417,18 @@ export async function renderDynamicQueueOnSession(
     })();
   };
 
+  const fallbackRatePerHour =
+    opts.gpu && /A100|H100|G4/i.test(opts.gpu) ? 11.77 : 2.0;
+  let lastKnownRatePerHour: number | null = null;
+  const estimateSpentCu = () =>
+    round(((Date.now() - t0) / 3_600_000) * (lastKnownRatePerHour ?? fallbackRatePerHour), 4);
+
   async function checkUsage(): Promise<number | null> {
     try {
       const u = await backend.usage();
+      if (u.ratePerHour !== null && Number.isFinite(u.ratePerHour)) {
+        lastKnownRatePerHour = u.ratePerHour;
+      }
       const used =
         cuBefore !== null && u.balance !== null
           ? round(cuBefore - u.balance, 4)
@@ -416,6 +445,17 @@ export async function renderDynamicQueueOnSession(
     await phase("render", async () => {
       for (;;) {
         if (signal?.aborted) throw new AbortedError();
+
+        // Pre-shot budget check before claiming/rendering the next shot.
+        const preLimit = opts.getBudgetCu ? opts.getBudgetCu() : budgetCu;
+        if (preLimit !== undefined) {
+          const currentUsed = lastKnownUsed ?? (cuBefore === null ? estimateSpentCu() : null);
+          if (currentUsed !== null && currentUsed >= preLimit) {
+            status = "budget";
+            log(`[budget] Session spent ${currentUsed} CU >= budget ${preLimit} before next shot, stopping.`);
+            break;
+          }
+        }
 
         const spec = await opts.claimNextShot();
         if (!spec) break;
@@ -487,8 +527,11 @@ export async function renderDynamicQueueOnSession(
             );
           }
         } catch (err) {
-          if (err instanceof AbortedError) throw err;
+          if (err instanceof AbortedError || err instanceof ColabAuthError) throw err;
           const message = (err as Error).message;
+          if (/unavailable during|no such session|session.*not found|preempt/i.test(message)) {
+            throw err;
+          }
           const sec = elapsed(tShot);
           const endedAt = new Date().toISOString();
           shots[spec.id] = {
@@ -521,10 +564,12 @@ export async function renderDynamicQueueOnSession(
 
         if (mustCheckSync) {
           await drainInFlightUsage();
-          const used = await checkUsage();
-          if (used !== null && used >= limit) {
+          const measured = await checkUsage();
+          const effectiveUsed = measured ?? estimateSpentCu();
+          if (effectiveUsed >= limit) {
             status = "budget";
-            log(`[budget] Session spent ${used} CU >= budget ${limit}, stopping.`);
+            const modeLabel = measured === null ? "estimated " : "";
+            log(`[budget] Session spent ${modeLabel}${effectiveUsed} CU >= budget ${limit}, stopping.`);
             break;
           }
         } else if (!inFlightUsage) {

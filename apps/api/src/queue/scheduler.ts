@@ -300,14 +300,19 @@ export class Scheduler {
     return n;
   }
 
+  /** True if a generation is currently rendering or downloading on the active session. */
+  isGenerationActive(generationId: string): boolean {
+    return (
+      this.session?.generationId === generationId ||
+      this.activeGenerationIds.has(generationId)
+    );
+  }
+
   /** Delete a generation version (including done/failed/queued) unless it is currently rendering or downloading. */
   async deleteGeneration(
     generationId: string
   ): Promise<"deleted" | "not_found" | "rendering"> {
-    if (
-      this.session?.generationId === generationId ||
-      this.activeGenerationIds.has(generationId)
-    ) {
+    if (this.isGenerationActive(generationId)) {
       return "rendering";
     }
     const row = await this.db.query.generations.findFirst({
@@ -364,13 +369,6 @@ export class Scheduler {
       throw new SchedulerError("已有活跃 Session，请先结束当前 Session", 409);
     }
 
-    if (opts.autoStopWhenDone !== undefined) {
-      this.autoStopWhenDone = await saveAutoStopWhenDone(
-        this.db,
-        opts.autoStopWhenDone
-      );
-    }
-
     const runId = newId("run");
     const now = nowIso();
     const sessionName = `storyloom-${runId}`;
@@ -381,9 +379,7 @@ export class Scheduler {
         ? opts.idleTimeoutMin
         : this.defaultIdleTimeoutMin;
 
-    const runRow = newRunningRunRow({ id: runId, sessionName, budget, createdAt: now });
-    await this.db.insert(runs).values(runRow);
-
+    // Reserve session slot synchronously before any await so concurrent calls cannot allocate two GPUs.
     const createAbort = new AbortController();
     this.session = buildCreatingSession({
       runId,
@@ -394,6 +390,20 @@ export class Scheduler {
       createAbort,
     });
     this.colabError = null;
+
+    const runRow = newRunningRunRow({ id: runId, sessionName, budget, createdAt: now });
+    try {
+      if (opts.autoStopWhenDone !== undefined) {
+        this.autoStopWhenDone = await saveAutoStopWhenDone(
+          this.db,
+          opts.autoStopWhenDone
+        );
+      }
+      await this.db.insert(runs).values(runRow);
+    } catch (err) {
+      if (this.session?.runId === runId) this.session = null;
+      throw err;
+    }
     this.notify();
 
     const op = this.runCreateSession(runId, sessionName, requestedGpu, createAbort).finally(() => {
@@ -462,6 +472,12 @@ export class Scheduler {
       });
       await Promise.all(pending);
 
+      if (abort.signal.aborted) {
+        await backend.stop(sessionName).catch((stopErr) => {
+          this.log(`[warn] colab stop after post-create abort failed: ${(stopErr as Error).message}`);
+        });
+        throw new AbortedError();
+      }
       if (!this.session || this.session.runId !== runId) return;
       this.session.gpu = res.gpu;
       this.session.status = "ready";
@@ -530,9 +546,13 @@ export class Scheduler {
     this.emitQueueChange();
     if (this.session?.status === "ready") {
       this.armIdleTimer();
-      const op = this.kickRender().finally(() => {
-        if (this.kickOp === op) this.kickOp = null;
-      });
+      const op = this.kickRender()
+        .catch((err) => {
+          this.log(`[queue] kickRender failed: ${(err as Error).message}`);
+        })
+        .finally(() => {
+          if (this.kickOp === op) this.kickOp = null;
+        });
       this.kickOp = op;
     }
     this.notify();
@@ -568,26 +588,52 @@ export class Scheduler {
 
   private async kickRender(): Promise<void> {
     if (!this.session || this.session.status !== "ready") return;
-    const queued = await this.db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(eq(tasks.status, "queued"))
-      .limit(1);
-    if (queued.length === 0) return;
-
+    const targetRunId = this.session.runId;
+    // Synchronously reserve rendering state before awaiting DB to prevent concurrent render loops.
     const idleSec = this.flushIdleSec(this.session);
     this.disarmIdleTimer();
     const renderAbort = new AbortController();
     this.session.status = "rendering";
     this.session.phase = "upload";
     this.session.renderAbort = renderAbort;
+
+    const queued = await this.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.status, "queued"))
+      .limit(1);
+    if (
+      !this.session ||
+      this.session.runId !== targetRunId ||
+      this.session.status !== "rendering" ||
+      renderAbort.signal.aborted
+    ) {
+      return;
+    }
+    if (queued.length === 0) {
+      this.session.status = "ready";
+      this.session.phase = null;
+      this.session.renderAbort = null;
+      this.session.idleSinceMs = Date.now();
+      this.armIdleTimer();
+      return;
+    }
+
     await this.db
       .update(runs)
       .set({ status: "running", idleSec })
-      .where(eq(runs.id, this.session.runId));
+      .where(eq(runs.id, targetRunId));
+    if (
+      !this.session ||
+      this.session.runId !== targetRunId ||
+      this.session.status !== "rendering" ||
+      renderAbort.signal.aborted
+    ) {
+      return;
+    }
     this.notify();
 
-    const op = this.runRenderLoop(this.session.runId, renderAbort).finally(() => {
+    const op = this.runRenderLoop(targetRunId, renderAbort).finally(() => {
       if (this.renderOp === op) this.renderOp = null;
     });
     this.renderOp = op;
@@ -685,16 +731,20 @@ export class Scheduler {
         notify: () => this.notify(),
       });
       this.activeGenerationIds.clear();
-      if (summary?.status === "budget") {
+      if (!summary || summary.status === "error") {
+        runnerErrored = true;
+        break;
+      }
+      if (summary.status === "budget") {
         budgetExceeded = true;
         break;
       }
-      if (summary?.status === "aborted") {
+      if (summary.status === "aborted") {
         userStopped = true;
         break;
       }
-      if (summary?.status === "error") {
-        runnerErrored = true;
+      // If no shots were claimable in this batch (e.g. all remaining are waiting on cross-machine handoff), exit instead of spinning.
+      if (Object.keys(summary.shots).length === 0) {
         break;
       }
     }
@@ -706,7 +756,7 @@ export class Scheduler {
     if (budgetExceeded) {
       this.log(`[budget] Session ${this.session.name} hit CU budget; stopping session.`);
       this.notify();
-      await this.stopSessionInternal("budget");
+      await this.requestStop("budget");
       return;
     }
 
@@ -726,7 +776,7 @@ export class Scheduler {
         if (remaining.length === 0) {
           this.log(`[auto-stop] All queued tasks finished; stopping session ${this.session.name}.`);
           this.notify();
-          await this.stopSessionInternal("auto_done");
+          await this.requestStop("auto_done");
           return;
         }
       }
@@ -752,11 +802,17 @@ export class Scheduler {
   /** Terminate the managed Colab session and release the GPU. */
   async stopSession(): Promise<void> {
     if (!this.session) throw new SchedulerError("当前没有活跃 Session", 409);
+    await this.requestStop("user");
+  }
+
+  private async requestStop(
+    reason: "user" | "idle" | "budget" | "auto_done"
+  ): Promise<void> {
     if (this.stopOp) {
       await this.stopOp;
       return;
     }
-    const op = this.stopSessionInternal("user").finally(() => {
+    const op = this.stopSessionInternal(reason).finally(() => {
       if (this.stopOp === op) this.stopOp = null;
     });
     this.stopOp = op;
@@ -872,15 +928,14 @@ export class Scheduler {
     this.disarmIdleTimer();
     const sess = this.session;
     if (!sess || sess.status !== "ready") return;
-    const ms = Math.max(0, deadlineMs - Date.now());
+    // Clamp below 2^31-1 ms (~24.8 days) to prevent 32-bit setTimeout overflow to 1ms.
+    const MAX_TIMEOUT_MS = 2_000_000_000;
+    const ms = Math.min(MAX_TIMEOUT_MS, Math.max(0, deadlineMs - Date.now()));
     sess.idleDeadlineAt = deadlineMs;
     sess.idleTimer = setTimeout(() => {
       if (this.session?.runId === sess.runId && this.session.status === "ready") {
         this.log(`[idle] Session ${sess.name} idle timer expired; auto-stopping.`);
-        const op = this.stopSessionInternal("idle").finally(() => {
-          if (this.stopOp === op) this.stopOp = null;
-        });
-        this.stopOp = op;
+        void this.requestStop("idle");
       }
     }, ms);
   }

@@ -37,7 +37,26 @@ METRICS_FILE = JOB_DIR / "remote_metrics.json"
 PREFETCH_LOCK_FILE = JOB_DIR / "prefetch.lock"
 COMFY_URL = "http://127.0.0.1:8188"
 COMFY_REPO = "https://github.com/comfyanonymous/ComfyUI.git"
+DEFAULT_COMFY_COMMIT = "756a14f758682361d57a5332f837080b1624df5f"
 HF_ENV_FILE = JOB_DIR / "hf.env"
+
+
+def safe_child(base: Path, name: str) -> Path:
+    """Resolve `base / name` while preventing path traversal or absolute path escape."""
+    if not name or "/" in name or "\\" in name or "\x00" in name or name in (".", ".."):
+        raise ValueError(f"Unsafe path component: {name!r}")
+    base_resolved = base.resolve()
+    target = (base_resolved / name).resolve()
+    if target == base_resolved or not target.is_relative_to(base_resolved):
+        raise ValueError(f"Path escapes base directory: {name!r}")
+    return target
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def load_hf_token() -> None:
@@ -93,18 +112,13 @@ def check_gpu() -> dict[str, Any]:
 
 
 def _clone_comfyui() -> None:
-    """Clone ComfyUI into COMFY_ROOT, preserving existing files (e.g. cached models/)."""
-    if not COMFY_ROOT.exists() or not any(COMFY_ROOT.iterdir()):
-        subprocess.run(
-            ["git", "clone", "--depth", "1", COMFY_REPO, str(COMFY_ROOT)],
-            check=True,
-        )
-        return
-    # Directory already exists and is non-empty (e.g. models/ pre-populated or interrupted clone).
+    """Clone ComfyUI into COMFY_ROOT at pinned commit, preserving existing files (e.g. cached models/)."""
+    commit = (os.environ.get("COMFY_COMMIT") or DEFAULT_COMFY_COMMIT).strip()
+    COMFY_ROOT.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(COMFY_ROOT / ".git", ignore_errors=True)
     subprocess.run(["git", "-C", str(COMFY_ROOT), "init", "-q"], check=True)
     subprocess.run(["git", "-C", str(COMFY_ROOT), "remote", "add", "origin", COMFY_REPO], check=True)
-    subprocess.run(["git", "-C", str(COMFY_ROOT), "fetch", "--depth", "1", "origin", "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(COMFY_ROOT), "fetch", "--depth", "1", "origin", commit], check=True)
     subprocess.run(["git", "-C", str(COMFY_ROOT), "checkout", "-f", "FETCH_HEAD"], check=True)
 
 
@@ -162,18 +176,24 @@ def ensure_comfyui_server(vram_gb: float | None = None) -> float:
         return 0.0
 
     log_path = Path("/content/comfyui.log")
-    log_file = open(log_path, "w", encoding="utf-8")
     vram_args = comfyui_vram_args(vram_gb)
     vram_label = " ".join(vram_args) if vram_args else "default/normalvram"
     vram_info = f", VRAM {vram_gb} GiB" if vram_gb is not None else ""
     print(f"[comfyui] Starting headless ComfyUI ({vram_label}{vram_info})...", flush=True)
-    proc = subprocess.Popen(
-        [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", *vram_args],
-        cwd=str(COMFY_ROOT),
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
+    sanitized_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+    }
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        proc = subprocess.Popen(
+            [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", *vram_args],
+            cwd=str(COMFY_ROOT),
+            env=sanitized_env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
     def last_log_line() -> str:
         try:
@@ -192,7 +212,15 @@ def ensure_comfyui_server(vram_gb: float | None = None) -> float:
                 print(f"[comfyui] Ready in {elapsed}s", flush=True)
                 return elapsed
 
-    log_file.flush()
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
     tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
     raise RuntimeError("ComfyUI failed to start:\n" + "\n".join(tail))
 
@@ -315,8 +343,8 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
         ref_name = shot.get("remote_ref_name")
         if not ref_name:
             raise ValueError(f"Shot '{shot_id}' has mode=i2v but no remote_ref_name.")
-        src = JOB_DIR / "refs" / ref_name
-        dst = COMFY_ROOT / "input" / ref_name
+        src = safe_child(JOB_DIR / "refs", ref_name)
+        dst = safe_child(COMFY_ROOT / "input", ref_name)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         wf["20"] = {
@@ -327,8 +355,8 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
 
         last_name = shot.get("remote_last_frame_name")
         if last_name:
-            last_src = JOB_DIR / "refs" / last_name
-            last_dst = COMFY_ROOT / "input" / last_name
+            last_src = safe_child(JOB_DIR / "refs", last_name)
+            last_dst = safe_child(COMFY_ROOT / "input", last_name)
             last_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(last_src, last_dst)
             wf["21"] = {
@@ -343,8 +371,8 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             for idx, mf in enumerate(middle_frames):
                 mid_name = mf["name"]
                 mid_pos = float(mf.get("position", 50))
-                mid_src = JOB_DIR / "refs" / mid_name
-                mid_dst = COMFY_ROOT / "input" / mid_name
+                mid_src = safe_child(JOB_DIR / "refs", mid_name)
+                mid_dst = safe_child(COMFY_ROOT / "input", mid_name)
                 mid_dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(mid_src, mid_dst)
                 img_node_id = str(30 + idx * 2)
@@ -384,8 +412,8 @@ def build_workflow(shot: dict[str, Any], defaults: dict[str, Any], weights: dict
             "class_type": "MiniMaxH3ReferenceToVideo",
         }
         for idx, ref_name in enumerate(ref_names):
-            src = JOB_DIR / "refs" / ref_name
-            dst = COMFY_ROOT / "input" / ref_name
+            src = safe_child(JOB_DIR / "refs", ref_name)
+            dst = safe_child(COMFY_ROOT / "input", ref_name)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             node_id = str(20 + idx)
@@ -414,20 +442,22 @@ def http_json(url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]
 
 def find_output_mp4(history_entry: dict[str, Any]) -> Path:
     outputs = history_entry.get("outputs", {})
+    out_root = (COMFY_ROOT / "output").resolve()
     for node_out in outputs.values():
         for key in ("videos", "gifs", "images"):
             for item in node_out.get(key, []):
                 fname = item.get("filename", "")
                 if fname.endswith(".mp4"):
                     sub = item.get("subfolder", "")
-                    candidate = COMFY_ROOT / "output" / sub / fname
-                    if candidate.is_file():
+                    candidate = (out_root / sub / fname).resolve()
+                    if candidate.is_relative_to(out_root) and candidate.is_file():
                         return candidate
     raise RuntimeError(f"No .mp4 found in ComfyUI outputs: {json.dumps(outputs)[:500]}")
 
 
 def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, str], timeout_sec: int = 900) -> dict[str, Any]:
     shot_id = shot["id"]
+    mp4_dst = safe_child(OUT_DIR, f"{shot_id}.mp4")
     wf = build_workflow(shot, defaults, weights)
     t0 = time.time()
     print(f"\n[render] Submitting {shot_id} (mode={shot.get('mode', 't2v')})...", flush=True)
@@ -446,8 +476,9 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
             if status.get("completed"):
                 mp4_src = find_output_mp4(entry)
                 OUT_DIR.mkdir(parents=True, exist_ok=True)
-                mp4_dst = OUT_DIR / f"{shot_id}.mp4"
-                shutil.copy2(mp4_src, mp4_dst)
+                mp4_part = OUT_DIR / f".{shot_id}.mp4.part"
+                shutil.copy2(mp4_src, mp4_part)
+                os.replace(mp4_part, mp4_dst)
                 elapsed = round(time.time() - t0, 1)
                 size_mb = round(mp4_dst.stat().st_size / (1024**2), 2)
                 print(f"[render] Done {shot_id}: {mp4_dst.name} ({size_mb} MB in {elapsed}s)", flush=True)
@@ -463,6 +494,10 @@ def run_shot(shot: dict[str, Any], defaults: dict[str, Any], weights: dict[str, 
             last_log = time.time()
         time.sleep(1.5)
 
+    try:
+        http_json(f"{COMFY_URL}/interrupt", {})
+    except Exception:
+        pass
     raise TimeoutError(f"Shot {shot_id} timed out after {timeout_sec}s.")
 
 
@@ -473,7 +508,7 @@ def _maybe_spawn_ref2va_prefetch(cuda_version: str, tag: str) -> bool:
     log_path = JOB_DIR / "prefetch.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONUNBUFFERED": "1", "H3_ACTION": "prefetch"}
-    with open(log_path, "w", encoding="utf-8") as log_file:
+    with open(log_path, "a", encoding="utf-8") as log_file:
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve())],
             env=env,
@@ -516,7 +551,7 @@ def cmd_setup() -> None:
         },
         "shots": [],
     }
-    METRICS_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(METRICS_FILE, state)
     if prefetch_ref2va:
         _maybe_spawn_ref2va_prefetch(gpu_info["cuda_version"], "setup")
     print(f"\n[setup] Ready for shots (total {state['timings_sec']['total_setup']}s).", flush=True)
@@ -538,7 +573,7 @@ def cmd_prefetch() -> None:
 
 def _load_shot_spec(shot_id: str) -> tuple[dict[str, Any], dict[str, Any], bool]:
     """Load a single shot spec from shots/<shot_id>.json if present, else job.json."""
-    shot_file = SHOTS_DIR / f"{shot_id}.json"
+    shot_file = safe_child(SHOTS_DIR, f"{shot_id}.json")
     env_prefetch = os.environ.get("H3_PREFETCH_REF2VA", "").strip().lower() in (
         "1",
         "true",
@@ -576,7 +611,7 @@ def cmd_render(shot_id: str) -> None:
     ensure_comfyui_server(state.get("gpu", {}).get("vram_gb"))
     result = run_shot(shot, defaults, state["weights"])
     state.setdefault("shots", []).append(result)
-    METRICS_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(METRICS_FILE, state)
 
 
 def main() -> None:

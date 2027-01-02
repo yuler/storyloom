@@ -246,37 +246,52 @@ export async function executeRenderBatch(
     fatal = (err as Error).message;
     p.log(`batch in run ${p.runId} crashed: ${fatal}`);
   }
-  await drainPendingEvents();
+  try {
+    await drainPendingEvents();
 
-  const isDisconnect =
-    Boolean(fatal) ||
-    (summary?.status === "error" &&
-      /(disconnect|closed|econnreset|timeout|timed out|preempt|terminated|ssh|broken pipe|not found)/i.test(
-        summary.error ?? ""
-      ));
-  const requeue =
-    summary?.status === "aborted" ||
-    summary?.status === "budget" ||
-    isDisconnect;
-  if (isDisconnect) {
-    p.log(
-      `[recover] Colab 会话意外断开（${fatal ?? summary?.error ?? "unknown"}），未完成任务已自动退回队列，重连 Session 后可继续断点续跑。`
-    );
-  }
-  await settleUnfinishedTasks(p.db, claimedRows, requeue, fatal ?? summary?.error ?? "未完成");
+    const isDisconnect =
+      Boolean(fatal) ||
+      (summary?.status === "error" &&
+        /(disconnect|closed|econnreset|timeout|timed out|preempt|terminated|ssh|broken pipe|not found)/i.test(
+          summary.error ?? ""
+        ));
+    const requeue =
+      summary?.status === "aborted" ||
+      summary?.status === "budget" ||
+      isDisconnect;
+    if (isDisconnect) {
+      p.log(
+        `[recover] Colab 会话意外断开（${fatal ?? summary?.error ?? "unknown"}），未完成任务已自动退回队列，重连 Session 后可继续断点续跑。`
+      );
+    }
+    await settleUnfinishedTasks(p.db, claimedRows, requeue, fatal ?? summary?.error ?? "未完成");
 
-  if (summary?.remote) {
-    await applyRemoteMetricsToRun(
-      p.db,
-      p.runId,
-      summary.remote,
-      p.ratePerHour ?? null
-    ).catch(() => {});
+    if (summary?.remote) {
+      await applyRemoteMetricsToRun(
+        p.db,
+        p.runId,
+        summary.remote,
+        p.ratePerHour ?? null
+      ).catch(() => {});
+    }
+    if (summary?.cuAfter != null || summary?.cuUsed != null) {
+      p.onCu(summary.cuAfter, summary.cuUsed);
+      if (summary.cuUsed != null) await patchRun({ cuUsed: summary.cuUsed });
+    }
+    if (!summary) {
+      return {
+        status: "error",
+        gpu: p.gpu,
+        cuBefore: p.cuBefore,
+        cuAfter: null,
+        cuUsed: null,
+        wallSec: 0,
+        error: fatal ?? "Render batch failed unexpectedly",
+        shots: {},
+      };
+    }
+    return summary;
+  } finally {
+    rmSync(batchDir, { recursive: true, force: true });
   }
-  if (summary?.cuAfter != null || summary?.cuUsed != null) {
-    p.onCu(summary.cuAfter, summary.cuUsed);
-    if (summary.cuUsed != null) await patchRun({ cuUsed: summary.cuUsed });
-  }
-  rmSync(batchDir, { recursive: true, force: true });
-  return summary;
 }

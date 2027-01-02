@@ -2,14 +2,17 @@ import { ColabAuthError, type ColabSessionInfo, type ColabUsage } from "./types"
 
 function extract(text: string, pattern: RegExp): number | null {
   const m = text.match(pattern);
-  return m ? Number.parseFloat(m[1]) : null;
+  if (!m) return null;
+  const cleaned = m[1].replace(/,/g, "");
+  const val = Number.parseFloat(cleaned);
+  return Number.isFinite(val) ? val : null;
 }
 
 /** Parse the text printed by `colab usage`. */
 export function parseUsage(text: string): ColabUsage {
   return {
-    balance: extract(text, /balance:\s*([\d.]+)/i),
-    ratePerHour: extract(text, /rate:\s*([\d.]+)/i),
+    balance: extract(text, /balance:\s*(-?[\d,]+(?:\.\d+)?)/i),
+    ratePerHour: extract(text, /rate:\s*(-?[\d,]+(?:\.\d+)?)/i),
     activeAssignments: Math.round(extract(text, /assignments:\s*(\d+)/i) ?? 0),
     raw: text.trim(),
   };
@@ -50,7 +53,11 @@ export function parseSessions(text: string): ColabSessionInfo[] {
     if (!line) continue;
     const match = line.match(SESSION_LINE_RE);
     if (!match) continue;
-    const [, name, endpoint, gpu, shape, variant] = match;
+    const [, name, endpoint, gpu, shape, variant, statusRaw] = match;
+    const status = statusRaw?.trim().toLowerCase();
+    if (status && /(?:terminat|stopp|delet|dead|fail)/i.test(status)) {
+      continue;
+    }
     results.push({
       name: name.trim(),
       endpoint: endpoint.trim(),
@@ -75,10 +82,16 @@ function sameGpu(a: string, b: string): boolean {
 export function pickRecoveredSession(
   live: ColabSessionInfo[],
   session: string,
-  gpu: string
+  gpu: string,
+  beforeEndpoints?: ReadonlySet<string>
 ): ColabSessionInfo | undefined {
   return (
     live.find((s) => s.name === session) ??
-    live.find((s) => (!s.stoppable || s.name === "?") && sameGpu(s.gpu, gpu))
+    live.find(
+      (s) =>
+        (!s.stoppable || s.name === "?") &&
+        sameGpu(s.gpu, gpu) &&
+        (!beforeEndpoints || !beforeEndpoints.has(s.endpoint))
+    )
   );
 }
