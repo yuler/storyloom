@@ -13,7 +13,10 @@
   "host_permissions": [
     "https://gemini.google.com/*",
     "https://*.googleusercontent.com/*",
-    "https://*.google.com/*",
+    "https://lh3.google.com/*",
+    "https://lh4.google.com/*",
+    "https://lh5.google.com/*",
+    "https://lh6.google.com/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],

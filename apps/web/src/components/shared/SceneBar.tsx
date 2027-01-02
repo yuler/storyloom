@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Scene, Shot } from "@storyloom/shared";
 import {
   Clapperboard,
@@ -8,6 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -47,8 +48,13 @@ export function SceneBar({
   onEnqueueScene,
   onChanged,
 }: SceneBarProps) {
+  const { confirm, confirmDialog } = useConfirm();
   const [planOpen, setPlanOpen] = useState(false);
   const [storyText, setStoryText] = useState(episodeStory);
+
+  useEffect(() => {
+    setStoryText(episodeStory);
+  }, [episodeId, episodeStory]);
   const [totalDurationSec, setTotalDurationSec] = useState("600");
   const [sceneCount, setSceneCount] = useState("");
   const [planning, setPlanning] = useState(false);
@@ -94,6 +100,14 @@ export function SceneBar({
       toast.add({ type: "warning", title: "请输入整集剧本或大纲" });
       return;
     }
+    if (scenes.length > 0) {
+      const ok = await confirm({
+        title: "重新 AI 拆场？",
+        description: `将按新大纲重新规划场次并替换当前 ${scenes.length} 个空场次（已有镜头的场次不会被删除）。`,
+        confirmLabel: "确认拆场",
+      });
+      if (!ok) return;
+    }
     setPlanning(true);
     try {
       const dur = Number(totalDurationSec);
@@ -134,6 +148,16 @@ export function SceneBar({
       });
       return;
     }
+    const existingCount = shotCountByScene.get(scene.id) ?? 0;
+    if (existingCount > 0) {
+      const ok = await confirm({
+        title: `重新生成「${scene.title}」分镜？`,
+        description: `当前场次已有 ${existingCount} 个镜头，重新生成将覆盖无视频的旧镜头。`,
+        confirmLabel: "确认覆盖生成",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
     setGeneratingSceneId(scene.id);
     try {
       const res = await api.scenes.generateStoryboard(scene.id, {});
@@ -155,6 +179,17 @@ export function SceneBar({
 
   const handleDeleteScene = async (scene: Scene) => {
     if (scenes.length <= 1) return;
+    const count = shotCountByScene.get(scene.id) ?? 0;
+    const ok = await confirm({
+      title: `删除场次「${scene.title}」？`,
+      description:
+        count > 0
+          ? `该场次下包含 ${count} 个镜头及其画布连线，删除后不可恢复。`
+          : "该场次及其画布数据将被永久删除，无法恢复。",
+      confirmLabel: "确认删除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.scenes.delete(scene.id);
       const next = scenes.find((s) => s.id !== scene.id);
@@ -350,6 +385,7 @@ export function SceneBar({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </>
   );
 }

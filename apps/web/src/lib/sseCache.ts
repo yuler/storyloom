@@ -124,47 +124,72 @@ export function patchEpisodeShotsFromTasks(
   // Mirror server's `setCanvasActiveVersionForShot` for newly completed tasks so
   // the canvas video node switches to the fresh render without refetching the episode.
   let canvasChanged = false;
+  let scenesChanged = false;
   let nextCanvas = episode.canvas;
-  if (newlyDoneTasks.length > 0 && episode.canvas.nodes.length > 0) {
-    const doneGenByShotId = new Map<string, string>();
-    for (const task of newlyDoneTasks) {
-      doneGenByShotId.set(task.shotId, task.generationId);
-    }
+  let nextScenes = episode.scenes;
+
+  const patchCanvasActiveVersion = (
+    cv: EpisodeDetail["canvas"],
+    doneGenByShotId: Map<string, string>
+  ): { canvas: EpisodeDetail["canvas"]; changed: boolean } => {
+    if (cv.nodes.length === 0) return { canvas: cv, changed: false };
     const shotNodeIdToGenId = new Map<string, string>();
-    for (const node of episode.canvas.nodes) {
+    for (const node of cv.nodes) {
       if (node.type === "shot" && typeof node.data?.shotId === "string") {
         const genId = doneGenByShotId.get(node.data.shotId);
         if (genId) shotNodeIdToGenId.set(node.id, genId);
       }
     }
-    if (shotNodeIdToGenId.size > 0) {
-      const videoNodeIdToGenId = new Map<string, string>();
-      for (const edge of episode.canvas.edges) {
-        const genId = shotNodeIdToGenId.get(edge.source);
-        if (genId) videoNodeIdToGenId.set(edge.target, genId);
-      }
-      if (videoNodeIdToGenId.size > 0) {
-        const nextNodes = episode.canvas.nodes.map((node) => {
-          if (node.type !== "video") return node;
-          const genId = videoNodeIdToGenId.get(node.id);
-          if (!genId || node.data.activeVersionId === genId) return node;
-          canvasChanged = true;
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              activeVersionId: genId,
-            },
-          };
-        });
-        if (canvasChanged) {
-          nextCanvas = { ...episode.canvas, nodes: nextNodes };
+    if (shotNodeIdToGenId.size === 0) return { canvas: cv, changed: false };
+    const videoNodeIdToGenId = new Map<string, string>();
+    for (const edge of cv.edges) {
+      const genId = shotNodeIdToGenId.get(edge.source);
+      if (genId) videoNodeIdToGenId.set(edge.target, genId);
+    }
+    if (videoNodeIdToGenId.size === 0) return { canvas: cv, changed: false };
+    let localChanged = false;
+    const nextNodes = cv.nodes.map((node) => {
+      if (node.type !== "video") return node;
+      const genId = videoNodeIdToGenId.get(node.id);
+      if (!genId || node.data.activeVersionId === genId) return node;
+      localChanged = true;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          activeVersionId: genId,
+        },
+      };
+    });
+    return localChanged
+      ? { canvas: { ...cv, nodes: nextNodes }, changed: true }
+      : { canvas: cv, changed: false };
+  };
+
+  if (newlyDoneTasks.length > 0) {
+    const doneGenByShotId = new Map<string, string>();
+    for (const task of newlyDoneTasks) {
+      doneGenByShotId.set(task.shotId, task.generationId);
+    }
+    const epRes = patchCanvasActiveVersion(episode.canvas, doneGenByShotId);
+    if (epRes.changed) {
+      canvasChanged = true;
+      nextCanvas = epRes.canvas;
+    }
+    if (episode.scenes && episode.scenes.length > 0) {
+      const updatedScenes = episode.scenes.map((sc) => {
+        const scRes = patchCanvasActiveVersion(sc.canvas, doneGenByShotId);
+        if (scRes.changed) {
+          scenesChanged = true;
+          return { ...sc, canvas: scRes.canvas };
         }
-      }
+        return sc;
+      });
+      if (scenesChanged) nextScenes = updatedScenes;
     }
   }
 
-  if (!shotsChanged && !canvasChanged) {
+  if (!shotsChanged && !canvasChanged && !scenesChanged) {
     return { next: episode, changed: false };
   }
 
@@ -173,6 +198,7 @@ export function patchEpisodeShotsFromTasks(
       ...episode,
       ...(shotsChanged ? { shots: nextShots } : {}),
       ...(canvasChanged ? { canvas: nextCanvas } : {}),
+      ...(scenesChanged ? { scenes: nextScenes } : {}),
     },
     changed: true,
   };

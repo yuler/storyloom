@@ -77,15 +77,15 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
       images: [
         {
           index: 1,
-          originalUrl: "https://example.com/gen1.png",
-          fullResUrl: "https://example.com/gen1.png",
+          originalUrl: "https://lh3.googleusercontent.com/gen1.png",
+          fullResUrl: "https://lh3.googleusercontent.com/gen1.png",
           alt: "",
           turnIndex: 1,
         },
         {
           index: 2,
-          originalUrl: "https://example.com/gen2.png",
-          fullResUrl: "https://example.com/gen2.png",
+          originalUrl: "https://lh3.googleusercontent.com/gen2.png",
+          fullResUrl: "https://lh3.googleusercontent.com/gen2.png",
           alt: "",
           turnIndex: 1,
         },
@@ -130,7 +130,7 @@ describe("patchPanel partial backfill failure & retry (happy-dom)", () => {
 
     g.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.startsWith("https://example.com/")) {
+      if (url.startsWith("https://lh3.googleusercontent.com/")) {
         return new Response(TINY_PNG, {
           status: 200,
           headers: { "Content-Type": "image/png" },

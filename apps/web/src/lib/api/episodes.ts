@@ -144,7 +144,7 @@ export const episodesApi = {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
     return { filename };
   },
   importBundle: (projectId: string, file: File) => {

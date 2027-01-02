@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type FrameAnchorRole,
   type Shot,
@@ -73,6 +74,7 @@ export function useEpisodeCanvas({
     createCanvasHistory()
   );
 
+  const queryClient = useQueryClient();
   const hydratedIdRef = useRef<string | null>(null);
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
   activeSceneIdRef.current = activeSceneId;
@@ -87,6 +89,53 @@ export function useEpisodeCanvas({
   const historyRef = useRef(history);
   historyRef.current = history;
   const dragSnapshotRef = useRef<CanvasSnapshot | null>(null);
+
+  const flushPendingSaveForCurrent = useCallback(() => {
+    if (!saveTimerRef.current) return;
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    const prevKey = hydratedIdRef.current;
+    if (!prevKey) return;
+    const snapshot = cloneCanvasSnapshot(
+      latestStateRef.current.nodes,
+      latestStateRef.current.edges
+    );
+    const payload = toCanvasPayload(
+      snapshot.nodes,
+      snapshot.edges,
+      viewportRef.current
+    );
+    const [realEpisodeId, targetSceneId] = prevKey.includes(":")
+      ? prevKey.split(":", 2)
+      : [prevKey, null];
+    const req = targetSceneId
+      ? api.scenes.saveCanvas(targetSceneId, payload)
+      : api.episodes.saveCanvas(realEpisodeId, payload);
+    void req
+      .then((res) => {
+        queryClient.setQueryData<EpisodeDetail>(
+          ["episode", realEpisodeId],
+          (prev) => {
+            if (!prev) return prev;
+            if (targetSceneId && prev.scenes) {
+              return {
+                ...prev,
+                updatedAt: res.updatedAt,
+                scenes: prev.scenes.map((sc) =>
+                  sc.id === targetSceneId
+                    ? { ...sc, canvas: payload, updatedAt: res.updatedAt }
+                    : sc
+                ),
+              };
+            }
+            return { ...prev, canvas: payload, updatedAt: res.updatedAt };
+          }
+        );
+      })
+      .catch((err) => {
+        console.error("Failed to flush pending canvas save:", err);
+      });
+  }, [queryClient]);
 
   const recordHistory = useCallback((snapshot?: CanvasSnapshot) => {
     const target = snapshot ?? latestStateRef.current;
@@ -111,6 +160,8 @@ export function useEpisodeCanvas({
 
   useEffect(() => {
     if (!episode) {
+      // Flush any pending save for the previous episode before clearing local state.
+      flushPendingSaveForCurrent();
       hydratedIdRef.current = null;
       lastLocalSaveAtRef.current = null;
       lastSyncedRef.current = null;
@@ -217,6 +268,8 @@ export function useEpisodeCanvas({
     }
 
     if (!isSameEpisode) {
+      // Flush pending edits on the previous episode/scene before switching state.
+      flushPendingSaveForCurrent();
       resetHistory();
     }
     hydratedIdRef.current = hydrateKey;
@@ -228,65 +281,98 @@ export function useEpisodeCanvas({
     setEdges(decorated);
     setSaveStatus("saved");
     setSaveError(null);
-  }, [episode, activeSceneId, resetHistory]);
+  }, [episode, activeSceneId, resetHistory, flushPendingSaveForCurrent]);
 
   const persistCanvasRef = useRef<((epId: string) => Promise<boolean>) | null>(
     null
   );
 
-  const persistCanvas = useCallback(async (epId: string) => {
-    const snapshotBeforeSave = cloneCanvasSnapshot(
-      latestStateRef.current.nodes,
-      latestStateRef.current.edges
-    );
-    const payload = toCanvasPayload(
-      snapshotBeforeSave.nodes,
-      snapshotBeforeSave.edges,
-      viewportRef.current
-    );
-    setSaveStatus("saving");
-    setSaveError(null);
-    try {
-      const sceneId = activeSceneIdRef.current;
-      const realEpisodeId = epId.includes(":") ? epId.split(":")[0] : epId;
-      const res = sceneId
-        ? await api.scenes.saveCanvas(sceneId, payload)
-        : await api.episodes.saveCanvas(realEpisodeId, payload);
-      lastLocalSaveAtRef.current = res.updatedAt;
-      lastSyncedRef.current = snapshotBeforeSave;
-      const current = cloneCanvasSnapshot(
+  const persistCanvas = useCallback(
+    async (epId: string) => {
+      if (hydratedIdRef.current && hydratedIdRef.current !== epId) {
+        return false;
+      }
+      const snapshotBeforeSave = cloneCanvasSnapshot(
         latestStateRef.current.nodes,
         latestStateRef.current.edges
       );
-      if (!canvasSnapshotsEqual(current, snapshotBeforeSave)) {
-        // Local edits or a merged remote update landed while this save was in
-        // flight. Keep the canvas dirty and save again so they are persisted.
-        setSaveStatus("dirty");
-        setSaveError(null);
-        if (!saveTimerRef.current && hydratedIdRef.current === epId) {
-          saveTimerRef.current = setTimeout(() => {
-            saveTimerRef.current = null;
-            void persistCanvasRef.current?.(epId);
-          }, 450);
-        }
-        return true;
-      }
-      setSaveStatus("saved");
+      const payload = toCanvasPayload(
+        snapshotBeforeSave.nodes,
+        snapshotBeforeSave.edges,
+        viewportRef.current
+      );
+      setSaveStatus("saving");
       setSaveError(null);
-      return true;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error("Failed to save canvas:", err);
-      setSaveStatus("error");
-      setSaveError(message);
-      toast.add({
-        type: "error",
-        title: "画布保存失败",
-        description: message,
-      });
-      return false;
-    }
-  }, []);
+      try {
+        const [realEpisodeId, sceneId] = epId.includes(":")
+          ? epId.split(":", 2)
+          : [epId, null];
+        const res = sceneId
+          ? await api.scenes.saveCanvas(sceneId, payload)
+          : await api.episodes.saveCanvas(realEpisodeId, payload);
+
+        // Keep TanStack Query cache synchronized so scene/episode switches never roll back saved edits.
+        queryClient.setQueryData<EpisodeDetail>(
+          ["episode", realEpisodeId],
+          (prev) => {
+            if (!prev) return prev;
+            if (sceneId && prev.scenes) {
+              return {
+                ...prev,
+                updatedAt: res.updatedAt,
+                scenes: prev.scenes.map((sc) =>
+                  sc.id === sceneId
+                    ? { ...sc, canvas: payload, updatedAt: res.updatedAt }
+                    : sc
+                ),
+              };
+            }
+            return { ...prev, canvas: payload, updatedAt: res.updatedAt };
+          }
+        );
+
+        if (hydratedIdRef.current !== epId) {
+          return true;
+        }
+        lastLocalSaveAtRef.current = res.updatedAt;
+        lastSyncedRef.current = snapshotBeforeSave;
+        const current = cloneCanvasSnapshot(
+          latestStateRef.current.nodes,
+          latestStateRef.current.edges
+        );
+        if (!canvasSnapshotsEqual(current, snapshotBeforeSave)) {
+          // Local edits or a merged remote update landed while this save was in
+          // flight. Keep the canvas dirty and save again so they are persisted.
+          setSaveStatus("dirty");
+          setSaveError(null);
+          if (!saveTimerRef.current && hydratedIdRef.current === epId) {
+            saveTimerRef.current = setTimeout(() => {
+              saveTimerRef.current = null;
+              void persistCanvasRef.current?.(epId);
+            }, 450);
+          }
+          return true;
+        }
+        setSaveStatus("saved");
+        setSaveError(null);
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("Failed to save canvas:", err);
+        if (hydratedIdRef.current === epId) {
+          setSaveStatus("error");
+          setSaveError(message);
+        }
+        toast.add({
+          type: "error",
+          title: "画布保存失败",
+          description: message,
+        });
+        return false;
+      }
+    },
+    [queryClient]
+  );
   persistCanvasRef.current = persistCanvas;
 
   const scheduleSave = useCallback(
@@ -331,9 +417,9 @@ export function useEpisodeCanvas({
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      flushPendingSaveForCurrent();
     };
-  }, []);
+  }, [flushPendingSaveForCurrent]);
 
   const syncInferredModes = useCallback(
     (nextNodes: StoryFlowNode[], nextEdges: Edge[]) => {

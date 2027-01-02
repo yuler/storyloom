@@ -215,15 +215,34 @@ export function mergeRemoteCanvasUpdate({
   const localNodeIds = new Set(localNodes.map((n) => n.id));
   const localEdgeIds = new Set(localEdges.map((e) => e.id));
 
+  const remoteEdgeById = new Map(remoteEdges.map((e) => [e.id, e]));
   let changed = false;
 
-  // 1. Keep local nodes, merging non-conflicting remote field/position updates.
-  const mergedNodes: StoryFlowNode[] = localNodes.map((localNode) => {
+  // 1. Keep local nodes (dropping ones deleted on server when unmodified locally),
+  //    merging non-conflicting remote field/position updates.
+  const mergedNodes: StoryFlowNode[] = [];
+  for (const localNode of localNodes) {
     const remoteNode = remoteNodeById.get(localNode.id);
-    if (!remoteNode || remoteNode.type !== localNode.type) {
-      return localNode;
-    }
     const baseNode = baseNodeById.get(localNode.id);
+    if (!remoteNode) {
+      if (
+        hasBase &&
+        baseNode &&
+        positionsEqual(localNode.position, baseNode.position) &&
+        valuesEqual(localNode.data, baseNode.data)
+      ) {
+        // Unmodified locally and deleted on server -> honor remote deletion.
+        localNodeIds.delete(localNode.id);
+        changed = true;
+        continue;
+      }
+      mergedNodes.push(localNode);
+      continue;
+    }
+    if (remoteNode.type !== localNode.type) {
+      mergedNodes.push(localNode);
+      continue;
+    }
 
     let nextPosition = localNode.position;
     if (
@@ -273,14 +292,15 @@ export function mergeRemoteCanvasUpdate({
     }
 
     if (!nextData && nextPosition === localNode.position) {
-      return localNode;
+      mergedNodes.push(localNode);
+    } else {
+      mergedNodes.push({
+        ...localNode,
+        position: nextPosition,
+        data: nextData ?? localNode.data,
+      } as StoryFlowNode);
     }
-    return {
-      ...localNode,
-      position: nextPosition,
-      data: nextData ?? localNode.data,
-    } as StoryFlowNode;
-  });
+  }
 
   // 2. Append nodes newly added on the server (skipping nodes deleted locally).
   for (const remoteNode of remoteNodes) {
@@ -294,8 +314,23 @@ export function mergeRemoteCanvasUpdate({
     changed = true;
   }
 
-  // 3. Merge edges: preserve local edges, append remote-added edges whose endpoints exist.
-  const mergedEdges: Edge[] = [...localEdges];
+  // 3. Merge edges: drop edges deleted remotely (when unmodified) or dangling, append remote-added edges.
+  const mergedEdges: Edge[] = [];
+  for (const localEdge of localEdges) {
+    if (!localNodeIds.has(localEdge.source) || !localNodeIds.has(localEdge.target)) {
+      localEdgeIds.delete(localEdge.id);
+      changed = true;
+      continue;
+    }
+    const remoteEdge = remoteEdgeById.get(localEdge.id);
+    const baseEdge = baseEdgeById.get(localEdge.id);
+    if (!remoteEdge && hasBase && baseEdge && valuesEqual(localEdge.data, baseEdge.data)) {
+      localEdgeIds.delete(localEdge.id);
+      changed = true;
+      continue;
+    }
+    mergedEdges.push(localEdge);
+  }
   for (const remoteEdge of remoteEdges) {
     if (localEdgeIds.has(remoteEdge.id)) continue;
     if (hasBase && baseEdgeById.has(remoteEdge.id)) {

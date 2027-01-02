@@ -35,22 +35,57 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+]);
+
+const ALLOWED_IMAGE_HOST_RE =
+  /^(?:[a-z0-9-]+\.googleusercontent\.com|lh\d*\.google\.com|gemini\.google\.com)$/i;
+
+const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
+const FETCH_IMAGE_TIMEOUT_MS = 30_000;
+
+export function isAllowedGeminiImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    return ALLOWED_IMAGE_HOST_RE.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchHttpImage(url: string): Promise<FetchBinaryResult> {
-  const response = await fetch(url, { credentials: "include" });
+  if (!isAllowedGeminiImageUrl(url)) {
+    throw new Error(`Disallowed image host: ${url}`);
+  }
+  const response = await fetch(url, {
+    credentials: "include",
+    signal: AbortSignal.timeout(FETCH_IMAGE_TIMEOUT_MS),
+  });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
   const contentType = response.headers.get("content-type");
-  if (contentType && !contentType.toLowerCase().startsWith("image/")) {
-    throw new Error(`Unexpected content-type: ${contentType}`);
+  const normalizedMime = (contentType ?? "").toLowerCase().split(";")[0].trim();
+  if (!ALLOWED_IMAGE_MIMES.has(normalizedMime)) {
+    throw new Error(`Unexpected or unsupported content-type: ${contentType ?? "(missing)"}`);
   }
   const buffer = await response.arrayBuffer();
   if (buffer.byteLength === 0) {
     throw new Error("Empty image response");
   }
+  if (buffer.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error("Image exceeds maximum size limit");
+  }
   return {
     bytes: new Uint8Array(buffer),
-    contentType,
+    contentType: normalizedMime,
     usedUrl: url,
   };
 }

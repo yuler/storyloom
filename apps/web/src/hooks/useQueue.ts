@@ -68,10 +68,15 @@ export function QueueEventSync(): null {
   useEffect(() => {
     const source = new EventSource("/api/events");
     source.onmessage = (event) => {
-      const next = JSON.parse(event.data) as QueueSnapshot;
-      const prev = queryClient.getQueryData<QueueSnapshot>(QUEUE_KEY);
-      queryClient.setQueryData(QUEUE_KEY, next);
-      syncQueueSnapshotToCache(queryClient, prev, next);
+      try {
+        const next = JSON.parse(event.data) as QueueSnapshot;
+        if (!next || !Array.isArray(next.tasks)) return;
+        const prev = queryClient.getQueryData<QueueSnapshot>(QUEUE_KEY);
+        queryClient.setQueryData(QUEUE_KEY, next);
+        syncQueueSnapshotToCache(queryClient, prev, next);
+      } catch {
+        // Ignore malformed SSE payloads.
+      }
     };
 
     const onDataChanged = (event: MessageEvent) => {

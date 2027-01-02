@@ -379,6 +379,14 @@ export async function runAutoPatchLoop(params: {
         message: `${stepPrefix}：正在发送给 Gemini（${slot.label}）...`,
       });
       const submitRes = await deps.submitTab(params.tabId);
+      if (params.signal.aborted) {
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: true,
+        };
+      }
       if (!submitRes.ok) {
         return {
           completedCount: completedKeys.length,
@@ -401,6 +409,15 @@ export async function runAutoPatchLoop(params: {
       const onAbortWait = () => {
         void deps.abortWait(params.tabId);
       };
+      if (params.signal.aborted) {
+        onAbortWait();
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: true,
+        };
+      }
       params.signal.addEventListener("abort", onAbortWait, { once: true });
       let waitRes: WaitForGeminiImageResponse;
       try {
@@ -442,6 +459,14 @@ export async function runAutoPatchLoop(params: {
         message: `${stepPrefix}：正在回填到 Storyloom（${slot.label}）...`,
       });
       const fetched = await deps.fetchImage(generated, params.tabId);
+      if (params.signal.aborted) {
+        return {
+          completedCount: completedKeys.length,
+          totalCount: total,
+          completedKeys,
+          aborted: true,
+        };
+      }
       const uploadedUrl = await deps.uploadSlotImage({
         apiUrl: params.apiUrl,
         episodeId: params.episodeId,

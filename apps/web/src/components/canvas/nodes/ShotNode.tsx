@@ -102,13 +102,26 @@ export const ShotNode = memo(function ShotNode({
     }
   }, [isEditing, draft, subtitleDraft, commitDraft, commitSubtitle]);
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const subtitleDraftRef = useRef(subtitleDraft);
+  subtitleDraftRef.current = subtitleDraft;
+  const commitDraftRef = useRef(commitDraft);
+  commitDraftRef.current = commitDraft;
+  const commitSubtitleRef = useRef(commitSubtitle);
+  commitSubtitleRef.current = commitSubtitle;
+
   useEffect(() => {
     return () => {
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+        commitDraftRef.current(draftRef.current);
       }
       if (subtitleDebounceRef.current !== null) {
         window.clearTimeout(subtitleDebounceRef.current);
+        subtitleDebounceRef.current = null;
+        commitSubtitleRef.current(subtitleDraftRef.current);
       }
     };
   }, []);

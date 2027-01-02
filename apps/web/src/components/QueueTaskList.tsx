@@ -55,13 +55,18 @@ export function QueueTaskList({
 
   // Draggable tasks swap places among their own slots; the rest keep theirs.
   const slotIds = tasks.filter(isDraggable).map((t) => t.id);
+  const slotIdSet = new Set(slotIds);
   const orderedIds =
-    optimistic && optimistic.length === slotIds.length ? optimistic : slotIds;
+    optimistic &&
+    optimistic.length === slotIds.length &&
+    optimistic.every((id) => slotIdSet.has(id))
+      ? optimistic
+      : slotIds;
   const firstWaitingId = orderedIds[0] ?? null;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   let next = 0;
   const display = tasks.map((t) =>
-    isDraggable(t) ? byId.get(orderedIds[next++])! : t
+    isDraggable(t) ? (byId.get(orderedIds[next++]) ?? t) : t
   );
   const { listRef, getItemRef } = useFlipList(
     display.map((t) => t.id),

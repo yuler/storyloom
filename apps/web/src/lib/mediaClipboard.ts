@@ -2,13 +2,23 @@ import type { Asset } from "@storyloom/shared";
 import { api } from "@/lib/api";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+const RASTER_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+]);
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)$/i;
 
 export type MediaKind = "image" | "video";
 
 export function isMediaFile(file: File, kind: MediaKind): boolean {
   if (kind === "image") {
-    return file.type.startsWith("image/") || IMAGE_EXT_RE.test(file.name);
+    const mime = file.type.toLowerCase().split(";")[0].trim();
+    if (mime) return RASTER_IMAGE_MIMES.has(mime);
+    return IMAGE_EXT_RE.test(file.name);
   }
   return file.type.startsWith("video/") || VIDEO_EXT_RE.test(file.name);
 }

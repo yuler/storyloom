@@ -24,16 +24,39 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+const ALLOWED_BLOB_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+]);
+const MAX_BLOB_IMAGE_BYTES = 50 * 1024 * 1024;
+
 async function fetchBlobAsBase64(url: string): Promise<FetchBlobResponse> {
   try {
-    const response = await fetch(url);
+    if (!url.startsWith("blob:https://gemini.google.com/")) {
+      return { ok: false, error: "Disallowed blob URL origin" };
+    }
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!response.ok) {
       return { ok: false, error: `HTTP ${response.status}` };
     }
+    const rawMime = response.headers.get("content-type") ?? "";
+    const normalizedMime = rawMime.toLowerCase().split(";")[0].trim();
+    if (normalizedMime && !ALLOWED_BLOB_IMAGE_MIMES.has(normalizedMime)) {
+      return { ok: false, error: `Unsupported blob content-type: ${rawMime}` };
+    }
     const buffer = await response.arrayBuffer();
+    if (buffer.byteLength === 0 || buffer.byteLength > MAX_BLOB_IMAGE_BYTES) {
+      return { ok: false, error: "Blob image size out of bounds" };
+    }
     return {
       ok: true,
-      contentType: response.headers.get("content-type") ?? undefined,
+      contentType: normalizedMime || undefined,
       base64: arrayBufferToBase64(buffer),
     };
   } catch (err) {
@@ -50,7 +73,11 @@ type MessageHandler = (
   sendResponse: (response?: unknown) => void,
 ) => boolean;
 
-const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
+const handleMessage: MessageHandler = (message, sender, sendResponse) => {
+  if (sender.id && chrome?.runtime?.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
+
   if (message?.type === "SCAN_GEMINI_IMAGES_V2") {
     const result = {
       ...extractGeminiModelImages(document, window.location.href),
@@ -61,7 +88,12 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
   }
 
   if (message?.type === "FETCH_BLOB_IMAGE") {
-    void fetchBlobAsBase64(message.url).then(sendResponse);
+    void fetchBlobAsBase64(message.url).then(sendResponse, (err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
     return true;
   }
 
@@ -69,7 +101,12 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
     void injectIntoGeminiComposer(document, {
       prompt: message.prompt,
       files: message.files ?? [],
-    }).then(sendResponse);
+    }).then(sendResponse, (err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
     return true;
   }
 
@@ -114,7 +151,13 @@ const handleMessage: MessageHandler = (message, _sender, sendResponse) => {
         baselineTurnSnapshot,
       },
     )
-      .then(sendResponse)
+      .then(sendResponse, (err: unknown) => {
+        sendResponse({
+          ok: false,
+          images: [],
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
       .finally(() => {
         if (win[GLOBAL_WAIT_ABORT_KEY] === controller) {
           win[GLOBAL_WAIT_ABORT_KEY] = undefined;
