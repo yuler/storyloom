@@ -50,6 +50,10 @@ export function useShowKbdHints(): [boolean, (next: boolean) => void] {
 let shortcutHelpOpen = false;
 const helpListeners = new Set<() => void>();
 
+export function getShortcutHelpOpen(): boolean {
+  return shortcutHelpOpen;
+}
+
 export function setShortcutHelpOpen(open: boolean): void {
   if (shortcutHelpOpen === open) return;
   shortcutHelpOpen = open;
@@ -128,6 +132,17 @@ export function subscribeProjectSwitcherOpen(cb: () => void): () => void {
 }
 export function requestOpenProjectSwitcher(): void {
   for (const cb of projectSwitcherOpenListeners) cb();
+}
+
+const projectSwitcherCloseListeners = new Set<() => void>();
+export function subscribeProjectSwitcherClose(cb: () => void): () => void {
+  projectSwitcherCloseListeners.add(cb);
+  return () => {
+    projectSwitcherCloseListeners.delete(cb);
+  };
+}
+export function requestCloseProjectSwitcher(): void {
+  for (const cb of projectSwitcherCloseListeners) cb();
 }
 
 const queueToggleListeners = new Set<() => void>();

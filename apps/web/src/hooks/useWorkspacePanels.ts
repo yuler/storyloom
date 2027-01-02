@@ -74,6 +74,29 @@ export function useCreateProjectDialogOpen(): [
   return [open, setOpen];
 }
 
+/** Imperative triggers for Sidebar create dialogs (Episode / Character). */
+const createEpisodeListeners = new Set<() => void>();
+export function subscribeCreateEpisodeRequest(cb: () => void): () => void {
+  createEpisodeListeners.add(cb);
+  return () => {
+    createEpisodeListeners.delete(cb);
+  };
+}
+export function requestOpenCreateEpisodeDialog(): void {
+  for (const cb of createEpisodeListeners) cb();
+}
+
+const createCharacterListeners = new Set<() => void>();
+export function subscribeCreateCharacterRequest(cb: () => void): () => void {
+  createCharacterListeners.add(cb);
+  return () => {
+    createCharacterListeners.delete(cb);
+  };
+}
+export function requestOpenCreateCharacterDialog(): void {
+  for (const cb of createCharacterListeners) cb();
+}
+
 /** Test-only reset for isolated unit/profiler tests. */
 export function resetWorkspacePanelsStore(): void {
   topFloatingPanel = "inspector";

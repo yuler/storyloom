@@ -35,6 +35,7 @@ import { StoryboardPlanner } from "@/components/storyboard/StoryboardPlanner";
 import { toast } from "@/components/ui/toast";
 import { useEpisodeCanvas } from "@/hooks/useEpisodeCanvas";
 import { useEpisodeStoryboard } from "@/hooks/useEpisodeStoryboard";
+import { useRegisterCommandContext } from "@/hooks/useCommandPaletteStore";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useReviewSceneCanvases } from "@/hooks/useReviewSceneCanvases";
 import { QUEUE_KEY } from "@/hooks/useQueue";
@@ -44,6 +45,7 @@ import {
 } from "@/hooks/useWorkspacePanels";
 import { useWorkspaceContext } from "@/layouts/WorkspaceLayout";
 import { api } from "@/lib/api";
+import { computeBatchEnqueueSummary } from "@/lib/batchEnqueue";
 import { EpisodeCanvasStage } from "@/routes/EpisodeCanvasStage";
 import { episodePath, type EpisodeView } from "@/routes/routes";
 
@@ -507,6 +509,65 @@ export function EpisodeWorkspaceRoute() {
     videoDefaults.fps,
     videoDefaults.length,
   ]);
+
+  useRegisterCommandContext(
+    "episode",
+    () => {
+      if (!activeProject || !activeEpisode) return null;
+      const targetShots =
+        view === "review"
+          ? (reviewEpisode?.shots ?? activeEpisode.shots)
+          : (scopedEpisode?.shots ?? activeEpisode.shots);
+      const summary = computeBatchEnqueueSummary(
+        targetShots,
+        generationsByShotId
+      );
+      return {
+        projectId: activeProject.id,
+        episodeId: activeEpisode.id,
+        episodeName: activeEpisode.name,
+        view,
+        scenes: scenes.map((s, idx) => ({
+          id: s.id,
+          name: s.title || `第 ${idx + 1} 场`,
+        })),
+        activeSceneId:
+          view === "review" ? reviewSceneId : (activeScene?.id ?? null),
+        reviewSceneId,
+        shotCount: targetShots.length,
+        batchEnqueueOptions: summary.options,
+        primaryBatchFilter: summary.primary.filter,
+        switchView: (nextView) => {
+          const sceneForTarget =
+            scenes.length > 1
+              ? (view === "review"
+                  ? (reviewSceneId ?? activeScene?.id)
+                  : activeScene?.id) ?? null
+              : null;
+          navigate(
+            episodePath(
+              activeProject.id,
+              activeEpisode.id,
+              nextView,
+              null,
+              sceneForTarget
+            )
+          );
+        },
+        selectScene: setActiveSceneId,
+        openStory,
+        openStitch,
+        enqueueBatch: (filter) => {
+          if (view === "review" && reviewSceneId) {
+            void handleEnqueue({ sceneId: reviewSceneId, filter });
+          } else {
+            void handleEnqueue({ episodeId: activeEpisode.id, filter });
+          }
+        },
+      };
+    },
+    Boolean(activeProject && activeEpisode)
+  );
 
   if (rawView === "polish" && params.projectId && episodeId) {
     return (

@@ -132,7 +132,10 @@ export function ShortcutHelpDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl lg:max-w-5xl">
+      <DialogContent
+        data-shortcut-help-dialog="true"
+        className="max-h-[88vh] overflow-y-auto sm:max-w-3xl lg:max-w-5xl"
+      >
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
             <div>
@@ -142,8 +145,9 @@ export function ShortcutHelpDialog({
               </DialogTitle>
               <DialogDescription className="mt-1">
                 输入框内默认屏蔽普通快捷键（仅放行 Esc 失焦及{" "}
-                {formatShortcutToken("mod+B")} / {formatShortcutToken("mod+J")}{" "}
-                布局键），弹窗打开时自动暂停背景快捷键。
+                {formatShortcutToken("mod+K")} / {formatShortcutToken("mod+B")}{" "}
+                / {formatShortcutToken("mod+J")}{" "}
+                全局键），弹窗打开时自动暂停背景快捷键。
               </DialogDescription>
             </div>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs select-none hover:bg-muted/70">

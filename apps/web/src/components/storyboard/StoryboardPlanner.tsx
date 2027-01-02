@@ -28,6 +28,7 @@ import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ShortcutKbd } from "@/components/ui/kbd";
+import { useRegisterCommandContext } from "@/hooks/useCommandPaletteStore";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { usePersistedBool } from "@/hooks/usePersistedBool";
 import type { EpisodeDetail } from "@/lib/api";
@@ -203,6 +204,22 @@ export function StoryboardPlanner({
     episodeGemini: state.episodeGemini,
     onClearError: () => state.setError(null),
   });
+
+  useRegisterCommandContext("storyboard", () => ({
+    listLayout,
+    shotCount: state.shots.length,
+    canCopyRefs:
+      state.shots.length > 0 &&
+      state.episodeGemini.allImageSlots.length > 0 &&
+      busyCopyKey === null,
+    canCopyPrompts: state.shots.length > 0 && state.i2vShots.length > 0,
+    canBackfill: state.shots.length > 0 && state.i2vShots.length > 0,
+    addShot: () => void onAddShot(),
+    toggleLayout: () => setListLayout((v) => !v),
+    copyRefs: () => void handleCopyCharacterFiles(),
+    copyPrompts: () => void handleCopyAllPrompt("all"),
+    openBackfill: () => setBackfillDialogOpen(true),
+  }));
 
   useHotkeys(
     [

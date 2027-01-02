@@ -13,6 +13,7 @@ import type { Edge } from "@xyflow/react";
 import { Film, Loader2 } from "lucide-react";
 import { ShotLinkedImages } from "@/components/inspector/ShotLinkedImages";
 import { Badge } from "@/components/ui/badge";
+import { useRegisterCommandContext } from "@/hooks/useCommandPaletteStore";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import { generationStatusLabel, labelGenerations } from "@/lib/generations";
@@ -184,6 +185,34 @@ export function PolishStage({
     }
   }, [syncPlaying]);
 
+  const togglePlayback = useCallback(() => {
+    if (compareMode && playableVersions.length >= 2) {
+      toggleSyncPlayback();
+      return;
+    }
+    const vid = singleVideoRef.current;
+    if (!vid) return;
+    if (vid.paused || vid.ended) {
+      if (vid.ended) vid.currentTime = 0;
+      setPlaybackEnded(false);
+      void vid.play();
+    } else {
+      vid.pause();
+    }
+  }, [compareMode, playableVersions.length, toggleSyncPlayback]);
+
+  useRegisterCommandContext("reviewStage", () => ({
+    canPlay: playableVersions.length > 0,
+    canCompare: playableVersions.length >= 2,
+    compareMode,
+    togglePlay: togglePlayback,
+    toggleCompare: () => {
+      if (playableVersions.length >= 2) {
+        setCompareMode((v) => !v);
+      }
+    },
+  }));
+
   // Space toggles play/pause on the active video (never auto-plays on shot switch).
   useHotkeys(
     [
@@ -191,20 +220,12 @@ export function PolishStage({
         key: (e) => e.code === "Space",
         noModifiers: true,
         handler: (e) => {
-          if (compareMode && playableVersions.length >= 2) {
+          if (
+            (compareMode && playableVersions.length >= 2) ||
+            singleVideoRef.current
+          ) {
             e.preventDefault();
-            toggleSyncPlayback();
-            return;
-          }
-          const vid = singleVideoRef.current;
-          if (!vid) return;
-          e.preventDefault();
-          if (vid.paused || vid.ended) {
-            if (vid.ended) vid.currentTime = 0;
-            setPlaybackEnded(false);
-            void vid.play();
-          } else {
-            vid.pause();
+            togglePlayback();
           }
         },
       },

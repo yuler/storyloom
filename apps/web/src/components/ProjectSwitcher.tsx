@@ -9,7 +9,10 @@ import {
 import { BrandMark } from "@/components/BrandMark";
 import { ShortcutKbd } from "@/components/ui/kbd";
 import { useHotkeys } from "@/hooks/useHotkeys";
-import { subscribeProjectSwitcherOpen } from "@/hooks/useShortcutStore";
+import {
+  subscribeProjectSwitcherClose,
+  subscribeProjectSwitcherOpen,
+} from "@/hooks/useShortcutStore";
 import type { ProjectWithEpisodes } from "@/lib/api";
 import { moveId } from "@/lib/reorder";
 
@@ -46,9 +49,16 @@ export function ProjectSwitcher({
   };
 
   useEffect(() => {
-    return subscribeProjectSwitcherOpen(() => {
+    const unsubOpen = subscribeProjectSwitcherOpen(() => {
       setOpen(true);
     });
+    const unsubClose = subscribeProjectSwitcherClose(() => {
+      setOpen(false);
+    });
+    return () => {
+      unsubOpen();
+      unsubClose();
+    };
   }, []);
 
   useEffect(() => {

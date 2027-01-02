@@ -9,6 +9,7 @@ import {
   useParams,
 } from "react-router";
 import { CollapsiblePane } from "@/components/CollapsiblePane";
+import { CommandPaletteController } from "@/components/command/CommandPalette";
 import { QueuePanel } from "@/components/QueuePanel";
 import { QueryErrorState } from "@/components/shared/QueryErrorState";
 import { ShortcutHelpController } from "@/components/ShortcutHelpDialog";
@@ -75,6 +76,12 @@ export function WorkspaceLayout() {
     useMatch("/projects/:projectId/characters/:characterId")
   );
   const isStoryboardPage = params.view === "storyboard";
+  const activeEpisodeView: EpisodeView =
+    params.view === "storyboard"
+      ? "storyboard"
+      : params.view === "review" || params.view === "polish"
+        ? "review"
+        : "canvas";
 
   const activeSection: SidebarSection = isUsagePage
     ? "usage"
@@ -443,6 +450,26 @@ export function WorkspaceLayout() {
       <QueuePanel />
 
       <ShortcutHelpController />
+
+      <CommandPaletteController
+        projects={projects}
+        characters={characters}
+        activeProject={activeProject}
+        activeEpisodeId={activeEpisodeId}
+        activeEpisodeView={activeEpisodeView}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebar}
+        onSelectProject={selectProject}
+        onSelectEpisodeInView={switchEpisodeView}
+        onSelectProjectCharacter={selectProjectCharacter}
+        onSelectGlobalCharacter={selectGlobalCharacter}
+        onOpenLobby={openLobby}
+        onOpenProjectAssets={openProjectAssets}
+        onOpenProjectSettings={openProjectSettings}
+        onOpenGlobalCharacters={openGlobalCharacters}
+        onOpenUsage={openUsage}
+        onOpenStorage={openStorage}
+      />
 
       {confirmDialog}
     </div>

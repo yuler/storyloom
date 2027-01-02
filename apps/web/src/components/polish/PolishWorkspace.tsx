@@ -34,6 +34,7 @@ import {
   type EpisodeHeaderStatsValue,
 } from "@/components/shared/EpisodeHeaderStats";
 import { EpisodeStoryButton } from "@/components/shared/EpisodeStoryDialog";
+import { useRegisterCommandContext } from "@/hooks/useCommandPaletteStore";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -239,6 +240,20 @@ export function PolishWorkspace({
     },
     [selectedShot, onUpdateShot, autoAdvance, goNextShot]
   );
+
+  useRegisterCommandContext("review", () => ({
+    selectedShot: selectedShot
+      ? {
+          id: selectedShot.id,
+          name: selectedShot.name,
+          reviewStatus: selectedShot.reviewStatus ?? "unreviewed",
+        }
+      : null,
+    setReviewStatus: handleSetReviewStatus,
+    enqueueCurrentShot: () => {
+      if (selectedShot) onEnqueueShot(selectedShot.id);
+    },
+  }));
 
   // Keyboard shortcuts: ←/→ or ↑/↓ or j/k navigate timeline, 1=OK, 2=待重跑, 3=待定
   useHotkeys(

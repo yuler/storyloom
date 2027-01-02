@@ -262,6 +262,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     id: "global",
     title: "全局与面板",
     items: [
+      { id: "command-palette", keys: ["mod+K"], desc: "打开 / 关闭快速命令面板" },
       { id: "help", keys: ["?"], desc: "打开 / 关闭快捷键面板" },
       { id: "esc", keys: ["Esc"], desc: "关闭浮层、取消选中或输入框失焦" },
       { id: "sidebar", keys: ["mod+B"], desc: "折叠 / 展开左侧边栏" },

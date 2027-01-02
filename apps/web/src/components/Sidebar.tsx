@@ -1,6 +1,14 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Character } from "@storyloom/shared";
-import { BarChart3, HardDrive, Keyboard, Layers, Settings, Users } from "lucide-react";
+import {
+  BarChart3,
+  HardDrive,
+  Keyboard,
+  Layers,
+  Search,
+  Settings,
+  Users,
+} from "lucide-react";
 import { ProjectCharacterPickerDialog } from "@/components/ProjectCharacterPickerDialog";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { SidebarCharacterList } from "@/components/SidebarCharacterList";
@@ -15,12 +23,18 @@ import { SidebarEpisodesSection } from "@/components/sidebar/SidebarEpisodesSect
 import { SidebarProjectCharactersSection } from "@/components/sidebar/SidebarProjectCharactersSection";
 import { ShortcutKbd } from "@/components/ui/kbd";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { setCommandPaletteOpen } from "@/hooks/useCommandPaletteStore";
 import {
   toggleShortcutHelpOpen,
   useShowKbdHints,
 } from "@/hooks/useShortcutStore";
-import { useCreateProjectDialogOpen } from "@/hooks/useWorkspacePanels";
+import {
+  subscribeCreateCharacterRequest,
+  subscribeCreateEpisodeRequest,
+  useCreateProjectDialogOpen,
+} from "@/hooks/useWorkspacePanels";
 import type { ProjectWithEpisodes } from "@/lib/api";
+import { withShortcutTitle } from "@/lib/shortcuts";
 import type { SelectionTarget } from "@/types/canvas";
 
 export type SidebarSection =
@@ -159,6 +173,23 @@ export const Sidebar = memo(function Sidebar({
     setCharacterDialogOpen(true);
   };
 
+  useEffect(() => {
+    const unsubEpisode = subscribeCreateEpisodeRequest(() => {
+      if (activeProject) {
+        setEpisodeDialogProject(activeProject);
+      }
+    });
+    const unsubCharacter = subscribeCreateCharacterRequest(() => {
+      openCreateCharacterForProject(
+        activeSection === "characters" ? null : activeProject
+      );
+    });
+    return () => {
+      unsubEpisode();
+      unsubCharacter();
+    };
+  }, [activeProject, activeSection]);
+
   return (
     <aside className="flex h-full w-52 xl:w-56 2xl:w-60 shrink-0 flex-col border-r bg-card">
       <ProjectSwitcher
@@ -170,6 +201,19 @@ export const Sidebar = memo(function Sidebar({
         onOpenCreateProject={() => onCreateProjectDialogOpenChange(true)}
         onReorderProjects={onReorderProjects}
       />
+
+      <div className="shrink-0 border-b px-2.5 py-2">
+        <button
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          title={withShortcutTitle("搜索或命令", "mod+K")}
+          className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/80 hover:text-foreground"
+        >
+          <Search className="size-3.5 shrink-0 opacity-70" />
+          <span className="flex-1 truncate text-left">搜索或命令...</span>
+          <ShortcutKbd keys="mod+K" alwaysShow />
+        </button>
+      </div>
 
       {activeSection === "characters" ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

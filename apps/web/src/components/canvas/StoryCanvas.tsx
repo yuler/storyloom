@@ -68,6 +68,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ShortcutKbd } from "@/components/ui/kbd";
 import type { CanvasSaveStatus } from "@/hooks/useEpisodeCanvas";
+import { useRegisterCommandContext } from "@/hooks/useCommandPaletteStore";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { withShortcutTitle } from "@/lib/shortcuts";
 import { CHARACTER_DND_MIME, type StoryFlowNode } from "@/types/canvas";
@@ -198,6 +199,28 @@ export const StoryCanvas = memo(function StoryCanvas({
   edgesRef.current = edges;
   const { screenToFlowPosition, fitView } = useReactFlow();
   const { confirm, confirmDialog } = useConfirm();
+
+  useRegisterCommandContext(
+    "canvas",
+    () => ({
+      showMap,
+      locked,
+      canUndo: Boolean(canUndo && onUndo),
+      canRedo: Boolean(canRedo && onRedo),
+      hasArrange: Boolean(onArrangeCanvas),
+      arrangeCanvas: () => onArrangeCanvas?.(),
+      fitView: () =>
+        void fitView({
+          padding: { top: "5%", bottom: "15%", left: "5%", right: "5%" },
+        }),
+      toggleMap: () => setShowMap((v) => !v),
+      toggleLock: () => setLocked((v) => !v),
+      openInspector: () => onInspectEpisode(),
+      undo: () => onUndo?.(),
+      redo: () => onRedo?.(),
+    }),
+    !isLoading
+  );
 
   useHotkeys(
     [
