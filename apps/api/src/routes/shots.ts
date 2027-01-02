@@ -129,7 +129,7 @@ export function createShotsRoutes(
       await db
         .update(shots)
         .set({ sortOrder: i, updatedAt: now })
-        .where(eq(shots.id, shotIds[i]));
+        .where(and(eq(shots.id, shotIds[i]), eq(shots.episodeId, episodeId)));
     }
     const rows = await db
       .select()
@@ -235,6 +235,17 @@ export function createShotsRoutes(
 
     const { keyframePrompts, projectAssetIds, touchReview, ...restData } =
       parsed.data;
+    if (restData.sceneId) {
+      const targetScene = await db.query.scenes.findFirst({
+        where: and(
+          eq(scenes.id, restData.sceneId),
+          eq(scenes.episodeId, existing.episodeId)
+        ),
+      });
+      if (!targetScene) {
+        return c.json({ error: "Scene not found in this episode" }, 400);
+      }
+    }
     const nextMode = parsed.data.mode ?? existing.mode;
     const now = nowIso();
     const updated: Partial<typeof shots.$inferInsert> = {

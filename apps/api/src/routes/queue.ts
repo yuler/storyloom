@@ -31,20 +31,23 @@ const enqueueSchema = z
     "需要 shotIds、sceneId 或 episodeId"
   );
 
+const SAFE_GPU_RE = /^[a-zA-Z0-9][a-zA-Z0-9,._-]{0,63}$/;
+const SAFE_SESSION_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
 const startSchema = z.object({
-  budget: z.number().positive().optional(),
-  gpu: z.string().min(1).optional(),
+  budget: z.number().positive().max(10000).optional(),
+  gpu: z.string().regex(SAFE_GPU_RE, "Invalid GPU spec").optional(),
 });
 
 const createSessionSchema = z.object({
-  gpu: z.string().min(1).optional(),
-  budget: z.number().positive().nullable().optional(),
-  idleTimeoutMin: z.number().positive().optional(),
+  gpu: z.string().regex(SAFE_GPU_RE, "Invalid GPU spec").optional(),
+  budget: z.number().positive().max(10000).nullable().optional(),
+  idleTimeoutMin: z.number().positive().max(1440).optional(),
   autoStopWhenDone: z.boolean().optional(),
 });
 
 const extendSessionSchema = z.object({
-  minutes: z.number().positive().optional(),
+  minutes: z.number().positive().max(1440).optional(),
 });
 
 const autoStopSchema = z.object({
@@ -138,8 +141,12 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
   });
 
   app.post("/sessions/:name/stop", async (c) => {
+    const name = c.req.param("name");
+    if (!SAFE_SESSION_NAME_RE.test(name)) {
+      return c.json({ error: "Invalid session name" }, 400);
+    }
     try {
-      await scheduler.stopExternalSession(c.req.param("name"));
+      await scheduler.stopExternalSession(name);
       return c.json({ ok: true });
     } catch (err) {
       if (err instanceof SchedulerError) {
@@ -214,37 +221,60 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
   return app;
 }
 
+const MAX_SSE_CLIENTS = 64;
+
 export function createEventsRoutes(
   scheduler: Scheduler,
   dataEvents?: DataEventBus
 ) {
   const app = new Hono();
-  app.get("/", (c) =>
-    streamSSE(c, async (stream) => {
-      const send = (data: unknown) =>
-        stream.writeSSE({ data: JSON.stringify(data) }).catch(() => {});
-      await send(await scheduler.snapshot());
-      const unsubscribeQueue = scheduler.subscribe((s) => void send(s));
-      const unsubscribeData = dataEvents
-        ? dataEvents.subscribe((event) => {
-            void stream
-              .writeSSE({
-                event: "data_changed",
-                data: JSON.stringify(event),
-              })
-              .catch(() => {});
-          })
-        : () => {};
-      stream.onAbort(() => {
+  let activeClients = 0;
+
+  app.get("/", (c) => {
+    if (activeClients >= MAX_SSE_CLIENTS) {
+      return c.json({ error: "Too many active SSE connections" }, 503);
+    }
+    return streamSSE(c, async (stream) => {
+      activeClients += 1;
+      let unsubscribeQueue = () => {};
+      let unsubscribeData = () => {};
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         unsubscribeQueue();
         unsubscribeData();
-      });
-      while (!stream.aborted) {
-        await stream.sleep(15_000);
-        await stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+        activeClients = Math.max(0, activeClients - 1);
+      };
+
+      try {
+        const send = (data: unknown) =>
+          stream.writeSSE({ data: JSON.stringify(data) }).catch(() => {});
+        await send(await scheduler.snapshot());
+        if (stream.aborted) return;
+
+        unsubscribeQueue = scheduler.subscribe((s) => void send(s));
+        unsubscribeData = dataEvents
+          ? dataEvents.subscribe((event) => {
+              void stream
+                .writeSSE({
+                  event: "data_changed",
+                  data: JSON.stringify(event),
+                })
+                .catch(() => {});
+            })
+          : () => {};
+        stream.onAbort(cleanup);
+        while (!stream.aborted) {
+          await stream.sleep(15_000);
+          if (stream.aborted) break;
+          await stream.writeSSE({ event: "ping", data: "" }).catch(() => {});
+        }
+      } finally {
+        cleanup();
       }
-    })
-  );
+    });
+  });
   return app;
 }
 

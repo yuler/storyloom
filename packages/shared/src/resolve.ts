@@ -60,8 +60,10 @@ const CJK_TRAILING_PUNCT = /[，。！？；：、”」』）\s]$/;
 const CJK_LEADING_PUNCT = /^[，。！？；：、\s]/;
 const BGM_MENTION_RE =
   /(?:背景音乐|配乐|\bBGM\b|background\s+music)/i;
-const OFFICIAL_PROMPT_RE = /integrated_multimodal_description\s*:/i;
-const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/;
+const NEGATED_BGM_RE =
+  /(?:无|没有|不要|严禁|禁用|去除|去掉)\s*(?:背景音乐|配乐|BGM)|\bno\s+(?:background\s+music|bgm)\b/gi;
+const OFFICIAL_PROMPT_RE = /^\s*integrated_multimodal_description\s*:/im;
+const SPEAKER_ID_RE = /\(S\d+(?:,S\d+)*\)/i;
 const SPEAKER_WINDOW_CHARS = 240;
 const VOICEOVER_CUE_RE = /\b(?:voice[\s-]?over|narrator|narration)\b|旁白|画外音/i;
 const SENTENCE_BOUNDARY_RE = /[.!?。！？\n]/g;
@@ -139,14 +141,43 @@ export function formatH3SpokenDialogue(prompt: string): string {
   return parts.join("");
 }
 
+function mapOutsideDialogueTags(
+  text: string,
+  fn: (segment: string) => string
+): string {
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(H3_DIALOGUE_TAG_RE)) {
+    const idx = match.index ?? 0;
+    parts.push(fn(text.slice(last, idx)));
+    parts.push(match[0]);
+    last = idx + match[0].length;
+  }
+  parts.push(fn(text.slice(last)));
+  return parts.join("");
+}
+
 function stripLegacyGuards(prompt: string): string {
-  return prompt
-    .replaceAll(NO_SUBTITLES_PROMPT, "")
-    .replace(SUBTITLE_BAN_RE, "")
-    .replaceAll(NO_BGM_PROMPT, "")
-    .replace(NO_DIALOGUE_PREFIX_RE, "")
-    .replace(/[^\S\n]{2,}/g, " ")
-    .trim();
+  return mapOutsideDialogueTags(prompt, (seg) =>
+    seg
+      .replaceAll(NO_SUBTITLES_PROMPT, "")
+      .replace(SUBTITLE_BAN_RE, "")
+      .replaceAll(NO_BGM_PROMPT, "")
+      .replace(NO_DIALOGUE_PREFIX_RE, "")
+      .replace(/[^\S\n]{2,}/g, " ")
+  ).trim();
+}
+
+function hasPositiveBgmMention(prompt: string): boolean {
+  let found = false;
+  mapOutsideDialogueTags(prompt, (seg) => {
+    const withoutNegated = seg.replace(NEGATED_BGM_RE, "");
+    if (BGM_MENTION_RE.test(withoutNegated)) {
+      found = true;
+    }
+    return seg;
+  });
+  return found;
 }
 
 interface SpeakerBinding {
@@ -209,8 +240,10 @@ function bindSpeakersAndVoices(
   const bindingByTag = new Map<string, SpeakerBinding>();
   let nextId = 1;
   const usedTags = new Set<string>();
-  for (const m of prompt.matchAll(/\(S(\d+)\)/gi)) {
-    usedTags.add(`S${m[1]}`);
+  for (const m of prompt.matchAll(/\((S\d+(?:,S\d+)*)\)/gi)) {
+    for (const part of m[1].split(",")) {
+      usedTags.add(part.toUpperCase());
+    }
   }
   const allocTag = () => {
     while (usedTags.has(`S${nextId}`)) nextId += 1;
@@ -228,18 +261,26 @@ function bindSpeakersAndVoices(
     // back to reach the `名字 (Sx)` that introduces this line.
     const windowStart = Math.max(lastEnd, idx - SPEAKER_WINDOW_CHARS);
     const windowText = prompt.slice(windowStart, idx);
-    const tagMatches = Array.from(windowText.matchAll(/\(S(\d+)\)/gi));
+    const tagGroupMatches = Array.from(
+      windowText.matchAll(/\((S\d+(?:,S\d+)*)\)/gi)
+    );
+    const tagEntries = tagGroupMatches.flatMap((tm) =>
+      tm[1].split(",").map((t) => ({
+        tag: t.toUpperCase(),
+        index: tm.index ?? 0,
+      }))
+    );
 
-    if (tagMatches.length > 0) {
+    if (tagEntries.length > 0) {
       if (validVoices.length > 0) {
         const isVoiceover = VOICEOVER_CUE_RE.test(windowText);
-        for (const tm of tagMatches) {
-          const tag = `S${tm[1]}`;
+        for (const te of tagEntries) {
+          const { tag } = te;
           if (bindingByTag.has(tag)) continue;
-          const beforeTag = windowText.slice(0, tm.index ?? 0);
+          const beforeTag = windowText.slice(0, te.index);
           const sameSentence = sliceCurrentSentence(beforeTag);
           const fallback =
-            !isVoiceover && tagMatches.length === 1
+            !isVoiceover && tagEntries.length === 1
               ? singleLinkedFallback
               : null;
           const matched = findMatchingSpeaker(
@@ -299,14 +340,20 @@ function bindSpeakersAndVoices(
 
 function formatVoiceProfileClause(bindings: readonly SpeakerBinding[]): string {
   if (bindings.length === 0) return "";
-  const items = bindings.map(
-    (b) => `(${b.tag}) ${b.name}: ${b.voiceProfile.replace(/[。.；;\s]+$/, "")}`
-  );
+  const items = bindings.map((b) => {
+    const safeName = b.name.replace(/[\r\n]+/g, " ").trim();
+    const safeProfile = b.voiceProfile
+      .replace(/[\r\n]+/g, " ")
+      .replace(/[。.；;\s]+$/, "")
+      .trim();
+    return `(${b.tag}) ${safeName}: ${safeProfile}`;
+  });
   return `Speaker voice profiles: ${items.join(". ")}.`;
 }
 
 export function formatH3Ref2vaAlignment(refCount = 1): string {
-  const count = Math.max(1, Math.floor(refCount));
+  const safeRefCount = Number.isFinite(refCount) ? refCount : 1;
+  const count = Math.min(16, Math.max(1, Math.floor(safeRefCount)));
   if (count === 1) {
     return "Use <Picture 1> solely as the character's appearance and outfit reference; render a single continuous cinematic scene without reproducing any sheet layout, multi-view grid, color swatches, or labels from the reference.";
   }
@@ -380,21 +427,24 @@ export function compileH3OfficialPrompt(
     .filter(Boolean)
     .join(" ");
 
-  const music = BGM_MENTION_RE.test(sanitized.text)
+  const music = hasPositiveBgmMention(sanitized.text)
     ? "The background music described in the shot."
     : "N/A";
 
   let body = cleaned;
   if (isAlreadyOfficial) {
-    body = withSpeaker
-      .replace(SUBTITLE_BAN_RE, "")
-      .replaceAll(NO_SUBTITLES_PROMPT, "")
-      .trim();
+    body = mapOutsideDialogueTags(withSpeaker, (seg) =>
+      seg.replace(SUBTITLE_BAN_RE, "").replaceAll(NO_SUBTITLES_PROMPT, "")
+    ).trim();
     if (voiceClause && !body.includes("Speaker voice profiles:")) {
-      body = body.replace(
-        /(overall_soundscape:[^\n]*)/i,
-        `$1 ${voiceClause}`
-      );
+      if (/overall_soundscape:/i.test(body)) {
+        body = body.replace(
+          /(overall_soundscape:[^\n]*)/i,
+          (_m, line: string) => `${line} ${voiceClause}`
+        );
+      } else {
+        body = `${body}\n\noverall_soundscape: ${H3_DEFAULT_SOUNDSCAPE} ${voiceClause}`;
+      }
     }
   } else {
     const withRef =
@@ -404,14 +454,21 @@ export function compileH3OfficialPrompt(
     body = officialFields(withRef, soundscape, music);
   }
 
-  const finalPrompt =
-    mode === "i2v" && !body.startsWith(H3_I2VA_ALIGNMENT)
-      ? `${
-          opts?.hasLastFrame
-            ? `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}`
-            : H3_I2VA_ALIGNMENT
-        }\n\n${body}`
-      : body;
+  let finalPrompt = body;
+  if (mode === "i2v") {
+    if (!body.startsWith(H3_I2VA_ALIGNMENT)) {
+      finalPrompt = `${
+        opts?.hasLastFrame
+          ? `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}`
+          : H3_I2VA_ALIGNMENT
+      }\n\n${body}`;
+    } else if (
+      opts?.hasLastFrame &&
+      !body.includes(H3_I2VA_LAST_FRAME_ALIGNMENT)
+    ) {
+      finalPrompt = `${H3_I2VA_ALIGNMENT} ${H3_I2VA_LAST_FRAME_ALIGNMENT}${body.slice(H3_I2VA_ALIGNMENT.length)}`;
+    }
+  }
 
   return {
     prompt: finalPrompt,
@@ -433,9 +490,12 @@ export function formatH3OfficialPrompt(
   return compileH3OfficialPrompt(mode, prompt, opts).prompt;
 }
 
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
   const result: Partial<T> = {};
   for (const [key, value] of Object.entries(obj)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) continue;
     if (value !== undefined && value !== null) {
       (result as Record<string, unknown>)[key] = value;
     }

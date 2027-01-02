@@ -8,10 +8,12 @@ import {
   CharacterGeminiPromptsSchema,
   CharacterImageKindSchema,
   CharacterOutfitPromptSchema,
+  CharacterStylingSchema,
   EpisodeSchema,
   EpisodeStoryboardSchema,
   ProjectAssetKindSchema,
   SceneTransitionSchema,
+  ShotKeyframePromptSchema,
   ShotModeSchema,
   ShotSchema,
   VideoDefaultsSchema,
@@ -19,12 +21,59 @@ import {
 
 export const EPISODE_BUNDLE_FORMAT_VERSION = 1 as const;
 
+export const ALLOWED_BUNDLE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/flac",
+  "audio/webm",
+  "application/x-subrip",
+  "text/plain",
+]);
+
 export const BundleAssetEntrySchema = z.object({
-  id: z.string(),
-  filename: z.string(),
-  mimeType: z.string(),
+  id: z.string().min(1),
+  filename: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine(
+      (v) => !/[\\/\0\r\n]/.test(v) && v !== "." && v !== "..",
+      "Invalid asset filename"
+    ),
+  mimeType: z
+    .string()
+    .min(1)
+    .refine(
+      (v) => ALLOWED_BUNDLE_MIME_TYPES.has(v.toLowerCase().split(";")[0].trim()),
+      "Unsupported or unsafe asset mimeType"
+    ),
   size: z.number().int().nonnegative(),
-  zipPath: z.string(),
+  zipPath: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine(
+      (v) =>
+        !v.includes("\0") &&
+        !v.includes("\\") &&
+        !v.startsWith("/") &&
+        !/(?:^|\/)\.\.(?:\/|$)/.test(v),
+      "Invalid zipPath"
+    ),
 });
 export type BundleAssetEntry = z.infer<typeof BundleAssetEntrySchema>;
 
@@ -92,8 +141,10 @@ export const BundleSceneSchema = z.object({
   location: z.string().default(""),
   targetDurationSec: z.number().int().positive().nullable().optional(),
   characterIds: z.array(z.string()).default([]),
+  characterOutfits: z.record(CharacterStylingSchema).optional().default({}),
   projectAssetIds: z.array(z.string()).default([]),
   canvas: CanvasDataSchema.default({ nodes: [], edges: [] }),
+  bgmAssetId: z.string().nullable().optional(),
   bgmVolume: z.number().min(0).max(2).default(0.25),
   transitionOut: SceneTransitionSchema.default("none"),
 });
@@ -105,13 +156,16 @@ export const BundleShotSchema = z.object({
   sortOrder: z.number().int().default(0),
   name: z.string(),
   imagePrompt: z.string().default(""),
+  keyframePrompts: z.array(ShotKeyframePromptSchema).optional().default([]),
   projectAssetIds: z.array(z.string()).optional().default([]),
   prompt: z.string().default(""),
   subtitle: z.string().default(""),
   mode: ShotModeSchema.default("t2v"),
   modeManual: z.boolean().default(false),
-  seed: z.number().int().default(42),
-  length: z.number().int().positive().nullable().optional(),
+  seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(42),
+  seedLocked: z.boolean().optional().default(false),
+  continueFromPrev: z.boolean().optional().default(false),
+  length: z.number().int().min(1).max(2048).nullable().optional(),
   reviewStatus: ShotReviewStatusSchema.optional().default("unreviewed"),
   reviewNote: z.string().optional().default(""),
   reviewUpdatedAt: z.string().nullable().optional(),
@@ -138,11 +192,11 @@ export const EpisodeBundleManifestSchema = z.object({
     canvas: CanvasDataSchema.default({ nodes: [], edges: [] }),
     storyboard: EpisodeStoryboardSchema.nullable().optional(),
   }),
-  scenes: z.array(BundleSceneSchema).optional().default([]),
-  shots: z.array(BundleShotSchema).default([]),
-  characters: z.array(BundleCharacterSchema).default([]),
-  projectAssets: z.array(BundleProjectAssetSchema).optional().default([]),
-  assets: z.array(BundleAssetEntrySchema).default([]),
+  scenes: z.array(BundleSceneSchema).max(500).optional().default([]),
+  shots: z.array(BundleShotSchema).max(2000).default([]),
+  characters: z.array(BundleCharacterSchema).max(500).default([]),
+  projectAssets: z.array(BundleProjectAssetSchema).max(1000).optional().default([]),
+  assets: z.array(BundleAssetEntrySchema).max(5000).default([]),
 });
 export type EpisodeBundleManifest = z.infer<typeof EpisodeBundleManifestSchema>;
 

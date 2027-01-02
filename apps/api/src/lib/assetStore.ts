@@ -73,11 +73,34 @@ export interface S3ClientLike {
 function safeJoin(rootDir: string, relPath: string): string {
   const root = path.resolve(rootDir);
   const abs = path.resolve(root, relPath);
-  if (abs !== root && !abs.startsWith(root + path.sep)) {
+  if (!abs.startsWith(root + path.sep)) {
     throw new Error(`Invalid asset path: ${relPath}`);
   }
   return abs;
 }
+
+const SAFE_INLINE_MEDIA_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/flac",
+  "audio/webm",
+  "application/x-subrip",
+  "text/plain",
+]);
 
 function moveFile(from: string, to: string): void {
   try {
@@ -201,12 +224,18 @@ export function createLocalAssetStore(assetsDir: string): AssetStore {
       const absPath = safeJoin(assetsDir, relPath);
       const bunFile = Bun.file(absPath);
       if (!(await bunFile.exists())) return null;
-      return new Response(bunFile, {
-        headers: {
-          "Content-Type": mimeType,
-          "Cache-Control": "public, max-age=31536000, immutable",
-        },
-      });
+      const normalized = mimeType.toLowerCase().split(";")[0].trim();
+      const isSafeInline = SAFE_INLINE_MEDIA_MIMES.has(normalized);
+      const headers: Record<string, string> = {
+        "Content-Type": isSafeInline ? normalized : "application/octet-stream",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      };
+      if (!isSafeInline) {
+        headers["Content-Disposition"] = "attachment";
+      }
+      return new Response(bunFile, { headers });
     },
   };
 }

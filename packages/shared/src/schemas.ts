@@ -38,24 +38,30 @@ export function formatFrameAnchorLabel(
 }
 
 export const VideoDefaultsSchema = z.object({
-  width: z.number().int().positive().optional(),
-  height: z.number().int().positive().optional(),
-  length: z.number().int().positive().optional(),
-  steps: z.number().int().positive().optional(),
-  fps: z.number().positive().optional(),
-  gpu: z.string().min(1).optional(),
+  width: z.number().int().min(64).max(4096).optional(),
+  height: z.number().int().min(64).max(4096).optional(),
+  length: z.number().int().min(1).max(2048).optional(),
+  steps: z.number().int().min(1).max(100).optional(),
+  fps: z.number().min(1).max(120).optional(),
+  gpu: z
+    .string()
+    .regex(
+      /^[a-zA-Z0-9][a-zA-Z0-9,._-]{0,63}$/,
+      "Invalid GPU spec"
+    )
+    .optional(),
   ref_image_size: z.string().min(1).optional(),
   subtitleStyle: SubtitleStyleSchema.optional(),
 });
 export type VideoDefaults = z.infer<typeof VideoDefaultsSchema>;
 
 export const ResolvedVideoDefaultsSchema = z.object({
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  length: z.number().int().positive(),
-  steps: z.number().int().positive(),
-  fps: z.number().positive(),
-  gpu: z.string().min(1),
+  width: z.number().int().min(64).max(4096),
+  height: z.number().int().min(64).max(4096),
+  length: z.number().int().min(1).max(2048),
+  steps: z.number().int().min(1).max(100),
+  fps: z.number().min(1).max(120),
+  gpu: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9,._-]{0,63}$/, "Invalid GPU spec"),
   ref_image_size: z.string().min(1).optional(),
   subtitleStyle: SubtitleStyleSchema.optional(),
 });
@@ -258,9 +264,9 @@ export const ProjectSchema = z.object({
 export type Project = z.infer<typeof ProjectSchema>;
 
 export const CanvasViewportSchema = z.object({
-  x: z.number(),
-  y: z.number(),
-  zoom: z.number(),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  zoom: z.number().finite().positive(),
 });
 
 export const CanvasNodeSchema = z.object({
@@ -419,7 +425,7 @@ export const ShotSchema = z.object({
   subtitle: z.string().default(""),
   mode: ShotModeSchema,
   modeManual: z.boolean().default(false),
-  seed: z.number().int(),
+  seed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   seedLocked: z.boolean().default(false),
   continueFromPrev: z.boolean().optional(),
   length: z.number().int().positive().nullable().optional(),

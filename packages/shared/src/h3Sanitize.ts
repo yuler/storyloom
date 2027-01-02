@@ -82,8 +82,7 @@ function cleanPunctuation(text: string): string {
     .replace(/伴随一声\s*，/g, "")
     .replace(/一声清脆的定格\s*后/g, "画面定格后")
     .replace(/一声清脆的定格\s*伴随/g, "画面定格并伴随")
-    .replace(/[^\S\n]{2,}/g, " ")
-    .trim();
+    .replace(/[^\S\n]{2,}/g, " ");
 }
 
 function stripVoiceProfileClauses(
@@ -162,17 +161,18 @@ export function sanitizeH3Prompt(prompt: string): H3SanitizeResult {
   const cleaned = mapOutsideDialogue(prompt, (seg) => {
     let next = stripVoiceProfileClauses(seg, changes);
     next = stripOnomatopoeia(next, changes);
-    return next;
+    return cleanPunctuation(next);
   });
 
   return {
-    text: cleanPunctuation(cleaned),
+    text: cleaned.trim(),
     changes,
   };
 }
 
 function normalizeSoundscapeText(raw: string): string {
   return raw
+    .replace(/[\r\n]+/g, " ")
     .trim()
     .replace(/^(?:伴随(?:着)?|结尾伴随(?:着)?)\s*/, "")
     .replace(/[。！!.]+$/, "")

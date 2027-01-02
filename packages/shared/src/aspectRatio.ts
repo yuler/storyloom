@@ -44,9 +44,10 @@ export interface AspectRatioInfo {
 }
 
 function gcd(a: number, b: number): number {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 1;
   let x = Math.abs(Math.round(a));
   let y = Math.abs(Math.round(b));
-  while (y !== 0) {
+  while (Number.isFinite(y) && y !== 0) {
     const t = y;
     y = x % y;
     x = t;
@@ -55,6 +56,14 @@ function gcd(a: number, b: number): number {
 }
 
 function formatRatioLabel(width: number, height: number, tolerance = 0.05): string {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return "16:9";
+  }
   const ratio = width / height;
   let best: { label: string; err: number } | null = null;
   for (const std of STANDARD_ASPECT_RATIOS) {
@@ -67,11 +76,13 @@ function formatRatioLabel(width: number, height: number, tolerance = 0.05): stri
 
   const rw = Math.round(width);
   const rh = Math.round(height);
-  const g = gcd(rw, rh);
-  const sw = rw / g;
-  const sh = rh / g;
-  if (sw <= 25 && sh <= 25) {
-    return `${sw}:${sh}`;
+  if (rw > 0 && rh > 0) {
+    const g = gcd(rw, rh);
+    const sw = rw / g;
+    const sh = rh / g;
+    if (sw <= 25 && sh <= 25) {
+      return `${sw}:${sh}`;
+    }
   }
 
   if (ratio >= 1) {
@@ -121,7 +132,16 @@ export function isAspectRatioMismatch(
   tolerance = 0.06
 ): boolean {
   if (
-    !(actualWidth > 0 && actualHeight > 0 && targetWidth > 0 && targetHeight > 0)
+    !(
+      Number.isFinite(actualWidth) &&
+      Number.isFinite(actualHeight) &&
+      Number.isFinite(targetWidth) &&
+      Number.isFinite(targetHeight) &&
+      actualWidth > 0 &&
+      actualHeight > 0 &&
+      targetWidth > 0 &&
+      targetHeight > 0
+    )
   ) {
     return false;
   }
@@ -134,7 +154,16 @@ export function matchAspectRatioPreset(
   width?: number | null,
   height?: number | null
 ): AspectRatioPreset | undefined {
-  if (!(typeof width === "number" && width > 0 && typeof height === "number" && height > 0)) {
+  if (
+    !(
+      typeof width === "number" &&
+      Number.isFinite(width) &&
+      width > 0 &&
+      typeof height === "number" &&
+      Number.isFinite(height) &&
+      height > 0
+    )
+  ) {
     return undefined;
   }
   const exact = ASPECT_RATIO_PRESETS.find(

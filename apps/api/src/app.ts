@@ -39,8 +39,36 @@ export interface AppOptions {
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-const ALLOWED_ORIGIN_RE =
-  /^(?:chrome-extension:\/\/[a-z]+|moz-extension:\/\/[0-9a-f-]+|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/i;
+const LOCAL_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+const LOCAL_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+const EXTENSION_ORIGIN_RE =
+  /^(?:chrome-extension:\/\/([a-z]{32}|[a-z]+)|moz-extension:\/\/([0-9a-f-]+))$/i;
+
+function getAllowedExtensionIds(): Set<string> | null {
+  const raw = process.env.STORYLOOM_ALLOWED_EXTENSION_IDS?.trim();
+  if (!raw) return null;
+  const ids = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return ids.length > 0 ? new Set(ids) : null;
+}
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  if (LOCAL_ORIGIN_RE.test(origin)) return true;
+  const extMatch = EXTENSION_ORIGIN_RE.exec(origin);
+  if (!extMatch) return false;
+  const allowedIds = getAllowedExtensionIds();
+  if (!allowedIds) return true;
+  const extId = (extMatch[1] ?? extMatch[2] ?? "").toLowerCase();
+  return allowedIds.has(extId);
+}
+
+const DISALLOWED_SIMPLE_CONTENT_TYPES = [
+  "text/plain",
+  "application/x-www-form-urlencoded",
+];
 
 export function createApp(db: AppDb, options?: AppOptions) {
   const app = new Hono();
@@ -51,7 +79,7 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.use(
     "/api/*",
     cors({
-      origin: (origin) => (ALLOWED_ORIGIN_RE.test(origin) ? origin : ""),
+      origin: (origin) => (isAllowedOrigin(origin) ? origin : ""),
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ["Content-Type", "X-Storyloom-Client-Id"],
     })
@@ -59,13 +87,39 @@ export function createApp(db: AppDb, options?: AppOptions) {
 
   app.use("/api/*", async (c, next) => {
     const startedAt = performance.now();
-    if (c.req.header("Access-Control-Request-Private-Network") === "true") {
+    const host = c.req.header("host");
+    if (host && !LOCAL_HOST_RE.test(host)) {
+      return c.json({ error: "Forbidden host" }, 403);
+    }
+
+    const origin = c.req.header("origin");
+    const secFetchSite = c.req.header("sec-fetch-site")?.toLowerCase();
+
+    if (MUTATION_METHODS.has(c.req.method)) {
+      if (origin && !isAllowedOrigin(origin)) {
+        return c.json({ error: "Forbidden origin" }, 403);
+      }
+      if (secFetchSite === "cross-site" && !isAllowedOrigin(origin)) {
+        return c.json({ error: "Forbidden cross-site request" }, 403);
+      }
+      const contentType = (c.req.header("content-type") ?? "")
+        .toLowerCase()
+        .split(";")[0]
+        .trim();
+      if (DISALLOWED_SIMPLE_CONTENT_TYPES.includes(contentType)) {
+        return c.json({ error: "Unsupported Content-Type" }, 415);
+      }
+    }
+
+    if (
+      c.req.header("Access-Control-Request-Private-Network") === "true" &&
+      isAllowedOrigin(origin)
+    ) {
       c.header("Access-Control-Allow-Private-Network", "true");
     }
     await next();
     if (options?.logRequests) {
       const ms = Math.round(performance.now() - startedAt);
-      const origin = c.req.header("origin");
       const originSuffix = origin ? ` origin=${origin}` : "";
       console.log(
         `${formatLogPrefix("storyloom-api")} ${c.req.method} ${c.req.path} -> ${c.res.status} (${ms}ms)${originSuffix}`
@@ -96,7 +150,12 @@ export function createApp(db: AppDb, options?: AppOptions) {
       storage: getStorageStatusSnapshot(),
     });
   });
-  app.route("/api/storage", createStorageRoutes(db));
+  app.route(
+    "/api/storage",
+    createStorageRoutes(db, (generationId) =>
+      scheduler.isGenerationActive(generationId)
+    )
+  );
   app.route("/api/assets", createAssetsRoutes(db));
   app.route("/api/characters", createCharactersRoutes(db, options?.fetchImpl));
   app.route("/api/projects", createProjectsRoutes(db));
@@ -110,8 +169,11 @@ export function createApp(db: AppDb, options?: AppOptions) {
   app.route("/api/usage", createUsageRoutes(db));
 
   app.onError((err, c) => {
+    if (err instanceof SyntaxError) {
+      return c.json({ error: "Invalid JSON request body" }, 400);
+    }
     console.error(formatLogPrefix("storyloom-api"), err);
-    return c.json({ error: err.message || "Internal server error" }, 500);
+    return c.json({ error: "Internal server error" }, 500);
   });
 
   return app;

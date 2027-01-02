@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppDb } from "../db";
 import { assets } from "../db/schema";
-import { saveUploadedFile, toAssetDto } from "../lib/assets";
+import { AssetUploadError, saveUploadedFile, toAssetDto } from "../lib/assets";
 import { getAssetStore } from "../lib/assetStore";
 import {
   copyFileUrisToSystemClipboard,
@@ -31,8 +31,15 @@ export function createAssetsRoutes(db: AppDb) {
     if (!(file instanceof File)) {
       return c.json({ error: "Missing multipart field 'file'" }, 400);
     }
-    const asset = await saveUploadedFile(db, file);
-    return c.json(asset, 201);
+    try {
+      const asset = await saveUploadedFile(db, file);
+      return c.json(asset, 201);
+    } catch (err) {
+      if (err instanceof AssetUploadError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
   });
 
   app.post("/copy-files", async (c) => {
