@@ -36,6 +36,7 @@ function makeQueueSnapshot(tick: number): QueueSnapshot {
   return {
     running: tick % 2 === 1,
     syncing: false,
+    watch: null,
     phase: tick % 2 === 1 ? "render" : null,
     currentGenerationId: null,
     session: null,

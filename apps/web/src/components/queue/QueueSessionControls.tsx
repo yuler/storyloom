@@ -1,5 +1,13 @@
 import type { QueueSnapshot } from "@storyloom/shared";
-import { Loader2, Play, Power, PowerOff, Square } from "lucide-react";
+import {
+  ExternalLink,
+  Loader2,
+  Play,
+  Power,
+  PowerOff,
+  Radar,
+  Square,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -9,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { GPU_OPTIONS } from "./queueHelpers";
+import { COLAB_WEB_URL, GPU_OPTIONS } from "./queueHelpers";
 
 interface ConfirmOptions {
   title: string;
@@ -19,6 +27,7 @@ interface ConfirmOptions {
 
 interface QueueSessionControlsProps {
   session: QueueSnapshot["session"] | null;
+  watch: QueueSnapshot["watch"] | null;
   checkingSession: boolean;
   running: boolean;
   queuedCount: number;
@@ -31,6 +40,8 @@ interface QueueSessionControlsProps {
   onBudgetChange: (budget: string) => void;
   onIdleMinChange: (idleMin: string) => void;
   onCreateSession: () => void;
+  onStartWatch: () => void;
+  onStopWatch: () => void;
   onStopRender: () => void;
   onResumeRender: () => void;
   onStopSession: () => void;
@@ -40,6 +51,7 @@ interface QueueSessionControlsProps {
 
 export function QueueSessionControls({
   session,
+  watch,
   checkingSession,
   running,
   queuedCount,
@@ -52,6 +64,8 @@ export function QueueSessionControls({
   onBudgetChange,
   onIdleMinChange,
   onCreateSession,
+  onStartWatch,
+  onStopWatch,
   onStopRender,
   onResumeRender,
   onStopSession,
@@ -59,6 +73,7 @@ export function QueueSessionControls({
   confirm,
 }: QueueSessionControlsProps) {
   const gpuLabel = GPU_OPTIONS.find((opt) => opt.value === gpu)?.label ?? gpu;
+  const watching = Boolean(watch?.active);
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -79,7 +94,7 @@ export function QueueSessionControls({
               onValueChange={(value) => {
                 if (value) onGpuChange(value);
               }}
-              disabled={busy}
+              disabled={busy || watching}
             >
               <SelectTrigger
                 size="sm"
@@ -111,6 +126,7 @@ export function QueueSessionControls({
                 step="0.5"
                 value={budget}
                 placeholder="不限"
+                disabled={busy || watching}
                 onChange={(e) => onBudgetChange(e.target.value)}
                 className="h-7 w-16 px-1.5 text-xs"
               />
@@ -124,6 +140,7 @@ export function QueueSessionControls({
                 type="number"
                 min={1}
                 value={idleMin}
+                disabled={busy || watching}
                 onChange={(e) => onIdleMinChange(e.target.value)}
                 className="h-7 w-14 px-1.5 text-xs"
               />
@@ -132,12 +149,47 @@ export function QueueSessionControls({
             <Button
               size="sm"
               className="h-7 gap-1 px-2.5 text-xs"
-              disabled={busy}
+              disabled={busy || watching}
               onClick={onCreateSession}
             >
               <Power className="size-3" />
               创建 Session
             </Button>
+            {watching ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 border-amber-500/50 bg-amber-500/10 px-2.5 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                disabled={busy}
+                title="点击停止后台领卡监听"
+                onClick={onStopWatch}
+              >
+                <Radar className="size-3 animate-pulse" />
+                停止监听
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-7 gap-1 px-2.5 text-xs"
+                disabled={busy}
+                title="开启后端定时监听（每 30 秒查一次）：领到 L4 及以上自动接管预热，低于 L4 的 GPU（如 T4）自动结束"
+                onClick={onStartWatch}
+              >
+                <Radar className="size-3" />
+                监听领卡
+              </Button>
+            )}
+            <a
+              href={COLAB_WEB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="打开 Google Colab 网页手动申请 L4 / A100"
+              className="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ExternalLink className="size-3" />
+              <span>打开 Colab</span>
+            </a>
           </>
         )
       ) : (

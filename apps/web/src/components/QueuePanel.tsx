@@ -8,6 +8,7 @@ import {
   Cpu,
   ListVideo,
   Plus,
+  Radar,
   RefreshCw,
   Terminal,
   User,
@@ -63,7 +64,7 @@ export const QueuePanel = memo(function QueuePanel({
   const onEnqueueAll = onEnqueueAllProp ?? registeredEnqueueAll;
   const [expanded, setExpanded] = usePersistedBool(QUEUE_EXPANDED_KEY, false);
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
-  const [gpu, setGpu] = useState("A100");
+  const [gpu, setGpu] = useState("L4");
   const [budget, setBudget] = useState("20");
   const [idleMin, setIdleMin] = useState(String(DEFAULT_IDLE_MIN));
   const [busy, setBusy] = useState(false);
@@ -80,8 +81,10 @@ export const QueuePanel = memo(function QueuePanel({
       t.status === "done" || t.status === "failed" || t.status === "skipped"
   ).length;
   const session = queue?.session ?? null;
+  const watch = queue?.watch ?? null;
+  const watching = Boolean(watch?.active);
   const syncing = queue?.syncing ?? false;
-  const checkingSession = !queue || (!session && syncing);
+  const checkingSession = !queue || (!session && !watching && syncing);
   const autoStopWhenDone = queue?.autoStopWhenDone ?? true;
   const externalSessions = queue?.externalSessions ?? [];
   const running = queue?.running ?? false;
@@ -135,23 +138,32 @@ export const QueuePanel = memo(function QueuePanel({
     }
   };
 
+  const parseSessionParams = () => {
+    const trimmedBudget = budget.trim();
+    const parsedBudget = trimmedBudget ? Number(trimmedBudget) : null;
+    const parsedIdle = Number(idleMin.trim());
+    return {
+      budget:
+        parsedBudget !== null && Number.isFinite(parsedBudget)
+          ? parsedBudget
+          : null,
+      idleTimeoutMin:
+        Number.isFinite(parsedIdle) && parsedIdle > 0
+          ? parsedIdle
+          : DEFAULT_IDLE_MIN,
+    };
+  };
+
   const createSession = () =>
-    act(() => {
-      const trimmedBudget = budget.trim();
-      const parsedBudget = trimmedBudget ? Number(trimmedBudget) : null;
-      const parsedIdle = Number(idleMin.trim());
-      return api.queue.createSession({
+    act(() =>
+      api.queue.createSession({
         gpu,
-        budget:
-          parsedBudget !== null && Number.isFinite(parsedBudget)
-            ? parsedBudget
-            : null,
-        idleTimeoutMin:
-          Number.isFinite(parsedIdle) && parsedIdle > 0
-            ? parsedIdle
-            : DEFAULT_IDLE_MIN,
-      });
-    });
+        ...parseSessionParams(),
+      })
+    );
+
+  const startWatch = () =>
+    act(() => api.queue.startWatch(parseSessionParams()));
 
   const countdown = formatCountdown(session?.idleDeadlineAt ?? null, nowMs);
 
@@ -172,12 +184,13 @@ export const QueuePanel = memo(function QueuePanel({
 
   const sessionSummary = getSessionSummary({
     session,
+    watch,
     checkingSession,
     run,
     currentTask,
     latestLog,
   });
-  const statusDotClass = getStatusDotClass(session, checkingSession);
+  const statusDotClass = getStatusDotClass(session, checkingSession, watching);
 
   return (
     <section className="shrink-0 border-t bg-card">
@@ -207,6 +220,18 @@ export const QueuePanel = memo(function QueuePanel({
             <span className="shrink-0 font-semibold">Colab 渲染</span>
 
             <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
+            {!session && watching && watch && (
+              <Badge
+                variant="outline"
+                className="h-5 shrink-0 gap-1 border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+              >
+                <Radar className="size-3 animate-pulse" />
+                监听中 · 最低 L4
+                {watch.terminatedCount > 0
+                  ? ` · 已结束 ${watch.terminatedCount} 张低档卡`
+                  : ""}
+              </Badge>
+            )}
             {showGpuBadge && sessionSpec && (
               <Badge
                 variant="outline"
@@ -298,6 +323,7 @@ export const QueuePanel = memo(function QueuePanel({
 
             <QueueSessionControls
               session={session}
+              watch={watch}
               checkingSession={checkingSession}
               running={running}
               queuedCount={queuedCount}
@@ -310,6 +336,8 @@ export const QueuePanel = memo(function QueuePanel({
               onBudgetChange={setBudget}
               onIdleMinChange={setIdleMin}
               onCreateSession={() => void createSession()}
+              onStartWatch={() => void startWatch()}
+              onStopWatch={() => void act(() => api.queue.stopWatch())}
               onStopRender={() => void act(() => api.queue.stop())}
               onResumeRender={() => void act(() => api.queue.start())}
               onStopSession={() => void act(() => api.queue.stopSession())}

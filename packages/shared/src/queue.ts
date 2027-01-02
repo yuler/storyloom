@@ -81,12 +81,39 @@ export interface ActiveSessionView {
   adopted: boolean;
 }
 
+/** Backend polling state while watching Colab for a manually-allocated L4+ GPU. */
+export interface ColabWatchView {
+  active: boolean;
+  /** Poll interval in seconds. */
+  intervalSec: number;
+  /** Completed poll ticks since watch started. */
+  checks: number;
+  /** ISO timestamp when watch was enabled. */
+  startedAt: string;
+  /** ISO timestamp of the most recent completed check. */
+  lastCheckedAt: string | null;
+  /** CU budget snapshot to apply when a qualifying GPU is adopted (null = unlimited). */
+  budget: number | null;
+  /** Idle auto-stop timeout (minutes) snapshot to apply when adopted. */
+  idleTimeoutMin: number;
+  /** Count of below-L4 GPU runtimes auto-terminated during this watch. */
+  terminatedCount: number;
+  /** Details of the most recently auto-terminated low-tier GPU. */
+  lastTerminated: {
+    gpu: string;
+    endpoint: string;
+    at: string;
+  } | null;
+}
+
 /** Full queue state pushed over SSE (`GET /api/events`) and returned by `GET /api/queue`. */
 export interface QueueSnapshot {
   /** True while actively rendering shots on the session. */
   running: boolean;
   /** True while querying Colab for active sessions and balance (`syncColab`). */
   syncing: boolean;
+  /** Active watch state while polling Colab for an L4+ GPU, or null when watch is off. */
+  watch: ColabWatchView | null;
   /** Current runner phase while creating, rendering, or stopping a session. */
   phase: RunnerPhaseName | null;
   /** Generation being rendered right now. */

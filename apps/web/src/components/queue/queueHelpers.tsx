@@ -9,11 +9,13 @@ export const PHASE_LABEL: Record<string, string> = {
 };
 
 export const GPU_OPTIONS = [
-  { value: "A100", label: "仅 A100" },
-  { value: "A100,L4", label: "A100 ⇄ L4 轮询" },
-  { value: "L4,A100", label: "L4 ⇄ A100 轮询" },
   { value: "L4", label: "仅 L4" },
+  { value: "L4,A100", label: "L4 ⇄ A100 轮询" },
+  { value: "A100,L4", label: "A100 ⇄ L4 轮询" },
+  { value: "A100", label: "仅 A100" },
 ];
+
+export const COLAB_WEB_URL = "https://colab.research.google.com";
 
 export const QUEUE_EXPANDED_KEY = "storyloom:queueExpanded";
 export const BUDGET_STEP_CU = 5;
@@ -36,13 +38,21 @@ export function formatCountdown(
 
 export function getSessionSummary(params: {
   session: QueueSnapshot["session"] | null;
+  watch?: QueueSnapshot["watch"] | null;
   checkingSession: boolean;
   run: QueueSnapshot["run"] | undefined;
   currentTask: QueueSnapshot["tasks"][number] | null;
   latestLog: QueueSnapshot["logs"][number] | null;
 }): string {
-  const { session, checkingSession, run, currentTask, latestLog } = params;
+  const { session, watch, checkingSession, run, currentTask, latestLog } = params;
   if (!session) {
+    if (watch?.active) {
+      const base = `监听 Colab 领卡中（每 ${watch.intervalSec}s · 已查 ${watch.checks} 次 · 最低 L4，低于 L4 自动结束）`;
+      if (watch.terminatedCount > 0 && watch.lastTerminated) {
+        return `${base} · 已自动结束 ${watch.terminatedCount} 张低档卡（最近 ${watch.lastTerminated.gpu}）`;
+      }
+      return base;
+    }
     if (checkingSession) {
       return "正在读取 Colab 账号可复用会话...";
     }
@@ -86,10 +96,11 @@ export function getSessionSummary(params: {
 
 export function getStatusDotClass(
   session: QueueSnapshot["session"] | null,
-  checkingSession: boolean
+  checkingSession: boolean,
+  watching = false
 ): string {
   if (!session) {
-    return checkingSession
+    return checkingSession || watching
       ? "bg-amber-500 animate-pulse"
       : "bg-muted-foreground/50";
   }

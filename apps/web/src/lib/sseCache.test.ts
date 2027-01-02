@@ -33,6 +33,7 @@ function makeSnapshot(tasks: QueueTaskView[]): QueueSnapshot {
   return {
     running: tasks.some((t) => t.status === "running"),
     syncing: false,
+    watch: null,
     phase: null,
     currentGenerationId:
       tasks.find((t) => t.status === "running")?.generationId ?? null,

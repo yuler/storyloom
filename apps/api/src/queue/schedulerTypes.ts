@@ -25,7 +25,26 @@ export interface SchedulerOptions {
   idleMinuteMs?: number;
   /** Delay between round-robin GPU allocation retries in ms (default 5000). */
   allocRetryDelayMs?: number;
+  /** Poll interval in ms while watching Colab for an L4+ GPU (default 30_000). */
+  watchPollIntervalMs?: number;
   log?: (line: string) => void;
+}
+
+export interface WatchState {
+  intervalMs: number;
+  checks: number;
+  startedAt: string;
+  lastCheckedAt: string | null;
+  budget: number | null;
+  idleTimeoutMin: number;
+  terminatedCount: number;
+  lastTerminated: {
+    gpu: string;
+    endpoint: string;
+    at: string;
+  } | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  abort: AbortController;
 }
 
 export interface ManagedSession {

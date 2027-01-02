@@ -1,12 +1,14 @@
 import type { ColabSessionInfo } from "@storyloom/colab";
 import type { findOrCreateAdoptedRun } from "./store";
+import { isQualifyingGpuSession } from "./gpuTier";
 import type { ManagedSession } from "./schedulerTypes";
 
-/** Prefer a stoppable `storyloom-*` session, otherwise any GPU session on the server. */
+/** Prefer a stoppable `storyloom-*` L4+ session, otherwise any qualifying L4+ GPU session. */
 export function pickAdoptable(live: ColabSessionInfo[]): ColabSessionInfo | undefined {
+  const qualifying = live.filter(isQualifyingGpuSession);
   return (
-    live.find((s) => s.stoppable && s.name.startsWith("storyloom-")) ??
-    live.find((s) => s.variant.toUpperCase() === "GPU")
+    qualifying.find((s) => s.stoppable && s.name.startsWith("storyloom-")) ??
+    qualifying[0]
   );
 }
 
@@ -43,6 +45,44 @@ export function buildAdoptedSession(
     adopted: true,
     needsSetup: true,
     createAbort: null,
+    renderAbort: null,
+  };
+}
+
+/** Adopted session that immediately enters upload + setup pre-warming before going ready. */
+export function buildPrewarmingAdoptedSession(
+  adopted: Awaited<ReturnType<typeof findOrCreateAdoptedRun>>,
+  localName: string,
+  info: ColabSessionInfo,
+  idleTimeoutMin: number,
+  createAbort: AbortController
+): ManagedSession {
+  return {
+    ...adopted,
+    name: localName,
+    gpu: info.gpu,
+    gpuName: null,
+    shape: info.shape,
+    variant: info.variant,
+    endpoint: info.endpoint,
+    status: "creating",
+    phase: "upload",
+    alloc: {
+      gpu: info.gpu,
+      attempt: 1,
+      retries: 0,
+      state: "allocated",
+      recovered: true,
+    },
+    generationId: null,
+    idleTimeoutMin,
+    idleDeadlineAt: null,
+    idleTimer: null,
+    idleSinceMs: null,
+    accumulatedIdleSec: 0,
+    adopted: true,
+    needsSetup: true,
+    createAbort,
     renderAbort: null,
   };
 }

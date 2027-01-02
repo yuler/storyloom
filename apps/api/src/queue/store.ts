@@ -1,6 +1,7 @@
 import {
   GenerationParamsSchema,
   type ActiveSessionView,
+  type ColabWatchView,
   type ExternalColabSession,
   type QueueLogEntry,
   type QueueSnapshot,
@@ -66,6 +67,7 @@ export async function buildQueueSnapshot(
     session: ActiveSessionView | null;
     externalSessions: ExternalColabSession[];
     syncing: boolean;
+    watch: ColabWatchView | null;
     balance: number | null;
     ratePerHour: number | null;
     colabUser: string | null;
@@ -126,6 +128,7 @@ export async function buildQueueSnapshot(
   return {
     running: state.session?.status === "rendering",
     syncing: state.syncing,
+    watch: state.watch,
     phase: state.session?.phase ?? null,
     currentGenerationId: state.currentGenerationId,
     session: state.session,
@@ -235,7 +238,8 @@ export async function findOrCreateAdoptedRun(
   name: string,
   gpu: string,
   balance: number | null,
-  defaultBudget: number
+  defaultBudget: number,
+  opts?: { budgetOverride?: number | null; status?: "idle" | "running" }
 ): Promise<{
   runId: string;
   cuBefore: number | null;
@@ -249,20 +253,34 @@ export async function findOrCreateAdoptedRun(
   });
   const now = nowIso();
   const machineId = getMachineId();
+  const runStatus = opts?.status ?? "idle";
+  const hasBudgetOverride = opts !== undefined && "budgetOverride" in opts;
   if (existing) {
+    const resolvedBudget = hasBudgetOverride
+      ? (opts.budgetOverride ?? null)
+      : (existing.budget ?? defaultBudget);
     await db
       .update(runs)
-      .set({ status: "idle", endedAt: null, gpu, machineId })
+      .set({
+        status: runStatus,
+        endedAt: null,
+        gpu,
+        budget: resolvedBudget,
+        machineId,
+      })
       .where(eq(runs.id, existing.id));
     return {
       runId: existing.id,
       cuBefore: existing.cuBefore ?? balance,
       cuUsed: existing.cuUsed ?? 0,
-      budget: existing.budget ?? defaultBudget,
+      budget: resolvedBudget,
       createdAt: existing.createdAt,
     };
   }
   const runId = newId("run");
+  const resolvedBudget = hasBudgetOverride
+    ? (opts.budgetOverride ?? null)
+    : defaultBudget;
   await db.insert(runs).values({
     id: runId,
     sessionName: name,
@@ -271,12 +289,18 @@ export async function findOrCreateAdoptedRun(
     cuBefore: balance,
     cuAfter: null,
     cuUsed: 0,
-    budget: defaultBudget,
-    status: "idle",
+    budget: resolvedBudget,
+    status: runStatus,
     createdAt: now,
     endedAt: null,
   });
-  return { runId, cuBefore: balance, cuUsed: 0, budget: defaultBudget, createdAt: now };
+  return {
+    runId,
+    cuBefore: balance,
+    cuUsed: 0,
+    budget: resolvedBudget,
+    createdAt: now,
+  };
 }
 
 /** Fresh `runs` row for a session that is being created. */

@@ -46,6 +46,12 @@ const createSessionSchema = z.object({
   autoStopWhenDone: z.boolean().optional(),
 });
 
+const watchStartSchema = z.object({
+  budget: z.number().positive().max(10000).nullable().optional(),
+  idleTimeoutMin: z.number().positive().max(1440).optional(),
+  autoStopWhenDone: z.boolean().optional(),
+});
+
 const extendSessionSchema = z.object({
   minutes: z.number().positive().max(1440).optional(),
 });
@@ -77,6 +83,24 @@ export function createQueueRoutes(db: AppDb, scheduler: Scheduler) {
     } catch (err) {
       return c.json({ error: (err as Error).message }, 502);
     }
+  });
+
+  app.post("/watch/start", async (c) => {
+    const parsed = watchStartSchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    try {
+      return c.json({ watch: await scheduler.startWatch(parsed.data) }, 202);
+    } catch (err) {
+      if (err instanceof SchedulerError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      throw err;
+    }
+  });
+
+  app.post("/watch/stop", (c) => {
+    scheduler.stopWatch();
+    return c.json({ ok: true }, 200);
   });
 
   app.post("/session", async (c) => {

@@ -2,6 +2,7 @@ import type {
   ColabShotStatusFilter,
   ColabUsageResponse,
   ColabUsageView,
+  ColabWatchView,
   EnqueueFilter,
   GenerationView,
   QueueSnapshot,
@@ -24,6 +25,19 @@ export const queueApi = {
       "/api/queue/sync",
       jsonInit("POST", {})
     ),
+  startWatch: (
+    data: {
+      budget?: number | null;
+      idleTimeoutMin?: number;
+      autoStopWhenDone?: boolean;
+    } = {}
+  ) =>
+    request<{ watch: ColabWatchView }>(
+      "/api/queue/watch/start",
+      jsonInit("POST", data)
+    ),
+  stopWatch: () =>
+    request<{ ok: boolean }>("/api/queue/watch/stop", jsonInit("POST", {})),
   createSession: (
     data: {
       gpu?: string;

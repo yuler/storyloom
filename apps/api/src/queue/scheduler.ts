@@ -1,10 +1,11 @@
 import type {
+  ColabWatchView,
   ExternalColabSession,
   QueueSnapshot,
   Run,
   RunnerEvent,
 } from "@storyloom/shared";
-import { AbortedError, createColabSession } from "@storyloom/colab";
+import { AbortedError, ColabAuthError, createColabSession } from "@storyloom/colab";
 import { eq } from "drizzle-orm";
 import type { AppDb } from "../db";
 import { formatLogLines } from "../lib/log";
@@ -17,6 +18,11 @@ import {
 import { enqueueShots } from "./enqueue";
 import { newId, nowIso } from "../lib/ids";
 import { applyRemoteMetricsToRun } from "./colabMetrics";
+import {
+  DEFAULT_WATCH_POLL_INTERVAL_MS,
+  terminateBelowL4Sessions,
+  toWatchView,
+} from "./colabWatch";
 import { executeRenderBatch } from "./renderBatch";
 import {
   buildQueueSnapshot,
@@ -31,13 +37,19 @@ import {
 } from "./store";
 import { decorateShotNames } from "./logFormat";
 import { QueueLogBuffer } from "./queueLog";
-import { SchedulerError, type ManagedSession, type SchedulerOptions } from "./schedulerTypes";
+import {
+  SchedulerError,
+  type ManagedSession,
+  type SchedulerOptions,
+  type WatchState,
+} from "./schedulerTypes";
 import { applyCreateEvent } from "./sessionEvents";
 import {
   adoptableLocalName,
   applyLiveInfo,
   buildAdoptedSession,
   buildCreatingSession,
+  buildPrewarmingAdoptedSession,
   pickAdoptable,
 } from "./sessionFactory";
 import { toSessionView } from "./sessionView";
@@ -68,12 +80,15 @@ export class Scheduler {
   private kickOp: Promise<void> | null = null;
   private renderOp: Promise<void> | null = null;
   private stopOp: Promise<void> | null = null;
+  private watchState: WatchState | null = null;
+  private watchOp: Promise<void> | null = null;
   /** Generations currently rendering or downloading in the active batch. */
   private activeGenerationIds = new Set<string>();
   readonly defaultBudget: number;
   readonly defaultIdleTimeoutMin: number;
   private readonly idleMinuteMs: number;
   private readonly allocRetryDelayMs: number;
+  private readonly watchPollIntervalMs: number;
   private readonly log: (line: string) => void;
 
   constructor(
@@ -84,6 +99,8 @@ export class Scheduler {
     this.defaultIdleTimeoutMin = options.defaultIdleTimeoutMin ?? 10;
     this.idleMinuteMs = options.idleMinuteMs ?? 60_000;
     this.allocRetryDelayMs = options.allocRetryDelayMs ?? 5_000;
+    this.watchPollIntervalMs =
+      options.watchPollIntervalMs ?? DEFAULT_WATCH_POLL_INTERVAL_MS;
     const rawLog =
       options.log ??
       ((l) => {
@@ -96,11 +113,11 @@ export class Scheduler {
     };
   }
 
-  /** Wait until all in-flight create/render/stop operations settle. */
+  /** Wait until all in-flight create/render/stop/watch-poll operations settle. */
   async idle(): Promise<void> {
-    while (this.createOp || this.kickOp || this.renderOp || this.stopOp) {
+    while (this.createOp || this.kickOp || this.renderOp || this.stopOp || this.watchOp) {
       await Promise.allSettled(
-        [this.createOp, this.kickOp, this.renderOp, this.stopOp].filter(Boolean)
+        [this.createOp, this.kickOp, this.renderOp, this.stopOp, this.watchOp].filter(Boolean)
       );
     }
   }
@@ -108,6 +125,9 @@ export class Scheduler {
   /** Clear timers (call in tests or process shutdown). */
   dispose(): void {
     this.disarmIdleTimer();
+    if (this.watchState) {
+      this.clearWatchState(this.watchState, true);
+    }
   }
 
   async recover(): Promise<void> {
@@ -137,6 +157,7 @@ export class Scheduler {
       session: this.session ? toSessionView(this.session) : null,
       externalSessions: this.externalSessions,
       syncing: this.syncing,
+      watch: this.watchState ? toWatchView(this.watchState) : null,
       balance: this.balance,
       ratePerHour: this.ratePerHour,
       colabUser: this.colabUser,
@@ -151,12 +172,363 @@ export class Scheduler {
 
   /** Sync CU balance + active sessions from `colab usage` and `colab sessions`. */
   async syncColab(): Promise<{ balance: number | null; ratePerHour: number | null }> {
+    if (this.watchState) {
+      await this.triggerWatchPoll(this.watchState);
+      return { balance: this.balance, ratePerHour: this.ratePerHour };
+    }
     if (this.syncOp) return this.syncOp;
     const op = this.runSyncColab().finally(() => {
       if (this.syncOp === op) this.syncOp = null;
     });
     this.syncOp = op;
     return op;
+  }
+
+  /** Start background polling for a manually-allocated L4+ Colab GPU (auto-stops below-L4 GPUs). */
+  async startWatch(
+    opts: {
+      budget?: number | null;
+      idleTimeoutMin?: number;
+      autoStopWhenDone?: boolean;
+    } = {}
+  ): Promise<ColabWatchView> {
+    if (this.session) {
+      throw new SchedulerError("已有活跃 Session，无需开启监听", 409);
+    }
+    if (opts.autoStopWhenDone !== undefined) {
+      this.autoStopWhenDone = await saveAutoStopWhenDone(
+        this.db,
+        opts.autoStopWhenDone
+      );
+    }
+    if (this.watchState) {
+      this.notify();
+      return toWatchView(this.watchState);
+    }
+
+    const budget = opts.budget === undefined ? this.defaultBudget : opts.budget;
+    const idleTimeoutMin =
+      opts.idleTimeoutMin && opts.idleTimeoutMin > 0
+        ? opts.idleTimeoutMin
+        : this.defaultIdleTimeoutMin;
+
+    const state: WatchState = {
+      intervalMs: this.watchPollIntervalMs,
+      checks: 0,
+      startedAt: nowIso(),
+      lastCheckedAt: null,
+      budget,
+      idleTimeoutMin,
+      terminatedCount: 0,
+      lastTerminated: null,
+      timer: null,
+      abort: new AbortController(),
+    };
+    this.watchState = state;
+    this.colabError = null;
+    const intervalSec = Math.max(1, Math.round(state.intervalMs / 1000));
+    this.log(
+      `[watch] 已开启领卡监听（每 ${intervalSec}s 检查一次，最低 L4；低于 L4 的 GPU 将自动结束）`
+    );
+    this.notify();
+    void this.triggerWatchPoll(state);
+    return toWatchView(state);
+  }
+
+  /** Stop background GPU watch polling. */
+  stopWatch(): void {
+    const state = this.watchState;
+    if (!state) return;
+    this.clearWatchState(state, true);
+    this.log("[watch] 已手动停止领卡监听");
+    this.notify();
+  }
+
+  private clearWatchState(state: WatchState, abort = false): void {
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (this.watchState === state) {
+      this.watchState = null;
+    }
+    if (abort && !state.abort.signal.aborted) {
+      state.abort.abort();
+    }
+  }
+
+  private scheduleNextWatchPoll(state: WatchState): void {
+    if (this.watchState !== state || state.abort.signal.aborted) return;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      void this.triggerWatchPoll(state);
+    }, state.intervalMs);
+  }
+
+  private triggerWatchPoll(state: WatchState): Promise<void> {
+    if (this.watchState !== state || state.abort.signal.aborted) {
+      return Promise.resolve();
+    }
+    if (this.watchOp) return this.watchOp;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    const op = this.runWatchPoll(state).finally(() => {
+      if (this.watchOp === op) this.watchOp = null;
+    });
+    this.watchOp = op;
+    return op;
+  }
+
+  private async runWatchPoll(state: WatchState): Promise<void> {
+    if (this.syncOp) {
+      await this.syncOp.catch(() => {});
+    }
+    if (this.watchState !== state || state.abort.signal.aborted) return;
+    if (this.session) {
+      this.clearWatchState(state);
+      this.notify();
+      return;
+    }
+
+    this.syncing = true;
+    this.notify();
+    const backend = this.options.createBackend({
+      signal: state.abort.signal,
+      log: this.log,
+    });
+    try {
+      const [usage, liveSessions, whoami] = await Promise.all([
+        backend.usage(),
+        backend.listSessions(),
+        backend.whoami ? backend.whoami().catch(() => null) : Promise.resolve(null),
+      ]);
+      if (this.watchState !== state || state.abort.signal.aborted) {
+        this.syncing = false;
+        this.notify();
+        return;
+      }
+      this.balance = usage.balance;
+      this.ratePerHour = usage.ratePerHour;
+      if (whoami) this.colabUser = whoami;
+      this.colabError = null;
+
+      const terminatedEndpoints = await terminateBelowL4Sessions({
+        liveSessions,
+        backend,
+        signal: state.abort.signal,
+        log: this.log,
+        onTerminated: (info) => {
+          state.terminatedCount += 1;
+          state.lastTerminated = info;
+          this.notify();
+        },
+      });
+      if (this.watchState !== state || state.abort.signal.aborted) {
+        this.syncing = false;
+        this.notify();
+        return;
+      }
+
+      const remaining = liveSessions.filter(
+        (s) => !terminatedEndpoints.has(s.endpoint)
+      );
+      const adoptable = pickAdoptable(remaining);
+      if (adoptable && !this.session) {
+        const localName = adoptableLocalName(adoptable);
+        if (!adoptable.stoppable || adoptable.name === "?") {
+          await backend.registerSession(localName, adoptable);
+        }
+        if (this.watchState !== state || state.abort.signal.aborted || this.session) {
+          this.syncing = false;
+          this.notify();
+          return;
+        }
+        const budget = state.budget;
+        const idleTimeoutMin = state.idleTimeoutMin;
+        const adopted = await findOrCreateAdoptedRun(
+          this.db,
+          localName,
+          adoptable.gpu,
+          this.balance,
+          this.defaultBudget,
+          { budgetOverride: budget, status: "running" }
+        );
+        if (this.watchState !== state || state.abort.signal.aborted || this.session) {
+          this.syncing = false;
+          this.notify();
+          return;
+        }
+
+        // One-shot: turn off watch atomically as we hand off to immediate pre-warm.
+        this.clearWatchState(state);
+        const prewarmAbort = new AbortController();
+        this.session = buildPrewarmingAdoptedSession(
+          adopted,
+          localName,
+          adoptable,
+          idleTimeoutMin,
+          prewarmAbort
+        );
+        this.externalSessions = remaining.filter(
+          (s) => s.name !== localName && s.endpoint !== adoptable.endpoint
+        );
+        this.syncing = false;
+        this.log(
+          `[watch] 检测到合格 GPU ${adoptable.gpu} (${adoptable.endpoint})，已关闭监听并接管为 ${localName}，开始预热环境`
+        );
+        this.notify();
+
+        const prewarmOp = this.runAdoptedPrewarm(
+          adopted.runId,
+          localName,
+          prewarmAbort
+        ).finally(() => {
+          if (this.createOp === prewarmOp) this.createOp = null;
+        });
+        this.createOp = prewarmOp;
+        return;
+      }
+
+      this.externalSessions = remaining;
+      state.checks += 1;
+      state.lastCheckedAt = nowIso();
+      this.syncing = false;
+      this.scheduleNextWatchPoll(state);
+      this.notify();
+    } catch (err) {
+      this.syncing = false;
+      if (
+        err instanceof AbortedError ||
+        state.abort.signal.aborted ||
+        this.watchState !== state
+      ) {
+        this.notify();
+        return;
+      }
+      if (err instanceof ColabAuthError) {
+        this.colabError = err.message;
+        this.clearWatchState(state);
+        this.log(`[watch] Colab 登录已过期，已自动停止监听：${err.message}`);
+        this.notify();
+        return;
+      }
+      const intervalSec = Math.max(1, Math.round(state.intervalMs / 1000));
+      state.checks += 1;
+      state.lastCheckedAt = nowIso();
+      this.log(
+        `[watch] 轮询检查失败，${intervalSec}s 后继续重试：${(err as Error).message}`
+      );
+      this.scheduleNextWatchPoll(state);
+      this.notify();
+    }
+  }
+
+  private async runAdoptedPrewarm(
+    runId: string,
+    sessionName: string,
+    abort: AbortController
+  ): Promise<void> {
+    const patchRun = (patch: Partial<typeof runs.$inferInsert>) =>
+      this.db.update(runs).set(patch).where(eq(runs.id, runId));
+    const backend = this.options.createBackend({ signal: abort.signal, log: this.log });
+    const tStart = Date.now();
+    try {
+      if (!this.session || this.session.runId !== runId) return;
+      this.session.phase = "upload";
+      this.notify();
+      await backend.uploadWorker(sessionName);
+      if (abort.signal.aborted) throw new AbortedError();
+
+      if (!this.session || this.session.runId !== runId) return;
+      this.session.phase = "setup";
+      this.notify();
+      const tSetup = Date.now();
+      await backend.phase(sessionName, "setup");
+      const setupSec = Number(((Date.now() - tSetup) / 1000).toFixed(1));
+      if (abort.signal.aborted) throw new AbortedError();
+      if (!this.session || this.session.runId !== runId) return;
+
+      const [usageAfter, remote] = await Promise.all([
+        backend.usage().catch((err) => {
+          if (err instanceof AbortedError || abort.signal.aborted) throw new AbortedError();
+          return null;
+        }),
+        backend.remoteMetrics(sessionName).catch((err) => {
+          if (err instanceof AbortedError || abort.signal.aborted) throw new AbortedError();
+          return undefined;
+        }),
+      ]);
+      if (abort.signal.aborted) throw new AbortedError();
+      if (!this.session || this.session.runId !== runId) return;
+
+      const cuAfter = usageAfter?.balance ?? null;
+      if (cuAfter !== null) this.balance = cuAfter;
+      if (usageAfter?.ratePerHour !== undefined && usageAfter.ratePerHour !== null) {
+        this.ratePerHour = usageAfter.ratePerHour;
+      }
+      if (this.session.cuBefore !== null && cuAfter !== null) {
+        this.session.cuUsed = Number((this.session.cuBefore - cuAfter).toFixed(4));
+      }
+      const remoteMetrics = remote
+        ? await applyRemoteMetricsToRun(this.db, runId, remote, this.ratePerHour).catch(() => null)
+        : null;
+      if (remoteMetrics?.gpuName) {
+        this.session.gpuName = remoteMetrics.gpuName;
+      }
+
+      this.session.status = "ready";
+      this.session.phase = null;
+      this.session.needsSetup = false;
+      this.session.createAbort = null;
+      await patchRun({
+        colabUser: this.colabUser,
+        cuUsed: this.session.cuUsed,
+        ratePerHour: this.ratePerHour,
+        setupSec:
+          setupSec ||
+          remoteMetrics?.totalSetupSec ||
+          Number(((Date.now() - tStart) / 1000).toFixed(1)),
+        status: "idle",
+      });
+      this.session.idleSinceMs = Date.now();
+      this.armIdleTimer();
+      this.log(`[session] 接管会话 ${sessionName} 预热完成，已就绪`);
+      this.notify();
+      await this.kickRender();
+    } catch (err) {
+      const aborted = err instanceof AbortedError || abort.signal.aborted;
+      const message = (err as Error).message;
+      const stopBackend = this.options.createBackend({
+        signal: new AbortController().signal,
+        log: this.log,
+      });
+      try {
+        await stopBackend.stop(sessionName);
+      } catch (stopErr) {
+        this.log(
+          `[warn] colab stop after adopted setup failure failed: ${(stopErr as Error).message}`
+        );
+      }
+      if (!aborted) {
+        this.colabError = message;
+        this.log(`[session] 接管会话 ${sessionName} 预热失败，已释放会话：${message}`);
+      }
+      await patchRun({
+        colabUser: this.colabUser,
+        status: aborted ? "stopped" : "failed",
+        stopReason: aborted ? "user" : "error",
+        error: aborted ? null : message,
+        endedAt: nowIso(),
+      });
+      if (this.session?.runId === runId) {
+        this.disarmIdleTimer();
+        this.session = null;
+      }
+      this.notify();
+    }
   }
 
   private async runSyncColab(): Promise<{ balance: number | null; ratePerHour: number | null }> {
@@ -367,6 +739,9 @@ export class Scheduler {
   ): Promise<Run> {
     if (this.session) {
       throw new SchedulerError("已有活跃 Session，请先结束当前 Session", 409);
+    }
+    if (this.watchState) {
+      throw new SchedulerError("正在监听领卡中，请先停止监听", 409);
     }
 
     const runId = newId("run");
