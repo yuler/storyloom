@@ -13,7 +13,7 @@ import {
   type SubtitleStyle,
   type VideoDefaults,
 } from "@storyloom/shared";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { getRunsDir } from "../config";
 import type { AppDb } from "../db";
 import { assets, episodes, generations, projects, shots } from "../db/schema";
@@ -206,6 +206,10 @@ export function computeTimelineCues(
   };
 }
 
+const FFPROBE_TIMEOUT_MS = 30_000;
+const FFMPEG_TIMEOUT_MS = 20 * 60_000;
+const STITCH_CHUNK_SIZE = 20;
+
 export async function probeClip(filePath: string): Promise<{
   durationSec: number;
   width: number;
@@ -225,33 +229,49 @@ export async function probeClip(filePath: string): Promise<{
     ],
     { stdout: "pipe", stderr: "pipe" }
   );
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) {
-    throw new Error(`ffprobe failed for ${filePath}: ${stderr.trim()}`);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // Ignore already exited.
+    }
+  }, FFPROBE_TIMEOUT_MS);
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (timedOut) {
+      throw new Error(`ffprobe timed out after ${FFPROBE_TIMEOUT_MS}ms for ${filePath}`);
+    }
+    if (exitCode !== 0) {
+      throw new Error(`ffprobe failed for ${filePath}: ${stderr.trim()}`);
+    }
+    const parsed = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{
+        codec_type?: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+    const durationSec = Number(parsed.format?.duration ?? 0);
+    const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
+    const hasAudio = Boolean(
+      parsed.streams?.some((s) => s.codec_type === "audio")
+    );
+    return {
+      durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1,
+      width: videoStream?.width ?? 960,
+      height: videoStream?.height ?? 544,
+      hasAudio,
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  const parsed = JSON.parse(stdout) as {
-    format?: { duration?: string };
-    streams?: Array<{
-      codec_type?: string;
-      width?: number;
-      height?: number;
-    }>;
-  };
-  const durationSec = Number(parsed.format?.duration ?? 0);
-  const videoStream = parsed.streams?.find((s) => s.codec_type === "video");
-  const hasAudio = Boolean(
-    parsed.streams?.some((s) => s.codec_type === "audio")
-  );
-  return {
-    durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1,
-    width: videoStream?.width ?? 960,
-    height: videoStream?.height ?? 544,
-    hasAudio,
-  };
 }
 
 function escapeFfmpegFilterPath(filePath: string): string {
@@ -263,7 +283,7 @@ function escapeFfmpegFilterPath(filePath: string): string {
     .replace(/\]/g, "\\]");
 }
 
-export async function runFfmpegStitch(options: {
+async function runFfmpegStitchSinglePass(options: {
   clips: ProbedClip[];
   outVideoPath: string;
   srtPath?: string | null;
@@ -416,12 +436,18 @@ export async function runFfmpegStitch(options: {
     aOut = "amix";
   }
 
+  const workDir = path.dirname(outVideoPath);
+  const toFilterRel = (p: string) => {
+    const rel = path.relative(workDir, p);
+    return !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : p;
+  };
+
   if (burnSubtitles && assPath) {
-    const escaped = escapeFfmpegFilterPath(assPath);
+    const escaped = escapeFfmpegFilterPath(toFilterRel(assPath));
     filters.push(`[${vOut}]ass='${escaped}'[vsub]`);
     vOut = "vsub";
   } else if (burnSubtitles && srtPath) {
-    const escaped = escapeFfmpegFilterPath(srtPath);
+    const escaped = escapeFfmpegFilterPath(toFilterRel(srtPath));
     const style =
       "FontName=PingFang SC,FontSize=14,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.5,Shadow=0.8,Alignment=2,MarginV=20";
     filters.push(
@@ -453,15 +479,100 @@ export async function runFfmpegStitch(options: {
 
   cmd.push(outVideoPath);
 
-  const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
-  const [stderr, exitCode] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) {
-    const tail = stderr.trim().split("\n").slice(-25).join("\n");
-    throw new Error(`ffmpeg 合成失败 (exit ${exitCode}): ${tail}`);
+  const proc = Bun.spawn(cmd, {
+    cwd: workDir,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // Ignore already exited.
+    }
+  }, FFMPEG_TIMEOUT_MS);
+  try {
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (timedOut) {
+      throw new Error(`ffmpeg 合成超时（超过 ${Math.round(FFMPEG_TIMEOUT_MS / 60_000)} 分钟）`);
+    }
+    if (exitCode !== 0) {
+      const tail = stderr.trim().split("\n").slice(-25).join("\n");
+      throw new Error(`ffmpeg 合成失败 (exit ${exitCode}): ${tail}`);
+    }
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+export async function runFfmpegStitch(options: {
+  clips: ProbedClip[];
+  outVideoPath: string;
+  srtPath?: string | null;
+  assPath?: string | null;
+  muteAudio: boolean;
+  normalizeAudio?: boolean;
+  bgmPath?: string | null;
+  bgmVolume?: number;
+  bgmDucking?: boolean;
+  totalDurationSec?: number;
+  burnSubtitles: boolean;
+  transition: StitchTransition;
+  effectiveTransSec: number;
+}): Promise<void> {
+  if (options.clips.length <= STITCH_CHUNK_SIZE) {
+    return runFfmpegStitchSinglePass(options);
+  }
+
+  // Two-stage chunked stitch for long episodes (>20 clips) to bound ffmpeg RAM/FD usage.
+  const workDir = path.dirname(options.outVideoPath);
+  const chunkClips: ProbedClip[] = [];
+  for (let start = 0; start < options.clips.length; start += STITCH_CHUNK_SIZE) {
+    const slice = options.clips.slice(start, start + STITCH_CHUNK_SIZE);
+    const chunkPath = path.join(workDir, `chunk_${chunkClips.length}.mp4`);
+    await runFfmpegStitchSinglePass({
+      clips: slice,
+      outVideoPath: chunkPath,
+      muteAudio: options.muteAudio,
+      normalizeAudio: options.normalizeAudio,
+      bgmPath: null,
+      burnSubtitles: false,
+      transition: options.transition,
+      effectiveTransSec: options.effectiveTransSec,
+    });
+    const info = await probeClip(chunkPath);
+    chunkClips.push({
+      shotId: `chunk_${chunkClips.length}`,
+      shotName: `chunk_${chunkClips.length}`,
+      subtitle: "",
+      continueFromPrev: false,
+      generationId: `chunk_${chunkClips.length}`,
+      assetId: `chunk_${chunkClips.length}`,
+      filePath: chunkPath,
+      ...info,
+    });
+  }
+
+  await runFfmpegStitchSinglePass({
+    clips: chunkClips,
+    outVideoPath: options.outVideoPath,
+    srtPath: options.srtPath,
+    assPath: options.assPath,
+    muteAudio: options.muteAudio,
+    normalizeAudio: false,
+    bgmPath: options.bgmPath,
+    bgmVolume: options.bgmVolume,
+    bgmDucking: options.bgmDucking,
+    totalDurationSec: options.totalDurationSec,
+    burnSubtitles: options.burnSubtitles,
+    transition: options.transition,
+    effectiveTransSec: options.effectiveTransSec,
+  });
 }
 
 export async function stitchEpisode(
@@ -491,14 +602,14 @@ export async function stitchEpisode(
     projectDefaults.subtitleStyle
   );
 
-  // Persist any updated subtitles sent with the stitch request
+  // Persist any updated subtitles sent with the stitch request (scoped to this episode)
   if (req.subtitles && Object.keys(req.subtitles).length > 0) {
     const now = nowIso();
     for (const [shotId, subtitle] of Object.entries(req.subtitles)) {
       await db
         .update(shots)
         .set({ subtitle, updatedAt: now })
-        .where(eq(shots.id, shotId));
+        .where(and(eq(shots.id, shotId), eq(shots.episodeId, episodeId)));
     }
   }
 

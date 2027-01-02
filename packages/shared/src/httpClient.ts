@@ -68,11 +68,25 @@ export async function parseApiErrorResponse(
   }
 }
 
+const DEFAULT_HTTP_TIMEOUT_MS = 120_000;
+
 export class StoryloomHttpClient {
   readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
 
   constructor(baseUrl: string, fetchImpl?: FetchLike) {
+    let parsed: URL;
+    try {
+      parsed = new URL(baseUrl);
+    } catch {
+      throw new Error(`Invalid Storyloom API URL: "${baseUrl}"`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`Unsupported API URL protocol: "${parsed.protocol}"`);
+    }
+    if (parsed.search || parsed.hash) {
+      throw new Error(`API base URL must not contain query or hash: "${baseUrl}"`);
+    }
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.fetchImpl =
       fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -80,9 +94,14 @@ export class StoryloomHttpClient {
 
   private async send(path: string, init?: RequestInit): Promise<Response> {
     const url = `${this.baseUrl}${path}`;
+    const requestInit: RequestInit = {
+      redirect: "error",
+      signal: init?.signal ?? AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
+      ...init,
+    };
     let res: Response;
     try {
-      res = await this.fetchImpl(url, init);
+      res = await this.fetchImpl(url, requestInit);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new StoryloomApiError(msg, {
@@ -115,7 +134,14 @@ export class StoryloomHttpClient {
     if (!text) {
       return undefined as T;
     }
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new StoryloomApiError(
+        `Invalid JSON response from ${path}: ${err instanceof Error ? err.message : String(err)}`,
+        { status: res.status, body: text, isNetworkError: false, cause: err }
+      );
+    }
   }
 
   async requestBytes(

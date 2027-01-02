@@ -34,7 +34,8 @@ export async function requireConfirmation(
 
   if (rt.yes) return;
 
-  if (!rt.isTTY) {
+  const interactiveInput = rt.isInputTTY ?? rt.isTTY;
+  if (!interactiveInput) {
     throw new CliError(
       `Refusing irreversible action "${spec.action}" on ${spec.target} in non-interactive mode: ${spec.summary}. Re-run with --yes after confirming with the user.`,
       3,

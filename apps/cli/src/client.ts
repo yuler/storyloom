@@ -10,6 +10,7 @@ export interface CliRuntime {
   yes: boolean;
   dryRun: boolean;
   isTTY: boolean;
+  isInputTTY?: boolean;
   fetchImpl: typeof fetch;
   writeOut: (text: string) => void;
   writeErr: (text: string) => void;

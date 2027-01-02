@@ -1,8 +1,11 @@
-import { writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Command } from "commander";
 import type { ApiClient, CliRuntime } from "../client";
-import { emitResult } from "../io";
+import {
+  assertLocalFileReadable,
+  emitResult,
+  safeWriteDownloadedFile,
+} from "../io";
 
 export function registerAssetCommands(
   program: Command,
@@ -17,6 +20,7 @@ export function registerAssetCommands(
     .description("Upload a local file as a Storyloom asset")
     .action(async (filePath: string) => {
       const { rt, api } = getCtx();
+      await assertLocalFileReadable(filePath);
       const file = Bun.file(filePath);
       const form = new FormData();
       form.append("file", file, basename(filePath));
@@ -44,7 +48,7 @@ export function registerAssetCommands(
       const { bytes, contentType } = await api.requestBytes(
         `/api/assets/${encodeURIComponent(id)}/file`
       );
-      await writeFile(outPath, bytes);
+      await safeWriteDownloadedFile(rt, outPath, bytes, "asset download", id);
       emitResult(
         rt,
         { ok: true, id, outPath, bytes: bytes.byteLength, contentType },

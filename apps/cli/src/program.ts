@@ -45,7 +45,12 @@ async function defaultPromptConfirm(message: string): Promise<boolean> {
 }
 
 export async function runCli(options: RunCliOptions): Promise<number> {
-  const apiPort = process.env.STORYLOOM_API_PORT?.trim() || "17321";
+  const rawPort = process.env.STORYLOOM_API_PORT?.trim();
+  const parsedPort = rawPort ? Number(rawPort) : 17321;
+  const apiPort =
+    Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+      ? String(parsedPort)
+      : "17321";
   const defaultApiUrl =
     options.apiUrl ??
     process.env.STORYLOOM_API_URL ??
@@ -53,6 +58,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
   const writeOut = options.writeOut ?? ((s) => process.stdout.write(s));
   const writeErr = options.writeErr ?? ((s) => process.stderr.write(s));
   const isTTY = options.isTTY ?? Boolean(process.stdout.isTTY);
+  const isInputTTY = options.isTTY ?? Boolean(process.stdin.isTTY);
   const fetchImpl = options.fetchImpl ?? fetch;
   const readStdin = options.readStdin ?? defaultReadStdin;
   const promptConfirm = options.promptConfirm ?? defaultPromptConfirm;
@@ -85,6 +91,7 @@ export async function runCli(options: RunCliOptions): Promise<number> {
       yes: Boolean(opts.yes),
       dryRun: Boolean(opts.dryRun),
       isTTY,
+      isInputTTY,
       fetchImpl,
       writeOut,
       writeErr,

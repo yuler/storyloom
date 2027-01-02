@@ -79,6 +79,10 @@ export function registerProjectCommands(
     .description("Update project metadata, style, defaults, or archive state")
     .option("--name <name>", "New project name")
     .option("--description <text>", "Project story synopsis / world-building description")
+    .option(
+      "--preset <general|live_action_vertical>",
+      "Production preset: general | live_action_vertical"
+    )
     .option("--style-prefix <text>", "Style prefix")
     .option("--style-suffix <text>", "Style suffix")
     .option("-f, --file <path>", "Video defaults JSON file or '-' for stdin")

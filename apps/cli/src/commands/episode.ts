@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type {
   CanvasEdge,
@@ -6,9 +5,10 @@ import type {
   ImportEpisodeBundleResult,
 } from "@storyloom/shared";
 import type { Command } from "commander";
-import { DryRunAbort, type ApiClient, type CliRuntime } from "../client";
+import { CliError, DryRunAbort, type ApiClient, type CliRuntime } from "../client";
 import { requireConfirmation } from "../confirm";
 import {
+  assertLocalFileReadable,
   emitResult,
   formatTable,
   parseCsv,
@@ -16,6 +16,7 @@ import {
   parseOptionalNumber,
   readJsonInput,
   readTextInput,
+  safeWriteDownloadedFile,
 } from "../io";
 
 interface EpisodeInfo {
@@ -23,9 +24,15 @@ interface EpisodeInfo {
   projectId: string;
   name: string;
   archivedAt?: string | null;
-  shots?: Array<{ id: string; name?: string }>;
+  scenes?: Array<{ id: string; title?: string }>;
+  shots?: Array<{ id: string; name?: string; subtitle?: string }>;
   canvas?: { nodes?: CanvasNode[]; edges?: CanvasEdge[] };
-  storyboard?: { shots?: Array<{ syncedShotId?: string | null }> } | null;
+  storyboard?: {
+    story?: string;
+    styleHint?: string;
+    characterIds?: string[];
+    shots?: Array<{ syncedShotId?: string | null }>;
+  } | null;
 }
 
 export function registerEpisodeCommands(
@@ -209,22 +216,24 @@ export function registerEpisodeCommands(
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
       const payload = await readJsonInput(rt, opts.file);
-      let existingShots = 0;
-      let epName = episodeId;
-      try {
-        const existing = await api.get<EpisodeInfo>(
-          `/api/episodes/${encodeURIComponent(episodeId)}`
-        );
-        epName = existing.name;
-        existingShots = existing.storyboard?.shots?.length ?? 0;
-      } catch {
-        // Ignore lookup error
-      }
-      if (existingShots > 0) {
+      const existing = await api.get<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(episodeId)}`
+      );
+      const sb = existing.storyboard;
+      const hasExistingStoryboard = Boolean(
+        sb &&
+          (sb.story?.trim() ||
+            sb.styleHint?.trim() ||
+            (sb.characterIds?.length ?? 0) > 0 ||
+            (sb.shots?.length ?? 0) > 0)
+      );
+      if (hasExistingStoryboard || rt.dryRun) {
         await requireConfirmation(rt, {
           action: "episode storyboard set",
           target: episodeId,
-          summary: `Overwrite existing storyboard draft of "${epName}" (${existingShots} shots).`,
+          summary: hasExistingStoryboard
+            ? `Overwrite existing storyboard metadata of "${existing.name}".`
+            : `Set storyboard metadata for "${existing.name}".`,
         });
       }
       const data = await api.put(
@@ -326,6 +335,22 @@ export function registerEpisodeCommands(
     .description("Generate subtitles for all shots in an episode via AI text model")
     .action(async (episodeId: string) => {
       const { rt, api } = getCtx();
+      const existing = await api.get<EpisodeInfo>(
+        `/api/episodes/${encodeURIComponent(episodeId)}`
+      );
+      const existingSubCount = (existing.shots ?? []).filter((s) =>
+        Boolean(s.subtitle?.trim())
+      ).length;
+      if (existingSubCount > 0 || rt.dryRun) {
+        await requireConfirmation(rt, {
+          action: "episode subtitles generate",
+          target: episodeId,
+          summary:
+            existingSubCount > 0
+              ? `Overwrite subtitles on ${existingSubCount} shot(s) of "${existing.name}".`
+              : `Generate subtitles for "${existing.name}" via AI text model.`,
+        });
+      }
       const data = await api.post(
         `/api/episodes/${encodeURIComponent(episodeId)}/subtitles/generate`
       );
@@ -354,12 +379,19 @@ export function registerEpisodeCommands(
     )
     .option("--mute", "Mute audio track")
     .option("-f, --file <path>", "Full stitch request JSON file or '-' for stdin")
-    .action(async (episodeId: string, opts) => {
+    .action(async (episodeId: string, opts, cmd: Command) => {
       const { rt, api } = getCtx();
-      const body: Record<string, unknown> = opts.file
-        ? await readJsonInput<Record<string, unknown>>(rt, opts.file)
-        : {};
-      if (opts.transition && !opts.file) {
+      let body: Record<string, unknown> = {};
+      if (opts.file) {
+        const parsed = await readJsonInput<unknown>(rt, opts.file);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new CliError("Stitch --file must contain a JSON object", 1);
+        }
+        body = { ...(parsed as Record<string, unknown>) };
+      }
+      const transitionFromCli =
+        cmd.getOptionValueSource?.("transition") === "cli";
+      if (opts.transition && (transitionFromCli || !opts.file)) {
         body.transition = opts.transition === "cut" ? "none" : opts.transition;
       }
       const tSec = parseOptionalNumber(opts.transitionSec, "--transition-sec");
@@ -428,6 +460,21 @@ export function registerEpisodeCommands(
       if (opts.characters !== undefined) {
         body.characterIds = parseCsv(opts.characters);
       }
+      if (!opts.append || rt.dryRun) {
+        const existing = await api.get<EpisodeInfo>(
+          `/api/episodes/${encodeURIComponent(episodeId)}`
+        );
+        const sceneCount = existing.scenes?.length ?? 0;
+        if ((!opts.append && sceneCount > 0) || rt.dryRun) {
+          await requireConfirmation(rt, {
+            action: "episode plan-scenes",
+            target: episodeId,
+            summary: !opts.append && sceneCount > 0
+              ? `Re-plan scenes for "${existing.name}" (replaces empty scenes among ${sceneCount} existing scene(s)).`
+              : `Plan scenes for "${existing.name}" via AI text model.`,
+          });
+        }
+      }
       const data = await api.post<{
         scenes: Array<{ id: string; title: string; targetDurationSec?: number | null }>;
         newProjectAssets?: Array<{ id: string; name: string }>;
@@ -448,11 +495,18 @@ export function registerEpisodeCommands(
     .option("-o, --out <path>", "Output .zip file path (defaults to <episodeId>.zip)")
     .action(async (episodeId: string, opts) => {
       const { rt, api } = getCtx();
-      const outPath = opts.out ?? `${episodeId}.zip`;
+      const safeDefault = `${basename(episodeId).replace(/[^a-zA-Z0-9._-]/g, "_") || "episode"}.zip`;
+      const outPath = opts.out ?? safeDefault;
       const { bytes, contentType } = await api.requestBytes(
         `/api/episodes/${encodeURIComponent(episodeId)}/bundle`
       );
-      await writeFile(outPath, bytes);
+      await safeWriteDownloadedFile(
+        rt,
+        outPath,
+        bytes,
+        "episode export-bundle",
+        episodeId
+      );
       emitResult(
         rt,
         { ok: true, episodeId, outPath, bytes: bytes.byteLength, contentType },
@@ -467,6 +521,7 @@ export function registerEpisodeCommands(
     )
     .action(async (projectId: string, zipPath: string) => {
       const { rt, api } = getCtx();
+      await assertLocalFileReadable(zipPath);
       const file = Bun.file(zipPath);
       const form = new FormData();
       form.append("file", file, basename(zipPath));
