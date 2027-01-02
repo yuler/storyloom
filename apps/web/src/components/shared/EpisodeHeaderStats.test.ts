@@ -146,6 +146,87 @@ describe("computeEpisodeHeaderStats", () => {
     });
   });
 
+  it("excludes waiting and auto-extracted handoff first frames while still counting manual overrides and last frames", () => {
+    const shots: Shot[] = [
+      makeShot({ id: "s1", sortOrder: 0, length: 192, mode: "i2v" }),
+      makeShot({
+        id: "s2",
+        sortOrder: 1,
+        length: 192,
+        mode: "i2v",
+        continueFromPrev: true,
+      }),
+      makeShot({
+        id: "s3",
+        sortOrder: 2,
+        length: 192,
+        mode: "i2v",
+        continueFromPrev: true,
+      }),
+      makeShot({
+        id: "s4",
+        sortOrder: 3,
+        length: 192,
+        mode: "i2v",
+        continueFromPrev: true,
+      }),
+    ];
+
+    const canvases: CanvasGraphLike[] = [
+      {
+        nodes: [
+          { id: "n_s1", type: "shot", position: { x: 0, y: 0 }, data: { shotId: "s1" } },
+          { id: "n_s2", type: "shot", position: { x: 0, y: 0 }, data: { shotId: "s2" } },
+          { id: "n_s3", type: "shot", position: { x: 0, y: 0 }, data: { shotId: "s3" } },
+          { id: "n_s4", type: "shot", position: { x: 0, y: 0 }, data: { shotId: "s4" } },
+          // s1 first frame (normal ready Gemini keyframe)
+          { id: "img_s1_first", type: "image", position: { x: 0, y: 0 }, data: { assetId: "a1" } },
+          // s2 first frame (waiting auto-handoff placeholder -> excluded)
+          { id: "img_s2_first", type: "image", position: { x: 0, y: 0 }, data: { label: "镜 2 首帧" } },
+          // s2 last frame (explicit Gemini last frame -> counted as not ready)
+          { id: "img_s2_last", type: "image", position: { x: 0, y: 0 }, data: { label: "镜 2 尾帧" } },
+          // s3 first frame (already auto-extracted from s2 video -> still excluded so denominator stays stable)
+          {
+            id: "img_s3_first",
+            type: "image",
+            position: { x: 0, y: 0 },
+            data: { assetId: "a_ext", extractedFromShotId: "s2" },
+          },
+          // s4 first frame (user manually uploaded override -> counted as 1/1)
+          { id: "img_s4_first", type: "image", position: { x: 0, y: 0 }, data: { assetId: "a_manual" } },
+        ],
+        edges: [
+          { source: "img_s1_first", target: "n_s1", data: { frameRole: "first" } },
+          { source: "img_s2_first", target: "n_s2", data: { frameRole: "first" } },
+          { source: "img_s2_last", target: "n_s2", data: { frameRole: "last" } },
+          { source: "img_s3_first", target: "n_s3", data: { frameRole: "first" } },
+          { source: "img_s4_first", target: "n_s4", data: { frameRole: "first" } },
+        ],
+      },
+    ];
+
+    const result = computeEpisodeHeaderStats({
+      shots,
+      canvases,
+      generationsByShotId: new Map(),
+      defaultFps: 24,
+      defaultLength: 192,
+    });
+
+    expect(result).toEqual({
+      shotCount: 4,
+      durationSec: 32,
+      keyframeReadyCount: 2,
+      keyframeTotalCount: 3,
+      autoHandoffCount: 2,
+      videoDoneCount: 0,
+    });
+
+    expect(buildEpisodeHeaderStatsTooltip({ current: result })).toBe(
+      "4 镜 · 32秒 · 关键帧 2/3（另含 2 个自动接力首帧） · 视频 0/4"
+    );
+  });
+
   it("formats single-scene and multi-scene tooltips", () => {
     expect(
       buildEpisodeHeaderStatsTooltip({

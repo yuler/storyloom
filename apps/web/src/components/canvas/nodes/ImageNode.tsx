@@ -18,6 +18,7 @@ import {
 import { showPasteErrorToast, showPasteUndoToast } from "@/lib/pasteWithUndo";
 import type { ImageFlowNode } from "@/types/canvas";
 import {
+  useAutoHandoffState,
   useCanvasActions,
   useCanvasVideoDefaults,
   useIsNodeHighlighted,
@@ -35,10 +36,13 @@ export const ImageNode = memo(function ImageNode({
   const isNodeSelected = useIsNodeSelected(id);
   const highlighted = useIsNodeHighlighted(id);
   const mirrorLink = useMirrorLinkState(id, data.mirrorOfNodeId);
+  const autoHandoff = useAutoHandoffState(id);
   const selected = flowSelected || isNodeSelected;
   const effectiveAssetUrl = data.mirrorOfNodeId
     ? (mirrorLink.sourceAssetUrl || data.assetUrl)
     : data.assetUrl;
+  const isWaitingAutoHandoff =
+    !effectiveAssetUrl && autoHandoff?.state === "waiting";
   const mirrorDisplayLabel =
     mirrorLink.sourceLabel || data.mirrorOfLabel || "上镜尾帧";
   const inputRef = useRef<HTMLInputElement>(null);
@@ -95,7 +99,7 @@ export const ImageNode = memo(function ImageNode({
   };
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || isWaitingAutoHandoff) return;
     const onPaste = (e: ClipboardEvent) => {
       if (uploading) return;
       if (isEditableEventTarget(e.target)) return;
@@ -129,10 +133,12 @@ export const ImageNode = memo(function ImageNode({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [id, selected, uploading, applyAsset, updateNodeData]);
+  }, [id, selected, isWaitingAutoHandoff, uploading, applyAsset, updateNodeData]);
 
   const canDropFiles = (dt: DataTransfer) =>
-    !uploading && Array.from(dt.types).includes("Files");
+    !uploading &&
+    !isWaitingAutoHandoff &&
+    Array.from(dt.types).includes("Files");
 
   return (
     <div
@@ -170,7 +176,7 @@ export const ImageNode = memo(function ImageNode({
                 ? "border-primary ring-2 ring-primary/40"
                 : data.mirrorOfNodeId
                   ? "border-cyan-500/60"
-                  : data.extractedFromShotId
+                  : data.extractedFromShotId || isWaitingAutoHandoff
                     ? "border-emerald-500/60"
                     : "border-border"
       }`}
@@ -186,9 +192,24 @@ export const ImageNode = memo(function ImageNode({
             e.stopPropagation();
             inputRef.current?.click();
           }}
-          className="text-[10px] text-muted-foreground hover:text-foreground"
+          title={
+            isWaitingAutoHandoff
+              ? "默认自动截取上镜视频尾帧；点击可手动指定静态图覆盖"
+              : undefined
+          }
+          className={`text-[10px] hover:text-foreground ${
+            isWaitingAutoHandoff
+              ? "text-muted-foreground/75"
+              : "text-muted-foreground"
+          }`}
         >
-          {uploading ? "上传中..." : effectiveAssetUrl ? "更换" : "上传"}
+          {uploading
+            ? "上传中..."
+            : effectiveAssetUrl
+              ? "更换"
+              : isWaitingAutoHandoff
+                ? "手动指定"
+                : "上传"}
         </button>
       </div>
 
@@ -211,6 +232,18 @@ export const ImageNode = memo(function ImageNode({
           <span className="truncate">
             {data.extractedFromLabel ? `${data.extractedFromLabel} 视频尾帧` : "上镜视频尾帧"}
           </span>
+        </div>
+      ) : isWaitingAutoHandoff ? (
+        <div
+          className="flex items-center gap-1 border-b border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+          title={
+            autoHandoff.prevHasVideo
+              ? `入队时将自动截取「${autoHandoff.prevShotName}」的视频尾帧作为本镜首帧`
+              : `将等待「${autoHandoff.prevShotName}」渲染完成后自动截取尾帧作为本镜首帧`
+          }
+        >
+          <Link2 className="size-2.5 shrink-0" />
+          <span className="truncate">自动接力 · 上镜尾帧</span>
         </div>
       ) : null}
 
@@ -257,6 +290,28 @@ export const ImageNode = memo(function ImageNode({
                 <Link2 className="size-3.5" aria-hidden="true" />
               </span>
             )}
+          </div>
+        ) : isWaitingAutoHandoff ? (
+          <div
+            style={{
+              aspectRatio: `${targetAspect.width} / ${targetAspect.height}`,
+            }}
+            title={
+              autoHandoff.prevHasVideo
+                ? `入队时将自动截取「${autoHandoff.prevShotName}」的视频尾帧作为首帧，无需手动上传`
+                : `等待「${autoHandoff.prevShotName}」出片后自动截取尾帧作为首帧，无需手动上传`
+            }
+            className="flex w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/5 px-2 text-center text-emerald-700 dark:text-emerald-300"
+          >
+            <Film className="size-4 opacity-80" />
+            <span className="text-[11px] font-medium leading-tight">
+              {uploading ? "上传中..." : "自动接力"}
+            </span>
+            <span className="line-clamp-3 text-[10px] leading-snug text-emerald-700/80 dark:text-emerald-300/80">
+              {autoHandoff.prevHasVideo
+                ? `入队时自动截取「${autoHandoff.prevShotName}」尾帧`
+                : `等待「${autoHandoff.prevShotName}」出片后自动接力`}
+            </span>
           </div>
         ) : (
           <Button

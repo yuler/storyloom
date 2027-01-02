@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { describeAspectRatio } from "@storyloom/shared";
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -24,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { api } from "@/lib/api";
+import type { AutoHandoffInfo } from "@/lib/autoHandoff";
 import {
   getCachedMediaDimensions,
   setCachedMediaDimensions,
@@ -49,6 +51,7 @@ export interface ImagePreviewItem {
 interface ImageInspectorProps {
   node: ImageFlowNode;
   mirrorSourceLabel?: string;
+  autoHandoff?: AutoHandoffInfo | null;
   targetAspect?: { width: number; height: number };
   previewGallery?: ImagePreviewItem[];
   onHighlightNode?: (nodeId: string) => void;
@@ -59,6 +62,7 @@ interface ImageInspectorProps {
 export function ImageInspector({
   node,
   mirrorSourceLabel,
+  autoHandoff,
   targetAspect,
   previewGallery,
   onHighlightNode,
@@ -197,6 +201,9 @@ export function ImageInspector({
   };
 
   const hasImage = Boolean(node.data.assetUrl || node.data.assetId);
+  const isWaitingAutoHandoff = !hasImage && autoHandoff?.state === "waiting";
+  const isManualHandoffOverride =
+    hasImage && autoHandoff?.state === "manual_override";
 
   const handleClearImage = () => {
     if (uploading || !hasImage) return;
@@ -215,7 +222,9 @@ export function ImageInspector({
   };
 
   const canDropFiles = (dt: DataTransfer) =>
-    !uploading && Array.from(dt.types).includes("Files");
+    !uploading &&
+    !isWaitingAutoHandoff &&
+    Array.from(dt.types).includes("Files");
 
   return (
     <div
@@ -316,6 +325,29 @@ export function ImageInspector({
           </span>
         </div>
       )}
+      {isWaitingAutoHandoff && autoHandoff && (
+        <div className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+          <div className="flex items-center gap-1.5 font-medium">
+            <Link2 className="size-3.5 shrink-0" />
+            <span className="truncate">
+              自动接力首帧 · 承接「{autoHandoff.prevShotName}」
+            </span>
+          </div>
+          <p className="text-[10px] leading-relaxed opacity-90">
+            {autoHandoff.prevHasVideo
+              ? "前镜已出片，本镜入队时将自动截取其视频最后一帧作为首帧，无需手动上传。"
+              : "前镜尚未出片，与前镜一并入队后将等待其出片并自动截取尾帧回填，无需手动上传。"}
+          </p>
+        </div>
+      )}
+      {isManualHandoffOverride && autoHandoff && (
+        <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 text-[11px] text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <span className="leading-relaxed">
+            当前为手动指定首帧，单独重跑本镜时不会自动截取「{autoHandoff.prevShotName}」的视频尾帧；点击下方「删除图片」可恢复自动接力。
+          </span>
+        </div>
+      )}
       <div className="space-y-1.5">
         <Label className="text-xs">标签</Label>
         <Input
@@ -363,6 +395,25 @@ export function ImageInspector({
               />
             </button>
           </div>
+        ) : isWaitingAutoHandoff && autoHandoff ? (
+          <div className="flex w-full justify-start">
+            <div
+              style={{
+                aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
+              }}
+              className={`flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/5 px-3 text-center text-emerald-700 dark:text-emerald-300 ${
+                isPortrait ? "h-56 max-w-full" : "min-h-36 w-full"
+              }`}
+            >
+              <Film className="size-5 opacity-80" />
+              <span className="text-xs font-medium">自动接力首帧</span>
+              <span className="text-[11px] leading-snug opacity-80">
+                {autoHandoff.prevHasVideo
+                  ? `入队时自动截取「${autoHandoff.prevShotName}」尾帧`
+                  : `等待「${autoHandoff.prevShotName}」出片后自动接力`}
+              </span>
+            </div>
+          </div>
         ) : (
           <div className="flex w-full justify-start">
             <Button
@@ -403,7 +454,13 @@ export function ImageInspector({
           className="gap-1.5 text-xs"
         >
           <Upload className="size-3.5" />
-          {uploading ? "上传中..." : node.data.assetUrl ? "更换图片" : "上传图片"}
+          {uploading
+            ? "上传中..."
+            : node.data.assetUrl
+              ? "更换图片"
+              : isWaitingAutoHandoff
+                ? "手动指定首帧"
+                : "上传图片"}
         </Button>
         <Button
           type="button"
@@ -414,7 +471,7 @@ export function ImageInspector({
           className="gap-1.5 text-xs"
         >
           <ClipboardPaste className="size-3.5" />
-          粘贴图片
+          {isWaitingAutoHandoff ? "手动粘贴覆盖" : "粘贴图片"}
         </Button>
         {hasImage && (
           <Button

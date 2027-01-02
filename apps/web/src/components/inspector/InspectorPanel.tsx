@@ -29,6 +29,7 @@ import {
   bringFloatingPanelToFront,
   useFloatingPanelZ,
 } from "@/hooks/useWorkspacePanels";
+import { resolveImageNodeAutoHandoff } from "@/lib/autoHandoff";
 import { countShotRefImages } from "@/lib/characterRefs";
 import { FLOATING_RESIZE_HANDLES } from "@/lib/floatingRect";
 import { cn } from "@/lib/utils";
@@ -471,10 +472,19 @@ export const InspectorPanel = memo(function InspectorPanel({
           });
         }
 
+        const autoHandoff = resolveImageNodeAutoHandoff({
+          node: effectiveImageNode,
+          nodes,
+          edges,
+          shotsById,
+          generationsByShotId,
+        });
+
         return (
           <ImageInspector
             node={effectiveImageNode}
             mirrorSourceLabel={mirrorSourceLabel}
+            autoHandoff={autoHandoff}
             targetAspect={targetAspect}
             previewGallery={previewGallery}
             onHighlightNode={onHighlightNode}

@@ -4,6 +4,7 @@ import {
   type Shot,
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
+import { isExcludedAutoHandoffSlot } from "@/lib/autoHandoff";
 import type { StoryFlowNode } from "@/types/canvas";
 
 export interface EpisodeHeaderStatsSnapshot {
@@ -11,6 +12,7 @@ export interface EpisodeHeaderStatsSnapshot {
   durationSec: number;
   keyframeReadyCount: number;
   keyframeTotalCount: number;
+  autoHandoffCount?: number;
   videoDoneCount: number;
 }
 
@@ -25,7 +27,7 @@ export interface EpisodeHeaderStatsValue {
 
 export interface CanvasGraphLike {
   nodes: ReadonlyArray<StoryFlowNode>;
-  edges: ReadonlyArray<Pick<Edge, "source" | "target">>;
+  edges: ReadonlyArray<Pick<Edge, "source" | "target" | "data">>;
 }
 
 /** Format duration in seconds into concise Chinese text: 45秒 / 1分22秒 / 2分. */
@@ -48,7 +50,7 @@ export function computeEpisodeHeaderStats(params: {
   const { shots, canvases, generationsByShotId, defaultFps, defaultLength } =
     params;
   const fps = defaultFps > 0 ? defaultFps : 24;
-  const shotIds = new Set(shots.map((s) => s.id));
+  const shotById = new Map(shots.map((s) => [s.id, s]));
 
   let totalFrames = 0;
   let videoDoneCount = 0;
@@ -64,12 +66,13 @@ export function computeEpisodeHeaderStats(params: {
   const wiredShotIds = new Set<string>();
   let keyframeTotalCount = 0;
   let keyframeReadyCount = 0;
+  let autoHandoffCount = 0;
 
   for (const canvas of canvases) {
     const nodeById = new Map(canvas.nodes.map((n) => [n.id, n]));
     const shotNodeToShotId = new Map<string, string>();
     for (const node of canvas.nodes) {
-      if (node.type === "shot" && shotIds.has(node.data.shotId)) {
+      if (node.type === "shot" && shotById.has(node.data.shotId)) {
         shotNodeToShotId.set(node.id, node.data.shotId);
       }
     }
@@ -86,6 +89,18 @@ export function computeEpisodeHeaderStats(params: {
       seenEdgePairs.add(pairKey);
 
       wiredShotIds.add(targetShotId);
+      const targetShot = shotById.get(targetShotId);
+      if (
+        isExcludedAutoHandoffSlot({
+          sourceNode: src,
+          edgeData: edge.data as Record<string, unknown> | undefined,
+          targetShot,
+        })
+      ) {
+        autoHandoffCount += 1;
+        continue;
+      }
+
       keyframeTotalCount += 1;
       if (src.data.assetUrl || src.data.assetId) {
         keyframeReadyCount += 1;
@@ -97,12 +112,18 @@ export function computeEpisodeHeaderStats(params: {
   for (const shot of shots) {
     if (wiredShotIds.has(shot.id)) continue;
     if (shot.mode !== "i2v") continue;
+    if (shot.continueFromPrev) {
+      autoHandoffCount += 1;
+      const nonFirstCount = (shot.keyframePrompts ?? []).filter(
+        (kf) => kf.role !== "first"
+      ).length;
+      keyframeTotalCount += nonFirstCount;
+      continue;
+    }
     const plannedCount =
       shot.keyframePrompts && shot.keyframePrompts.length > 0
         ? shot.keyframePrompts.length
-        : shot.continueFromPrev
-          ? 0
-          : 1;
+        : 1;
     keyframeTotalCount += plannedCount;
   }
 
@@ -114,6 +135,7 @@ export function computeEpisodeHeaderStats(params: {
     durationSec,
     keyframeReadyCount,
     keyframeTotalCount,
+    ...(autoHandoffCount > 0 ? { autoHandoffCount } : {}),
     videoDoneCount,
   };
 }
@@ -123,8 +145,15 @@ function formatSummaryLine(
   s: EpisodeHeaderStatsSnapshot
 ): string {
   const parts = [`${s.shotCount} 镜`, formatCompactDuration(s.durationSec)];
+  const handoff = s.autoHandoffCount ?? 0;
   if (s.keyframeTotalCount > 0) {
-    parts.push(`关键帧 ${s.keyframeReadyCount}/${s.keyframeTotalCount}`);
+    parts.push(
+      handoff > 0
+        ? `关键帧 ${s.keyframeReadyCount}/${s.keyframeTotalCount}（另含 ${handoff} 个自动接力首帧）`
+        : `关键帧 ${s.keyframeReadyCount}/${s.keyframeTotalCount}`
+    );
+  } else if (handoff > 0) {
+    parts.push(`自动接力首帧 ${handoff}`);
   }
   parts.push(`视频 ${s.videoDoneCount}/${s.shotCount}`);
   const body = parts.join(" · ");

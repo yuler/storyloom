@@ -16,6 +16,10 @@ import {
 } from "@storyloom/shared";
 import type { Edge } from "@xyflow/react";
 import { useQueueSnapshot } from "@/hooks/useQueue";
+import {
+  resolveImageNodeAutoHandoff,
+  type AutoHandoffInfo,
+} from "@/lib/autoHandoff";
 import type { ResolveNodeImagesContext } from "@/lib/characterRefs";
 import type { StoryFlowNode } from "@/types/canvas";
 
@@ -217,6 +221,54 @@ export function useMirrorLinkState(
         prevRef.current.isLinked === next.isLinked &&
         prevRef.current.isPeerActive === next.isPeerActive
       ) {
+        return prevRef.current;
+      }
+      prevRef.current = next;
+      return next;
+    },
+    () => prevRef.current
+  );
+}
+
+function autoHandoffEqual(
+  a: AutoHandoffInfo | null,
+  b: AutoHandoffInfo | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.targetShotId === b.targetShotId &&
+    a.targetShotName === b.targetShotName &&
+    a.prevShotId === b.prevShotId &&
+    a.prevShotName === b.prevShotName &&
+    a.prevHasVideo === b.prevHasVideo &&
+    a.state === b.state
+  );
+}
+
+/**
+ * Derive auto-handoff state for an ImageNode connected as the first frame of a
+ * chained long-take (`continueFromPrev`) shot without re-rendering on pan/zoom.
+ */
+export function useAutoHandoffState(nodeId: string): AutoHandoffInfo | null {
+  const store = useCanvasStore();
+  const prevRef = useRef<AutoHandoffInfo | null>(null);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => {
+      const state = store.getState();
+      const node = state.nodes.find((n) => n.id === nodeId);
+      const next =
+        node && node.type === "image"
+          ? resolveImageNodeAutoHandoff({
+              node,
+              nodes: state.nodes,
+              edges: state.edges,
+              shotsById: state.shotsById,
+              generationsByShotId: state.generationsByShotId,
+            })
+          : null;
+      if (autoHandoffEqual(prevRef.current, next)) {
         return prevRef.current;
       }
       prevRef.current = next;

@@ -408,6 +408,11 @@ export function StoryboardShotCard({
                   shotOrder={shot.order}
                   shotTitle={shot.title}
                   keyframe={kf}
+                  autoHandoffFirst={
+                    Boolean(shot.continueFromPrev) &&
+                    shot.order > 1 &&
+                    kf.role === "first"
+                  }
                   targetAspect={targetAspect}
                   showCopySingle={keyframes.length > 1}
                   copiedSingle={copiedKey === slotKey}

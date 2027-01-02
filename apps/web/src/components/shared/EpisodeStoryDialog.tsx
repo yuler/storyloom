@@ -46,21 +46,13 @@ export function EpisodeStoryButton({
       )}
       onClick={onClick}
     >
-      <span className="relative inline-flex items-center">
-        <BookOpen
-          className={cn(
-            hasStory
-              ? "text-amber-600 dark:text-amber-400"
-              : "text-muted-foreground"
-          )}
-        />
-        {hasStory && (
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500"
-          />
+      <BookOpen
+        className={cn(
+          hasStory
+            ? "text-amber-600 dark:text-amber-400"
+            : "text-muted-foreground"
         )}
-      </span>
+      />
       <span className="hidden @[480px]:inline">剧情</span>
       <ShortcutKbd keys="S" className="hidden @[640px]:inline-flex" />
     </Button>

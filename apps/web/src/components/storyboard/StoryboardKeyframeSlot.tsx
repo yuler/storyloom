@@ -8,6 +8,7 @@ import {
 import {
   Check,
   Copy,
+  Film,
   ImagePlus,
   Loader2,
   Sparkles,
@@ -40,6 +41,8 @@ interface StoryboardKeyframeThumbProps {
   shotOrder: number;
   shotTitle: string;
   keyframe: StoryboardShotKeyframe;
+  /** True when this first frame belongs to a chained (`continueFromPrev`) shot. */
+  autoHandoffFirst?: boolean;
   targetAspect?: { width: number; height: number };
   showCopySingle?: boolean;
   copiedSingle?: boolean;
@@ -61,6 +64,7 @@ export function StoryboardKeyframeThumb({
   shotOrder,
   shotTitle,
   keyframe,
+  autoHandoffFirst = false,
   targetAspect,
   showCopySingle = false,
   copiedSingle = false,
@@ -107,6 +111,7 @@ export function StoryboardKeyframeThumb({
   const roleLabel = formatFrameAnchorLabel(keyframe.role, keyframe.position);
   const isFirst = keyframe.role === "first";
   const isMiddle = keyframe.role === "middle";
+  const isWaitingAutoHandoff = Boolean(autoHandoffFirst && !keyframe.assetUrl);
 
   const commitPrompt = () => {
     if (prompt !== keyframe.prompt) {
@@ -138,7 +143,7 @@ export function StoryboardKeyframeThumb({
   };
 
   const handleSlotPaste = (e: React.ClipboardEvent) => {
-    if (uploading) return;
+    if (uploading || isWaitingAutoHandoff) return;
     const file = extractFirstImageFileFromClipboard(e.clipboardData);
     if (!file) return;
     e.preventDefault();
@@ -148,7 +153,7 @@ export function StoryboardKeyframeThumb({
   const handleSlotDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (uploading) return;
+    if (uploading || isWaitingAutoHandoff) return;
     const file = Array.from(e.dataTransfer.files).find((f) =>
       f.type.startsWith("image/")
     );
@@ -158,7 +163,7 @@ export function StoryboardKeyframeThumb({
   };
 
   const openPreviewOrPicker = () => {
-    if (uploading) return;
+    if (uploading || isWaitingAutoHandoff) return;
     if (keyframe.assetUrl) {
       onPreviewImage({
         key: `shot:${shotId}:${keyframe.role}`,
@@ -206,7 +211,7 @@ export function StoryboardKeyframeThumb({
             </div>
           )}
         </div>
-        {!isFirst && onRemoveFrame && (
+        {!isFirst && onRemoveFrame ? (
           <button
             type="button"
             onClick={onRemoveFrame}
@@ -215,22 +220,37 @@ export function StoryboardKeyframeThumb({
           >
             <X className="size-3" />
           </button>
-        )}
+        ) : isWaitingAutoHandoff ? (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            title="默认自动截取上镜视频尾帧；点击可手动指定静态图覆盖"
+            className="text-[10px] text-muted-foreground/75 hover:text-foreground"
+          >
+            手动指定
+          </button>
+        ) : null}
       </div>
 
       <div className="flex w-full justify-start">
         <div
-          role="button"
-          tabIndex={uploading ? -1 : 0}
+          role={isWaitingAutoHandoff ? undefined : "button"}
+          tabIndex={uploading || isWaitingAutoHandoff ? -1 : 0}
           onClick={openPreviewOrPicker}
           onKeyDown={(e) => {
-            if ((e.key === "Enter" || e.key === " ") && !uploading) {
+            if (
+              (e.key === "Enter" || e.key === " ") &&
+              !uploading &&
+              !isWaitingAutoHandoff
+            ) {
               e.preventDefault();
               openPreviewOrPicker();
             }
           }}
           onPaste={handleSlotPaste}
           onDragOver={(e) => {
+            if (isWaitingAutoHandoff) return;
             e.preventDefault();
             if (!uploading && !isDragging) setIsDragging(true);
           }}
@@ -243,12 +263,19 @@ export function StoryboardKeyframeThumb({
           style={{
             aspectRatio: `${targetInfo.width} / ${targetInfo.height}`,
           }}
-          className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs text-muted-foreground transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+          title={
+            isWaitingAutoHandoff
+              ? `接力长镜：渲染时自动截取镜 ${shotOrder - 1} 视频尾帧作为首帧，无需手动上传`
+              : undefined
+          }
+          className={`group relative flex flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed text-xs transition focus:outline-none focus:ring-2 focus:ring-primary/50 ${
             isPortrait ? "h-40 max-w-full" : "w-full"
           } ${
-            isDragging
-              ? "border-primary bg-primary/10 text-primary"
-              : "bg-muted/40 hover:border-primary/60 hover:bg-muted/70"
+            isWaitingAutoHandoff
+              ? "border-emerald-500/40 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
+              : isDragging
+                ? "cursor-pointer border-primary bg-primary/10 text-primary"
+                : "cursor-pointer bg-muted/40 text-muted-foreground hover:border-primary/60 hover:bg-muted/70"
           }`}
         >
           {uploading ? (
@@ -280,6 +307,16 @@ export function StoryboardKeyframeThumb({
                 </span>
               </div>
             </>
+          ) : isWaitingAutoHandoff ? (
+            <div className="flex flex-col items-center gap-1 px-1.5 text-center">
+              <Film className="size-4 opacity-80" />
+              <span className="text-[10px] font-medium leading-tight">
+                自动接力
+              </span>
+              <span className="text-[9px] leading-tight opacity-80">
+                承接镜 {shotOrder - 1} 尾帧
+              </span>
+            </div>
           ) : (
             <div className="flex flex-col items-center gap-1 px-1.5 text-center">
               <ImagePlus className="size-4 opacity-60" />
