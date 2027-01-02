@@ -9,6 +9,7 @@ import {
 import { asc, eq } from "drizzle-orm";
 import { strFromU8, unzipSync } from "fflate";
 import type { AppDb } from "../db";
+import { AssetUploadError, resolveSafeAssetType } from "./assets";
 import { getAssetStore } from "./assetStore";
 import { migrateEpisodeScenes } from "../db/migrateScenes";
 import { migrateLegacyStoryboards } from "../db/migrateStoryboard";
@@ -20,6 +21,7 @@ import {
   projectAssetImages,
   projectAssets,
   projects,
+  scenes,
   shots,
 } from "../db/schema";
 import { BUNDLE_MIME_TO_EXT, BundleError } from "./episodeBundle";
@@ -37,21 +39,56 @@ function uniqueEpisodeName(baseName: string, existingNames: string[]): string {
   return `${trimmed} (导入 ${i})`;
 }
 
+const MAX_BUNDLE_ZIP_BYTES = 200 * 1024 * 1024;
+const MAX_BUNDLE_ENTRIES = 5000;
+const MAX_BUNDLE_ENTRY_BYTES = 100 * 1024 * 1024;
+const MAX_BUNDLE_TOTAL_UNCOMPRESSED_BYTES = 500 * 1024 * 1024;
+
 export async function importEpisodeBundle(
   db: AppDb,
   projectId: string,
   zipBytes: Uint8Array
 ): Promise<ImportEpisodeBundleResult> {
+  if (zipBytes.byteLength > MAX_BUNDLE_ZIP_BYTES) {
+    throw new BundleError(
+      `分集包大小超出上限（最大 ${Math.round(MAX_BUNDLE_ZIP_BYTES / (1024 * 1024))} MB）`,
+      413
+    );
+  }
   const project = await db.query.projects.findFirst({
     where: eq(projects.id, projectId),
   });
   if (!project) throw new BundleError("Project not found", 404);
 
   let unzipped: Record<string, Uint8Array>;
+  let entryCount = 0;
+  let totalUncompressed = 0;
+  let zipLimitError: string | null = null;
   try {
-    unzipped = unzipSync(zipBytes);
+    unzipped = unzipSync(zipBytes, {
+      filter: (file) => {
+        entryCount += 1;
+        if (entryCount > MAX_BUNDLE_ENTRIES) {
+          zipLimitError = `分集包内文件数量超过上限（最多 ${MAX_BUNDLE_ENTRIES} 个）`;
+          return false;
+        }
+        if (file.originalSize > MAX_BUNDLE_ENTRY_BYTES) {
+          zipLimitError = `分集包内单个文件解压大小超过上限（${file.name}）`;
+          return false;
+        }
+        totalUncompressed += file.originalSize;
+        if (totalUncompressed > MAX_BUNDLE_TOTAL_UNCOMPRESSED_BYTES) {
+          zipLimitError = `分集包解压后总大小超过安全上限（${Math.round(MAX_BUNDLE_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024))} MB）`;
+          return false;
+        }
+        return true;
+      },
+    });
   } catch {
     throw new BundleError("无效的 ZIP 压缩包文件", 400);
+  }
+  if (zipLimitError) {
+    throw new BundleError(zipLimitError, 413);
   }
 
   const manifestRaw = unzipped["manifest.json"];
@@ -98,18 +135,27 @@ export async function importEpisodeBundle(
     if (!fileBytes) return null;
 
     const newAssetId = newId("ast");
+    let safeType: { mimeType: string; ext: string };
+    try {
+      safeType = resolveSafeAssetType(entry.filename, entry.mimeType, fileBytes);
+    } catch (err) {
+      if (err instanceof AssetUploadError) {
+        return null;
+      }
+      throw err;
+    }
     const ext =
-      path.extname(entry.filename).toLowerCase() ||
+      safeType.ext ||
       path.extname(normalized).toLowerCase() ||
-      BUNDLE_MIME_TO_EXT[entry.mimeType] ||
+      BUNDLE_MIME_TO_EXT[safeType.mimeType] ||
       "";
     const relPath = `${newAssetId}${ext}`;
-    await assetStore.put(relPath, fileBytes, entry.mimeType);
+    await assetStore.put(relPath, fileBytes, safeType.mimeType);
 
     await db.insert(assets).values({
       id: newAssetId,
       filename: entry.filename,
-      mimeType: entry.mimeType,
+      mimeType: safeType.mimeType,
       size: fileBytes.byteLength,
       relPath,
       createdAt: now,
@@ -334,6 +380,70 @@ export async function importEpisodeBundle(
     updatedAt: now,
   });
 
+  // 2b. Create Scenes (if present in bundle) before Shots so shots.sceneId maps cleanly
+  const sceneIdMap = new Map<string, string>();
+  const bundleScenes = manifest.scenes ?? [];
+  for (let idx = 0; idx < bundleScenes.length; idx++) {
+    const bScene = bundleScenes[idx]!;
+    const newSceneId = newId("scn");
+    sceneIdMap.set(bScene.id, newSceneId);
+    const importedBgm = bScene.bgmAssetId
+      ? await importAsset(bScene.bgmAssetId)
+      : null;
+    const mappedOutfits: Record<
+      string,
+      { portraitImageId?: string | null; outfitImageId?: string | null }
+    > = {};
+    for (const [oldCid, styling] of Object.entries(
+      bScene.characterOutfits ?? {}
+    )) {
+      const newCid = charIdMap.get(oldCid);
+      if (!newCid) continue;
+      mappedOutfits[newCid] = {
+        ...(styling.portraitImageId
+          ? { portraitImageId: charImgIdMap.get(styling.portraitImageId) ?? null }
+          : {}),
+        ...(styling.outfitImageId
+          ? { outfitImageId: charImgIdMap.get(styling.outfitImageId) ?? null }
+          : {}),
+      };
+    }
+    await db.insert(scenes).values({
+      id: newSceneId,
+      episodeId: newEpisodeId,
+      sortOrder: bScene.sortOrder ?? idx,
+      title: bScene.title,
+      summary: bScene.summary ?? "",
+      location: bScene.location ?? "",
+      targetDurationSec: bScene.targetDurationSec ?? null,
+      characterIdsJson: JSON.stringify(
+        Array.from(
+          new Set(
+            (bScene.characterIds ?? [])
+              .map((id) => charIdMap.get(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        )
+      ),
+      characterOutfitsJson: JSON.stringify(mappedOutfits),
+      projectAssetIdsJson: JSON.stringify(
+        Array.from(
+          new Set(
+            (bScene.projectAssetIds ?? [])
+              .map((id) => projAssetIdMap.get(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        )
+      ),
+      canvasJson: JSON.stringify({ nodes: [], edges: [] }),
+      bgmAssetId: importedBgm?.id ?? null,
+      bgmVolume: bScene.bgmVolume ?? 0.25,
+      transitionOut: bScene.transitionOut ?? "none",
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
   // 3. Create Shots
   const shotIdMap = new Map<string, string>();
   const createdShots: Array<typeof shots.$inferSelect> = [];
@@ -341,14 +451,17 @@ export async function importEpisodeBundle(
     const bShot = manifest.shots[idx];
     const newShotId = newId("sht");
     shotIdMap.set(bShot.id, newShotId);
+    const mappedSceneId = bShot.sceneId
+      ? (sceneIdMap.get(bShot.sceneId) ?? null)
+      : null;
     const shotRow = {
       id: newShotId,
       episodeId: newEpisodeId,
-      sceneId: null as string | null,
+      sceneId: mappedSceneId,
       sortOrder: bShot.sortOrder ?? idx,
       name: bShot.name,
       imagePrompt: bShot.imagePrompt ?? "",
-      keyframePromptsJson: "[]",
+      keyframePromptsJson: JSON.stringify(bShot.keyframePrompts ?? []),
       projectAssetIdsJson: JSON.stringify(
         Array.from(
           new Set(
@@ -363,8 +476,8 @@ export async function importEpisodeBundle(
       mode: bShot.mode,
       modeManual: bShot.modeManual,
       seed: bShot.seed,
-      seedLocked: false,
-      continueFromPrev: false,
+      seedLocked: Boolean(bShot.seedLocked),
+      continueFromPrev: Boolean(bShot.continueFromPrev),
       length: bShot.length ?? null,
       reviewStatus: bShot.reviewStatus ?? "unreviewed",
       reviewNote: bShot.reviewNote ?? "",
@@ -456,85 +569,102 @@ export async function importEpisodeBundle(
     };
   }
 
-  // 5. Remap Canvas
-  const remappedNodes = [];
-  for (const node of manifest.episode.canvas.nodes) {
-    if (node.type === "character") {
-      const oldCid =
-        typeof node.data?.characterId === "string"
-          ? node.data.characterId
-          : "";
-      const newCid = charIdMap.get(oldCid) ?? oldCid;
-      const nextData: Record<string, unknown> = {
-        ...node.data,
-        characterId: newCid,
-      };
-      if (Array.isArray(node.data?.imageIds)) {
-        const mappedIds = node.data.imageIds
-          .map((id) =>
-            typeof id === "string" ? charImgIdMap.get(id) : undefined
-          )
-          .filter((id): id is string => Boolean(id));
-        if (mappedIds.length > 0) {
-          nextData.imageIds = mappedIds;
-        } else {
-          delete nextData.imageIds;
-        }
-      }
-      if (typeof node.data?.imageId === "string") {
-        const mappedId = charImgIdMap.get(node.data.imageId);
-        if (mappedId) {
-          nextData.imageId = mappedId;
-        } else {
-          delete nextData.imageId;
-        }
-      }
-      remappedNodes.push({ ...node, data: nextData });
-      continue;
-    }
-
-    if (node.type === "image") {
-      const oldAid =
-        typeof node.data?.assetId === "string" ? node.data.assetId : null;
-      const imported = oldAid ? await importAsset(oldAid) : null;
-      const nextData: Record<string, unknown> = { ...node.data };
-      if (imported) {
-        nextData.assetId = imported.id;
-        nextData.assetUrl = imported.url;
-      } else {
-        delete nextData.assetId;
-        delete nextData.assetUrl;
-      }
-      remappedNodes.push({ ...node, data: nextData });
-      continue;
-    }
-
-    if (node.type === "shot") {
-      const oldSid =
-        typeof node.data?.shotId === "string" ? node.data.shotId : "";
-      remappedNodes.push({
-        ...node,
-        data: {
+  // 5. Remap Canvas (episode + per-scene canvases)
+  async function remapCanvasData(sourceCanvas: CanvasData): Promise<CanvasData> {
+    const remappedNodes = [];
+    for (const node of sourceCanvas.nodes) {
+      if (node.type === "character") {
+        const oldCid =
+          typeof node.data?.characterId === "string"
+            ? node.data.characterId
+            : "";
+        const newCid = charIdMap.get(oldCid) ?? oldCid;
+        const nextData: Record<string, unknown> = {
           ...node.data,
-          shotId: shotIdMap.get(oldSid) ?? oldSid,
-        },
-      });
-      continue;
+          characterId: newCid,
+        };
+        if (Array.isArray(node.data?.imageIds)) {
+          const mappedIds = node.data.imageIds
+            .map((id) =>
+              typeof id === "string" ? charImgIdMap.get(id) : undefined
+            )
+            .filter((id): id is string => Boolean(id));
+          if (mappedIds.length > 0) {
+            nextData.imageIds = mappedIds;
+          } else {
+            delete nextData.imageIds;
+          }
+        }
+        if (typeof node.data?.imageId === "string") {
+          const mappedId = charImgIdMap.get(node.data.imageId);
+          if (mappedId) {
+            nextData.imageId = mappedId;
+          } else {
+            delete nextData.imageId;
+          }
+        }
+        remappedNodes.push({ ...node, data: nextData });
+        continue;
+      }
+
+      if (node.type === "image") {
+        const oldAid =
+          typeof node.data?.assetId === "string" ? node.data.assetId : null;
+        const imported = oldAid ? await importAsset(oldAid) : null;
+        const nextData: Record<string, unknown> = { ...node.data };
+        if (imported) {
+          nextData.assetId = imported.id;
+          nextData.assetUrl = imported.url;
+        } else {
+          delete nextData.assetId;
+          delete nextData.assetUrl;
+        }
+        remappedNodes.push({ ...node, data: nextData });
+        continue;
+      }
+
+      if (node.type === "shot") {
+        const oldSid =
+          typeof node.data?.shotId === "string" ? node.data.shotId : "";
+        remappedNodes.push({
+          ...node,
+          data: {
+            ...node.data,
+            shotId: shotIdMap.get(oldSid) ?? oldSid,
+          },
+        });
+        continue;
+      }
+
+      if (node.type === "video") {
+        const { activeVersionId: _ignored, ...restData } = node.data ?? {};
+        remappedNodes.push({ ...node, data: restData });
+        continue;
+      }
+
+      remappedNodes.push(node);
     }
 
-    if (node.type === "video") {
-      const { activeVersionId: _ignored, ...restData } = node.data ?? {};
-      remappedNodes.push({ ...node, data: restData });
-      continue;
-    }
-
-    remappedNodes.push(node);
+    return {
+      ...sourceCanvas,
+      nodes: remappedNodes,
+    };
   }
 
-  const remappedCanvas: CanvasData = {
-    ...manifest.episode.canvas,
-    nodes: remappedNodes,
-  };
+  const remappedCanvas = await remapCanvasData(manifest.episode.canvas);
+
+  for (const bScene of bundleScenes) {
+    const newSceneId = sceneIdMap.get(bScene.id);
+    if (!newSceneId) continue;
+    const remappedSceneCanvas = await remapCanvasData(bScene.canvas);
+    await db
+      .update(scenes)
+      .set({
+        canvasJson: JSON.stringify(remappedSceneCanvas),
+        updatedAt: now,
+      })
+      .where(eq(scenes.id, newSceneId));
+  }
 
   await db
     .update(episodes)

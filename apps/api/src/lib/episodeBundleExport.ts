@@ -60,24 +60,34 @@ export async function exportEpisodeBundle(
     .where(eq(shots.episodeId, episodeId))
     .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
 
-  const rawCanvas = parseJson<CanvasData>(ep.canvasJson, {
-    nodes: [],
-    edges: [],
-  });
-  const cleanCanvas: CanvasData = {
-    ...rawCanvas,
-    nodes: rawCanvas.nodes.map((node) => {
+  const sceneRows = await listEpisodeScenes(db, episodeId);
+  const cleanCanvasData = (raw: CanvasData): CanvasData => ({
+    ...raw,
+    nodes: raw.nodes.map((node) => {
       if (node.type !== "video") return node;
       const { activeVersionId: _ignored, ...restData } = node.data ?? {};
       return { ...node, data: restData };
     }),
-  };
+  });
+  const rawCanvas = parseJson<CanvasData>(ep.canvasJson, {
+    nodes: [],
+    edges: [],
+  });
+  const cleanCanvas = cleanCanvasData(rawCanvas);
+  const cleanedScenes = sceneRows.map((sc) => {
+    const dto = toSceneDto(sc);
+    return {
+      ...dto,
+      canvas: cleanCanvasData(dto.canvas),
+    };
+  });
+  const allCanvases = [cleanCanvas, ...cleanedScenes.map((s) => s.canvas)];
 
   const storyboard = ep.storyboardJson
     ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
     : null;
 
-  // 1. Collect referenced character IDs from storyboard and canvas
+  // 1. Collect referenced character IDs from storyboard, episode canvas, and scene canvases
   const charIdSet = new Set<string>();
   if (storyboard) {
     for (const id of storyboard.characterIds) charIdSet.add(id);
@@ -88,12 +98,17 @@ export async function exportEpisodeBundle(
       for (const id of s.characterIds) charIdSet.add(id);
     }
   }
-  for (const node of cleanCanvas.nodes) {
-    if (
-      node.type === "character" &&
-      typeof node.data?.characterId === "string"
-    ) {
-      charIdSet.add(node.data.characterId);
+  for (const sc of cleanedScenes) {
+    for (const id of sc.characterIds) charIdSet.add(id);
+  }
+  for (const cv of allCanvases) {
+    for (const node of cv.nodes) {
+      if (
+        node.type === "character" &&
+        typeof node.data?.characterId === "string"
+      ) {
+        charIdSet.add(node.data.characterId);
+      }
     }
   }
 
@@ -157,21 +172,31 @@ export async function exportEpisodeBundle(
       }
     }
   }
-  for (const node of cleanCanvas.nodes) {
-    if (node.type === "image" && typeof node.data?.assetId === "string") {
-      const aid = node.data.assetId;
-      if (!assetHint.has(aid)) {
-        const label =
-          typeof node.data.label === "string"
-            ? node.data.label
-            : typeof node.data.filename === "string"
-              ? path.parse(node.data.filename).name
-              : aid;
-        assetHint.set(
-          aid,
-          `assets/canvas/${sanitizeBundleSegment(label, "image")}`
-        );
+  for (const cv of allCanvases) {
+    for (const node of cv.nodes) {
+      if (node.type === "image" && typeof node.data?.assetId === "string") {
+        const aid = node.data.assetId;
+        if (!assetHint.has(aid)) {
+          const label =
+            typeof node.data.label === "string"
+              ? node.data.label
+              : typeof node.data.filename === "string"
+                ? path.parse(node.data.filename).name
+                : aid;
+          assetHint.set(
+            aid,
+            `assets/canvas/${sanitizeBundleSegment(label, "image")}`
+          );
+        }
       }
+    }
+  }
+  for (const sc of cleanedScenes) {
+    if (sc.bgmAssetId && !assetHint.has(sc.bgmAssetId)) {
+      assetHint.set(
+        sc.bgmAssetId,
+        `assets/audio/${sanitizeBundleSegment(sc.title, "bgm")}`
+      );
     }
   }
   const charNameById = new Map(charRows.map((c) => [c.id, c.name]));
@@ -279,7 +304,6 @@ export async function exportEpisodeBundle(
       })),
   }));
 
-  const sceneRows = await listEpisodeScenes(db, episodeId);
   const manifest: EpisodeBundleManifest = {
     formatVersion: EPISODE_BUNDLE_FORMAT_VERSION,
     exportedAt: nowIso(),
@@ -302,34 +326,36 @@ export async function exportEpisodeBundle(
       canvas: cleanCanvas,
       storyboard,
     },
-    scenes: sceneRows.map((sc) => {
-      const dto = toSceneDto(sc);
-      return {
-        id: dto.id,
-        sortOrder: dto.sortOrder,
-        title: dto.title,
-        summary: dto.summary,
-        location: dto.location,
-        targetDurationSec: dto.targetDurationSec ?? null,
-        characterIds: dto.characterIds,
-        projectAssetIds: dto.projectAssetIds,
-        canvas: dto.canvas,
-        bgmVolume: dto.bgmVolume,
-        transitionOut: dto.transitionOut,
-      };
-    }),
+    scenes: cleanedScenes.map((dto) => ({
+      id: dto.id,
+      sortOrder: dto.sortOrder,
+      title: dto.title,
+      summary: dto.summary,
+      location: dto.location,
+      targetDurationSec: dto.targetDurationSec ?? null,
+      characterIds: dto.characterIds,
+      characterOutfits: dto.characterOutfits ?? {},
+      projectAssetIds: dto.projectAssetIds,
+      canvas: dto.canvas,
+      bgmAssetId: dto.bgmAssetId ?? null,
+      bgmVolume: dto.bgmVolume,
+      transitionOut: dto.transitionOut,
+    })),
     shots: shotRows.map((s) => ({
       id: s.id,
       sceneId: s.sceneId ?? null,
       sortOrder: s.sortOrder,
       name: s.name,
       imagePrompt: s.imagePrompt,
+      keyframePrompts: parseJson(s.keyframePromptsJson, []),
       projectAssetIds: parseShotProjectAssetIds(s),
       prompt: s.prompt,
       subtitle: s.subtitle,
       mode: s.mode as ShotMode,
       modeManual: s.modeManual,
       seed: s.seed,
+      seedLocked: Boolean(s.seedLocked),
+      continueFromPrev: Boolean(s.continueFromPrev),
       length: s.length,
       reviewStatus: (s.reviewStatus || "unreviewed") as ShotReviewStatus,
       reviewNote: s.reviewNote ?? "",

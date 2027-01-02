@@ -25,7 +25,10 @@ export interface DbContext {
 
 const MIGRATIONS_FOLDER = path.resolve(import.meta.dir, "../../drizzle");
 
-export async function createDb(dbPath?: string): Promise<DbContext> {
+export async function createDb(
+  dbPath?: string,
+  opts?: { skipDataMigrations?: boolean }
+): Promise<DbContext> {
   const cfg = getDatabaseConfig(dbPath);
 
   if (cfg.driver === "turso") {
@@ -35,10 +38,12 @@ export async function createDb(dbPath?: string): Promise<DbContext> {
     });
     const db = drizzleLibsql(client, { schema });
     await migrateLibsql(db, { migrationsFolder: MIGRATIONS_FOLDER });
-    await migrateLegacyStoryboards(db);
-    await migrateEpisodeScenes(db);
-    await backfillProjectCast(db);
-    await backfillColabShotRuns(db);
+    if (!opts?.skipDataMigrations) {
+      await migrateLegacyStoryboards(db);
+      await migrateEpisodeScenes(db);
+      await backfillProjectCast(db);
+      await backfillColabShotRuns(db);
+    }
     return {
       driver: "turso",
       db,
@@ -52,13 +57,16 @@ export async function createDb(dbPath?: string): Promise<DbContext> {
   // DELETE (not WAL) so db.sqlite is self-contained and safe to commit to git.
   sqlite.exec("PRAGMA journal_mode = DELETE;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
+  sqlite.exec("PRAGMA busy_timeout = 5000;");
   const bunDb = drizzleBun(sqlite, { schema });
   migrateBun(bunDb, { migrationsFolder: MIGRATIONS_FOLDER });
   const db = bunDb as unknown as AppDb;
-  await migrateLegacyStoryboards(db);
-  await migrateEpisodeScenes(db);
-  await backfillProjectCast(db);
-  await backfillColabShotRuns(db);
+  if (!opts?.skipDataMigrations) {
+    await migrateLegacyStoryboards(db);
+    await migrateEpisodeScenes(db);
+    await backfillProjectCast(db);
+    await backfillColabShotRuns(db);
+  }
   return {
     driver: "local",
     db,

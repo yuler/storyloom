@@ -1,5 +1,6 @@
 import {
   MAX_SHOT_REF_IMAGES,
+  orderEpisodeShots,
   readImageEdgeAnchor,
   resolveShot,
   type CanvasData,
@@ -25,7 +26,7 @@ import {
 } from "../db/schema";
 import { extractShotLastFrame } from "../lib/extractLastFrame";
 import { newId, nowIso, parseJson } from "../lib/ids";
-import { getMergedEpisodeCanvas } from "../lib/sceneCanvas";
+import { getMergedEpisodeCanvas, listEpisodeScenes } from "../lib/sceneCanvas";
 import type { ExtractLastFrameFn } from "./handoff";
 
 function nextUnusedSeed(usedSeeds: Set<number>): number {
@@ -200,11 +201,15 @@ export async function enqueueShots(
         skip("找不到所属分集或项目");
         continue;
       }
-      const orderedShots = await db
+      const rawOrderedShots = await db
         .select()
         .from(shots)
         .where(eq(shots.episodeId, shot.episodeId))
         .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+      const sceneRows = await listEpisodeScenes(db, shot.episodeId);
+      const orderedShots = orderEpisodeShots(rawOrderedShots, {
+        scenes: sceneRows,
+      });
       ctx = { episode, project, orderedShots };
       episodeCache.set(shot.episodeId, ctx);
     }

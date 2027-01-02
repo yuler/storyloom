@@ -10,13 +10,17 @@ import {
   episodes,
   generations,
   projectAssetImages,
+  scenes,
   shots,
 } from "../db/schema";
 import { getAssetStore } from "./assetStore";
+import { parseJson } from "./ids";
 import {
   collectEpisodeAssetRefs,
   resolveActiveGenerationId,
 } from "./storageRefs";
+
+const ORPHAN_GRACE_MS = 10 * 60_000;
 
 export async function runStorageCleanup(
   db: AppDb,
@@ -30,6 +34,7 @@ export async function runStorageCleanup(
   const [
     assetRows,
     episodeRows,
+    sceneRows,
     shotRows,
     genRows,
     charImgRows,
@@ -37,6 +42,7 @@ export async function runStorageCleanup(
   ] = await Promise.all([
     db.select().from(assets),
     db.select().from(episodes),
+    db.select().from(scenes),
     db.select().from(shots),
     db.select().from(generations),
     db.select().from(characterImages),
@@ -46,6 +52,12 @@ export async function runStorageCleanup(
   const assetById = new Map(assetRows.map((a) => [a.id, a]));
   const episodeById = new Map(episodeRows.map((e) => [e.id, e]));
   const shotById = new Map(shotRows.map((s) => [s.id, s]));
+  const scenesByEpisode = new Map<string, typeof sceneRows>();
+  for (const sc of sceneRows) {
+    const list = scenesByEpisode.get(sc.episodeId) ?? [];
+    list.push(sc);
+    scenesByEpisode.set(sc.episodeId, list);
+  }
 
   // Determine which shots fall within the requested scope (global / project / episode)
   const scopedShotIds = new Set<string>();
@@ -61,7 +73,7 @@ export async function runStorageCleanup(
   const protectedNonGenAssetIds = new Set<string>();
   const activeVersionByShotId = new Map<string, string>();
   for (const ep of episodeRows) {
-    const refs = collectEpisodeAssetRefs(ep);
+    const refs = collectEpisodeAssetRefs(ep, scenesByEpisode.get(ep.id));
     for (const id of refs.allReferencedAssetIds) {
       protectedNonGenAssetIds.add(id);
     }
@@ -71,6 +83,31 @@ export async function runStorageCleanup(
   }
   for (const img of charImgRows) protectedNonGenAssetIds.add(img.assetId);
   for (const img of projImgRows) protectedNonGenAssetIds.add(img.assetId);
+
+  // Protect assets referenced by queued or running generation snapshots.
+  for (const g of genRows) {
+    if (g.status !== "queued" && g.status !== "running" && !isRendering?.(g.id)) {
+      continue;
+    }
+    const snap = parseJson<Record<string, unknown>>(g.paramsSnapshotJson, {});
+    if (typeof snap.refImageAssetId === "string" && snap.refImageAssetId) {
+      protectedNonGenAssetIds.add(snap.refImageAssetId);
+    }
+    if (typeof snap.lastFrameAssetId === "string" && snap.lastFrameAssetId) {
+      protectedNonGenAssetIds.add(snap.lastFrameAssetId);
+    }
+    if (Array.isArray(snap.refImageAssetIds)) {
+      for (const id of snap.refImageAssetIds) {
+        if (typeof id === "string" && id) protectedNonGenAssetIds.add(id);
+      }
+    }
+    if (Array.isArray(snap.middleFrames)) {
+      for (const mf of snap.middleFrames) {
+        const aid = (mf as { assetId?: unknown })?.assetId;
+        if (typeof aid === "string" && aid) protectedNonGenAssetIds.add(aid);
+      }
+    }
+  }
 
   // Group generations by shot to resolve active generation per shot
   const gensByShot = new Map<string, typeof genRows>();
@@ -155,10 +192,15 @@ export async function runStorageCleanup(
   const storageOrphanPathsToDelete: Array<{ relPath: string; size: number }> =
     [];
   if (actionSet.has("orphans")) {
+    const nowMs = Date.now();
     const allCurrentGenAssetIds = new Set<string>(
       genRows.map((g) => g.assetId).filter((id): id is string => Boolean(id))
     );
     for (const asset of assetRows) {
+      const createdMs = Date.parse(asset.createdAt);
+      if (Number.isFinite(createdMs) && nowMs - createdMs < ORPHAN_GRACE_MS) {
+        continue;
+      }
       if (
         !protectedNonGenAssetIds.has(asset.id) &&
         !allCurrentGenAssetIds.has(asset.id) &&

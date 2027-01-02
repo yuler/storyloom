@@ -20,10 +20,21 @@ export interface EpisodeJsonColumns {
   lastExportJson: string | null;
 }
 
+export interface SceneJsonColumns {
+  canvasJson: string;
+  bgmAssetId?: string | null;
+}
+
 export function collectEpisodeAssetRefs(
-  ep: EpisodeJsonColumns
+  ep: EpisodeJsonColumns,
+  sceneRows?: ReadonlyArray<SceneJsonColumns>
 ): EpisodeAssetRefs {
-  const canvas = parseJson<CanvasData>(ep.canvasJson, { nodes: [], edges: [] });
+  const canvases: CanvasData[] = [
+    parseJson<CanvasData>(ep.canvasJson, { nodes: [], edges: [] }),
+    ...(sceneRows ?? []).map((sc) =>
+      parseJson<CanvasData>(sc.canvasJson, { nodes: [], edges: [] })
+    ),
+  ];
   const storyboard = ep.storyboardJson
     ? parseJson<EpisodeStoryboard | null>(ep.storyboardJson, null)
     : null;
@@ -31,7 +42,7 @@ export function collectEpisodeAssetRefs(
     ? parseJson<EpisodeExport | null>(ep.lastExportJson, null)
     : null;
 
-  const activeVersionByShotId = findActiveVersionByShotId(canvas);
+  const activeVersionByShotId = new Map<string, string>();
   const exportAssetIds = new Set<string>();
   const shotImageAssetIds = new Map<string, Set<string>>();
   const episodeImageAssetIds = new Set<string>();
@@ -55,39 +66,50 @@ export function collectEpisodeAssetRefs(
     exportAssetIds.add(lastExport.srtAssetId);
     allReferencedAssetIds.add(lastExport.srtAssetId);
   }
-
-  // Map canvas shot nodes and image nodes connected to them
-  const shotNodeToShotId = new Map<string, string>();
-  const imageNodeAssetId = new Map<string, string>();
-  for (const node of canvas.nodes ?? []) {
-    const data = node.data as Record<string, unknown> | undefined;
-    if (node.type === "shot" && typeof data?.shotId === "string") {
-      shotNodeToShotId.set(node.id, data.shotId);
-    } else if (
-      node.type === "image" &&
-      typeof data?.assetId === "string" &&
-      data.assetId.trim()
-    ) {
-      imageNodeAssetId.set(node.id, data.assetId);
-    } else if (typeof data?.assetId === "string" && data.assetId.trim()) {
-      episodeImageAssetIds.add(data.assetId);
-      allReferencedAssetIds.add(data.assetId);
+  for (const sc of sceneRows ?? []) {
+    if (sc.bgmAssetId && sc.bgmAssetId.trim()) {
+      episodeImageAssetIds.add(sc.bgmAssetId);
+      allReferencedAssetIds.add(sc.bgmAssetId);
     }
   }
 
-  const linkedImageNodes = new Set<string>();
-  for (const edge of canvas.edges ?? []) {
-    const assetId = imageNodeAssetId.get(edge.source);
-    const shotId = shotNodeToShotId.get(edge.target);
-    if (assetId && shotId) {
-      addShotImage(shotId, assetId);
-      linkedImageNodes.add(edge.source);
+  for (const canvas of canvases) {
+    for (const [shotId, activeId] of findActiveVersionByShotId(canvas)) {
+      activeVersionByShotId.set(shotId, activeId);
     }
-  }
-  for (const [nodeId, assetId] of imageNodeAssetId) {
-    if (!linkedImageNodes.has(nodeId)) {
-      episodeImageAssetIds.add(assetId);
-      allReferencedAssetIds.add(assetId);
+    // Map canvas shot nodes and image nodes connected to them
+    const shotNodeToShotId = new Map<string, string>();
+    const imageNodeAssetId = new Map<string, string>();
+    for (const node of canvas.nodes ?? []) {
+      const data = node.data as Record<string, unknown> | undefined;
+      if (node.type === "shot" && typeof data?.shotId === "string") {
+        shotNodeToShotId.set(node.id, data.shotId);
+      } else if (
+        node.type === "image" &&
+        typeof data?.assetId === "string" &&
+        data.assetId.trim()
+      ) {
+        imageNodeAssetId.set(node.id, data.assetId);
+      } else if (typeof data?.assetId === "string" && data.assetId.trim()) {
+        episodeImageAssetIds.add(data.assetId);
+        allReferencedAssetIds.add(data.assetId);
+      }
+    }
+
+    const linkedImageNodes = new Set<string>();
+    for (const edge of canvas.edges ?? []) {
+      const assetId = imageNodeAssetId.get(edge.source);
+      const shotId = shotNodeToShotId.get(edge.target);
+      if (assetId && shotId) {
+        addShotImage(shotId, assetId);
+        linkedImageNodes.add(edge.source);
+      }
+    }
+    for (const [nodeId, assetId] of imageNodeAssetId) {
+      if (!linkedImageNodes.has(nodeId)) {
+        episodeImageAssetIds.add(assetId);
+        allReferencedAssetIds.add(assetId);
+      }
     }
   }
 

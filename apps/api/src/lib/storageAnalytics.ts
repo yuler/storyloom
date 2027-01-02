@@ -23,6 +23,7 @@ import {
   projectAssetImages,
   projectAssets,
   projects,
+  scenes,
   shots,
 } from "../db/schema";
 import { parseJson } from "./ids";
@@ -66,6 +67,7 @@ export async function computeStorageStats(
     assetRows,
     projectRows,
     episodeRows,
+    sceneRows,
     shotRows,
     genRows,
     projectAssetRows,
@@ -76,6 +78,7 @@ export async function computeStorageStats(
     db.select().from(assets),
     db.select().from(projects),
     db.select().from(episodes),
+    db.select().from(scenes),
     db.select().from(shots),
     db.select().from(generations),
     db.select().from(projectAssets),
@@ -83,6 +86,13 @@ export async function computeStorageStats(
     db.select().from(characters),
     db.select().from(characterImages),
   ]);
+
+  const scenesByEpisode = new Map<string, typeof sceneRows>();
+  for (const sc of sceneRows) {
+    const list = scenesByEpisode.get(sc.episodeId) ?? [];
+    list.push(sc);
+    scenesByEpisode.set(sc.episodeId, list);
+  }
 
   const assetById = new Map(assetRows.map((a) => [a.id, a]));
   const projectById = new Map(projectRows.map((p) => [p.id, p]));
@@ -109,10 +119,10 @@ export async function computeStorageStats(
   const attributedAssetIds = new Set<string>();
   const allReferencedAssetIds = new Set<string>();
 
-  // Pre-collect episode canvas/storyboard/export refs
+  // Pre-collect episode + scene canvas/storyboard/export/bgm refs
   const episodeRefsById = new Map(
     episodeRows.map((ep) => {
-      const refs = collectEpisodeAssetRefs(ep);
+      const refs = collectEpisodeAssetRefs(ep, scenesByEpisode.get(ep.id));
       for (const id of refs.allReferencedAssetIds) {
         allReferencedAssetIds.add(id);
       }

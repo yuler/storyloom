@@ -248,10 +248,23 @@ export function resolveCharacterPortraitPresetIds(
   return ids.length > 0 ? ids : PORTRAIT_PRESETS.map((p) => p.id);
 }
 
-/** 解析角色的定妆照 Prompt 列表（始终使用最新预设文案）。 */
+/** 解析角色的定妆照 Prompt 列表（若有自定义 CLI/AI 定妆照 Prompt 则优先保留，否则按勾选的预设返回）。 */
 export function resolveCharacterPortraitPrompts(
   character: Pick<Character, "geminiPrompts">
 ): CharacterPromptItem[] {
+  const savedPortraits = (character.geminiPrompts?.items ?? []).filter(
+    (item) => item.kind === "portrait" && item.prompt.trim().length > 0
+  );
+  const presetKeySet = new Set(PORTRAIT_PRESETS.map((p) => portraitKey(p.id)));
+  const customItems = savedPortraits.filter(
+    (item) =>
+      !presetKeySet.has(item.key) &&
+      item.key !== "portrait_legacy" &&
+      !/^portrait_\d+$/.test(item.key)
+  );
+  if (customItems.length > 0) {
+    return customItems;
+  }
   return buildPortraitPromptItems(resolveCharacterPortraitPresetIds(character));
 }
 

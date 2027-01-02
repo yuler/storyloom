@@ -2,6 +2,7 @@ import type { CanvasNode } from "./schemas";
 
 export interface CanvasShotReconcileShot {
   id: string;
+  sceneId?: string | null;
   sortOrder?: number | null;
   createdAt?: string;
 }
@@ -15,8 +16,14 @@ function shotNodeId(node: CanvasNode): string | null {
 
 function compareShotOrder(
   a: CanvasShotReconcileShot,
-  b: CanvasShotReconcileShot
+  b: CanvasShotReconcileShot,
+  sceneOrderMap?: ReadonlyMap<string, number>
 ): number {
+  if (sceneOrderMap && sceneOrderMap.size > 0) {
+    const sa = a.sceneId ? (sceneOrderMap.get(a.sceneId) ?? 9999) : 9999;
+    const sb = b.sceneId ? (sceneOrderMap.get(b.sceneId) ?? 9999) : 9999;
+    if (sa !== sb) return sa - sb;
+  }
   return (
     (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
     (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
@@ -31,13 +38,14 @@ function compareCanvasShotNodes(a: CanvasNode, b: CanvasNode): number {
 /**
  * After storyboard regeneration, canvas shot nodes can still point at deleted
  * shot IDs. Remap those orphan nodes onto live shots that are missing from the
- * canvas, matching canvas row order to shot sort order.
+ * canvas, matching canvas row order to shot sort order (respecting scene order).
  */
 export function remapOrphanCanvasShotIds<TNode extends CanvasNode = CanvasNode>(args: {
   shots: ReadonlyArray<CanvasShotReconcileShot>;
   nodes: TNode[];
+  sceneOrderMap?: ReadonlyMap<string, number>;
 }): { nodes: TNode[]; updated: boolean } {
-  const { shots, nodes } = args;
+  const { shots, nodes, sceneOrderMap } = args;
   const liveIds = new Set(shots.map((shot) => shot.id));
   const claimed = new Set<string>();
   for (const node of nodes) {
@@ -47,7 +55,7 @@ export function remapOrphanCanvasShotIds<TNode extends CanvasNode = CanvasNode>(
 
   const unmatchedShots = [...shots]
     .filter((shot) => !claimed.has(shot.id))
-    .sort(compareShotOrder);
+    .sort((a, b) => compareShotOrder(a, b, sceneOrderMap));
   const orphanNodes = nodes
     .filter((node) => {
       const id = shotNodeId(node);

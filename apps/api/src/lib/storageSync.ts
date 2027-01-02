@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import {
   getAssetsDir,
   getDatabaseConfig,
@@ -6,6 +7,7 @@ import {
 } from "../config";
 import { createDb, type AppDb, type DbContext } from "../db";
 import {
+  appSettings,
   assets,
   characterImages,
   characterOutfits,
@@ -17,6 +19,7 @@ import {
   projectAssets,
   projects,
   runs,
+  scenes,
   shots,
   tasks,
   textModelCalls,
@@ -34,6 +37,7 @@ export interface TableSyncSummary {
   table: string;
   sourceCount: number;
   inserted: number;
+  updated?: number;
   skipped: number;
 }
 
@@ -71,43 +75,83 @@ export interface StorageSyncResult {
 
 /** Parent-before-child topological order respecting foreign keys. */
 const ORDERED_TABLES = [
-  { name: "assets", table: assets },
-  { name: "characters", table: characters },
-  { name: "character_outfits", table: characterOutfits },
-  { name: "character_images", table: characterImages },
-  { name: "projects", table: projects },
-  { name: "project_assets", table: projectAssets },
-  { name: "project_asset_images", table: projectAssetImages },
-  { name: "episodes", table: episodes },
-  { name: "shots", table: shots },
-  { name: "runs", table: runs },
-  { name: "generations", table: generations },
-  { name: "tasks", table: tasks },
-  { name: "colab_shot_runs", table: colabShotRuns },
-  { name: "text_model_calls", table: textModelCalls },
+  { name: "assets", table: assets, pk: "id", hasUpdatedAt: false },
+  { name: "characters", table: characters, pk: "id", hasUpdatedAt: true },
+  { name: "character_outfits", table: characterOutfits, pk: "id", hasUpdatedAt: true },
+  { name: "character_images", table: characterImages, pk: "id", hasUpdatedAt: false },
+  { name: "projects", table: projects, pk: "id", hasUpdatedAt: true },
+  { name: "project_assets", table: projectAssets, pk: "id", hasUpdatedAt: true },
+  { name: "project_asset_images", table: projectAssetImages, pk: "id", hasUpdatedAt: false },
+  { name: "episodes", table: episodes, pk: "id", hasUpdatedAt: true },
+  { name: "scenes", table: scenes, pk: "id", hasUpdatedAt: true },
+  { name: "shots", table: shots, pk: "id", hasUpdatedAt: true },
+  { name: "runs", table: runs, pk: "id", hasUpdatedAt: false },
+  { name: "generations", table: generations, pk: "id", hasUpdatedAt: false },
+  { name: "tasks", table: tasks, pk: "id", hasUpdatedAt: true },
+  { name: "colab_shot_runs", table: colabShotRuns, pk: "id", hasUpdatedAt: false },
+  { name: "text_model_calls", table: textModelCalls, pk: "id", hasUpdatedAt: false },
+  { name: "app_settings", table: appSettings, pk: "key", hasUpdatedAt: false },
 ] as const;
 
 const INSERT_CHUNK_SIZE = 50;
 
+function shouldUpdateRow(
+  tableName: string,
+  hasUpdatedAt: boolean,
+  source: Record<string, unknown>,
+  target: Record<string, unknown>
+): boolean {
+  if (hasUpdatedAt) {
+    const sAt = typeof source.updatedAt === "string" ? source.updatedAt : "";
+    const tAt = typeof target.updatedAt === "string" ? target.updatedAt : "";
+    return sAt > tAt;
+  }
+  if (tableName === "assets" || tableName === "colab_shot_runs" || tableName === "text_model_calls") {
+    return false;
+  }
+  return JSON.stringify(source) !== JSON.stringify(target);
+}
+
 export async function syncDatabases(
   sourceDb: AppDb,
   targetDb: AppDb,
-  dryRun: boolean
+  dryRun: boolean,
+  opts?: { insertOnly?: boolean }
 ): Promise<TableSyncSummary[]> {
   const summaries: TableSyncSummary[] = [];
+  const insertOnly = Boolean(opts?.insertOnly);
 
   for (const entry of ORDERED_TABLES) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const table = entry.table as any;
-    const sourceRows = (await sourceDb.select().from(table)) as Array<{
-      id: string;
-    }>;
-    const targetIdRows = (await targetDb
-      .select({ id: table.id })
-      .from(table)) as Array<{ id: string }>;
-    const targetIds = new Set(targetIdRows.map((r) => r.id));
+    const pkField = entry.pk;
+    const pkCol = table[pkField];
+    const sourceRows = (await sourceDb.select().from(table)) as Array<
+      Record<string, unknown>
+    >;
+    const targetRows = (await targetDb.select().from(table)) as Array<
+      Record<string, unknown>
+    >;
+    const targetByPk = new Map<string, Record<string, unknown>>(
+      targetRows.map((r) => [String(r[pkField]), r])
+    );
 
-    const toInsert = sourceRows.filter((r) => !targetIds.has(r.id));
+    const toInsert: Array<Record<string, unknown>> = [];
+    const toUpdate: Array<Record<string, unknown>> = [];
+
+    for (const row of sourceRows) {
+      const key = String(row[pkField]);
+      const existing = targetByPk.get(key);
+      if (!existing) {
+        toInsert.push(row);
+      } else if (
+        !insertOnly &&
+        shouldUpdateRow(entry.name, entry.hasUpdatedAt, row, existing)
+      ) {
+        toUpdate.push(row);
+      }
+    }
+
     if (!dryRun && toInsert.length > 0) {
       for (let i = 0; i < toInsert.length; i += INSERT_CHUNK_SIZE) {
         const chunk = toInsert.slice(i, i + INSERT_CHUNK_SIZE);
@@ -115,11 +159,21 @@ export async function syncDatabases(
       }
     }
 
+    if (!dryRun && toUpdate.length > 0) {
+      for (const row of toUpdate) {
+        const key = String(row[pkField]);
+        const patch = { ...row };
+        delete patch[pkField];
+        await targetDb.update(table).set(patch).where(eq(pkCol, key));
+      }
+    }
+
     summaries.push({
       table: entry.name,
       sourceCount: sourceRows.length,
       inserted: toInsert.length,
-      skipped: sourceRows.length - toInsert.length,
+      ...(toUpdate.length > 0 ? { updated: toUpdate.length } : {}),
+      skipped: sourceRows.length - toInsert.length - toUpdate.length,
     });
   }
 
@@ -245,6 +299,7 @@ export async function runStorageSync(options: {
   direction: SyncDirection;
   scope?: SyncScope;
   dryRun?: boolean;
+  insertOnly?: boolean;
   localDbPath?: string;
   localAssetsDir?: string;
   onAssetProgress?: (progress: AssetSyncProgress) => void;
@@ -289,16 +344,22 @@ export async function runStorageSync(options: {
 
   try {
     const localDbTarget = options.localDbPath ?? getDbPath();
-    localCtx = await createDb(localDbTarget);
+    localCtx = await createDb(localDbTarget, {
+      skipDataMigrations: direction === "pull",
+    });
     if (needDb || (needAssets && dbCfg.driver === "turso")) {
-      remoteCtx = await createDb();
+      remoteCtx = await createDb(undefined, {
+        skipDataMigrations: direction === "push",
+      });
     }
 
     let dbResult: TableSyncSummary[] | null = null;
     if (needDb && remoteCtx) {
       const sourceDb = direction === "push" ? localCtx.db : remoteCtx.db;
       const targetDb = direction === "push" ? remoteCtx.db : localCtx.db;
-      dbResult = await syncDatabases(sourceDb, targetDb, dryRun);
+      dbResult = await syncDatabases(sourceDb, targetDb, dryRun, {
+        insertOnly: options.insertOnly,
+      });
     }
 
     let assetsResult: AssetsSyncSummary | null = null;

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  orderEpisodeShots,
   readImageEdgeAnchor,
   stripShotOrderPrefix,
   type Asset,
@@ -15,6 +16,7 @@ import { assets, episodes, generations, shots } from "../db/schema";
 import { toAssetDto } from "./assets";
 import { getAssetStore } from "./assetStore";
 import { newId, nowIso, parseJson } from "./ids";
+import { getMergedEpisodeCanvas, listEpisodeScenes } from "./sceneCanvas";
 import { findActiveVersionByShotId } from "./stitch";
 import { toShotDto } from "./storyboardSync";
 
@@ -93,14 +95,14 @@ export async function extractShotLastFrame(
     throw new Error("Episode not found");
   }
 
-  const canvas = parseJson<CanvasData>(ep.canvasJson, { nodes: [], edges: [] });
+  const canvas = await getMergedEpisodeCanvas(db, ep.id, ep.canvasJson);
   const doneGens = (
     await db
       .select()
       .from(generations)
       .where(eq(generations.shotId, sourceShot.id))
       .orderBy(asc(generations.createdAt))
-  ).filter((g) => g.status === "done" && Boolean(g.assetId));
+  ).filter((g) => g.status === "done" && Boolean(g.assetId) && !g.discardedAt);
 
   if (doneGens.length === 0) {
     throw new Error("该镜头暂无已生成的视频，无法提取尾帧");
@@ -164,11 +166,13 @@ export async function extractShotLastFrame(
     };
   }
 
-  const episodeShots = await db
+  const rawEpisodeShots = await db
     .select()
     .from(shots)
     .where(eq(shots.episodeId, ep.id))
     .orderBy(asc(shots.sortOrder), asc(shots.createdAt));
+  const sceneRows = await listEpisodeScenes(db, ep.id);
+  const episodeShots = orderEpisodeShots(rawEpisodeShots, { scenes: sceneRows });
 
   const sourceIdx = episodeShots.findIndex((s) => s.id === sourceShot.id);
   let nodes: CanvasNode[] = [...canvas.nodes];

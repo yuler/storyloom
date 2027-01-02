@@ -54,9 +54,7 @@ export function normalizeShotKeyframePrompts(args: {
 
   const fallbackFirst = (args.imagePrompt ?? "").trim();
   const firstEntry = byRole.get("first");
-  const firstPrompt = firstEntry
-    ? firstEntry.prompt || fallbackFirst
-    : fallbackFirst;
+  const firstPrompt = firstEntry !== undefined ? firstEntry.prompt : fallbackFirst;
 
   const out: ShotKeyframePrompt[] = [{ role: "first", prompt: firstPrompt }];
   const middle = byRole.get("middle");
@@ -147,10 +145,18 @@ export function flattenStoryboardKeyframeSlots(
   shots: readonly StoryboardShotPlan[]
 ): FlattenedKeyframeSlot[] {
   const out: FlattenedKeyframeSlot[] = [];
-  for (const shot of shots) {
+  const sorted = [...shots].sort((a, b) => a.order - b.order);
+  for (let i = 0; i < sorted.length; i++) {
+    const shot = sorted[i]!;
     if ((shot.mode ?? "i2v") === "ref2va") continue;
+    const prevShot = i > 0 ? sorted[i - 1] : undefined;
+    const skipInheritedFirst =
+      Boolean(shot.continueFromPrev) &&
+      Boolean(prevShot) &&
+      (prevShot!.mode ?? "i2v") !== "ref2va";
     const keyframes = resolveShotKeyframes(shot);
     for (const keyframe of keyframes) {
+      if (skipInheritedFirst && keyframe.role === "first") continue;
       const roleLabel = formatFrameAnchorLabel(keyframe.role, keyframe.position);
       const title = shot.title.trim();
       out.push({
